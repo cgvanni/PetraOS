@@ -226,6 +226,20 @@ void pci_enable(const PciDev *d)
     pci_write16(d, 0x04, (u16)(cmd | 0x0002u | 0x0004u | 0x0400u));    /* memory, bus master, INTx disable */
 }
 
+void pci_to_d0(const PciDev *d)
+{
+    int pm = pci_find_cap(d, 0x01);
+    if (!pm) return;
+    u16 csr = pci_read16(d, (u32)pm + 4);
+    if (csr & 3u) {                                         /* PowerState D1..D3hot */
+        pci_write16(d, (u32)pm + 4, (u16)(csr & ~3u));
+        static int s_pm_chan;
+        u64 end = time_us() + 10000;
+        while (time_us() < end)
+            sched_sleep(&s_pm_chan, (10u * HZ + 999u) / 1000u + 1u);
+    }
+}
+
 int pci_find_cap(const PciDev *d, u8 id)
 {
     if (!(pci_read16(d, 0x06) & 0x10)) return 0;          /* status: no capability list */

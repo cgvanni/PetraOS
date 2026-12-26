@@ -87,6 +87,7 @@ int  pci_find_vendor(u16 vendor, int index, PciDev *out);
 u64  pci_bar(const PciDev *d, int bar, u64 *size);
 void pci_enable_mem(const PciDev *d);       /* memory decoding on, bus master off, INTx off */
 void pci_enable(const PciDev *d);           /* memory decoding + bus master on, INTx off */
+void pci_to_d0(const PciDev *d);            /* wake device from D1..D3hot to D0 (sleeps 10 ms if needed) */
 int  pci_find_cap(const PciDev *d, u8 id);  /* legacy capability (0x40..0xFF), 0 = none */
 int  pci_find_ext_cap(const PciDev *d, u16 id); /* PCIe extended capability (0x100..0xFFF), 0 = none */
 /* PCIe Link Status (cap 0x10): *gen = 1..5, *width = 1..16. 1 = PCIe device. */

@@ -9,6 +9,7 @@
 ![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
 ![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-green)](LICENSE)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-cgvanni-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/cgvanni)
 
 [Overview](#at-a-glance) · [Features](#full-feature-list) · [AI Stack](#petra-ai) · [Hardware Support](#hardware-support) · [Windows Compatibility](#windows-program-compatibility) · [Quick Start](#try-it-in-qemu) · [USB Install](#install-on-a-usb-drive) · [Architecture](docs/ARCHITECTURE.md)
 
@@ -55,7 +56,7 @@ flowchart TB
 | **Graphics & 3D** | **AMD:** Navi 21 (RX 6900 XT) PSP/SMU bring-up, multi-VMID GPUVM, RDNA 2 Wave32 GPU desktop compositor, DCN 3.0 VSync page flips, zero-copy VRAM Vulkan WSI, high-refresh output up to 100 Hz, plus RDNA 3 Phoenix/Hawk Point (780M/760M/740M) support.<br>**NVIDIA:** Ampere GA102 (RTX 3080 Ti) signed GSP-RM 535.113.01 bring-up, 5-level GMMU, GPFIFO/2D/CE/3D channels, GPU desktop compositor (`FERMI_TWOD_A` + Copy Engine) with zero-copy VRAM Vulkan WSI and hardware bilinear resolution scaling, plus NVDisplay 5.0 EDID & HDMI/DP audio.<br>**APIs:** Mesa 26.3.1 RADV + ACO (`vulkan_radeon.dll`) and NVK + NAK (`vulkan_nouveau.dll`) in both 64-bit and 32-bit; Direct3D 8, 9, 10, and 11 via DXVK; automatic UEFI GOP CPU compositing fallback |
 | **Desktop & Shell** | Kernel-native compositing window manager with custom window theme, rounded corners, shadows, translucent popups, taskbar, configurable Applications menu, `Super+Space` command palette (app launcher, window switcher, file search, calculator, shell commands, AI quick questions), clipboard, tear-free PNG screenshots, OS-wide Unicode font fallback, multi-terminal support with Tab completion, built-in `cmd.exe`, and `.cmd` / `.bat` / `.sh` script execution |
 | **Storage & Filesystems** | Multi-controller NVMe, SATA (AHCI), and USB 2.0/3.x Mass Storage; read/write exFAT (`C:`) with read and write-back caches (strictly mounts only partitions labeled `PETRAOS`); strictly read-only NTFS (`W:`) with Windows WOF (`XPRESS` / `LZX`) decompression; unified `C:\Home` user directory layout |
-| **Networking & Wi-Fi** | IPv4, ARP, UDP, TCP, DHCP, DNS, Winsock (`ws2_32`); Intel Gigabit Ethernet (`e1000`/`e1000e`/`igb`); vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP (hardened against KRACK, open-twin downgrade, and FragAttacks), Intel Wi-Fi 6 AX201/AX200 driver, and Settings Wi-Fi UI |
+| **Networking & Wi-Fi** | IPv4, ARP, UDP, TCP, DHCP, DNS, Winsock (`ws2_32`); Intel Gigabit Ethernet (`e1000`/`e1000e`/`igb`) and Qualcomm Atheros / Killer E2200–E2500 Gigabit Ethernet (`alc.c`); vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP (hardened against KRACK, open-twin downgrade, and FragAttacks), Intel Wi-Fi 6 AX201/AX200 driver, and Settings Wi-Fi UI |
 | **Audio** | 48 kHz stereo fixed-point kernel mixer (up to 128 streams), WASAPI, WinMM (`waveOut`) and XAudio 2.7 (PCM/float source voices), USB Audio (UAC1/UAC2), Intel PCH HD Audio (analog), and GPU HDMI/DisplayPort HDA audio with monitor ELD detection and hot-plug switching |
 | **Media & Recording** | Built-in HD screen recorder (`recorder.exe` — H.264 via OpenH264, AAC-LC via FDK-AAC, GPU capture + mixed audio loopback, `Alt+F9` / `Win+Shift+R`) and Media Player (`player.exe`) |
 | **AI & Sandboxing** | Local GGUF inference (`petrallm` on RX 6900 XT or AVX2 CPU), System AI Bus (`\\.\pipe\ai`), Petra AI Chat, kernel UI-tree Computer Use, live missing-API shim generator (`shimfix`), kernel Privacy Path Tags, and copy-on-write transactional sandboxes (`tx`) |
@@ -108,7 +109,7 @@ PetraOS ships with an optional, local-first AI stack built directly into the OS.
 | **Storage** | NVMe SSDs, SATA (AHCI) drives, USB 2.0/3.x flash drives | Multi-controller support; exFAT R/W (`PETRAOS` label) & read-only NTFS |
 | **USB** | USB 3.x / 2.x xHCI controllers, USB hubs, HID keyboards & mice | Runtime hotplug, BIOS legacy handoff, scratchpad buffers |
 | **Audio** | USB Audio (UAC1/UAC2), Intel PCH HD Audio (analog), NVIDIA GPU HDMI/DP audio | 48 kHz stereo output, monitor ELD detection, hot-plug switching |
-| **Ethernet** | Intel 82540EM, 82574L, 82576 (verified in QEMU) | MSI-X/MSI interrupts and link state monitoring |
+| **Ethernet** | Qualcomm Killer E2200 (`1969:e091`, bare metal); Intel 82540EM, 82574L, 82576 (verified in QEMU) | MSI / MSI-X interrupts and link state monitoring |
 | **Wi-Fi** | Intel Wi-Fi 6 AX201 CNVi (`8086:06F0`) | 2.4 & 5 GHz scan, WPA2-PSK / AES-CCMP, DHCP, Settings Wi-Fi UI |
 
 ### Theoretically Supported Hardware (Drivers & PCI IDs Implemented, Untested on Real Silicon)
@@ -120,7 +121,7 @@ PetraOS ships with an optional, local-first AI stack built directly into the OS.
 | **AMD APUs** | Radeon 780M, 760M, 740M (Phoenix / Hawk Point — RDNA 3 GFX11.0.1 & 11.0.4) | Full GFX11 register map, PSP 13.0.4/13.0.11, RS64, SDMA 6.0.1, and RADV winsys implemented |
 | **NVIDIA GPUs** | GeForce RTX 3080 (10 GB / 12 GB / LHR), RTX 3090, RTX 3090 Ti, RTX A4500, A5000, A6000 | Same Ampere GA102 silicon (`0x2200..0x223F`) and GSP-RM 535.113.01 path as RTX 3080 Ti |
 | **Audio** | AMD GPU HDMI/DisplayPort HDA audio, other standard HDA codecs | Supported by the shared HDA codec & ELD layer |
-| **Ethernet** | Intel I210, I217-LM/V, I218-LM/V | Device IDs and controller sequences implemented in `e1000.c` |
+| **Ethernet** | Intel I210, I217-LM/V, I218-LM/V (`e1000.c`); Qualcomm Atheros AR8161/AR8162/AR8171/AR8172 & Killer E2400/E2500 (`alc.c`) | Device IDs and controller sequences implemented |
 | **Wi-Fi** | Intel Wi-Fi 6 AX201 siblings (`02F0`, `34F0`, `3DF0`, `43F0`, `4DF0`, `A0F0`), discrete Intel AX200 (`2723`) | Same Gen2 TFH / API-77 firmware architecture in `iwl_ax201.c` |
 
 ### Unsupported Hardware
@@ -128,7 +129,7 @@ PetraOS ships with an optional, local-first AI stack built directly into the OS.
 | Component | Unsupported Hardware | Notes |
 |---|---|---|
 | **GPUs** | Intel GPUs (integrated & Arc), non-GA102 NVIDIA GPUs (RTX 3060/3070 GA104/GA106, Turing, Ada, Blackwell, older), other AMD GPUs (Navi 22/23/24, discrete RX 7000, Polaris, Vega) | Falls back to UEFI GOP display with CPU compositing |
-| **Ethernet** | Intel I219 and newer (I225/I226), Killer / Qualcomm Atheros, Realtek, Broadcom, Aquantia/Marvell | No driver currently included |
+| **Ethernet** | Intel I219 and newer (I225/I226), Realtek, Broadcom, Aquantia/Marvell | No driver currently included |
 | **Wireless** | Non-Intel Wi-Fi (Realtek, MediaTek, Qualcomm, Broadcom), Intel AX210/AX211/BE200 (Gen3+), WPA3, Bluetooth | Only Intel 22000-series Gen2 Wi-Fi 6 (WPA2-PSK) is supported |
 | **Audio** | Microphone / audio input capture, non-HDA PCI sound cards | Playback only |
 | **Platform / Boot** | Legacy BIOS (non-UEFI), ARM64, hardware RAID / Intel RST, Secure Boot or IOMMU (VT-d / AMD-Vi) enabled | Requires x86-64 UEFI with Secure Boot & IOMMU off |

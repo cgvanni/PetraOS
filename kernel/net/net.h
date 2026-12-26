@@ -1,12 +1,12 @@
 /* net.h -- networking: Ethernet devices, the IPv4 stack, and the sockets of
- * the Win32 layer. Implemented by e1000.c (device), net.c and tcp.c (stack)
- * and sock32.c (ws2_32.dll).
+ * the Win32 layer. Implemented by e1000.c and alc.c (wired devices),
+ * iwl_ax201.c (Wi-Fi), net.c and tcp.c (stack), and sock32.c (ws2_32.dll).
  *
  * Layers (each calls only the one below it, through this header):
  *   sock32.c   ws2_32 system calls: checks and copies user memory, blocks
  *   net.c      Ethernet, ARP, IPv4, ICMP, UDP, DHCP client, DNS resolver,
  *   tcp.c      loopback; TCP
- *   e1000.c    one NetDev per network controller
+ *   e1000.c / alc.c  one NetDev per wired Ethernet controller
  *
  * Rules for this code (see the machine model in kernel.h):
  *   - Kernel code is never preempted and never runs on two CPUs at once, so
@@ -34,7 +34,7 @@
 #define MAX_NETDEV      4
 
 /* ------------------------------------------------------------------ */
-/* Network devices (e1000.c)                                            */
+/* Network devices (e1000.c, alc.c)                                     */
 /* ------------------------------------------------------------------ */
 typedef struct NetStats {
     u64 rx_frames, rx_bytes, tx_frames, tx_bytes;
@@ -84,6 +84,7 @@ typedef struct NetDev {
    devices registered. Prints one line per device:
    "net: eth0 Intel 82574L at 00:02.0, MAC 52:54:00:12:34:56". */
 int  e1000_init(void);
+int  alc_init(void);
 
 /* ------------------------------------------------------------------ */
 /* Stack, lower edge (net.c), called by devices                         */

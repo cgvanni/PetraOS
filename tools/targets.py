@@ -314,6 +314,7 @@ LIBRARIES_NASM = {
 # everything below it, without the names in the third entry. Missing sources are left out.
 BOOT_FILES = [
     ("readme.txt", "assets/boot/readme.txt", ()),
+    ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md", ()),
     ("brave.cmd", "assets/boot/brave.cmd", ()),
     ("vscode.cmd", "assets/boot/vscode.cmd", ()),
     ("certs.pem", "third_party/certs/certs.pem", ()),

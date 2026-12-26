@@ -29,7 +29,7 @@ flowchart TB
 | `kernel/core` | UEFI entry (`boot.c`), graphical boot screen (`bootscreen.c`), ChaCha20 CSPRNG (`csprng.c`), processes, PE loader, scheduler, console, input, `kexec` hot-reload, LAN Dev Mode (`dev.c`) |
 | `kernel/cpu` | Per-CPU GDT/TSS, interrupts, Local APIC, `SYSCALL` / context-switch assembly (`arch.asm`), ACPI MADT multiprocessor bring-up (`smp.c`) |
 | `kernel/mm` | Physical page allocator, 4-level virtual paging, MMIO/WC mappings, contiguous DMA allocator, user page pinning, TLB shootdowns |
-| `kernel/drivers` | PCIe ECAM/MSI/MSI-X/ReBAR, NVMe, SATA AHCI, USB 3.x xHCI (hubs, HID, mass storage, USB audio), Intel Ethernet (`e1000.c`), kernel audio mixer, Intel HDA + HDMI/DP audio codecs |
+| `kernel/drivers` | PCIe ECAM/MSI/MSI-X/ReBAR, NVMe, SATA AHCI, USB 3.x xHCI (hubs, HID, mass storage, USB audio), Intel & Qualcomm Atheros/Killer Ethernet (`e1000.c`, `alc.c`), kernel audio mixer, Intel HDA + HDMI/DP audio codecs |
 | `kernel/wifi` | Vendor-neutral 802.11 STA core, WPA2-PSK & AES-CCMP crypto, Intel 22000-series Wi-Fi 6 driver (`iwl_ax201.c`) |
 | `kernel/gpu` | Shared GPU dispatch (`gpudev.c`), AMD Navi 21 & Phoenix/Hawk Point driver (`amdgpu*.c`), NVIDIA Ampere GA102 GSP-RM driver (`nvgpu*.c`), Ring-3 ABI headers (`petragpu_abi.h`, `petranv_abi.h`) |
 | `kernel/fs` | Block device registry, read/write exFAT with read & write-back caches, strictly read-only NTFS with WOF decompression (`XPRESS` / `LZX`) |
@@ -97,7 +97,7 @@ Windows programs expect a valid PE memory layout, `TEB`/`PEB` structures reachab
 
 ### 6. Networking, Wi-Fi & Audio
 
-- **Wired & Wireless Networking (`kernel/drivers/e1000.c`, `kernel/wifi/`, `kernel/net/`):** All adapters expose a common `NetDev` interface into PetraOS's IPv4/ARP/UDP/TCP/DHCP/DNS stack and Winsock (`ws2_32`). The Wi-Fi subsystem cleanly splits 802.11 STA state management and WPA2-PSK / AES-CCMP crypto (`wifi_core.c`, `wifi_crypto.c`, hardened against KRACK, open-twin downgrade, and FragAttacks) from hardware drivers (`iwl_ax201.c` for Intel AX201/AX200).
+- **Wired & Wireless Networking (`kernel/drivers/e1000.c`, `kernel/drivers/alc.c`, `kernel/wifi/`, `kernel/net/`):** All adapters expose a common `NetDev` interface into PetraOS's IPv4/ARP/UDP/TCP/DHCP/DNS stack and Winsock (`ws2_32`). Wired drivers cover Intel Gigabit Ethernet (`e1000.c`) and Qualcomm Atheros AR816x/AR817x / Killer E2200–E2500 (`alc.c`). The Wi-Fi subsystem cleanly splits 802.11 STA state management and WPA2-PSK / AES-CCMP crypto (`wifi_core.c`, `wifi_crypto.c`, hardened against KRACK, open-twin downgrade, and FragAttacks) from hardware drivers (`iwl_ax201.c` for Intel AX201/AX200).
 - **Audio (`kernel/drivers/{audio,hda,hda_codec}.c`, `xhci_audio.inl`):** Fixed-point integer 48 kHz stereo kernel mixer supporting up to 128 concurrent streams via WASAPI, WinMM (`waveOut`), and XAudio 2.7 source voices (PCM and float; compressed formats keep time silently). Backends cover USB Audio Class 1 & 2, Intel PCH HD Audio analog codecs, and GPU HDMI/DisplayPort HDA audio with monitor ELD detection and hot-plug switching.
 
 ### 7. AI-Native OS Stack

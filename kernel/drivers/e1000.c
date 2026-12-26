@@ -445,17 +445,6 @@ static int pch_phy_init(const Nic *n, const char **why)
 }
 
 /* ---------------------------------------------------------------- reset, MAC address */
-static void pci_to_d0(const PciDev *d)
-{
-    int pm = pci_find_cap(d, 0x01);
-    if (!pm) return;
-    u16 csr = pci_read16(d, (u32)pm + 4);
-    if (csr & 3) {                              /* PowerState D1..D3hot */
-        pci_write16(d, (u32)pm + 4, (u16)(csr & ~3u));
-        sleep_ms(10);
-    }
-}
-
 /* Reset the MAC without resetting the PHY. 0 + *why on failure. */
 static int nic_reset(Nic *n, const char **why)
 {

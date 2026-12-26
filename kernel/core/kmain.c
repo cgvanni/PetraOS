@@ -1277,6 +1277,7 @@ static void shell(void *arg)
     (void)arg;
     net_init();                                 /* the stack and its "net" thread, then the devices */
     e1000_init();                               /* sleeps during controller reset: not on the boot thread */
+    alc_init();                                 /* Qualcomm Atheros AR816x/AR817x / Killer E2x00 Ethernet */
     audio_init();                               /* kernel audio mixer + Intel HDA */
     xhci_init();                                /* enumerate USB HID + USB Mass Storage + USB Audio */
     disk_init();                                /* NVMe -> AHCI SATA -> USB MSC */
