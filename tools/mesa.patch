@@ -1,0 +1,3603 @@
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -1025,7 +1025,7 @@
+   with_gallium_asahi, with_asahi_vk, with_tools.contains('asahi'),
+   with_gallium_panfrost, with_panfrost_vk,
+   with_gallium_rusticl,
+-  with_nouveau_vk, with_imagination_vk,
++  with_nouveau_vk and not with_platform_windows, with_imagination_vk,
+   with_kosmickrisp_vk,
+ ].contains(true)
+ 
+@@ -2153,7 +2153,7 @@
+   pre_args += '-DUSE_LIBELF'
+ elif with_gallium_radeonsi and with_gfx_compute
+   error('Gallium driver radeonsi requires libelf')
+-elif with_nouveau_vk
++elif with_nouveau_vk and not with_platform_windows
+   error('NVK requires libelf')
+ endif
+ 
+diff --git a/include/drm-uapi/drm.h b/include/drm-uapi/drm.h
+--- a/include/drm-uapi/drm.h
++++ b/include/drm-uapi/drm.h
+@@ -47,7 +47,7 @@
+ #include <sys/types.h>
+ #if defined(__GNU__)
+ #include <sys/ioctl.h>
+-#else
++#elif !defined(_WIN32)
+ #include <sys/ioccom.h>
+ #endif
+ typedef int8_t   __s8;
+@@ -125,7 +125,11 @@
+  * other data stored in the same cache line.
+  */
+ struct drm_hw_lock {
++#ifdef _MSC_VER
++	volatile unsigned int lock;		/**< lock variable */
++#else
+ 	__volatile__ unsigned int lock;		/**< lock variable */
++#endif
+ 	char padding[60];			/**< Pad to cache line */
+ };
+ 
+diff --git a/src/amd/common/ac_descriptors.h b/src/amd/common/ac_descriptors.h
+--- a/src/amd/common/ac_descriptors.h
++++ b/src/amd/common/ac_descriptors.h
+@@ -188,9 +188,9 @@
+    FMASK_EQAA_16S_2F_EXPANDED = 0xAAAAAAA4,
+ 
+    FMASK_EQAA_8S_4F_EXPANDED = 0x44443210,
+-   FMASK_EQAA_16S_4F_EXPANDED = 0x4444444444443210ull, /* 8-byte clear value */
+-
+-   /* Enums don't allow such large numbers. */
++
++   /* Enums don't allow 64-bit numbers under MSVC. */
++   #define FMASK_EQAA_16S_4F_EXPANDED 0x4444444444443210ull /* 8-byte clear value */
+    #define FMASK_EQAA_16S_8F_EXPANDED 0x8888888876543210ull /* 8-byte clear value */
+ };
+ 
+diff --git a/src/amd/common/nir/ac_nir_meta.h b/src/amd/common/nir/ac_nir_meta.h
+--- a/src/amd/common/nir/ac_nir_meta.h
++++ b/src/amd/common/nir/ac_nir_meta.h
+@@ -162,22 +162,31 @@
+ /* clear_buffer/copy_buffer compute shader. */
+ typedef union {
+    struct {
+-      bool is_clear:1;
+-      unsigned dwords_per_thread:3; /* 1..4 allowed */
+-      bool clear_value_size_is_12:1;
+-      bool clear_value_size_is_4:1;
+-      bool src_scalarize_for_sparse:1;
++      /* Use a single storage type so MSVC packs all fields into the low 32 bits
++       * of uint64_t key instead of inserting padding between bool (1B) and unsigned (4B).
++       */
++      uint32_t is_clear:1;
++      uint32_t dwords_per_thread:3; /* 1..4 allowed */
++      uint32_t clear_value_size_is_12:1;
++      uint32_t clear_value_size_is_4:1;
++      uint32_t src_scalarize_for_sparse:1;
+       /* Unaligned clears and copies. */
+-      unsigned src_align_offset:2; /* how much is the source address unaligned */
+-      unsigned dst_align_offset:4; /* the first thread shouldn't write this many bytes */
+-      unsigned dst_last_thread_bytes:4; /* if non-zero, the last thread should write this many bytes */
+-      bool dst_single_thread_unaligned:1; /* only 1 thread executes, both previous fields apply */
+-      bool has_start_thread:1; /* whether the first few threads should be skipped, making later
++      uint32_t src_align_offset:2; /* how much is the source address unaligned */
++      uint32_t dst_align_offset:4; /* the first thread shouldn't write this many bytes */
++      uint32_t dst_last_thread_bytes:4; /* if non-zero, the last thread should write this many bytes */
++      uint32_t dst_single_thread_unaligned:1; /* only 1 thread executes, both previous fields apply */
++      uint32_t has_start_thread:1; /* whether the first few threads should be skipped, making later
+                                   waves start on a 256B boundary */
+-      bool addr_user_data:1;   /* pass src/dst addresses in user data SGPRs */
++      uint32_t addr_user_data:1;   /* pass src/dst addresses in user data SGPRs */
+    };
+    uint64_t key;
+ } ac_cs_clear_copy_buffer_key;
++static_assert(sizeof(ac_ps_resolve_key) == sizeof(uint64_t),
++              "ac_ps_resolve_key must fit in uint64_t");
++static_assert(sizeof(ac_cs_blit_key) == sizeof(uint64_t),
++              "ac_cs_blit_key must fit in uint64_t");
++static_assert(sizeof(ac_cs_clear_copy_buffer_key) == sizeof(uint64_t),
++              "ac_cs_clear_copy_buffer_key must fit in uint64_t");
+ 
+ typedef struct {
+    const nir_shader_compiler_options *nir_options;
+diff --git a/src/amd/compiler/aco_ir.h b/src/amd/compiler/aco_ir.h
+--- a/src/amd/compiler/aco_ir.h
++++ b/src/amd/compiler/aco_ir.h
+@@ -128,14 +128,14 @@
+ };
+ static_assert(sizeof(memory_sync_info) == 3, "Unexpected padding");
+ 
+-enum fp_round {
++enum fp_round : uint8_t {
+    fp_round_ne = 0,
+    fp_round_pi = 1,
+    fp_round_ni = 2,
+    fp_round_tz = 3,
+ };
+ 
+-enum fp_denorm {
++enum fp_denorm : uint8_t {
+    /* Note that v_rcp_f32, v_exp_f32, v_log_f32, v_sqrt_f32, v_rsq_f32 and
+     * v_mad_f32/v_madak_f32/v_madmk_f32/v_mac_f32 always flush denormals. */
+    fp_denorm_flush = 0x0,
+@@ -150,8 +150,8 @@
+       struct {
+          fp_round round32 : 2;
+          fp_round round16_64 : 2;
+-         unsigned denorm32 : 2;
+-         unsigned denorm16_64 : 2;
++         uint8_t denorm32 : 2;
++         uint8_t denorm16_64 : 2;
+       };
+       struct {
+          uint8_t round : 4;
+diff --git a/src/amd/vulkan/meson.build b/src/amd/vulkan/meson.build
+--- a/src/amd/vulkan/meson.build
++++ b/src/amd/vulkan/meson.build
+@@ -228,6 +228,14 @@
+     'winsys/amdgpu/radv_amdgpu_winsys.h',
+     'winsys/amdgpu/radv_amdgpu_winsys_public.h',
+   )
++else
++  libradv_files += files(
++    'winsys/petra/radv_petra_bo.c',
++    'winsys/petra/radv_petra_cs.c',
++    'winsys/petra/radv_petra_winsys.c',
++    'winsys/petra/radv_petra_winsys.h',
++    'winsys/petra/radv_petra_winsys_public.h',
++  )
+ endif
+ 
+ if amd_with_llvm
+diff --git a/src/amd/vulkan/radv_cmd_buffer.h b/src/amd/vulkan/radv_cmd_buffer.h
+--- a/src/amd/vulkan/radv_cmd_buffer.h
++++ b/src/amd/vulkan/radv_cmd_buffer.h
+@@ -25,112 +25,109 @@
+ 
+ extern const struct vk_command_buffer_ops radv_cmd_buffer_ops;
+ 
+-enum radv_dynamic_state_bits {
+-   RADV_DYNAMIC_VIEWPORT = 1ull << 0,
+-   RADV_DYNAMIC_SCISSOR = 1ull << 1,
+-   RADV_DYNAMIC_LINE_WIDTH = 1ull << 2,
+-   RADV_DYNAMIC_DEPTH_BIAS = 1ull << 3,
+-   RADV_DYNAMIC_BLEND_CONSTANTS = 1ull << 4,
+-   RADV_DYNAMIC_DEPTH_BOUNDS = 1ull << 5,
+-   RADV_DYNAMIC_STENCIL_COMPARE_MASK = 1ull << 6,
+-   RADV_DYNAMIC_STENCIL_WRITE_MASK = 1ull << 7,
+-   RADV_DYNAMIC_STENCIL_REFERENCE = 1ull << 8,
+-   RADV_DYNAMIC_DISCARD_RECTANGLE = 1ull << 9,
+-   RADV_DYNAMIC_SAMPLE_LOCATIONS = 1ull << 10,
+-   RADV_DYNAMIC_LINE_STIPPLE = 1ull << 11,
+-   RADV_DYNAMIC_CULL_MODE = 1ull << 12,
+-   RADV_DYNAMIC_FRONT_FACE = 1ull << 13,
+-   RADV_DYNAMIC_PRIMITIVE_TOPOLOGY = 1ull << 14,
+-   RADV_DYNAMIC_DEPTH_TEST_ENABLE = 1ull << 15,
+-   RADV_DYNAMIC_DEPTH_WRITE_ENABLE = 1ull << 16,
+-   RADV_DYNAMIC_DEPTH_COMPARE_OP = 1ull << 17,
+-   RADV_DYNAMIC_DEPTH_BOUNDS_TEST_ENABLE = 1ull << 18,
+-   RADV_DYNAMIC_STENCIL_TEST_ENABLE = 1ull << 19,
+-   RADV_DYNAMIC_STENCIL_OP = 1ull << 20,
+-   RADV_DYNAMIC_VERTEX_INPUT_BINDING_STRIDE = 1ull << 21,
+-   RADV_DYNAMIC_FRAGMENT_SHADING_RATE = 1ull << 22,
+-   RADV_DYNAMIC_PATCH_CONTROL_POINTS = 1ull << 23,
+-   RADV_DYNAMIC_RASTERIZER_DISCARD_ENABLE = 1ull << 24,
+-   RADV_DYNAMIC_DEPTH_BIAS_ENABLE = 1ull << 25,
+-   RADV_DYNAMIC_LOGIC_OP = 1ull << 26,
+-   RADV_DYNAMIC_PRIMITIVE_RESTART_ENABLE = 1ull << 27,
+-   RADV_DYNAMIC_COLOR_WRITE_ENABLE = 1ull << 28,
+-   RADV_DYNAMIC_VERTEX_INPUT = 1ull << 29,
+-   RADV_DYNAMIC_POLYGON_MODE = 1ull << 30,
+-   RADV_DYNAMIC_TESS_DOMAIN_ORIGIN = 1ull << 31,
+-   RADV_DYNAMIC_LOGIC_OP_ENABLE = 1ull << 32,
+-   RADV_DYNAMIC_LINE_STIPPLE_ENABLE = 1ull << 33,
+-   RADV_DYNAMIC_ALPHA_TO_COVERAGE_ENABLE = 1ull << 34,
+-   RADV_DYNAMIC_SAMPLE_MASK = 1ull << 35,
+-   RADV_DYNAMIC_DEPTH_CLIP_ENABLE = 1ull << 36,
+-   RADV_DYNAMIC_CONSERVATIVE_RAST_MODE = 1ull << 37,
+-   RADV_DYNAMIC_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE = 1ull << 38,
+-   RADV_DYNAMIC_PROVOKING_VERTEX_MODE = 1ull << 39,
+-   RADV_DYNAMIC_DEPTH_CLAMP_ENABLE = 1ull << 40,
+-   RADV_DYNAMIC_COLOR_WRITE_MASK = 1ull << 41,
+-   RADV_DYNAMIC_COLOR_BLEND_ENABLE = 1ull << 42,
+-   RADV_DYNAMIC_RASTERIZATION_SAMPLES = 1ull << 43,
+-   RADV_DYNAMIC_LINE_RASTERIZATION_MODE = 1ull << 44,
+-   RADV_DYNAMIC_COLOR_BLEND_EQUATION = 1ull << 45,
+-   RADV_DYNAMIC_DISCARD_RECTANGLE_ENABLE = 1ull << 46,
+-   RADV_DYNAMIC_DISCARD_RECTANGLE_MODE = 1ull << 47,
+-   RADV_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE = 1ull << 48,
+-   RADV_DYNAMIC_SAMPLE_LOCATIONS_ENABLE = 1ull << 49,
+-   RADV_DYNAMIC_ALPHA_TO_ONE_ENABLE = 1ull << 50,
+-   RADV_DYNAMIC_COLOR_ATTACHMENT_MAP = 1ull << 51,
+-   RADV_DYNAMIC_INPUT_ATTACHMENT_MAP = 1ull << 52,
+-   RADV_DYNAMIC_DEPTH_CLAMP_RANGE = 1ull << 53,
+-   RADV_DYNAMIC_VIEWPORT_WITH_COUNT = 1ull << 54,
+-   RADV_DYNAMIC_SCISSOR_WITH_COUNT = 1ull << 55,
+-   RADV_DYNAMIC_ALL = (1ull << 56) - 1,
+-};
+-
+-enum radv_cmd_dirty_bits {
+-   RADV_CMD_DIRTY_GRAPHICS_PIPELINE = 1ull << 0,
+-   RADV_CMD_DIRTY_COMPUTE_PIPELINE = 1ull << 1,
+-   RADV_CMD_DIRTY_RAY_TRACING_PIPELINE = 1ull << 2,
+-   RADV_CMD_DIRTY_INDEX_BUFFER = 1ull << 3,
+-   RADV_CMD_DIRTY_VERTEX_BUFFER = 1ull << 4,
+-   RADV_CMD_DIRTY_STREAMOUT_BUFFER = 1ull << 5,
+-   RADV_CMD_DIRTY_GUARDBAND = 1ull << 6,
+-   RADV_CMD_DIRTY_RBPLUS = 1ull << 7,
+-   RADV_CMD_DIRTY_OCCLUSION_QUERY = 1ull << 8,
+-   RADV_CMD_DIRTY_DB_SHADER_CONTROL = 1ull << 9,
+-   RADV_CMD_DIRTY_STREAMOUT_ENABLE = 1ull << 10,
+-   RADV_CMD_DIRTY_GRAPHICS_SHADERS = 1ull << 11,
+-   RADV_CMD_DIRTY_FRAGMENT_OUTPUT = 1ull << 12,
+-   RADV_CMD_DIRTY_PS_STATE = 1ull << 13,
+-   RADV_CMD_DIRTY_NGG_STATE = 1ull << 14,
+-   RADV_CMD_DIRTY_TASK_STATE = 1ull << 15,
+-   RADV_CMD_DIRTY_DEPTH_STENCIL_STATE = 1ull << 16,
+-   RADV_CMD_DIRTY_RASTER_STATE = 1ull << 17,
+-   RADV_CMD_DIRTY_MSAA_STATE = 1ull << 18,
+-   RADV_CMD_DIRTY_CLIP_RECTS_STATE = 1ull << 19,
+-   RADV_CMD_DIRTY_TCS_TES_STATE = 1ull << 20,
+-   RADV_CMD_DIRTY_CB_RENDER_STATE = 1ull << 21,
+-   RADV_CMD_DIRTY_VIEWPORT_STATE = 1ull << 22,
+-   RADV_CMD_DIRTY_BINNING_STATE = 1ull << 23,
+-   RADV_CMD_DIRTY_FSR_STATE = 1ull << 24,
+-   RADV_CMD_DIRTY_RAST_SAMPLES_STATE = 1ull << 25,
+-   RADV_CMD_DIRTY_DEPTH_BIAS_STATE = 1ull << 26,
+-   RADV_CMD_DIRTY_VS_PROLOG_STATE = 1ull << 27,
+-   RADV_CMD_DIRTY_BLEND_CONSTANTS_STATE = 1ull << 28,
+-   RADV_CMD_DIRTY_SAMPLE_LOCATIONS_STATE = 1ull << 29,
+-   RADV_CMD_DIRTY_SCISSOR_STATE = 1ull << 30,
+-   RADV_CMD_DIRTY_TESS_DOMAIN_ORIGIN_STATE = 1ull << 31,
+-   RADV_CMD_DIRTY_LS_HS_CONFIG = 1ull << 32,
+-   RADV_CMD_DIRTY_VGT_PRIM_STATE = 1ull << 33,
+-   RADV_CMD_DIRTY_FORCE_VRS_STATE = 1ull << 34,
+-   RADV_CMD_DIRTY_NGGC_VIEWPORT = 1ull << 35,
+-   RADV_CMD_DIRTY_NGGC_SETTINGS = 1ull << 36,
+-   RADV_CMD_DIRTY_PS_EPILOG_SHADER = 1ull << 37,
+-   RADV_CMD_DIRTY_PS_EPILOG_STATE = 1ull << 38,
+-   RADV_CMD_DIRTY_GFX12_HIZ_WA_STATE = 1ull << 39,
+-   RADV_CMD_DIRTY_OVERRIDE_VRS_STATE = 1ull << 40,
+-   RADV_CMD_DIRTY_ALL = (1ull << 41) - 1,
+-
+-   RADV_CMD_DIRTY_SHADER_QUERY = RADV_CMD_DIRTY_NGG_STATE | RADV_CMD_DIRTY_TASK_STATE,
+-};
++/* Use #define instead of C enum because MSVC truncates enum constants to 32-bit int. */
++#define RADV_DYNAMIC_VIEWPORT                         (1ull << 0)
++#define RADV_DYNAMIC_SCISSOR                          (1ull << 1)
++#define RADV_DYNAMIC_LINE_WIDTH                       (1ull << 2)
++#define RADV_DYNAMIC_DEPTH_BIAS                       (1ull << 3)
++#define RADV_DYNAMIC_BLEND_CONSTANTS                  (1ull << 4)
++#define RADV_DYNAMIC_DEPTH_BOUNDS                     (1ull << 5)
++#define RADV_DYNAMIC_STENCIL_COMPARE_MASK             (1ull << 6)
++#define RADV_DYNAMIC_STENCIL_WRITE_MASK               (1ull << 7)
++#define RADV_DYNAMIC_STENCIL_REFERENCE                (1ull << 8)
++#define RADV_DYNAMIC_DISCARD_RECTANGLE                (1ull << 9)
++#define RADV_DYNAMIC_SAMPLE_LOCATIONS                 (1ull << 10)
++#define RADV_DYNAMIC_LINE_STIPPLE                     (1ull << 11)
++#define RADV_DYNAMIC_CULL_MODE                        (1ull << 12)
++#define RADV_DYNAMIC_FRONT_FACE                       (1ull << 13)
++#define RADV_DYNAMIC_PRIMITIVE_TOPOLOGY               (1ull << 14)
++#define RADV_DYNAMIC_DEPTH_TEST_ENABLE                (1ull << 15)
++#define RADV_DYNAMIC_DEPTH_WRITE_ENABLE               (1ull << 16)
++#define RADV_DYNAMIC_DEPTH_COMPARE_OP                 (1ull << 17)
++#define RADV_DYNAMIC_DEPTH_BOUNDS_TEST_ENABLE         (1ull << 18)
++#define RADV_DYNAMIC_STENCIL_TEST_ENABLE              (1ull << 19)
++#define RADV_DYNAMIC_STENCIL_OP                       (1ull << 20)
++#define RADV_DYNAMIC_VERTEX_INPUT_BINDING_STRIDE      (1ull << 21)
++#define RADV_DYNAMIC_FRAGMENT_SHADING_RATE            (1ull << 22)
++#define RADV_DYNAMIC_PATCH_CONTROL_POINTS             (1ull << 23)
++#define RADV_DYNAMIC_RASTERIZER_DISCARD_ENABLE        (1ull << 24)
++#define RADV_DYNAMIC_DEPTH_BIAS_ENABLE                (1ull << 25)
++#define RADV_DYNAMIC_LOGIC_OP                         (1ull << 26)
++#define RADV_DYNAMIC_PRIMITIVE_RESTART_ENABLE         (1ull << 27)
++#define RADV_DYNAMIC_COLOR_WRITE_ENABLE               (1ull << 28)
++#define RADV_DYNAMIC_VERTEX_INPUT                     (1ull << 29)
++#define RADV_DYNAMIC_POLYGON_MODE                     (1ull << 30)
++#define RADV_DYNAMIC_TESS_DOMAIN_ORIGIN               (1ull << 31)
++#define RADV_DYNAMIC_LOGIC_OP_ENABLE                  (1ull << 32)
++#define RADV_DYNAMIC_LINE_STIPPLE_ENABLE              (1ull << 33)
++#define RADV_DYNAMIC_ALPHA_TO_COVERAGE_ENABLE         (1ull << 34)
++#define RADV_DYNAMIC_SAMPLE_MASK                      (1ull << 35)
++#define RADV_DYNAMIC_DEPTH_CLIP_ENABLE                (1ull << 36)
++#define RADV_DYNAMIC_CONSERVATIVE_RAST_MODE           (1ull << 37)
++#define RADV_DYNAMIC_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE   (1ull << 38)
++#define RADV_DYNAMIC_PROVOKING_VERTEX_MODE            (1ull << 39)
++#define RADV_DYNAMIC_DEPTH_CLAMP_ENABLE               (1ull << 40)
++#define RADV_DYNAMIC_COLOR_WRITE_MASK                 (1ull << 41)
++#define RADV_DYNAMIC_COLOR_BLEND_ENABLE               (1ull << 42)
++#define RADV_DYNAMIC_RASTERIZATION_SAMPLES            (1ull << 43)
++#define RADV_DYNAMIC_LINE_RASTERIZATION_MODE          (1ull << 44)
++#define RADV_DYNAMIC_COLOR_BLEND_EQUATION             (1ull << 45)
++#define RADV_DYNAMIC_DISCARD_RECTANGLE_ENABLE         (1ull << 46)
++#define RADV_DYNAMIC_DISCARD_RECTANGLE_MODE           (1ull << 47)
++#define RADV_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE  (1ull << 48)
++#define RADV_DYNAMIC_SAMPLE_LOCATIONS_ENABLE          (1ull << 49)
++#define RADV_DYNAMIC_ALPHA_TO_ONE_ENABLE              (1ull << 50)
++#define RADV_DYNAMIC_COLOR_ATTACHMENT_MAP             (1ull << 51)
++#define RADV_DYNAMIC_INPUT_ATTACHMENT_MAP             (1ull << 52)
++#define RADV_DYNAMIC_DEPTH_CLAMP_RANGE                (1ull << 53)
++#define RADV_DYNAMIC_VIEWPORT_WITH_COUNT              (1ull << 54)
++#define RADV_DYNAMIC_SCISSOR_WITH_COUNT               (1ull << 55)
++#define RADV_DYNAMIC_ALL                              ((1ull << 56) - 1ull)
++
++#define RADV_CMD_DIRTY_GRAPHICS_PIPELINE              (1ull << 0)
++#define RADV_CMD_DIRTY_COMPUTE_PIPELINE               (1ull << 1)
++#define RADV_CMD_DIRTY_RAY_TRACING_PIPELINE           (1ull << 2)
++#define RADV_CMD_DIRTY_INDEX_BUFFER                   (1ull << 3)
++#define RADV_CMD_DIRTY_VERTEX_BUFFER                  (1ull << 4)
++#define RADV_CMD_DIRTY_STREAMOUT_BUFFER               (1ull << 5)
++#define RADV_CMD_DIRTY_GUARDBAND                      (1ull << 6)
++#define RADV_CMD_DIRTY_RBPLUS                         (1ull << 7)
++#define RADV_CMD_DIRTY_OCCLUSION_QUERY                (1ull << 8)
++#define RADV_CMD_DIRTY_DB_SHADER_CONTROL              (1ull << 9)
++#define RADV_CMD_DIRTY_STREAMOUT_ENABLE               (1ull << 10)
++#define RADV_CMD_DIRTY_GRAPHICS_SHADERS               (1ull << 11)
++#define RADV_CMD_DIRTY_FRAGMENT_OUTPUT                (1ull << 12)
++#define RADV_CMD_DIRTY_PS_STATE                       (1ull << 13)
++#define RADV_CMD_DIRTY_NGG_STATE                      (1ull << 14)
++#define RADV_CMD_DIRTY_TASK_STATE                     (1ull << 15)
++#define RADV_CMD_DIRTY_DEPTH_STENCIL_STATE            (1ull << 16)
++#define RADV_CMD_DIRTY_RASTER_STATE                   (1ull << 17)
++#define RADV_CMD_DIRTY_MSAA_STATE                     (1ull << 18)
++#define RADV_CMD_DIRTY_CLIP_RECTS_STATE               (1ull << 19)
++#define RADV_CMD_DIRTY_TCS_TES_STATE                  (1ull << 20)
++#define RADV_CMD_DIRTY_CB_RENDER_STATE                (1ull << 21)
++#define RADV_CMD_DIRTY_VIEWPORT_STATE                 (1ull << 22)
++#define RADV_CMD_DIRTY_BINNING_STATE                  (1ull << 23)
++#define RADV_CMD_DIRTY_FSR_STATE                      (1ull << 24)
++#define RADV_CMD_DIRTY_RAST_SAMPLES_STATE             (1ull << 25)
++#define RADV_CMD_DIRTY_DEPTH_BIAS_STATE               (1ull << 26)
++#define RADV_CMD_DIRTY_VS_PROLOG_STATE                (1ull << 27)
++#define RADV_CMD_DIRTY_BLEND_CONSTANTS_STATE          (1ull << 28)
++#define RADV_CMD_DIRTY_SAMPLE_LOCATIONS_STATE         (1ull << 29)
++#define RADV_CMD_DIRTY_SCISSOR_STATE                  (1ull << 30)
++#define RADV_CMD_DIRTY_TESS_DOMAIN_ORIGIN_STATE       (1ull << 31)
++#define RADV_CMD_DIRTY_LS_HS_CONFIG                   (1ull << 32)
++#define RADV_CMD_DIRTY_VGT_PRIM_STATE                 (1ull << 33)
++#define RADV_CMD_DIRTY_FORCE_VRS_STATE                (1ull << 34)
++#define RADV_CMD_DIRTY_NGGC_VIEWPORT                  (1ull << 35)
++#define RADV_CMD_DIRTY_NGGC_SETTINGS                  (1ull << 36)
++#define RADV_CMD_DIRTY_PS_EPILOG_SHADER               (1ull << 37)
++#define RADV_CMD_DIRTY_PS_EPILOG_STATE                (1ull << 38)
++#define RADV_CMD_DIRTY_GFX12_HIZ_WA_STATE             (1ull << 39)
++#define RADV_CMD_DIRTY_OVERRIDE_VRS_STATE             (1ull << 40)
++#define RADV_CMD_DIRTY_ALL                            ((1ull << 41) - 1ull)
++
++#define RADV_CMD_DIRTY_SHADER_QUERY                   (RADV_CMD_DIRTY_NGG_STATE | RADV_CMD_DIRTY_TASK_STATE)
+ 
+ struct radv_streamout_binding {
+    uint64_t va;
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -34,7 +34,9 @@
+ #include "vk_common_entrypoints.h"
+ #include "vk_pipeline_cache.h"
+ #include "vk_util.h"
+-#ifndef _WIN32
++#ifdef _WIN32
++#include "winsys/petra/radv_petra_winsys_public.h"
++#else
+ #include "winsys/amdgpu/radv_amdgpu_winsys_public.h"
+ #endif
+ #include "util/mesa-blake3.h"
+@@ -1341,11 +1343,11 @@
+ static VkResult
+ radv_create_winsys(struct radv_device *device)
+ {
+-#ifdef _WIN32
+-   return VK_ERROR_INCOMPATIBLE_DRIVER;
+-#else
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+    const struct radv_instance *instance = radv_physical_device_instance(pdev);
++#ifdef _WIN32
++   return radv_petra_winsys_create(&pdev->info, instance->debug_flags, instance->perftest_flags, &device->ws);
++#else
+    drmDevicePtr drm_device;
+    VkResult result;
+    int fd = -1;
+@@ -1478,8 +1480,11 @@
+    }
+ 
+    result = radv_create_winsys(device);
+-   if (result != VK_SUCCESS)
+-      goto fail;
++   if (result != VK_SUCCESS) {
++      vk_device_finish(&device->vk);
++      vk_free(&device->vk.alloc, device);
++      return result;
++   }
+ 
+    device->vk.get_timestamp = get_timestamp;
+    device->vk.capture_trace = capture_trace;
+diff --git a/src/amd/vulkan/radv_instance.c b/src/amd/vulkan/radv_instance.c
+--- a/src/amd/vulkan/radv_instance.c
++++ b/src/amd/vulkan/radv_instance.c
+@@ -226,7 +226,9 @@
+    .EXT_display_surface_counter = true,
+    .EXT_acquire_drm_display = true,
+ #endif
+-#ifndef VK_USE_PLATFORM_WIN32_KHR
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++   .KHR_win32_surface = true,
++#else
+    .EXT_headless_surface = true,
+ #endif
+ };
+@@ -321,7 +323,11 @@
+          fprintf(stderr, "radv: Failed to open log file: %s.\n", filename);
+    }
+ 
++#ifdef _WIN32
++   instance->vk.physical_devices.enumerate = radv_enumerate_petra_physical_devices;
++#else
+    instance->vk.physical_devices.try_create_for_drm = create_drm_physical_device;
++#endif
+    instance->vk.physical_devices.destroy = radv_physical_device_destroy;
+ 
+    if (RADV_DEBUG(instance, STARTUP))
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -36,6 +36,7 @@
+ 
+ #ifdef _WIN32
+ typedef void *drmDevicePtr;
++#include "winsys/petra/radv_petra_winsys_public.h"
+ #else
+ #include "drm-uapi/amdgpu_drm.h"
+ #include "util/os_drm.h"
+@@ -749,7 +750,7 @@
+       .KHR_pipeline_binary = true,
+       .KHR_pipeline_executable_properties = true,
+       .KHR_pipeline_library = true,
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(_WIN32)
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
+       .KHR_present_wait = pdev->info.has_timeline_syncobj,
+@@ -1308,7 +1309,7 @@
+       .shaderImageFloat32AtomicMinMax = has_shader_image_float_minmax,
+       .sparseImageFloat32AtomicMinMax = enable_sparse && has_shader_image_float_minmax,
+ 
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_KHR_present_id */
+       .presentId = true,
+ 
+@@ -1593,7 +1594,7 @@
+       /* VK_KHR_video_encode_av1 */
+       .videoEncodeAV1 = true,
+ 
+-#ifdef RADV_USE_WSI_PLATFORM
++#if defined(RADV_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_KHR_present_id2 */
+       .presentId2 = true,
+ 
+@@ -2599,14 +2600,11 @@
+ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm_device,
+                                 struct radv_physical_device **pdev_out)
+ {
+-#ifdef _WIN32
+-   assert(drm_device == NULL);
+-   return VK_ERROR_INCOMPATIBLE_DRIVER;
+-#else
+    VkResult result;
+    int fd = -1;
++   enum radv_drm_device_type drm_device_type = RADV_DRM_DEVICE_AMDGPU;
++#ifndef _WIN32
+    const char *path = drm_device->nodes[DRM_NODE_RENDER];
+-   enum radv_drm_device_type drm_device_type;
+    drmVersionPtr version;
+ 
+    fd = open(path, O_RDWR | O_CLOEXEC);
+@@ -2648,6 +2646,7 @@
+ 
+    if (RADV_DEBUG(instance, STARTUP))
+       fprintf(stderr, "radv: info: Found device '%s'.\n", path);
++#endif
+ 
+    struct radv_physical_device *pdev =
+       vk_zalloc2(&instance->vk.alloc, NULL, sizeof(*pdev), 8, VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
+@@ -2672,6 +2671,19 @@
+ 
+    pdev->drm_device_type = drm_device_type;
+ 
++#ifdef _WIN32
++   uint32_t global_priority_mask = 0;
++   result = radv_petra_winsys_query_info(instance->debug_flags, &pdev->info, &pdev->syncobj_sync_type,
++                                         &global_priority_mask);
++   if (result != VK_SUCCESS) {
++      result = vk_errorf(instance, result, "failed to query PetraOS GPU info");
++      goto fail;
++   }
++   for (uint32_t p = RADEON_CTX_PRIORITY_LOW; p <= RADEON_CTX_PRIORITY_REALTIME; p++) {
++      if (global_priority_mask & BITFIELD_BIT(p))
++         pdev->global_priority_mask |= radeon_to_vk_priority(p);
++   }
++#else
+    const bool is_virtio =
+       pdev->drm_device_type == RADV_DRM_DEVICE_AMDGPU_VPIPE || pdev->drm_device_type == RADV_DRM_DEVICE_VIRTIO;
+ 
+@@ -2690,6 +2702,7 @@
+       if (winsys_info.global_priority_mask & BITFIELD_BIT(p))
+          pdev->global_priority_mask |= radeon_to_vk_priority(p);
+    }
++#endif
+ 
+    radv_init_dri_options(pdev);
+ 
+@@ -2708,6 +2721,7 @@
+    pdev->sync_types[num_sync_types++] = NULL;
+    pdev->vk.supported_sync_types = pdev->sync_types;
+ 
++#ifndef _WIN32
+    if (instance->vk.enabled_extensions.KHR_display) {
+       pdev->wsi_master_fd = open(drm_device->nodes[DRM_NODE_PRIMARY], O_RDWR | O_CLOEXEC);
+       if (pdev->wsi_master_fd >= 0) {
+@@ -2726,6 +2740,7 @@
+       if (fd != -1)
+          pdev->wsi_syncobj_fd = os_dupfd_cloexec(fd);
+    }
++#endif
+ 
+    /* Allow all devices on a virtual winsys, otherwise do a basic support check. */
+    if (!radv_is_gpu_supported(&pdev->info)) {
+@@ -2868,6 +2883,7 @@
+    radv_physical_device_get_supported_extensions(pdev, &pdev->vk.supported_extensions);
+    radv_physical_device_get_features(pdev, &pdev->vk.supported_features);
+ 
++#ifndef _WIN32
+    struct stat primary_stat = {0}, render_stat = {0};
+ 
+    pdev->available_nodes = drm_device->available_nodes;
+@@ -2888,6 +2904,7 @@
+       goto fail;
+    }
+    pdev->render_devid = render_stat.st_rdev;
++#endif
+ 
+    if (radv_device_get_cache_uuid(pdev, pdev->cache_uuid)) {
+       result = vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED, "cannot generate UUID");
+@@ -2943,20 +2960,41 @@
+ 
+    *pdev_out = pdev;
+ 
++#ifndef _WIN32
+    if (fd != -1)
+       close(fd);
+    fd = -1;
++#endif
+ 
+    return VK_SUCCESS;
+ 
+ fail:
+    radv_physical_device_destroy(&pdev->vk);
+ fail_fd:
++#ifndef _WIN32
+    if (fd != -1)
+       close(fd);
++#endif
+    return result;
+-#endif
+-}
++}
++
++#ifdef _WIN32
++VkResult
++radv_enumerate_petra_physical_devices(struct vk_instance *vk_instance)
++{
++   struct radv_instance *instance = (struct radv_instance *)vk_instance;
++   struct radv_physical_device *pdev = NULL;
++
++   VkResult result = radv_physical_device_try_create(instance, NULL, &pdev);
++   if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
++      return VK_SUCCESS;
++   if (result != VK_SUCCESS)
++      return result;
++
++   list_addtail(&pdev->vk.link, &vk_instance->physical_devices.list);
++   return VK_SUCCESS;
++}
++#endif
+ 
+ VkResult
+ create_drm_physical_device(struct vk_instance *vk_instance, struct _drmDevice *device, struct vk_physical_device **out)
+diff --git a/src/amd/vulkan/radv_physical_device.h b/src/amd/vulkan/radv_physical_device.h
+--- a/src/amd/vulkan/radv_physical_device.h
++++ b/src/amd/vulkan/radv_physical_device.h
+@@ -221,6 +221,9 @@
+ VK_DEFINE_HANDLE_CASTS(radv_physical_device, vk.base, VkPhysicalDevice, VK_OBJECT_TYPE_PHYSICAL_DEVICE)
+ 
+ bool radv_sparse_enabled(const struct radv_physical_device *pdev);
++#ifdef _WIN32
++VkResult radv_enumerate_petra_physical_devices(struct vk_instance *vk_instance);
++#endif
+ 
+ static inline struct radv_instance *
+ radv_physical_device_instance(const struct radv_physical_device *pdev)
+diff --git a/src/amd/vulkan/radv_shader.c b/src/amd/vulkan/radv_shader.c
+--- a/src/amd/vulkan/radv_shader.c
++++ b/src/amd/vulkan/radv_shader.c
+@@ -1200,14 +1200,15 @@
+    alloc->offset = 0;
+    alloc->size = arena_size;
+    list_addtail(&alloc->list, &arena->entries);
+-   if (free_list)
+-      add_hole(free_list, alloc);
+ 
+    if (!(flags & RADEON_FLAG_NO_CPU_ACCESS)) {
+       arena->ptr = (char *)radv_buffer_map(device->ws, arena->bo);
+       if (!arena->ptr)
+          goto fail;
+    }
++
++   if (free_list)
++      add_hole(free_list, alloc);
+ 
+    if (replay_va)
+       arena->type = RADV_SHADER_ARENA_REPLAYED;
+diff --git a/src/amd/vulkan/radv_shader_info.h b/src/amd/vulkan/radv_shader_info.h
+--- a/src/amd/vulkan/radv_shader_info.h
++++ b/src/amd/vulkan/radv_shader_info.h
+@@ -153,8 +153,9 @@
+       uint8_t num_linked_inputs;       /* Number of reserved per-vertex input slots in VRAM. */
+       uint8_t num_linked_patch_inputs; /* Number of reserved per-patch input slots in VRAM. */
+       uint8_t num_linked_outputs;
+-      enum tess_primitive_mode _primitive_mode : 2;
+-      enum gl_tess_spacing spacing : 2;
++      /* Use uint8_t bitfields because MSVC treats enum bitfields as signed. */
++      uint8_t _primitive_mode : 2; /* enum tess_primitive_mode */
++      uint8_t spacing : 2;         /* enum gl_tess_spacing */
+       bool as_es : 1;
+       bool ccw : 1;
+       bool point_mode : 1;
+diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
+--- a/src/amd/vulkan/radv_wsi.c
++++ b/src/amd/vulkan/radv_wsi.c
+@@ -20,6 +20,11 @@
+ 
+ #include "tools/radv_debug.h"
+ #include "wsi_common.h"
++#ifdef _WIN32
++#include "vk_fence.h"
++#include "winsys/petra/radv_petra_winsys.h"
++#include "winsys/petra/radv_petra_winsys_public.h"
++#endif
+ 
+ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+ radv_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+@@ -52,7 +57,8 @@
+       return &device->private_sdma_queue->vk;
+    }
+ 
+-   if (pdev->info.gfx_level >= GFX9 && !RADV_DEBUG(instance, NO_DMA_BLIT)) {
++   if (pdev->info.ip[AMD_IP_SDMA].num_queues > 0 && pdev->info.gfx_level >= GFX9 &&
++       !RADV_DEBUG(instance, NO_DMA_BLIT)) {
+ 
+       uint32_t queue_family_index = pdev->num_queues;
+       for (uint32_t i = 0; i < pdev->num_queues; i++) {
+@@ -90,6 +96,30 @@
+    return NULL;
+ }
+ 
++#ifdef _WIN32
++static bool
++radv_wsi_petra_can_present(VkDevice _device, void *hwnd)
++{
++   VK_FROM_HANDLE(radv_device, device, _device);
++   return radv_petra_wsi_can_present(device->ws, hwnd);
++}
++
++static bool
++radv_wsi_petra_present(VkDevice _device, VkDeviceMemory _mem, void *hwnd,
++                       uint32_t width, uint32_t height, uint32_t row_pitch,
++                       VkFormat format, bool vsync, bool premul_alpha,
++                       VkFence _fence)
++{
++   VK_FROM_HANDLE(radv_device, device, _device);
++   VK_FROM_HANDLE(radv_device_memory, mem, _mem);
++   VK_FROM_HANDLE(vk_fence, fence, _fence);
++   struct vk_sync *sync = fence ? vk_fence_get_active_sync(fence) : NULL;
++   uint32_t fmt = (format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB) ? 1u : 0u;
++   return radv_petra_wsi_present_fenced(device->ws, mem->bo, hwnd, width, height, row_pitch,
++                                        fmt, vsync, premul_alpha, sync);
++}
++#endif
++
+ VkResult
+ radv_init_wsi(struct radv_physical_device *pdev)
+ {
+@@ -97,13 +127,25 @@
+ 
+    VkResult result =
+       wsi_device_init(&pdev->wsi_device, radv_physical_device_to_handle(pdev), radv_wsi_proc_addr, &instance->vk.alloc,
+-                      pdev->wsi_master_fd, &pdev->drirc.options, &(struct wsi_device_options){.sw_device = false});
++                      pdev->wsi_master_fd, &pdev->drirc.options,
++                      &(struct wsi_device_options){
++#ifdef _WIN32
++                         .sw_device = true,
++#else
++                         .sw_device = false,
++#endif
++                      });
+    if (result != VK_SUCCESS)
+       return result;
+ 
+    pdev->wsi_device.supports_modifiers = true;
+    pdev->wsi_device.set_memory_ownership = radv_wsi_set_memory_ownership;
+    pdev->wsi_device.get_blit_queue = radv_wsi_get_prime_blit_queue;
++#ifdef _WIN32
++   pdev->wsi_device.win32.petra_can_present = radv_wsi_petra_can_present;
++   pdev->wsi_device.win32.petra_present = radv_wsi_petra_present;
++   pdev->wsi_device.win32.petra_vram_wsi = pdev->info.has_dedicated_vram;
++#endif
+ 
+    for (uint32_t i = 0; i < ARRAY_SIZE(pdev->wsi_device.supports_protected); i++) {
+       pdev->wsi_device.supports_protected[i] = radv_tmz_enabled(pdev);
+diff --git a/src/amd/vulkan/radv_wsi.h b/src/amd/vulkan/radv_wsi.h
+--- a/src/amd/vulkan/radv_wsi.h
++++ b/src/amd/vulkan/radv_wsi.h
+@@ -14,7 +14,7 @@
+ #include "radv_physical_device.h"
+ 
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || defined(VK_USE_PLATFORM_XCB_KHR) || defined(VK_USE_PLATFORM_XLIB_KHR) ||   \
+-   defined(VK_USE_PLATFORM_DISPLAY_KHR)
++   defined(VK_USE_PLATFORM_DISPLAY_KHR) || defined(VK_USE_PLATFORM_WIN32_KHR)
+ #define RADV_USE_WSI_PLATFORM
+ #endif
+ 
+diff --git a/src/compiler/rust/nir.rs b/src/compiler/rust/nir.rs
+--- a/src/compiler/rust/nir.rs
++++ b/src/compiler/rust/nir.rs
+@@ -99,7 +99,7 @@
+         assert!(
+             base.is_base_type() || bit_size == 0 || bit_size == base.bit_size()
+         );
+-        Self(base.0 | bit_size)
++        Self(base.0 | (bit_size as nir_alu_type))
+     }
+ 
+     pub fn is_base_type(&self) -> bool {
+@@ -107,11 +107,11 @@
+     }
+ 
+     pub fn bit_size(&self) -> u8 {
+-        self.0 & (NIR_ALU_TYPE_SIZE_MASK as u8)
++        (self.0 & (NIR_ALU_TYPE_SIZE_MASK as nir_alu_type)) as u8
+     }
+ 
+     pub fn base_type(&self) -> Self {
+-        Self(self.0 & (NIR_ALU_TYPE_BASE_TYPE_MASK as u8))
++        Self(self.0 & (NIR_ALU_TYPE_BASE_TYPE_MASK as nir_alu_type))
+     }
+ }
+ 
+@@ -287,7 +287,7 @@
+         &self.srcs_as_slice()[idx]
+     }
+ 
+-    pub fn get_const_index(&self, name: u32) -> u32 {
++    pub fn get_const_index(&self, name: nir_intrinsic_index_flag) -> u32 {
+         let name: usize = name.try_into().unwrap();
+         let idx = self.info().index_map[name];
+         assert!(idx > 0);
+@@ -295,7 +295,7 @@
+     }
+ 
+     /// Reads a multi-word index (`size > 1` in nir_intrinsics.py) into an array
+-    pub fn get_const_index_words<const N: usize>(&self, name: u32) -> [u32; N] {
++    pub fn get_const_index_words<const N: usize>(&self, name: nir_intrinsic_index_flag) -> [u32; N] {
+         let name: usize = name.try_into().unwrap();
+         let idx = self.info().index_map[name];
+         assert!(idx > 0);
+@@ -375,19 +375,19 @@
+     }
+ 
+     pub fn execution_scope(&self) -> mesa_scope {
+-        self.get_const_index(NIR_INTRINSIC_EXECUTION_SCOPE)
++        self.get_const_index(NIR_INTRINSIC_EXECUTION_SCOPE) as mesa_scope
+     }
+ 
+     pub fn memory_scope(&self) -> mesa_scope {
+-        self.get_const_index(NIR_INTRINSIC_MEMORY_SCOPE)
++        self.get_const_index(NIR_INTRINSIC_MEMORY_SCOPE) as mesa_scope
+     }
+ 
+     pub fn memory_semantics(&self) -> nir_memory_semantics {
+-        self.get_const_index(NIR_INTRINSIC_MEMORY_SEMANTICS)
++        self.get_const_index(NIR_INTRINSIC_MEMORY_SEMANTICS) as nir_memory_semantics
+     }
+ 
+     pub fn memory_modes(&self) -> nir_variable_mode {
+-        self.get_const_index(NIR_INTRINSIC_MEMORY_MODES)
++        self.get_const_index(NIR_INTRINSIC_MEMORY_MODES) as nir_variable_mode
+     }
+ 
+     pub fn io_semantics(&self) -> nir_io_semantics {
+diff --git a/src/nouveau/meson.build b/src/nouveau/meson.build
+--- a/src/nouveau/meson.build
++++ b/src/nouveau/meson.build
+@@ -3,7 +3,9 @@
+ 
+ subdir('headers')
+ subdir('drm')
+-subdir('winsys')
++if not with_platform_windows
++  subdir('winsys')
++endif
+ if with_nouveau_vk
+   subdir('rust')
+   subdir('nil')
+diff --git a/src/nouveau/compiler/meson.build b/src/nouveau/compiler/meson.build
+--- a/src/nouveau/compiler/meson.build
++++ b/src/nouveau/compiler/meson.build
+@@ -40,6 +40,11 @@
+   idep_nil_h,
+ ]
+ 
++_nak_bindgen_deps = [libnak_deps]
++if not with_platform_windows
++  _nak_bindgen_deps += [dep_libdrm, idep_nouveau_ws]
++endif
++
+ _nak_bindings_rs = rust.bindgen(
+   input : ['nak_bindings.h'],
+   output : 'nak_bindings.rs',
+@@ -65,11 +70,7 @@
+     '--no-prepend-enum-name',
+     '--with-derive-default',
+   ],
+-  dependencies : [
+-    dep_libdrm,
+-    idep_nouveau_ws,
+-    libnak_deps,
+-  ],
++  dependencies : _nak_bindgen_deps,
+ )
+ 
+ _libnak_bindings_rs = static_library(
+@@ -89,16 +90,18 @@
+   rust_args : rust_global_args,
+ )
+ 
++_nak_rust_args = [nouveau_rust_args]
++if not with_platform_windows
++  # Otherwise, rustc trips up on -pthread
++  _nak_rust_args += ['-Clink-arg=-Wno-unused-command-line-argument']
++endif
++
+ _libnak_rs = static_library(
+   'nak_rs',
+   files('nak/lib.rs'),
+   gnu_symbol_visibility : 'hidden',
+   rust_abi : 'c',
+-  rust_args : [
+-    nouveau_rust_args,
+-    # Otherwise, rustc trips up on -pthread
+-    '-Clink-arg=-Wno-unused-command-line-argument',
+-  ],
++  rust_args : _nak_rust_args,
+   dependencies : [
+     dep_paste,
+     dep_rustc_hash,
+diff --git a/src/nouveau/compiler/nak.h b/src/nouveau/compiler/nak.h
+--- a/src/nouveau/compiler/nak.h
++++ b/src/nouveau/compiler/nak.h
+@@ -214,8 +214,8 @@
+       } fs;
+ 
+       struct {
+-         enum nak_ts_domain domain;
+-         enum nak_ts_spacing spacing;
++         uint8_t domain;  /* enum nak_ts_domain */
++         uint8_t spacing; /* enum nak_ts_spacing */
+          bool ccw;
+          bool point_mode;
+ 
+diff --git a/src/nouveau/compiler/nak_bindings.h b/src/nouveau/compiler/nak_bindings.h
+--- a/src/nouveau/compiler/nak_bindings.h
++++ b/src/nouveau/compiler/nak_bindings.h
+@@ -5,6 +5,7 @@
+ 
+ #include "nak_private.h"
+ 
++#ifndef _WIN32
+ #include "nouveau_bo.h"
+ #include "nouveau_context.h"
+ #include "nouveau_device.h"
+@@ -18,3 +19,4 @@
+ enum ENUM_PACKED drm_rs_ioctls {
+    DRM_RS_IOCTL(NOUVEAU_EXEC),
+ };
++#endif
+diff --git a/src/nouveau/compiler/nak_nir.c b/src/nouveau/compiler/nak_nir.c
+--- a/src/nouveau/compiler/nak_nir.c
++++ b/src/nouveau/compiler/nak_nir.c
+@@ -10,19 +10,29 @@
+ 
+ #include "util/u_math.h"
+ 
+-#define _OPT(pass_macro, ...) ({                         \
++#define _OPT(pass_macro, ...) do {                       \
+    bool this_progress = false;                           \
+-   pass_macro(this_progress, ##__VA_ARGS__);             \
++   pass_macro(this_progress, __VA_ARGS__);               \
+    if (this_progress)                                    \
+       progress = true;                                   \
+-   this_progress;                                        \
+-})
+-
+-#define OPT(nir, pass, ...) _OPT(NIR_PASS, nir, pass, ##__VA_ARGS__)
+-#define OPT_V(nir, pass, ...) NIR_PASS(_, nir, pass, ##__VA_ARGS__)
+-#define LOOP_OPT(...) _OPT(NIR_LOOP_PASS, skip, ##__VA_ARGS__)
++} while (0)
++
++#define _OPT_RES(res, pass_macro, ...) do {              \
++   (res) = false;                                        \
++   pass_macro(res, __VA_ARGS__);                         \
++   if (res)                                              \
++      progress = true;                                   \
++} while (0)
++
++#define OPT(...) _OPT(NIR_PASS, __VA_ARGS__)
++#define OPT_RES(res, ...) _OPT_RES(res, NIR_PASS, __VA_ARGS__)
++#define OPT_V(...) NIR_PASS(_, __VA_ARGS__)
++#define LOOP_OPT(...) _OPT(NIR_LOOP_PASS, skip, __VA_ARGS__)
++#define LOOP_OPT_RES(res, ...) _OPT_RES(res, NIR_LOOP_PASS, skip, __VA_ARGS__)
+ #define LOOP_OPT_NOT_IDEMPOTENT(...) \
+-   _OPT(NIR_LOOP_PASS_NOT_IDEMPOTENT, skip, ##__VA_ARGS__)
++   _OPT(NIR_LOOP_PASS_NOT_IDEMPOTENT, skip, __VA_ARGS__)
++#define LOOP_OPT_NOT_IDEMPOTENT_RES(res, ...) \
++   _OPT_RES(res, NIR_LOOP_PASS_NOT_IDEMPOTENT, skip, __VA_ARGS__)
+ 
+ nir_def *
+ nak_nir_load_sysval(nir_builder *b, enum nak_sv idx,
+@@ -179,7 +189,9 @@
+ 
+       LOOP_OPT(nir, nir_shrink_vec_array_vars, nir_var_function_temp);
+       LOOP_OPT(nir, nir_opt_deref);
+-      if (LOOP_OPT(nir, nir_opt_memcpy))
++      bool opt_memcpy_progress = false;
++      LOOP_OPT_RES(opt_memcpy_progress, nir, nir_opt_memcpy);
++      if (opt_memcpy_progress)
+          LOOP_OPT(nir, nir_split_var_copies);
+ 
+       LOOP_OPT(nir, nir_lower_vars_to_ssa);
+@@ -222,7 +234,9 @@
+       }
+ 
+       LOOP_OPT(nir, nir_opt_dead_cf);
+-      if (LOOP_OPT_NOT_IDEMPOTENT(nir, nir_opt_loop)) {
++      bool opt_loop_progress = false;
++      LOOP_OPT_NOT_IDEMPOTENT_RES(opt_loop_progress, nir, nir_opt_loop);
++      if (opt_loop_progress) {
+          /* If nir_opt_loop makes progress, then we need to clean things up
+           * if we want any hope of nir_opt_if or nir_opt_loop_unroll to make
+           * progress.
+@@ -1790,7 +1804,9 @@
+       UNREACHABLE("Unsupported shader stage");
+    }
+ 
+-   if (OPT(nir, nak_nir_lower_load_store, nak))
++   bool lower_ls_progress = false;
++   OPT_RES(lower_ls_progress, nir, nak_nir_lower_load_store, nak);
++   if (lower_ls_progress)
+       OPT(nir, nir_opt_constant_folding);
+ 
+    struct nir_opt_offsets_options nak_offset_options = {
+@@ -1856,14 +1872,18 @@
+     * do.  Without this, we can't rely on anything to be constant in NIR to
+     * NAK translation.
+     */
+-   if (OPT(nir, nak_nir_rematerialize_load_const))
++   bool remat_progress = false;
++   OPT_RES(remat_progress, nir, nak_nir_rematerialize_load_const);
++   if (remat_progress)
+       OPT(nir, nir_opt_dce);
+ 
+    OPT(nir, nir_convert_to_lcssa, false, false);
+ 
+    if (nak->sm >= 73) {
+       OPT(nir, nak_nir_mark_lcssa_invariants);
+-      if (OPT(nir, nak_nir_lower_non_uniform_ldcx, nak)) {
++      bool ldcx_progress = false;
++      OPT_RES(ldcx_progress, nir, nak_nir_lower_non_uniform_ldcx, nak);
++      if (ldcx_progress) {
+          OPT(nir, nir_opt_copy_prop);
+          OPT(nir, nir_opt_dce);
+       }
+diff --git a/src/nouveau/compiler/nak_private.h b/src/nouveau/compiler/nak_private.h
+--- a/src/nouveau/compiler/nak_private.h
++++ b/src/nouveau/compiler/nak_private.h
+@@ -185,22 +185,26 @@
+    enum nak_nir_tex_ref_type ref_type:2;
+    enum nak_nir_lod_mode lod_mode:3;
+    enum nak_nir_offset_mode offset_mode:2;
+-   bool has_z_cmpr:1;
+-   bool is_sparse:1;
+-   bool nodep:1;
+-   bool scalar:1;
++   uint32_t has_z_cmpr:1;
++   uint32_t is_sparse:1;
++   uint32_t nodep:1;
++   uint32_t scalar:1;
+    uint32_t pad:21;
+ };
+ PRAGMA_DIAGNOSTIC_POP
+ static_assert(sizeof(struct nak_nir_tex_flags) == 4,
+               "nak_nir_tex_flags has no holes");
+ 
+-#define NAK_AS_U32(x) ({\
+-   static_assert(sizeof(x) == 4, "x must be 4 bytes"); \
+-   uint32_t _u; \
+-   memcpy(&_u, &(x), 4); \
+-   _u; \
+-})
++static inline uint32_t
++nak_as_u32_impl(const void *p)
++{
++   uint32_t u;
++   memcpy(&u, p, 4);
++   return u;
++}
++
++#define NAK_AS_U32(x) \
++   (sizeof(char[sizeof(x) == 4 ? 1 : -1]), nak_as_u32_impl(&(x)))
+ 
+ bool nak_nir_lower_scan_reduce(nir_shader *shader, const struct nak_compiler *nak);
+ bool nak_nir_lower_tex(nir_shader *nir, const struct nak_compiler *nak);
+@@ -211,9 +215,9 @@
+ bool nak_nir_lower_f16vec2_shared_atomics(nir_shader *nir);
+ 
+ struct nak_nir_attr_io_flags {
+-   bool output : 1;
+-   bool patch : 1;
+-   bool phys : 1;
++   uint32_t output : 1;
++   uint32_t patch : 1;
++   uint32_t phys : 1;
+    uint32_t pad:29;
+ };
+ 
+@@ -234,8 +238,8 @@
+ struct nak_nir_suclamp_flags {
+    enum nak_suclamp_mode mode : 2;
+    enum nak_suclamp_round round : 3;
+-   bool is_s32 : 1;
+-   bool is_2d : 1;
++   uint32_t is_s32 : 1;
++   uint32_t is_2d : 1;
+    uint32_t pad:25;
+ };
+ 
+@@ -261,7 +265,7 @@
+    enum nak_imad_src_type src0 : 3;
+    enum nak_imad_src_type src1 : 3;
+    enum nak_imad_src_type src2 : 3;
+-   bool params_from_src1 : 1;
++   uint32_t params_from_src1 : 1;
+    uint32_t pad:22;
+ };
+ 
+@@ -276,9 +280,9 @@
+ 
+ struct nak_nir_isbe_flags {
+    enum nak_isbe_access access : 2;
+-   bool output : 1;
+-   bool skew : 1;
+-   bool per_primitive : 1;
++   uint32_t output : 1;
++   uint32_t skew : 1;
++   uint32_t per_primitive : 1;
+    uint32_t pad : 27;
+ };
+ 
+@@ -405,7 +409,7 @@
+    enum nak_cmat_type cmat_type:3;
+    enum glsl_base_type a_type:5;
+    enum glsl_base_type b_type:5;
+-   bool sat:1;
++   uint32_t sat:1;
+    uint32_t pad:18;
+ };
+ 
+diff --git a/src/nouveau/compiler/nak/api.rs b/src/nouveau/compiler/nak/api.rs
+--- a/src/nouveau/compiler/nak/api.rs
++++ b/src/nouveau/compiler/nak/api.rs
+@@ -388,19 +388,19 @@
+                     if let ShaderStageInfo::Mesh(mesh) = &info.stage {
+                         writes_layer = mesh
+                             .primitive_io
+-                            .attr_written(NAK_ATTR_RT_ARRAY_INDEX);
++                            .attr_written(NAK_ATTR_RT_ARRAY_INDEX as u16);
+                         writes_vprs_table_index = mesh
+                             .primitive_io
+-                            .attr_written(NAK_ATTR_VPRS_TABLE_INDEX);
++                            .attr_written(NAK_ATTR_VPRS_TABLE_INDEX as u16);
+                     } else {
+-                        writes_layer = io.attr_written(NAK_ATTR_RT_ARRAY_INDEX);
++                        writes_layer = io.attr_written(NAK_ATTR_RT_ARRAY_INDEX as u16);
+                         writes_vprs_table_index =
+-                            io.attr_written(NAK_ATTR_VPRS_TABLE_INDEX);
++                            io.attr_written(NAK_ATTR_VPRS_TABLE_INDEX as u16);
+                     }
+ 
+                     nak_shader_info__bindgen_ty_2 {
+                         writes_layer,
+-                        writes_point_size: io.attr_written(NAK_ATTR_POINT_SIZE),
++                        writes_point_size: io.attr_written(NAK_ATTR_POINT_SIZE as u16),
+                         writes_vprs_table_index,
+                         clip_enable: io.clip_enable,
+                         cull_enable: io.cull_enable,
+diff --git a/src/nouveau/compiler/nak/from_nir.rs b/src/nouveau/compiler/nak/from_nir.rs
+--- a/src/nouveau/compiler/nak/from_nir.rs
++++ b/src/nouveau/compiler/nak/from_nir.rs
+@@ -28,7 +28,7 @@
+ ) -> ShaderInfo {
+     let tess_common =
+         |info_tess: &shader_info_tess| TesselationCommonShaderInfo {
+-            spacing: match info_tess.spacing() {
++            spacing: match info_tess.spacing() as gl_tess_spacing {
+                 TESS_SPACING_UNSPECIFIED => None,
+                 TESS_SPACING_EQUAL => Some(TessellationSpacing::Integer),
+                 TESS_SPACING_FRACTIONAL_ODD => {
+@@ -297,7 +297,7 @@
+ 
+ impl ShaderFloatControls {
+     fn from_nir(nir: &nir_shader) -> ShaderFloatControls {
+-        let nir_fc = nir.info.float_controls_execution_mode;
++        let nir_fc = nir.info.float_controls_execution_mode as i32;
+         let mut fc: ShaderFloatControls = Default::default();
+ 
+         if (nir_fc & FLOAT_CONTROLS_DENORM_PRESERVE_FP16) != 0 {
+@@ -1932,7 +1932,7 @@
+ 
+         let mask = tex.def.components_read();
+         let mut mask = u8::try_from(mask).unwrap();
+-        if flags.is_sparse() {
++        if flags.is_sparse() != 0 {
+             mask &= !(1 << (tex.def.num_components - 1));
+             if mask == 0 {
+                 // This can happen if only the sparse predicate is used.  In
+@@ -1956,7 +1956,7 @@
+             dsts[0] = dst.clone().into();
+         }
+ 
+-        let fault = if flags.is_sparse() {
++        let fault = if flags.is_sparse() != 0 {
+             Some(b.alloc_ssa(RegFile::Pred))
+         } else {
+             None
+@@ -1970,7 +1970,7 @@
+                 tex: tex_ref,
+                 src: src,
+                 query: TexQuery::Dimension,
+-                nodep: flags.nodep(),
++                nodep: flags.nodep() != 0,
+                 channel_mask,
+             });
+         } else if tex.op == nir_texop_tex_type_nv {
+@@ -1981,7 +1981,7 @@
+                 tex: tex_ref,
+                 src: src,
+                 query: TexQuery::TextureType,
+-                nodep: flags.nodep(),
++                nodep: flags.nodep() != 0,
+                 channel_mask,
+             });
+         } else if tex.op == nir_texop_sample_pos_nv {
+@@ -1992,7 +1992,7 @@
+                 tex: tex_ref,
+                 src: src,
+                 query: TexQuery::SamplerPos,
+-                nodep: flags.nodep(),
++                nodep: flags.nodep() != 0,
+                 channel_mask,
+             });
+         } else {
+@@ -2035,8 +2035,8 @@
+             if tex.op == nir_texop_txd {
+                 assert!(lod_mode == TexLodMode::Auto);
+                 assert!(offset_mode != TexOffsetMode::PerPx);
+-                assert!(!flags.has_z_cmpr());
+-                assert!(!flags.scalar());
++                assert!(flags.has_z_cmpr() == 0);
++                assert!(flags.scalar() == 0);
+                 b.push_op(OpTxd {
+                     dsts: dsts,
+                     fault: fault.into(),
+@@ -2045,20 +2045,20 @@
+                     dim: dim,
+                     offset_mode,
+                     mem_eviction_priority: MemEvictionPriority::Normal,
+-                    nodep: flags.nodep(),
++                    nodep: flags.nodep() != 0,
+                     channel_mask,
+                 });
+             } else if tex.op == nir_texop_lod {
+                 assert!(lod_mode == TexLodMode::Auto);
+                 assert!(offset_mode == TexOffsetMode::None);
+-                assert!(!flags.scalar());
++                assert!(flags.scalar() == 0);
+                 b.push_op(OpTmml {
+                     dsts: dsts,
+                     tex: tex_ref,
+                     srcs: srcs,
+                     dim: dim,
+                     deriv_mode,
+-                    nodep: flags.nodep(),
++                    nodep: flags.nodep() != 0,
+                     channel_mask,
+                 });
+             } else if tex.op == nir_texop_txf || tex.op == nir_texop_txf_ms {
+@@ -2073,9 +2073,9 @@
+                     is_ms: tex.op == nir_texop_txf_ms,
+                     offset_mode,
+                     mem_eviction_priority: MemEvictionPriority::Normal,
+-                    nodep: flags.nodep(),
++                    nodep: flags.nodep() != 0,
+                     channel_mask,
+-                    scalar: flags.scalar(),
++                    scalar: flags.scalar() != 0,
+                 });
+             } else if tex.op == nir_texop_tg4 {
+                 b.push_op(OpTld4 {
+@@ -2086,11 +2086,11 @@
+                     dim: dim,
+                     comp: tex.component().try_into().unwrap(),
+                     offset_mode: offset_mode,
+-                    z_cmpr: flags.has_z_cmpr(),
++                    z_cmpr: flags.has_z_cmpr() != 0,
+                     mem_eviction_priority: MemEvictionPriority::Normal,
+-                    nodep: flags.nodep(),
++                    nodep: flags.nodep() != 0,
+                     channel_mask,
+-                    scalar: flags.scalar(),
++                    scalar: flags.scalar() != 0,
+                 });
+             } else {
+                 assert!(offset_mode != TexOffsetMode::PerPx);
+@@ -2102,12 +2102,12 @@
+                     dim: dim,
+                     lod_mode: lod_mode,
+                     deriv_mode,
+-                    z_cmpr: flags.has_z_cmpr(),
++                    z_cmpr: flags.has_z_cmpr() != 0,
+                     offset_mode,
+                     mem_eviction_priority: MemEvictionPriority::Normal,
+-                    nodep: flags.nodep(),
++                    nodep: flags.nodep() != 0,
+                     channel_mask,
+-                    scalar: flags.scalar(),
++                    scalar: flags.scalar() != 0,
+                 });
+             }
+         }
+@@ -2115,7 +2115,7 @@
+         let mut di = 0_usize;
+         let mut nir_dst = Vec::new();
+         for i in 0..tex.def.num_components() {
+-            if flags.is_sparse() && i == tex.def.num_components - 1 {
++            if flags.is_sparse() != 0 && i == tex.def.num_components - 1 {
+                 let Some(fault) = fault else {
+                     panic!("No fault value for sparse op");
+                 };
+@@ -2258,14 +2258,14 @@
+                 let flags: nak_nir_attr_io_flags =
+                     unsafe { std::mem::transmute_copy(&flags) };
+ 
+-                assert!(!flags.patch());
++                assert!(flags.patch() == 0);
+ 
+                 let dst = b.alloc_ssa(RegFile::GPR);
+                 b.push_op(OpAL2P {
+                     dst: dst.into(),
+                     offset,
+                     addr,
+-                    output: flags.output(),
++                    output: flags.output() != 0,
+                     comps: 1,
+                 });
+                 self.set_dst(&intrin.def, dst.into());
+@@ -2279,13 +2279,13 @@
+                 let flags = intrin.flags();
+                 let flags: nak_nir_attr_io_flags =
+                     unsafe { std::mem::transmute_copy(&flags) };
+-                assert!(!flags.patch() || !flags.phys());
++                assert!(flags.patch() == 0 || flags.phys() == 0);
+ 
+                 if let ShaderIoInfo::Vtg(io) = &mut self.info.io {
+-                    if flags.patch() {
++                    if flags.patch() != 0 {
+                         match &mut self.info.stage {
+                             ShaderStageInfo::TessellationInit(stage) => {
+-                                assert!(flags.output());
++                                assert!(flags.output() != 0);
+                                 stage.per_patch_attribute_count = max(
+                                     stage.per_patch_attribute_count,
+                                     (range.end / 4).try_into().unwrap(),
+@@ -2295,7 +2295,7 @@
+                             _ => panic!("Patch I/O not supported"),
+                         }
+                     } else {
+-                        if flags.output() {
++                        if flags.output() != 0 {
+                             if intrin.intrinsic == nir_intrinsic_ast_nv {
+                                 io.mark_store_req(range.clone());
+                             }
+@@ -2322,9 +2322,9 @@
+                         addr,
+                         offset,
+                         comps,
+-                        patch: flags.patch(),
+-                        output: flags.output(),
+-                        phys: flags.phys(),
++                        patch: flags.patch() != 0,
++                        output: flags.output() != 0,
++                        phys: flags.phys() != 0,
+                     });
+                     self.set_dst(&intrin.def, dst);
+                 } else if intrin.intrinsic == nir_intrinsic_ast_nv {
+@@ -2339,8 +2339,8 @@
+                         addr,
+                         offset,
+                         comps,
+-                        patch: flags.patch(),
+-                        phys: flags.phys(),
++                        patch: flags.patch() != 0,
++                        phys: flags.phys() != 0,
+                     });
+                 } else {
+                     panic!("Invalid VTG I/O intrinsic");
+@@ -2732,8 +2732,8 @@
+                     params,
+                     mode,
+                     round,
+-                    is_2d: flags.is_2d(),
+-                    is_s32: flags.is_s32(),
++                    is_2d: flags.is_2d() != 0,
++                    is_s32: flags.is_s32() != 0,
+                     imm: 0,
+                 });
+                 let final_dst =
+@@ -2798,7 +2798,7 @@
+                     }
+                 };
+ 
+-                let mode = if flags.params_from_src1() {
++                let mode = if flags.params_from_src1() != 0 {
+                     IMadSpMode::FromSrc1
+                 } else {
+                     IMadSpMode::Explicit([
+@@ -2826,7 +2826,7 @@
+                 assert!(intrin.def.bit_size() == 32);
+                 let mem_type = self.get_image_mem_type(intrin);
+ 
+-                let flags = intrin.flags();
++                let flags = intrin.flags() as nak_su_ga_offset_mode;
+                 let offset_mode = match flags {
+                     NAK_SUGA_OFF_MODE_U32 => SuGaOffsetMode::U32,
+                     NAK_SUGA_OFF_MODE_S32 => SuGaOffsetMode::S32,
+@@ -2942,7 +2942,7 @@
+                 let image_access =
+                     ImageAccess::Formatted(ChannelMask::new(0xf));
+ 
+-                let flags = intrin.flags();
++                let flags = intrin.flags() as nak_su_ga_offset_mode;
+                 let offset_mode = match flags {
+                     NAK_SUGA_OFF_MODE_U32 => SuGaOffsetMode::U32,
+                     NAK_SUGA_OFF_MODE_S32 => SuGaOffsetMode::S32,
+@@ -3197,18 +3197,18 @@
+                 if matches!(access_type, IsbeAccessType::Attribute)
+                     && !range.is_empty()
+                 {
+-                    if flags.per_primitive() {
++                    if flags.per_primitive() != 0 {
+                         let ShaderStageInfo::Mesh(stage) = &mut self.info.stage
+                         else {
+                             panic!("isberd_nv per primitive attributes can only be used for mesh shaders");
+                         };
+ 
+                         // Per primitive always imply output
+-                        assert!(flags.output());
++                        assert!(flags.output() != 0);
+                         stage.primitive_io.mark_attrs_written(range);
+                         stage.has_gs_sph = true;
+                     } else if let ShaderIoInfo::Vtg(io) = &mut self.info.io {
+-                        if flags.output() {
++                        if flags.output() != 0 {
+                             io.mark_attrs_written(range);
+                         } else {
+                             io.mark_attrs_read(range);
+@@ -3223,8 +3223,8 @@
+                     dst: dst.into(),
+                     offset: self.get_src(&srcs[0]),
+                     imm_offset: u16::try_from(intrin.base()).unwrap(),
+-                    output: flags.output(),
+-                    skew: flags.skew(),
++                    output: flags.output() != 0,
++                    skew: flags.skew() != 0,
+                     mem_type: MemType::from_size(size_B, false),
+                     access_type,
+                 });
+@@ -3258,18 +3258,18 @@
+                 if matches!(access_type, IsbeAccessType::Attribute)
+                     && !range.is_empty()
+                 {
+-                    if flags.per_primitive() {
++                    if flags.per_primitive() != 0 {
+                         let ShaderStageInfo::Mesh(stage) = &mut self.info.stage
+                         else {
+                             panic!("isbewr_nv per primitives attributes can only be used for mesh shaders");
+                         };
+ 
+                         // Per primitive always imply output
+-                        assert!(flags.output());
++                        assert!(flags.output() != 0);
+                         stage.primitive_io.mark_attrs_written(range);
+                         stage.has_gs_sph = true;
+                     } else if let ShaderIoInfo::Vtg(io) = &mut self.info.io {
+-                        if flags.output() {
++                        if flags.output() != 0 {
+                             io.mark_store_req(range.clone());
+                             io.mark_attrs_written(range);
+                         } else {
+@@ -3284,8 +3284,8 @@
+                     offset: self.get_src(&srcs[1]),
+                     imm_offset: u16::try_from(intrin.base()).unwrap(),
+                     data: self.get_src(&srcs[0]),
+-                    output: flags.output(),
+-                    skew: flags.skew(),
++                    output: flags.output() != 0,
++                    skew: flags.skew() != 0,
+                     mem_type: MemType::from_size(size_B, false),
+                     access_type,
+                 });
+@@ -3415,7 +3415,7 @@
+                 b.push_op(OpALd {
+                     dst: dst.clone().into(),
+                     vtx: vtx.into(),
+-                    addr: NAK_ATTR_TESS_COORD,
++                    addr: NAK_ATTR_TESS_COORD as u16,
+                     offset: 0.into(),
+                     comps,
+                     patch: false,
+@@ -3503,7 +3503,7 @@
+             nir_intrinsic_load_sysval_nv => {
+                 let idx = u8::try_from(intrin.base()).unwrap();
+ 
+-                if idx == NAK_SV_ORDERING_TICKET {
++                if idx == NAK_SV_ORDERING_TICKET as u8 {
+                     if let ShaderStageInfo::Fragment(info) =
+                         &mut self.info.stage
+                     {
+@@ -3520,9 +3520,9 @@
+                 let comps = intrin.def.bit_size / 32;
+                 let dst = b.alloc_ssa_vec(RegFile::GPR, comps);
+                 if self.sm.sm() >= 50
+-                    && (idx == NAK_SV_CLOCK || idx == NAK_SV_CLOCK + 1)
++                    && (idx == NAK_SV_CLOCK as u8 || idx == (NAK_SV_CLOCK + 1) as u8)
+                 {
+-                    debug_assert!(idx + comps <= NAK_SV_CLOCK + 2);
++                    debug_assert!(idx + comps <= (NAK_SV_CLOCK + 2) as u8);
+                     b.push_op(OpCS2R {
+                         dst: dst.clone().into(),
+                         idx: idx,
+@@ -4106,7 +4106,7 @@
+ 
+                         assert_eq!(flags.a_type(), GLSL_TYPE_FLOAT16);
+                         assert_eq!(flags.b_type(), GLSL_TYPE_FLOAT16);
+-                        assert!(!flags.sat());
++                        assert!(flags.sat() == 0);
+                         b.push_op(OpHmma {
+                             dst: dst.clone().into(),
+                             dst_type: dst_type,
+@@ -4141,7 +4141,7 @@
+                             mat_size,
+                             srcs: [cmat_a, cmat_b, cmat_c],
+                             src_types: [a_type, b_type],
+-                            saturate: flags.sat(),
++                            saturate: flags.sat() != 0,
+                         });
+                     }
+                     val => unreachable!("Unknown cmat_type {val}"),
+@@ -4653,7 +4653,7 @@
+         if matches!(self.info.stage, ShaderStageInfo::Tessellation(_)) {
+             match &mut self.info.io {
+                 ShaderIoInfo::Vtg(io) => {
+-                    let tc = NAK_ATTR_TESS_COORD;
++                    let tc = NAK_ATTR_TESS_COORD as u16;
+                     io.mark_attrs_written(tc..(tc + 8));
+                 }
+                 _ => panic!("Tessellation must have ShaderIoInfo::Vtg"),
+diff --git a/src/nouveau/compiler/nak/ir.rs b/src/nouveau/compiler/nak/ir.rs
+--- a/src/nouveau/compiler/nak/ir.rs
++++ b/src/nouveau/compiler/nak/ir.rs
+@@ -9406,17 +9406,17 @@
+ #[repr(u8)]
+ #[derive(Clone, Copy, Debug)]
+ pub enum TessellationDomain {
+-    Isoline = NAK_TS_DOMAIN_ISOLINE,
+-    Triangle = NAK_TS_DOMAIN_TRIANGLE,
+-    Quad = NAK_TS_DOMAIN_QUAD,
++    Isoline = NAK_TS_DOMAIN_ISOLINE as u8,
++    Triangle = NAK_TS_DOMAIN_TRIANGLE as u8,
++    Quad = NAK_TS_DOMAIN_QUAD as u8,
+ }
+ 
+ #[repr(u8)]
+ #[derive(Clone, Copy, Debug)]
+ pub enum TessellationSpacing {
+-    Integer = NAK_TS_SPACING_INTEGER,
+-    FractionalOdd = NAK_TS_SPACING_FRACT_ODD,
+-    FractionalEven = NAK_TS_SPACING_FRACT_EVEN,
++    Integer = NAK_TS_SPACING_INTEGER as u8,
++    FractionalOdd = NAK_TS_SPACING_FRACT_ODD as u8,
++    FractionalEven = NAK_TS_SPACING_FRACT_EVEN as u8,
+ }
+ 
+ #[derive(Debug)]
+diff --git a/src/nouveau/cubin/nv_cubin.c b/src/nouveau/cubin/nv_cubin.c
+--- a/src/nouveau/cubin/nv_cubin.c
++++ b/src/nouveau/cubin/nv_cubin.c
+@@ -9,6 +9,7 @@
+ #include "util/log.h"
+ #include "util/macros.h"
+ 
++#ifdef USE_LIBELF
+ #include <libelf.h>
+ 
+ #include <stdio.h>
+@@ -409,3 +410,34 @@
+    }
+    return NULL;
+ }
++#else
++bool
++nv_cubin_module_init(struct nv_cubin_module *module, const void *data,
++                     size_t size)
++{
++   (void)module; (void)data; (void)size;
++   return false;
++}
++
++void
++nv_cubin_module_fini(struct nv_cubin_module *module)
++{
++   (void)module;
++}
++
++const struct nv_cubin_function *
++nv_cubin_module_find_function(const struct nv_cubin_module *module,
++                              const char *name)
++{
++   (void)module; (void)name;
++   return NULL;
++}
++
++const struct nv_cubin_function_param_info *
++nv_cubin_function_get_param_info(const struct nv_cubin_function *function,
++                                 uint32_t index)
++{
++   (void)function; (void)index;
++   return NULL;
++}
++#endif
+diff --git a/src/nouveau/headers/class_parser.py b/src/nouveau/headers/class_parser.py
+--- a/src/nouveau/headers/class_parser.py
++++ b/src/nouveau/headers/class_parser.py
+@@ -120,17 +120,17 @@
+     *val_out = val;
+ }
+ 
+-#define V_${nvcl}_${mthd.name}(val, args...) { ${bs}
++#define V_${nvcl}_${mthd.name}(val, ...) { ${bs}
+   %for field in mthd.fields:
+     %for d in field.defs:
+     UNUSED uint32_t ${field.name}_${d} = ${nvcl}_${mthd.name}_${field.name}_${d}; ${bs}
+     %endfor
+   %endfor
+   %if len(mthd.fields) > 1:
+-    struct nv_${nvcl.lower()}_${mthd.name} __data = args; ${bs}
++    struct nv_${nvcl.lower()}_${mthd.name} __data = __VA_ARGS__; ${bs}
+   %else:
+ <% field_name = mthd.fields[0].name.lower() %>\
+-    struct nv_${nvcl.lower()}_${mthd.name} __data = { .${field_name} = (args) }; ${bs}
++    struct nv_${nvcl.lower()}_${mthd.name} __data = { .${field_name} = (__VA_ARGS__) }; ${bs}
+   %endif
+     __${nvcl}_${mthd.name}(&val, __data); ${bs}
+ }
+@@ -142,9 +142,9 @@
+ %endif
+ 
+ %if mthd.is_array:
+-#define P_${nvcl}_${mthd.name}(push, idx, args...) do { ${bs}
++#define P_${nvcl}_${mthd.name}(push, idx, ...) do { ${bs}
+ %else:
+-#define P_${nvcl}_${mthd.name}(push, args...) do { ${bs}
++#define P_${nvcl}_${mthd.name}(push, ...) do { ${bs}
+ %endif
+   %for field in mthd.fields:
+     %for d in field.defs:
+@@ -152,7 +152,7 @@
+     %endfor
+   %endfor
+     uint32_t nvk_p_ret; ${bs}
+-    V_${nvcl}_${mthd.name}(nvk_p_ret, args); ${bs}
++    V_${nvcl}_${mthd.name}(nvk_p_ret, __VA_ARGS__); ${bs}
+     %if mthd.is_array:
+     nv_push_val(push, ${nvcl}_${mthd.name}(idx), nvk_p_ret); ${bs}
+     %else:
+diff --git a/src/nouveau/headers/drf.h b/src/nouveau/headers/drf.h
+--- a/src/nouveau/headers/drf.h
++++ b/src/nouveau/headers/drf.h
+@@ -60,45 +60,46 @@
+ #define DRF_HW_CLR(o,drf)   ((o)[DRF_HW_IDX((o),drf)] & ~DRF_HW_SMASK((o),drf))
+ #define DRF_HW_SET(o,drf,v) (DRF_HW_CLR((o),drf) | DRF_HW_VAL((o),drf,(v)))
+ 
+-/* DRF accessors. */
++/* DRF accessors (C99 variadic; works on GCC, Clang, and MSVC /Zc:preprocessor
++ * without prescanning token-pasted enum names like FALSE/TRUE). */
+ #define NVVAL_X(drf,v) (((v) & DRF_MASK(drf)) << DRF_LO(drf))
+ #define NVVAL_N(X,d,r,f,  v) NVVAL_X(d##_##r##_##f, (v))
+ #define NVVAL_I(X,d,r,f,i,v) NVVAL_X(d##_##r##_##f(i), (v))
+ #define NVVAL_(X,_1,_2,_3,_4,_5,IMPL,...) IMPL
+-#define NVVAL(A...) NVVAL_(X, ##A, NVVAL_I, NVVAL_N)(X, ##A)
++#define NVVAL(...) NVVAL_(X, __VA_ARGS__, NVVAL_I, NVVAL_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVDEF_N(X,d,r,f,  v) NVVAL_X(d##_##r##_##f, d##_##r##_##f##_##v)
+ #define NVDEF_I(X,d,r,f,i,v) NVVAL_X(d##_##r##_##f(i), d##_##r##_##f##_##v)
+ #define NVDEF_(X,_1,_2,_3,_4,_5,IMPL,...) IMPL
+-#define NVDEF(A...) NVDEF_(X, ##A, NVDEF_I, NVDEF_N)(X, ##A)
++#define NVDEF(...) NVDEF_(X, __VA_ARGS__, NVDEF_I, NVDEF_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVVAL_GET_X(o,drf) (((o) >> DRF_LO(drf)) & DRF_MASK(drf))
+ #define NVVAL_GET_N(X,o,d,r,f  ) NVVAL_GET_X(o, d##_##r##_##f)
+ #define NVVAL_GET_I(X,o,d,r,f,i) NVVAL_GET_X(o, d##_##r##_##f(i))
+ #define NVVAL_GET_(X,_1,_2,_3,_4,_5,IMPL,...) IMPL
+-#define NVVAL_GET(A...) NVVAL_GET_(X, ##A, NVVAL_GET_I, NVVAL_GET_N)(X, ##A)
++#define NVVAL_GET(...) NVVAL_GET_(X, __VA_ARGS__, NVVAL_GET_I, NVVAL_GET_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVVAL_TEST_X(o,drf,cmp,drfv) (NVVAL_GET_X((o), drf) cmp drfv)
+ #define NVVAL_TEST_N(X,o,d,r,f,  cmp,v) NVVAL_TEST_X(o, d##_##r##_##f   , cmp, (v))
+ #define NVVAL_TEST_I(X,o,d,r,f,i,cmp,v) NVVAL_TEST_X(o, d##_##r##_##f(i), cmp, (v))
+ #define NVVAL_TEST_(X,_1,_2,_3,_4,_5,_6,_7,IMPL,...) IMPL
+-#define NVVAL_TEST(A...) NVVAL_TEST_(X, ##A, NVVAL_TEST_I, NVVAL_TEST_N)(X, ##A)
++#define NVVAL_TEST(...) NVVAL_TEST_(X, __VA_ARGS__, NVVAL_TEST_I, NVVAL_TEST_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVDEF_TEST_N(X,o,d,r,f,  cmp,v) NVVAL_TEST_X(o, d##_##r##_##f   , cmp, d##_##r##_##f##_##v)
+ #define NVDEF_TEST_I(X,o,d,r,f,i,cmp,v) NVVAL_TEST_X(o, d##_##r##_##f(i), cmp, d##_##r##_##f##_##v)
+ #define NVDEF_TEST_(X,_1,_2,_3,_4,_5,_6,_7,IMPL,...) IMPL
+-#define NVDEF_TEST(A...) NVDEF_TEST_(X, ##A, NVDEF_TEST_I, NVDEF_TEST_N)(X, ##A)
++#define NVDEF_TEST(...) NVDEF_TEST_(X, __VA_ARGS__, NVDEF_TEST_I, NVDEF_TEST_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVVAL_SET_X(o,drf,v) (((o) & ~DRF_SMASK(drf)) | NVVAL_X(drf, (v)))
+ #define NVVAL_SET_N(X,o,d,r,f,  v) NVVAL_SET_X(o, d##_##r##_##f, (v))
+ #define NVVAL_SET_I(X,o,d,r,f,i,v) NVVAL_SET_X(o, d##_##r##_##f(i), (v))
+ #define NVVAL_SET_(X,_1,_2,_3,_4,_5,_6,IMPL,...) IMPL
+-#define NVVAL_SET(A...) NVVAL_SET_(X, ##A, NVVAL_SET_I, NVVAL_SET_N)(X, ##A)
++#define NVVAL_SET(...) NVVAL_SET_(X, __VA_ARGS__, NVVAL_SET_I, NVVAL_SET_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVDEF_SET_N(X,o,d,r,f,  v) NVVAL_SET_X(o, d##_##r##_##f,    d##_##r##_##f##_##v)
+ #define NVDEF_SET_I(X,o,d,r,f,i,v) NVVAL_SET_X(o, d##_##r##_##f(i), d##_##r##_##f##_##v)
+ #define NVDEF_SET_(X,_1,_2,_3,_4,_5,_6,IMPL,...) IMPL
+-#define NVDEF_SET(A...) NVDEF_SET_(X, ##A, NVDEF_SET_I, NVDEF_SET_N)(X, ##A)
++#define NVDEF_SET(...) NVDEF_SET_(X, __VA_ARGS__, NVDEF_SET_I, NVDEF_SET_N, 0)(X, __VA_ARGS__)
+ 
+ /* DRF-MW accessors. */
+ #define NVVAL_MW_GET_X(o,drf)                                                       \
+@@ -107,7 +108,7 @@
+ #define NVVAL_MW_GET_N(X,o,d,r,f  ) NVVAL_MW_GET_X((o), d##_##r##_##f)
+ #define NVVAL_MW_GET_I(X,o,d,r,f,i) NVVAL_MW_GET_X((o), d##_##r##_##f(i))
+ #define NVVAL_MW_GET_(X,_1,_2,_3,_4,_5,IMPL,...) IMPL
+-#define NVVAL_MW_GET(A...) NVVAL_MW_GET_(X, ##A, NVVAL_MW_GET_I, NVVAL_MW_GET_N)(X, ##A)
++#define NVVAL_MW_GET(...) NVVAL_MW_GET_(X, __VA_ARGS__, NVVAL_MW_GET_I, NVVAL_MW_GET_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVVAL_MW_SET_X(o,drf,v) do {                                           \
+ 	(o)[DRF_LW_IDX((o),drf)] = DRF_LW_SET((o),drf,(v));                    \
+@@ -117,26 +118,26 @@
+ #define NVVAL_MW_SET_N(X,o,d,r,f,  v) NVVAL_MW_SET_X((o), d##_##r##_##f, (v))
+ #define NVVAL_MW_SET_I(X,o,d,r,f,i,v) NVVAL_MW_SET_X((o), d##_##r##_##f(i), (v))
+ #define NVVAL_MW_SET_(X,_1,_2,_3,_4,_5,_6,IMPL,...) IMPL
+-#define NVVAL_MW_SET(A...) NVVAL_MW_SET_(X, ##A, NVVAL_MW_SET_I, NVVAL_MW_SET_N)(X, ##A)
++#define NVVAL_MW_SET(...) NVVAL_MW_SET_(X, __VA_ARGS__, NVVAL_MW_SET_I, NVVAL_MW_SET_N, 0)(X, __VA_ARGS__)
+ 
+ #define NVDEF_MW_SET_N(X,o,d,r,f,  v) NVVAL_MW_SET_X(o, d##_##r##_##f,    d##_##r##_##f##_##v)
+ #define NVDEF_MW_SET_I(X,o,d,r,f,i,v) NVVAL_MW_SET_X(o, d##_##r##_##f(i), d##_##r##_##f##_##v)
+ #define NVDEF_MW_SET_(X,_1,_2,_3,_4,_5,_6,IMPL,...) IMPL
+-#define NVDEF_MW_SET(A...) NVDEF_MW_SET_(X, ##A, NVDEF_MW_SET_I, NVDEF_MW_SET_N)(X, ##A)
++#define NVDEF_MW_SET(...) NVDEF_MW_SET_(X, __VA_ARGS__, NVDEF_MW_SET_I, NVDEF_MW_SET_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for reading an arbitrary object. */
+ #define DRF_RD_X(e,p,o,dr) e((p), (o), dr)
+ #define DRF_RD_N(X,e,p,o,d,r  ) DRF_RD_X(e, (p), (o), d##_##r)
+ #define DRF_RD_I(X,e,p,o,d,r,i) DRF_RD_X(e, (p), (o), d##_##r(i))
+ #define DRF_RD_(X,_1,_2,_3,_4,_5,_6,IMPL,...) IMPL
+-#define DRF_RD(A...) DRF_RD_(X, ##A, DRF_RD_I, DRF_RD_N)(X, ##A)
++#define DRF_RD(...) DRF_RD_(X, __VA_ARGS__, DRF_RD_I, DRF_RD_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for writing an arbitrary object. */
+ #define DRF_WR_X(e,p,o,dr,v) e((p), (o), dr, (v))
+ #define DRF_WR_N(X,e,p,o,d,r,  v) DRF_WR_X(e, (p), (o), d##_##r   , (v))
+ #define DRF_WR_I(X,e,p,o,d,r,i,v) DRF_WR_X(e, (p), (o), d##_##r(i), (v))
+ #define DRF_WR_(X,_1,_2,_3,_4,_5,_6,_7,IMPL,...) IMPL
+-#define DRF_WR(A...) DRF_WR_(X, ##A, DRF_WR_I, DRF_WR_N)(X, ##A)
++#define DRF_WR(...) DRF_WR_(X, __VA_ARGS__, DRF_WR_I, DRF_WR_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for modifying an arbitrary object. */
+ #define DRF_MR_X(er,ew,ty,p,o,dr,m,v) ({               \
+@@ -147,14 +148,14 @@
+ #define DRF_MR_N(X,er,ew,ty,p,o,d,r  ,m,v) DRF_MR_X(er, ew, ty, (p), (o), d##_##r   , (m), (v))
+ #define DRF_MR_I(X,er,ew,ty,p,o,d,r,i,m,v) DRF_MR_X(er, ew, ty, (p), (o), d##_##r(i), (m), (v))
+ #define DRF_MR_(X,_1,_2,_3,_4,_5,_6,_7,_8,_9,_10,IMPL,...) IMPL
+-#define DRF_MR(A...) DRF_MR_(X, ##A, DRF_MR_I, DRF_MR_N)(X, ##A)
++#define DRF_MR(...) DRF_MR_(X, __VA_ARGS__, DRF_MR_I, DRF_MR_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for extracting a field value from arbitrary object. */
+ #define DRF_RV_X(e,p,o,dr,drf) NVVAL_GET_X(DRF_RD_X(e, (p), (o), dr), drf)
+ #define DRF_RV_N(X,e,p,o,d,r,  f) DRF_RV_X(e, (p), (o), d##_##r   , d##_##r##_##f)
+ #define DRF_RV_I(X,e,p,o,d,r,i,f) DRF_RV_X(e, (p), (o), d##_##r(i), d##_##r##_##f)
+ #define DRF_RV_(X,_1,_2,_3,_4,_5,_6,_7,IMPL,...) IMPL
+-#define DRF_RV(A...) DRF_RV_(X, ##A, DRF_RV_I, DRF_RV_N)(X, ##A)
++#define DRF_RV(...) DRF_RV_(X, __VA_ARGS__, DRF_RV_I, DRF_RV_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for writing field value to arbitrary object (all other bits cleared). */
+ #define DRF_WV_N(X,e,p,o,d,r,  f,v)                                    \
+@@ -162,7 +163,7 @@
+ #define DRF_WV_I(X,e,p,o,d,r,i,f,v)                                    \
+ 	DRF_WR_X(e, (p), (o), d##_##r(i), NVVAL_X(d##_##r##_##f, (v)))
+ #define DRF_WV_(X,_1,_2,_3,_4,_5,_6,_7,_8,IMPL,...) IMPL
+-#define DRF_WV(A...) DRF_WV_(X, ##A, DRF_WV_I, DRF_WV_N)(X, ##A)
++#define DRF_WV(...) DRF_WV_(X, __VA_ARGS__, DRF_WV_I, DRF_WV_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for writing field definition to arbitrary object (all other bits cleared). */
+ #define DRF_WD_N(X,e,p,o,d,r,  f,v)                                                    \
+@@ -170,7 +171,7 @@
+ #define DRF_WD_I(X,e,p,o,d,r,i,f,v)                                                    \
+ 	DRF_WR_X(e, (p), (o), d##_##r(i), NVVAL_X(d##_##r##_##f, d##_##r##_##f##_##v))
+ #define DRF_WD_(X,_1,_2,_3,_4,_5,_6,_7,_8,IMPL,...) IMPL
+-#define DRF_WD(A...) DRF_WD_(X, ##A, DRF_WD_I, DRF_WD_N)(X, ##A)
++#define DRF_WD(...) DRF_WD_(X, __VA_ARGS__, DRF_WD_I, DRF_WD_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for modifying field value in arbitrary object. */
+ #define DRF_MV_N(X,er,ew,ty,p,o,d,r,  f,v)                                               \
+@@ -180,7 +181,7 @@
+ 	NVVAL_GET_X(DRF_MR_X(er, ew, ty, (p), (o), d##_##r(i), DRF_SMASK(d##_##r##_##f), \
+ 		    NVVAL_X(d##_##r##_##f, (v))), d##_##r##_##f)
+ #define DRF_MV_(X,_1,_2,_3,_4,_5,_6,_7,_8,_9,_10,IMPL,...) IMPL
+-#define DRF_MV(A...) DRF_MV_(X, ##A, DRF_MV_I, DRF_MV_N)(X, ##A)
++#define DRF_MV(...) DRF_MV_(X, __VA_ARGS__, DRF_MV_I, DRF_MV_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for modifying field definition in arbitrary object. */
+ #define DRF_MD_N(X,er,ew,ty,p,o,d,r,  f,v)                                               \
+@@ -190,7 +191,7 @@
+ 	NVVAL_GET_X(DRF_MR_X(er, ew, ty, (p), (o), d##_##r(i), DRF_SMASK(d##_##r##_##f), \
+ 		    NVVAL_X(d##_##r##_##f, d##_##r##_##f##_##v)), d##_##r##_##f)
+ #define DRF_MD_(X,_1,_2,_3,_4,_5,_6,_7,_8,_9,_10,IMPL,...) IMPL
+-#define DRF_MD(A...) DRF_MD_(X, ##A, DRF_MD_I, DRF_MD_N)(X, ##A)
++#define DRF_MD(...) DRF_MD_(X, __VA_ARGS__, DRF_MD_I, DRF_MD_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for testing against field value in aribtrary object */
+ #define DRF_TV_N(X,e,p,o,d,r,  f,cmp,v)                                          \
+@@ -198,7 +199,7 @@
+ #define DRF_TV_I(X,e,p,o,d,r,i,f,cmp,v)                                          \
+ 	NVVAL_TEST_X(DRF_RD_X(e, (p), (o), d##_##r(i)), d##_##r##_##f, cmp, (v))
+ #define DRF_TV_(X,_1,_2,_3,_4,_5,_6,_7,_8,_9,IMPL,...) IMPL
+-#define DRF_TV(A...) DRF_TV_(X, ##A, DRF_TV_I, DRF_TV_N)(X, ##A)
++#define DRF_TV(...) DRF_TV_(X, __VA_ARGS__, DRF_TV_I, DRF_TV_N, 0)(X, __VA_ARGS__)
+ 
+ /* Helper for testing against field definition in aribtrary object */
+ #define DRF_TD_N(X,e,p,o,d,r,  f,cmp,v)                                                          \
+@@ -206,5 +207,5 @@
+ #define DRF_TD_I(X,e,p,o,d,r,i,f,cmp,v)                                                          \
+ 	NVVAL_TEST_X(DRF_RD_X(e, (p), (o), d##_##r(i)), d##_##r##_##f, cmp, d##_##r##_##f##_##v)
+ #define DRF_TD_(X,_1,_2,_3,_4,_5,_6,_7,_8,_9,IMPL,...) IMPL
+-#define DRF_TD(A...) DRF_TD_(X, ##A, DRF_TD_I, DRF_TD_N)(X, ##A)
++#define DRF_TD(...) DRF_TD_(X, __VA_ARGS__, DRF_TD_I, DRF_TD_N, 0)(X, __VA_ARGS__)
+ #endif
+diff --git a/src/nouveau/headers/nv_push.h b/src/nouveau/headers/nv_push.h
+--- a/src/nouveau/headers/nv_push.h
++++ b/src/nouveau/headers/nv_push.h
+@@ -171,15 +171,21 @@
+    __push_hdr(push, NVC0_FIFO_PKHDR_IL(subc, mthd, val));
+ }
+ 
++#if defined(_MSC_VER)
++#define NV_PUSH_IS_CONST(x) 0
++#else
++#define NV_PUSH_IS_CONST(x) __builtin_constant_p(x)
++#endif
++
+ /**
+  * P_IMMD() pushes a command and its arguments. Note that this always
+  * takes two words in unoptimized builds but may sometimes take one word
+  * with optimizations on.
+  */
+-#define P_IMMD(push, class, mthd, args...) do {                         \
++#define P_IMMD(push, class, mthd, ...) do {                             \
+    uint32_t __val;                                                      \
+-   VA_##class##_##mthd(__val, args);                                    \
+-   if (__builtin_constant_p(__val & ~0x1fff) && !(__val & ~0x1fff)) {   \
++   VA_##class##_##mthd(__val, __VA_ARGS__);                             \
++   if (NV_PUSH_IS_CONST(__val & ~0x1fff) && !(__val & ~0x1fff)) {       \
+       __push_immd(push, SUBC_##class, class##_##mthd, __val);           \
+    } else {                                                             \
+       __push_mthd_size(push, SUBC_##class, class##_##mthd, 0);          \
+@@ -191,9 +197,9 @@
+  * P_IMMD_WORD is the same as P_IMMD, except that it always takes exactly
+  * one word of space (and asserts if two words would be needed)
+  */
+-#define P_IMMD_WORD(push, class, mthd, args...) do {                    \
++#define P_IMMD_WORD(push, class, mthd, ...) do {                        \
+    uint32_t __val;                                                      \
+-   VA_##class##_##mthd(__val, args);                                    \
++   VA_##class##_##mthd(__val, __VA_ARGS__);                             \
+    assert(!(__val & ~0x1fff));                                          \
+    __push_immd(push, SUBC_##class, class##_##mthd, __val);              \
+ } while(0)
+diff --git a/src/nouveau/mme/meson.build b/src/nouveau/mme/meson.build
+--- a/src/nouveau/mme/meson.build
++++ b/src/nouveau/mme/meson.build
+@@ -108,17 +108,19 @@
+   install : with_tools.contains('nouveau'),
+ )
+ 
+-executable(
+-  'nv_mme_method_dumper',
+-  'nv_mme_method_dumper.c',
+-  include_directories : [inc_include, inc_src],
+-  dependencies : [
+-    dep_libdrm,
+-    idep_mesautil,
+-    idep_nvidia_headers,
+-    idep_nouveau_mme,
+-    idep_nouveau_ws
+-  ],
+-  build_by_default : with_tools.contains('nouveau'),
+-  install : with_tools.contains('nouveau'),
+-)
++if not with_platform_windows
++  executable(
++    'nv_mme_method_dumper',
++    'nv_mme_method_dumper.c',
++    include_directories : [inc_include, inc_src],
++    dependencies : [
++      dep_libdrm,
++      idep_mesautil,
++      idep_nvidia_headers,
++      idep_nouveau_mme,
++      idep_nouveau_ws
++    ],
++    build_by_default : with_tools.contains('nouveau'),
++    install : with_tools.contains('nouveau'),
++  )
++endif
+diff --git a/src/nouveau/mme/mme_tu104_sim.c b/src/nouveau/mme/mme_tu104_sim.c
+--- a/src/nouveau/mme/mme_tu104_sim.c
++++ b/src/nouveau/mme/mme_tu104_sim.c
+@@ -243,7 +243,7 @@
+       eval_extended(sim, x, y);
+       break;
+    case MME_TU104_ALU_OP_CLZ:
+-      res = __builtin_clz(x);
++      res = x ? (32u - util_last_bit(x)) : 32u;
+       break;
+    case MME_TU104_ALU_OP_SLL:
+       res = x << (y & 31);
+diff --git a/src/nouveau/nil/format.rs b/src/nouveau/nil/format.rs
+--- a/src/nouveau/nil/format.rs
++++ b/src/nouveau/nil/format.rs
+@@ -60,12 +60,12 @@
+ 
+     pub(crate) fn has_depth(&self) -> bool {
+         self.description().colorspace == UTIL_FORMAT_COLORSPACE_ZS
+-            && u32::from(self.description().swizzle[0]) != PIPE_SWIZZLE_NONE
++            && u32::from(self.description().swizzle[0]) != PIPE_SWIZZLE_NONE as u32
+     }
+ 
+     pub(crate) fn has_stencil(&self) -> bool {
+         self.description().colorspace == UTIL_FORMAT_COLORSPACE_ZS
+-            && u32::from(self.description().swizzle[1]) != PIPE_SWIZZLE_NONE
++            && u32::from(self.description().swizzle[1]) != PIPE_SWIZZLE_NONE as u32
+     }
+ 
+     pub(crate) fn is_depth_or_stencil(&self) -> bool {
+@@ -77,7 +77,7 @@
+     }
+ 
+     pub fn supports_texturing(&self, dev: &nv_device_info) -> bool {
+-        if self.info().support() & NIL_FORMAT_SUPPORTS_TEXTURE_BIT == 0 {
++        if self.info().support() & (NIL_FORMAT_SUPPORTS_TEXTURE_BIT as u32) == 0 {
+             return false;
+         }
+ 
+@@ -97,30 +97,30 @@
+     }
+ 
+     pub fn supports_buffer(&self) -> bool {
+-        self.info().support() & NIL_FORMAT_SUPPORTS_BUFFER_BIT != 0
++        self.info().support() & (NIL_FORMAT_SUPPORTS_BUFFER_BIT as u32) != 0
+     }
+ 
+     pub fn supports_storage(&self, dev: &nv_device_info) -> bool {
+         if dev.cls_eng3d >= clb097::MAXWELL_A {
+-            self.info().support() & NIL_FORMAT_SUPPORTS_STORAGE_BIT != 0
++            self.info().support() & (NIL_FORMAT_SUPPORTS_STORAGE_BIT as u32) != 0
+         } else {
+             self.supports_kepler_storage()
+         }
+     }
+ 
+     pub fn supports_color_targets(&self, _dev: &nv_device_info) -> bool {
+-        self.info().support() & NIL_FORMAT_SUPPORTS_RENDER_BIT != 0
++        self.info().support() & (NIL_FORMAT_SUPPORTS_RENDER_BIT as u32) != 0
+     }
+ 
+     pub fn supports_blending(&self, _dev: &nv_device_info) -> bool {
+-        self.info().support() & NIL_FORMAT_SUPPORTS_ALPHA_BLEND_BIT != 0
++        self.info().support() & (NIL_FORMAT_SUPPORTS_ALPHA_BLEND_BIT as u32) != 0
+     }
+ 
+     pub fn supports_depth_stencil(&self, dev: &nv_device_info) -> bool {
+         if self.p_format == PIPE_FORMAT_S8_UINT {
+             return dev.cls_eng3d >= clb197::MAXWELL_B;
+         }
+-        self.info().support() & NIL_FORMAT_SUPPORTS_DEPTH_STENCIL_BIT != 0
++        self.info().support() & (NIL_FORMAT_SUPPORTS_DEPTH_STENCIL_BIT as u32) != 0
+     }
+ }
+ 
+diff --git a/src/nouveau/vulkan/meson.build b/src/nouveau/vulkan/meson.build
+--- a/src/nouveau/vulkan/meson.build
++++ b/src/nouveau/vulkan/meson.build
+@@ -92,15 +92,30 @@
+   'nvk_wsi.h',
+   'layers/nvk_app_workarounds.c',
+   'layers/nvk_app_workarounds.h',
+-  'nvkmd/nouveau/nvkmd_nouveau.h',
+-  'nvkmd/nouveau/nvkmd_nouveau_ctx.c',
+-  'nvkmd/nouveau/nvkmd_nouveau_dev.c',
+-  'nvkmd/nouveau/nvkmd_nouveau_mem.c',
+-  'nvkmd/nouveau/nvkmd_nouveau_pdev.c',
+-  'nvkmd/nouveau/nvkmd_nouveau_va.c',
+   'nvkmd/nvkmd.c',
+   'nvkmd/nvkmd.h',
+ )
++
++if with_platform_windows
++  nvk_files += files(
++    'nvkmd/petra/nvkmd_petra.h',
++    'nvkmd/petra/nvkmd_petra_ctx.c',
++    'nvkmd/petra/nvkmd_petra_dev.c',
++    'nvkmd/petra/nvkmd_petra_mem.c',
++    'nvkmd/petra/nvkmd_petra_pdev.c',
++    'nvkmd/petra/nvkmd_petra_va.c',
++    'nvkmd/petra/nvkcl_petra.c',
++  )
++else
++  nvk_files += files(
++    'nvkmd/nouveau/nvkmd_nouveau.h',
++    'nvkmd/nouveau/nvkmd_nouveau_ctx.c',
++    'nvkmd/nouveau/nvkmd_nouveau_dev.c',
++    'nvkmd/nouveau/nvkmd_nouveau_mem.c',
++    'nvkmd/nouveau/nvkmd_nouveau_pdev.c',
++    'nvkmd/nouveau/nvkmd_nouveau_va.c',
++  )
++endif
+ 
+ nvkcl_files = files(
+   'cl/nvk_query.cl',
+@@ -119,27 +134,31 @@
+   depend_files : vk_entrypoints_gen_depend_files,
+ )
+ 
+-nvkcl_spv = custom_target(
+-  input : [nvkcl_files, libnvidia_headers],
+-  output : 'nvkcl.spv',
+-  command : [
+-    prog_mesa_clc, '-o', '@OUTPUT@', '--depfile', '@DEPFILE@', nvkcl_files, '--',
+-    '-I' + join_paths(meson.project_source_root(), 'src/compiler/libcl'),
+-    '-I' + join_paths(meson.current_source_dir(), '.'),
+-    '-I' + join_paths(meson.project_source_root(), 'src'),
+-    '-I' + join_paths(meson.project_source_root(), 'src/nouveau/headers'),
+-    '-I' + join_paths(meson.project_source_root(), 'src/nouveau/headers/nvidia/classes'),
+-    '-I' + join_paths(meson.project_build_root(), 'src/nouveau/headers'),
+-    cl_args,
+-    ],
+-  depfile : 'nvkcl.spv.d',
+-)
+-
+-nvkcl = custom_target(
+-  input : nvkcl_spv,
+-  output : ['nvkcl.cpp', 'nvkcl.h'],
+-  command : [prog_vtn_bindgen2, '@INPUT@', '@OUTPUT@'],
+-)
++if with_platform_windows
++  nvkcl = []
++else
++  nvkcl_spv = custom_target(
++    input : [nvkcl_files, libnvidia_headers],
++    output : 'nvkcl.spv',
++    command : [
++      prog_mesa_clc, '-o', '@OUTPUT@', '--depfile', '@DEPFILE@', nvkcl_files, '--',
++      '-I' + join_paths(meson.project_source_root(), 'src/compiler/libcl'),
++      '-I' + join_paths(meson.current_source_dir(), '.'),
++      '-I' + join_paths(meson.project_source_root(), 'src'),
++      '-I' + join_paths(meson.project_source_root(), 'src/nouveau/headers'),
++      '-I' + join_paths(meson.project_source_root(), 'src/nouveau/headers/nvidia/classes'),
++      '-I' + join_paths(meson.project_build_root(), 'src/nouveau/headers'),
++      cl_args,
++      ],
++    depfile : 'nvkcl.spv.d',
++  )
++
++  nvkcl = custom_target(
++    input : nvkcl_spv,
++    output : ['nvkcl.cpp', 'nvkcl.h'],
++    command : [prog_vtn_bindgen2, '@INPUT@', '@OUTPUT@'],
++  )
++endif
+ 
+ nvk_drirc = custom_target(
+   'nvk_drirc',
+@@ -155,8 +174,6 @@
+ )
+ 
+ nvk_deps = [
+-  dep_libdrm,
+-  dep_elf,
+   idep_nak,
+   idep_nil,
+   idep_nir,
+@@ -164,7 +181,6 @@
+   idep_mesautil,
+   idep_nouveau_cubin,
+   idep_nouveau_mme,
+-  idep_nouveau_ws,
+   idep_nvidia_headers,
+   idep_vulkan_runtime,
+   idep_vulkan_runtime_headers,
+@@ -174,11 +190,19 @@
+   idep_vulkan_wsi_headers,
+ ]
+ 
++if not with_platform_windows
++  nvk_deps += [dep_libdrm, dep_elf, idep_nouveau_ws]
++endif
++
+ nvk_include_directories = [
+   fs.relative_to(meson.project_build_root(), meson.current_source_dir()),
+   inc_include,
+   inc_src,
+ ]
++
++if with_platform_windows
++  nvk_include_directories += [include_directories('nvkmd/petra')]
++endif
+ 
+ nvk_bindings_rs_gen = rust.bindgen(
+   input: ['rust/bindings.h', nvk_drirc[1]],
+@@ -200,15 +224,19 @@
+   dependencies : nvk_deps,
+ )
+ 
++nvk_bindings_hdr_dep = declare_dependency(
++  dependencies : nvk_deps,
++).partial_dependency(compile_args: true, includes: true, sources: true)
++
+ libnvk_bindings_rs_extern = static_library(
+   'nvk_bindings_rs_extern',
+   nvk_bindings_rs_gen[1],
+   c_args : [
+     no_override_init_args,
+-    '-Wno-missing-prototypes',
++    cc.get_supported_arguments('-Wno-missing-prototypes'),
+   ],
+   include_directories : nvk_include_directories,
+-  dependencies : nvk_deps,
++  dependencies : with_platform_windows ? [nvk_bindings_hdr_dep] : nvk_deps,
+ )
+ 
+ libnvk_bindings_rs = static_library(
+@@ -298,6 +326,7 @@
+   'vulkan_nouveau',
+   link_whole : [libnvk],
+   link_args: [ld_args_build_id, ld_args_bsymbolic, ld_args_gc_sections],
++  vs_module_defs : with_platform_windows ? vulkan_api_def : [],
+   gnu_symbol_visibility : 'hidden',
+   install : true,
+ )
+diff --git a/src/nouveau/vulkan/nvk_cmd_draw.c b/src/nouveau/vulkan/nvk_cmd_draw.c
+--- a/src/nouveau/vulkan/nvk_cmd_draw.c
++++ b/src/nouveau/vulkan/nvk_cmd_draw.c
+@@ -2066,6 +2066,7 @@
+    }
+ }
+ 
++#ifndef _MSC_VER
+ const struct nvk_mme_test_case nvk_mme_set_tess_params_tests[] = {{
+    /* This case doesn't change the state so it should do nothing */
+    .init = (struct nvk_mme_mthd_data[]) {
+@@ -2264,6 +2265,9 @@
+    },
+ },
+ {}};
++#else
++const struct nvk_mme_test_case nvk_mme_set_tess_params_tests[] = {{ 0 }};
++#endif
+ 
+ void
+ nvk_cmd_flush_gfx_shaders(struct nvk_cmd_buffer *cmd)
+@@ -3227,6 +3231,7 @@
+    }
+ }
+ 
++#ifndef _MSC_VER
+ const struct nvk_mme_test_case nvk_mme_set_shading_rate_control_tests[] = {{
+    .init = (struct nvk_mme_mthd_data[]) {
+       { NVK_SET_MME_SCRATCH(SHADING_RATE_CONTROL), 0 },
+@@ -3242,6 +3247,9 @@
+    .params = (uint32_t[]) { 0x00030001 },
+    .check = nvk_mme_set_shading_rate_control_test_check,
+ }, {}};
++#else
++const struct nvk_mme_test_case nvk_mme_set_shading_rate_control_tests[] = {{ 0 }};
++#endif
+ 
+ static VkExtent2D
+ nvk_combine_fs_log2_rates(VkFragmentShadingRateCombinerOpKHR op,
+@@ -3451,7 +3459,8 @@
+ nvk_mme_anti_alias_samples(uint32_t samples)
+ {
+    assert(util_is_power_of_two_or_zero(samples));
+-   const uint32_t samples_log2 = util_logbase2(MAX2(1, samples));
++   const uint32_t clamped = samples > 1u ? samples : 1u;
++   const uint32_t samples_log2 = util_logbase2(clamped);
+ 
+    return nvk_mme_val_mask(samples_log2 << 4, 0x00f0);
+ }
+@@ -3635,6 +3644,7 @@
+    assert(results[7].mthd == 0);
+ }
+ 
++#ifndef _MSC_VER
+ const struct nvk_mme_test_case nvk_mme_set_anti_alias_tests[] = {{
+    /* This case doesn't change the state so it should do nothing */
+    .init = (struct nvk_mme_mthd_data[]) {
+@@ -3686,6 +3696,9 @@
+    .params = (uint32_t[]) { 0x000f0002 },
+    .check = nvk_mme_set_anti_alias_test_check,
+ }, {}};
++#else
++const struct nvk_mme_test_case nvk_mme_set_anti_alias_tests[] = {{ 0 }};
++#endif
+ 
+ static VkSampleLocationEXT
+ vk_sample_location(const struct vk_sample_locations_state *sl,
+@@ -4604,6 +4617,7 @@
+    }
+ }
+ 
++#ifndef _MSC_VER
+ const struct nvk_mme_test_case nvk_mme_bind_vb_tests[] = {{
+    .params = (uint32_t[]) { 3, 0xff3, 0xff4ab000, 0x10000 },
+    .check = nvk_mme_bind_vb_test_check,
+@@ -4624,6 +4638,9 @@
+    .params = (uint32_t[]) { 3, 0, 0, 0x800 },
+    .check = nvk_mme_bind_vb_test_check,
+ }, {}};
++#else
++const struct nvk_mme_test_case nvk_mme_bind_vb_tests[] = {{ 0 }};
++#endif
+ 
+ void
+ nvk_cmd_bind_vertex_buffer(struct nvk_cmd_buffer *cmd, uint32_t vb_idx,
+@@ -4939,7 +4956,7 @@
+       P_INLINE_DATA(p, pVertexInfo->firstVertex);
+       P_INLINE_DATA(p, firstInstance);
+ 
+-      pVertexInfo = ((void *)pVertexInfo) + stride;
++      pVertexInfo = (const VkMultiDrawInfoEXT *)((const char *)pVertexInfo + stride);
+    }
+ }
+ 
+@@ -5123,7 +5140,7 @@
+       P_INLINE_DATA(p, vertex_offset);
+       P_INLINE_DATA(p, firstInstance);
+ 
+-      pIndexInfo = ((void *)pIndexInfo) + stride;
++      pIndexInfo = (const VkMultiDrawIndexedInfoEXT *)((const char *)pIndexInfo + stride);
+    }
+ }
+ 
+diff --git a/src/nouveau/vulkan/nvk_cmd_indirect.c b/src/nouveau/vulkan/nvk_cmd_indirect.c
+--- a/src/nouveau/vulkan/nvk_cmd_indirect.c
++++ b/src/nouveau/vulkan/nvk_cmd_indirect.c
+@@ -1273,7 +1273,7 @@
+                              struct nvk_shader *shader,
+                              const VkAllocationCallbacks *alloc)
+ {
+-   struct nvk_shader *old_shader = p_atomic_cmpxchg(shader_ptr, NULL, shader);
++   struct nvk_shader *old_shader = p_atomic_cmpxchg_ptr(shader_ptr, NULL, shader);
+    if (old_shader == NULL) {
+       return shader;
+    } else {
+@@ -1382,7 +1382,8 @@
+    }
+ }
+ 
+-void nvk_CmdCopyMemoryToImageIndirectKHR(VkCommandBuffer commandBuffer,
++VKAPI_ATTR void VKAPI_CALL
++nvk_CmdCopyMemoryToImageIndirectKHR(VkCommandBuffer commandBuffer,
+       const VkCopyMemoryToImageIndirectInfoKHR* info)
+ {
+    /* Feature unimplemented */
+diff --git a/src/nouveau/vulkan/nvk_descriptor_set.c b/src/nouveau/vulkan/nvk_descriptor_set.c
+--- a/src/nouveau/vulkan/nvk_descriptor_set.c
++++ b/src/nouveau/vulkan/nvk_descriptor_set.c
+@@ -794,9 +794,9 @@
+       }
+ 
+       if (pool->host_mem != NULL) {
+-         set->map = pool->host_mem + set->mem_offset_B;
++         set->map = (char *)pool->host_mem + set->mem_offset_B;
+       } else {
+-         set->map = pool->mem->map + set->mem_offset_B;
++         set->map = (char *)pool->mem->map + set->mem_offset_B;
+       }
+    }
+ 
+@@ -939,7 +939,7 @@
+       case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorImageInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorImageInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_sampled_image_view_desc(w, info,
+                                           entry->binding,
+@@ -951,7 +951,7 @@
+       case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorImageInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorImageInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_storage_image_view_desc(w, info,
+                                           entry->binding,
+@@ -963,7 +963,7 @@
+       case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkBufferView *bview =
+-               data + entry->offset + j * entry->stride;
++               (const VkBufferView *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_buffer_view_desc(w, *bview,
+                                    entry->binding,
+@@ -975,7 +975,7 @@
+       case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorBufferInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorBufferInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_ubo_desc(w, info,
+                            entry->binding,
+@@ -986,7 +986,7 @@
+       case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorBufferInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorBufferInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_ssbo_desc(w, info,
+                             entry->binding,
+@@ -997,7 +997,7 @@
+       case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorBufferInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorBufferInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_dynamic_ubo_desc(w, info,
+                                    entry->binding,
+@@ -1008,7 +1008,7 @@
+       case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+          for (uint32_t j = 0; j < entry->array_count; j++) {
+             const VkDescriptorBufferInfo *info =
+-               data + entry->offset + j * entry->stride;
++               (const VkDescriptorBufferInfo *)((const char *)data + entry->offset + j * entry->stride);
+ 
+             write_dynamic_ssbo_desc(w, info,
+                                     entry->binding,
+@@ -1020,7 +1020,7 @@
+          write_desc(w,
+                     entry->binding,
+                     entry->array_element,
+-                    data + entry->offset,
++                    (const char *)data + entry->offset,
+                     entry->array_count);
+          break;
+ 
+diff --git a/src/nouveau/vulkan/nvk_descriptor_set_layout.c b/src/nouveau/vulkan/nvk_descriptor_set_layout.c
+--- a/src/nouveau/vulkan/nvk_descriptor_set_layout.c
++++ b/src/nouveau/vulkan/nvk_descriptor_set_layout.c
+@@ -392,7 +392,7 @@
+          struct nvk_sampled_image_descriptor desc = {
+             .sampler_index = sampler->planes[0].desc_index,
+          };
+-         memcpy(sampler_desc_data + layout->binding[b].offset,
++         memcpy((char *)sampler_desc_data + layout->binding[b].offset,
+                 &desc, sizeof(desc));
+       }
+ 
+diff --git a/src/nouveau/vulkan/nvk_descriptor_table.c b/src/nouveau/vulkan/nvk_descriptor_table.c
+--- a/src/nouveau/vulkan/nvk_descriptor_table.c
++++ b/src/nouveau/vulkan/nvk_descriptor_table.c
+@@ -7,7 +7,9 @@
+ #include "nvk_device.h"
+ #include "nvk_physical_device.h"
+ 
++#ifndef _WIN32
+ #include <sys/mman.h>
++#endif
+ 
+ static VkResult
+ nvk_descriptor_table_grow_locked(struct nvk_device *dev,
+diff --git a/src/nouveau/vulkan/nvk_device.c b/src/nouveau/vulkan/nvk_device.c
+--- a/src/nouveau/vulkan/nvk_device.c
++++ b/src/nouveau/vulkan/nvk_device.c
+@@ -261,7 +261,9 @@
+       dev->vk.command_buffer_ops = &nvk_cmd_buffer_ops;
+ 
+       dev->vk.get_timestamp = nvk_device_get_timestamp;
++#ifndef VK_USE_PLATFORM_WIN32_KHR
+       dev->vk.copy_sync_payloads = vk_drm_syncobj_copy_payloads;
++#endif
+ 
+       result = nvk_upload_queue_init(dev, &dev->upload);
+       if (result != VK_SUCCESS)
+diff --git a/src/nouveau/vulkan/nvk_device_memory.c b/src/nouveau/vulkan/nvk_device_memory.c
+--- a/src/nouveau/vulkan/nvk_device_memory.c
++++ b/src/nouveau/vulkan/nvk_device_memory.c
+@@ -13,7 +13,9 @@
+ #include "util/u_atomic.h"
+ 
+ #include <inttypes.h>
++#ifndef _WIN32
+ #include <sys/mman.h>
++#endif
+ 
+ /* Supports opaque fd only */
+ const VkExternalMemoryProperties nvk_opaque_fd_mem_props = {
+@@ -172,8 +174,12 @@
+ 
+       mem->dedicated_image = image;
+ 
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++      if (false) {
++#else
+       if (image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT &&
+           image->vk.drm_format_mod != DRM_FORMAT_MOD_LINEAR) {
++#endif
+          /* This image might be shared with GL so we need to set the BO flags
+           * such that GL can bind and use it.
+           */
+@@ -289,18 +295,11 @@
+       }
+    }
+ 
++#ifndef _WIN32
+    if (fd_info && fd_info->handleType) {
+-      /* From the Vulkan spec:
+-       *
+-       *    "Importing memory from a file descriptor transfers ownership of
+-       *    the file descriptor from the application to the Vulkan
+-       *    implementation. The application must not perform any operations on
+-       *    the file descriptor after a successful import."
+-       *
+-       * If the import fails, we leave the file descriptor open.
+-       */
+       close(fd_info->fd);
+    }
++#endif
+ 
+    struct nvk_memory_heap *heap = &pdev->mem_heaps[type->heapIndex];
+    p_atomic_add(&heap->used, mem->mem->size_B);
+@@ -398,7 +397,7 @@
+    if (result != VK_SUCCESS)
+       return result;
+ 
+-   *ppData = mem_map + offset;
++   *ppData = (char *)mem_map + offset;
+ 
+    return VK_SUCCESS;
+ }
+diff --git a/src/nouveau/vulkan/nvk_format.c b/src/nouveau/vulkan/nvk_format.c
+--- a/src/nouveau/vulkan/nvk_format.c
++++ b/src/nouveau/vulkan/nvk_format.c
+@@ -55,6 +55,9 @@
+ #define NV9097_SET_VERTEX_ATTRIBUTE_A_COMPONENT_BIT_WIDTHS_NONE \
+    NVK_VA_BIT_WIDTH_NONE
+ 
++#undef FALSE
++#undef TRUE
++
+ #define VA_FMT64(vk_fmt, widths, widths_high, swap_rb, type) \
+    [VK_FORMAT_##vk_fmt] = \
+    { NV9097_SET_VERTEX_ATTRIBUTE_A_COMPONENT_BIT_WIDTHS_##widths, \
+diff --git a/src/nouveau/vulkan/nvk_host_copy.c b/src/nouveau/vulkan/nvk_host_copy.c
+--- a/src/nouveau/vulkan/nvk_host_copy.c
++++ b/src/nouveau/vulkan/nvk_host_copy.c
+@@ -47,10 +47,12 @@
+    if (dst_stride_B == width_B && src_stride_B == width_B) {
+       memcpy(dst, src, width_B * height);
+    } else {
++      uint8_t *d = dst;
++      const uint8_t *s = src;
+       for (uint32_t y = 0; y < height; y++) {
+-         memcpy(dst, src, width_B);
+-         dst += dst_stride_B;
+-         src += src_stride_B;
++         memcpy(d, s, width_B);
++         d += dst_stride_B;
++         s += src_stride_B;
+       }
+    }
+ }
+@@ -73,7 +75,7 @@
+                                plane->host_offset_B,
+                                plane->nil.size_B);
+ 
+-   *map_out += plane->host_offset_B;
++   *map_out = (uint8_t *)(*map_out) + plane->host_offset_B;
+ 
+    return VK_SUCCESS;
+ }
+@@ -122,12 +124,13 @@
+    const struct nil_image_level *dst_level =
+       &dst_plane->nil.levels[dst_miplevel];
+ 
+-   const void *src_ptr = info->pHostPointer;
+-
+-   void *dst_ptr;
+-   result = nvk_image_plane_map(dst_plane, NVKMD_MEM_MAP_WR, &dst_ptr);
++   const uint8_t *src_ptr = info->pHostPointer;
++
++   void *dst_ptr_v;
++   result = nvk_image_plane_map(dst_plane, NVKMD_MEM_MAP_WR, &dst_ptr_v);
+    if (result != VK_SUCCESS)
+       return result;
++   uint8_t *dst_ptr = dst_ptr_v;
+ 
+    /* Take into account the miplevel and array layer */
+    dst_ptr += dst_level->offset_B;
+@@ -248,12 +251,13 @@
+    const struct nil_image_level *src_level =
+       &src_plane->nil.levels[src_miplevel];
+ 
+-   void *dst_ptr = info->pHostPointer;
+-
+-   const void *src_ptr;
+-   result = nvk_image_plane_map(src_plane, NVKMD_MEM_MAP_RD, (void **)&src_ptr);
++   uint8_t *dst_ptr = info->pHostPointer;
++
++   void *src_ptr_v;
++   result = nvk_image_plane_map(src_plane, NVKMD_MEM_MAP_RD, &src_ptr_v);
+    if (result != VK_SUCCESS)
+       return result;
++   const uint8_t *src_ptr = src_ptr_v;
+ 
+    /* Take into account the miplevel and array layer */
+    src_ptr += src_level->offset_B;
+@@ -394,21 +398,22 @@
+    const struct nil_image_level *dst_level =
+       &dst_img_plane->nil.levels[dst_miplevel];
+ 
+-   const void *src_ptr;
+-   result = nvk_image_plane_map(src_img_plane, NVKMD_MEM_MAP_RD,
+-                                (void **)&src_ptr);
++   void *src_ptr_v;
++   result = nvk_image_plane_map(src_img_plane, NVKMD_MEM_MAP_RD, &src_ptr_v);
+    if (result != VK_SUCCESS)
+       return result;
++   const uint8_t *src_ptr = src_ptr_v;
+ 
+    /* Take into account the miplevel and array layer */
+    src_ptr += src_level->offset_B;
+    src_ptr += src_offset_B.a * src_img_plane->nil.array_stride_B;
+    src_offset_B.a = 0;
+ 
+-   void *dst_ptr;
+-   result = nvk_image_plane_map(dst_img_plane, NVKMD_MEM_MAP_WR, &dst_ptr);
++   void *dst_ptr_v;
++   result = nvk_image_plane_map(dst_img_plane, NVKMD_MEM_MAP_WR, &dst_ptr_v);
+    if (result != VK_SUCCESS)
+       return result;
++   uint8_t *dst_ptr = dst_ptr_v;
+ 
+    /* Take into account the miplevel and array layer */
+    dst_ptr += dst_level->offset_B;
+@@ -495,7 +500,7 @@
+       struct nil_Extent4D_Bytes src_copy_extent_B = src_extent_B;
+       src_copy_extent_B.array_len = 1;
+ 
+-      void *tmp_dst = tmp_mem;
++      uint8_t *tmp_dst = tmp_mem;
+       for (unsigned a = 0; a < src_layer_count; a++) {
+          nil_copy_tiled_to_linear(tmp_dst,
+                                   tmp_row_stride_B,
+@@ -522,7 +527,7 @@
+       struct nil_Extent4D_Bytes dst_copy_extent_B = dst_extent_B;
+       dst_copy_extent_B.array_len = 1;
+ 
+-      void *tmp_src = tmp_mem;
++      uint8_t *tmp_src = tmp_mem;
+       for (unsigned a = 0; a < dst_layer_count; a++) {
+          nil_copy_linear_to_tiled(dst_ptr,
+                                   dst_level_extent_B,
+diff --git a/src/nouveau/vulkan/nvk_image.c b/src/nouveau/vulkan/nvk_image.c
+--- a/src/nouveau/vulkan/nvk_image.c
++++ b/src/nouveau/vulkan/nvk_image.c
+@@ -909,6 +909,7 @@
+    for (uint8_t plane = 0; plane < NVK_MAX_IMAGE_PLANES; plane++)
+       explicit_offsets_B[plane] = -1;
+ 
++#ifndef VK_USE_PLATFORM_WIN32_KHR
+    /* This section is removed by the optimizer for non-ANDROID builds */
+    if (vk_image_is_android_native_buffer(&image->vk)) {
+       VkImageDrmFormatModifierExplicitCreateInfoEXT eci;
+@@ -924,6 +925,7 @@
+          explicit_offsets_B[plane] = eci.pPlaneLayouts[plane].offset;
+       }
+    }
++#endif
+ 
+    uint32_t max_alignment_B = 0;
+    const VkImageAlignmentControlCreateInfoMESA *alignment =
+@@ -936,6 +938,7 @@
+ 
+    const struct vk_format_ycbcr_info *ycbcr_info =
+       vk_format_get_ycbcr_info(image->vk.format);
++#ifndef VK_USE_PLATFORM_WIN32_KHR
+    if (image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
+       const struct VkImageDrmFormatModifierExplicitCreateInfoEXT *mod_explicit_info =
+          vk_find_struct_const(pCreateInfo->pNext,
+@@ -1022,6 +1025,7 @@
+          }
+       }
+    }
++#endif
+ 
+    simple_mtx_init(&image->tiled_shadow_mutex, mtx_plain);
+ 
+@@ -1049,7 +1053,11 @@
+       nil_info[plane] = (struct nil_image_init_info) {
+          .dim = vk_image_type_to_nil_dim(image->vk.image_type),
+          .format = nil_format(nvk_format_to_pipe_format(format)),
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++         .modifier = DRM_FORMAT_MOD_INVALID,
++#else
+          .modifier = image->vk.drm_format_mod,
++#endif
+          .extent_px = {
+             .width = image->vk.extent.width / width_scale,
+             .height = image->vk.extent.height / height_scale,
+@@ -1381,8 +1389,12 @@
+       switch (sType) {
+       case VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS: {
+          VkMemoryDedicatedRequirements *dedicated = ext;
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++         if (false) {
++#else
+          if (image->vk.tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT &&
+              image->vk.drm_format_mod != DRM_FORMAT_MOD_LINEAR) {
++#endif
+             dedicated->prefersDedicatedAllocation = true;
+             dedicated->requiresDedicatedAllocation = true;
+          } else if (image->can_compress) {
+diff --git a/src/nouveau/vulkan/nvk_indirect_execution_set.c b/src/nouveau/vulkan/nvk_indirect_execution_set.c
+--- a/src/nouveau/vulkan/nvk_indirect_execution_set.c
++++ b/src/nouveau/vulkan/nvk_indirect_execution_set.c
+@@ -14,7 +14,7 @@
+ nvk_ies_map(struct nvk_indirect_execution_set *ies, uint32_t index)
+ {
+    assert(index < ies->count);
+-   return ies->mem->map + (index * (size_t)ies->stride_B);
++   return (char *)ies->mem->map + (index * (size_t)ies->stride_B);
+ }
+ 
+ static uint32_t
+@@ -143,7 +143,7 @@
+       const uint16_t s_dw_count = type_shader[i]->info.stage == last_vtgm
+                                   ? type_shader[i]->vtgm_push_dw_count
+                                   : type_shader[i]->push_dw_count;
+-      memcpy(map + sizeof(struct nvk_ies_gfx_pipeline) + dw_count * 4,
++      memcpy((char *)map + sizeof(struct nvk_ies_gfx_pipeline) + dw_count * 4,
+              type_shader[i]->push_dw, s_dw_count * 4);
+       dw_count += s_dw_count;
+    }
+@@ -191,7 +191,7 @@
+ 
+    void *map = nvk_ies_map(ies, index);
+    memcpy(map, &hdr, sizeof(hdr));
+-   memcpy(map + sizeof(hdr), shader->push_dw,
++   memcpy((char *)map + sizeof(hdr), shader->push_dw,
+           4 * MAX2(shader->push_dw_count, shader->vtgm_push_dw_count));
+ }
+ 
+diff --git a/src/nouveau/vulkan/nvk_instance.c b/src/nouveau/vulkan/nvk_instance.c
+--- a/src/nouveau/vulkan/nvk_instance.c
++++ b/src/nouveau/vulkan/nvk_instance.c
+@@ -54,7 +54,9 @@
+    .EXT_display_surface_counter = true,
+    .EXT_acquire_drm_display = true,
+ #endif
+-#ifndef VK_USE_PLATFORM_WIN32_KHR
++#ifdef VK_USE_PLATFORM_WIN32_KHR
++   .KHR_win32_surface = true,
++#else
+    .EXT_headless_surface = true,
+ #endif
+    .KHR_device_group_creation = true,
+@@ -161,10 +163,23 @@
+    nvk_init_experimental_flags(instance);
+    nvk_init_dri_options(instance);
+ 
++#ifdef _WIN32
++   instance->vk.physical_devices.enumerate =
++      nvk_enumerate_petra_physical_devices;
++#else
+    instance->vk.physical_devices.try_create_for_drm =
+       nvk_create_drm_physical_device;
++#endif
+    instance->vk.physical_devices.destroy = nvk_physical_device_destroy;
+ 
++#ifdef _WIN32
++   {
++      static const char nvk_petra_id[] = "mesa-26.3.1-nvk-petraos-ga102";
++      STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
++      _mesa_blake3_compute(nvk_petra_id, sizeof(nvk_petra_id) - 1,
++                           instance->driver_build_sha);
++   }
++#else
+    const struct build_id_note *note =
+       build_id_find_nhdr_for_addr(nvk_CreateInstance);
+    if (!note) {
+@@ -182,6 +197,7 @@
+ 
+    STATIC_ASSERT(sizeof(instance->driver_build_sha) == BLAKE3_KEY_LEN);
+    copy_build_id_to_sha1(instance->driver_build_sha, note);
++#endif
+ 
+    *pInstance = nvk_instance_to_handle(instance);
+    return VK_SUCCESS;
+diff --git a/src/nouveau/vulkan/nvk_mem_arena.c b/src/nouveau/vulkan/nvk_mem_arena.c
+--- a/src/nouveau/vulkan/nvk_mem_arena.c
++++ b/src/nouveau/vulkan/nvk_mem_arena.c
+@@ -155,7 +155,7 @@
+    ASSERTED const uint64_t mem_size_B = nvk_mem_arena_mem_size_B(mem_idx);
+    assert(mem_offset_B + map_range_B <= mem_size_B);
+ 
+-   return mem->mem->map + mem_offset_B;
++   return (char *)mem->mem->map + mem_offset_B;
+ }
+ 
+ static void
+@@ -201,10 +201,10 @@
+       /* We can't copy past the end of the mem */
+       const size_t copy_size_B = MIN2(size_B, mem_size_B - mem_offset_B);
+ 
+-      memcpy(mem->mem->map + mem_offset_B, src, copy_size_B);
++      memcpy((char *)mem->mem->map + mem_offset_B, src, copy_size_B);
+ 
+       dst_addr += copy_size_B;
+-      src += copy_size_B;
++      src = (const char *)src + copy_size_B;
+       size_B -= copy_size_B;
+    }
+ 
+diff --git a/src/nouveau/vulkan/nvk_mem_arena.h b/src/nouveau/vulkan/nvk_mem_arena.h
+--- a/src/nouveau/vulkan/nvk_mem_arena.h
++++ b/src/nouveau/vulkan/nvk_mem_arena.h
+@@ -176,7 +176,7 @@
+    ASSERTED const uint64_t mem_size_B = nvk_mem_arena_mem_size_B(mem_idx);
+    assert(mem_offset_B + map_range_B <= mem_size_B);
+ 
+-   return arena->mem[mem_idx].mem->map + mem_offset_B;
++   return (char *)arena->mem[mem_idx].mem->map + mem_offset_B;
+ }
+ 
+ /** Returns a pointer to the CPU map of the given GPU address
+@@ -201,7 +201,7 @@
+ static inline void
+ nvk_mem_arena_set_map_dirty(struct nvk_mem_arena *arena)
+ {
+-   return p_atomic_set(&arena->map_dirty, 1);
++   p_atomic_set(&arena->map_dirty, 1);
+ }
+ 
+ void nvk_mem_arena_flush_map(struct nvk_device *dev,
+diff --git a/src/nouveau/vulkan/nvk_mem_stream.c b/src/nouveau/vulkan/nvk_mem_stream.c
+--- a/src/nouveau/vulkan/nvk_mem_stream.c
++++ b/src/nouveau/vulkan/nvk_mem_stream.c
+@@ -174,7 +174,7 @@
+ 
+    assert(stream->chunk_alloc_B + size_B <= NVK_MEM_STREAM_MAX_ALLOC_SIZE);
+    *addr_out = stream->chunk->mem->va->addr + stream->chunk_alloc_B;
+-   *map_out = stream->chunk->mem->map + stream->chunk_alloc_B;
++   *map_out = (char *)stream->chunk->mem->map + stream->chunk_alloc_B;
+    stream->chunk_alloc_B += size_B;
+ 
+    return VK_SUCCESS;
+diff --git a/src/nouveau/vulkan/nvk_physical_device.c b/src/nouveau/vulkan/nvk_physical_device.c
+--- a/src/nouveau/vulkan/nvk_physical_device.c
++++ b/src/nouveau/vulkan/nvk_physical_device.c
+@@ -16,7 +16,9 @@
+ #include "nvk_shader.h"
+ #include "nvk_wsi.h"
+ #include "nvkmd/nvkmd.h"
++#ifndef _WIN32
+ #include "nvkmd/nouveau/nvkmd_nouveau.h"
++#endif
+ #include "git_sha1.h"
+ #include "util/detect_os.h"
+ #include "util/disk_cache.h"
+@@ -26,12 +28,13 @@
+ 
+ #include "vk_android.h"
+ #include "vk_device.h"
++#ifndef _WIN32
+ #include "vk_drm_syncobj.h"
++#include <sys/sysmacros.h>
++#endif
+ #include "vk_physical_device.h"
+ #include "vk_shader_module.h"
+ #include "vulkan/wsi/wsi_common.h"
+-
+-#include <sys/sysmacros.h>
+ 
+ #include "nv_push.h"
+ #include "cl90c0.h"
+@@ -129,7 +132,9 @@
+       .KHR_compute_shader_derivatives = info->cls_eng3d >= TURING_A,
+       .KHR_cooperative_matrix = info->cls_eng3d >= TURING_A,
+       .KHR_copy_commands2 = true,
++#ifndef _WIN32
+       .KHR_copy_memory_indirect = true,
++#endif
+       .KHR_create_renderpass2 = true,
+       .KHR_dedicated_allocation = true,
+       .KHR_depth_clamp_zero_one = true,
+@@ -142,11 +147,17 @@
+       .KHR_dynamic_rendering = true,
+       .KHR_dynamic_rendering_local_read = true,
+       .KHR_external_fence = true,
++#ifndef _WIN32
+       .KHR_external_fence_fd = true,
++#endif
+       .KHR_external_memory = true,
++#ifndef _WIN32
+       .KHR_external_memory_fd = true,
++#endif
+       .KHR_external_semaphore = true,
++#ifndef _WIN32
+       .KHR_external_semaphore_fd = true,
++#endif
+       .KHR_format_feature_flags2 = true,
+       .KHR_fragment_shader_barycentric = info->cls_eng3d >= TURING_A,
+       .KHR_fragment_shading_rate = info->cls_eng3d >= TURING_A,
+@@ -177,7 +188,7 @@
+       .KHR_pipeline_binary = true,
+       .KHR_pipeline_executable_properties = true,
+       .KHR_pipeline_library = true,
+-#ifdef NVK_USE_WSI_PLATFORM
++#if defined(NVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       .KHR_present_id = true,
+       .KHR_present_id2 = true,
+       .KHR_present_wait = true,
+@@ -283,9 +294,11 @@
+       .EXT_pipeline_creation_cache_control = true,
+       .EXT_pipeline_creation_feedback = true,
+       .EXT_pipeline_robustness = true,
++#ifndef _WIN32
+       .EXT_physical_device_drm = true,
++#endif
+       .EXT_post_depth_coverage = info->cls_eng3d >= MAXWELL_B,
+-#ifdef NVK_USE_WSI_PLATFORM
++#if defined(NVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       .EXT_present_timing = true,
+ #endif
+       .EXT_primitive_restart_index = true,
+@@ -553,7 +566,7 @@
+       /* VK_KHR_pipeline_executable_properties */
+       .pipelineExecutableInfo = true,
+ 
+-#ifdef NVK_USE_WSI_PLATFORM
++#if defined(NVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_KHR_present_id */
+       .presentId = true,
+ 
+@@ -831,7 +844,7 @@
+       /* VK_NV_shader_sm_builtins */
+       .shaderSMBuiltins = true,
+ 
+-#ifdef NVK_USE_WSI_PLATFORM
++#if defined(NVK_USE_WSI_PLATFORM) && !defined(_WIN32)
+       /* VK_KHR_present_id2 */
+       .presentId2 = true,
+ 
+@@ -1592,6 +1605,7 @@
+    struct vk_properties properties;
+    nvk_get_device_properties(instance, &nvkmd->dev_info, &properties);
+ 
++#ifndef _WIN32
+    if (nvkmd->drm.render_dev) {
+       properties.drmHasRender = true;
+       properties.drmRenderMajor = major(nvkmd->drm.render_dev);
+@@ -1603,6 +1617,7 @@
+       properties.drmPrimaryMajor = major(nvkmd->drm.primary_dev);
+       properties.drmPrimaryMinor = minor(nvkmd->drm.primary_dev);
+    }
++#endif
+ 
+    result = vk_physical_device_init(&pdev->vk, &instance->vk,
+                                     &supported_extensions,
+@@ -1760,6 +1775,21 @@
+    return result;
+ }
+ 
++#ifdef _WIN32
++VkResult
++nvk_enumerate_petra_physical_devices(struct vk_instance *vk_instance)
++{
++   struct vk_physical_device *pdev = NULL;
++   VkResult result = nvk_create_drm_physical_device(vk_instance, NULL, &pdev);
++   if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
++      return VK_SUCCESS;
++   if (result != VK_SUCCESS)
++      return result;
++   list_addtail(&pdev->link, &vk_instance->physical_devices.list);
++   return VK_SUCCESS;
++}
++#endif
++
+ void
+ nvk_physical_device_destroy(struct vk_physical_device *vk_pdev)
+ {
+diff --git a/src/nouveau/vulkan/nvk_physical_device.h b/src/nouveau/vulkan/nvk_physical_device.h
+--- a/src/nouveau/vulkan/nvk_physical_device.h
++++ b/src/nouveau/vulkan/nvk_physical_device.h
+@@ -96,6 +96,9 @@
+ VkResult nvk_create_drm_physical_device(struct vk_instance *vk_instance,
+                                         struct _drmDevice *drm_device,
+                                         struct vk_physical_device **pdev_out);
++#ifdef _WIN32
++VkResult nvk_enumerate_petra_physical_devices(struct vk_instance *vk_instance);
++#endif
+ 
+ void nvk_physical_device_destroy(struct vk_physical_device *vk_device);
+ 
+@@ -105,7 +108,8 @@
+ #if defined(VK_USE_PLATFORM_WAYLAND_KHR) || \
+     defined(VK_USE_PLATFORM_XCB_KHR) || \
+     defined(VK_USE_PLATFORM_XLIB_KHR) || \
+-    defined(VK_USE_PLATFORM_DISPLAY_KHR)
++    defined(VK_USE_PLATFORM_DISPLAY_KHR) || \
++    defined(VK_USE_PLATFORM_WIN32_KHR)
+ #define NVK_USE_WSI_PLATFORM
+ #endif
+ 
+diff --git a/src/nouveau/vulkan/nvk_query_pool.c b/src/nouveau/vulkan/nvk_query_pool.c
+--- a/src/nouveau/vulkan/nvk_query_pool.c
++++ b/src/nouveau/vulkan/nvk_query_pool.c
+@@ -227,7 +227,7 @@
+ static uint32_t *
+ nvk_query_available_map(struct nvk_query_pool *pool, uint32_t query)
+ {
+-   return pool->mem->map + nvk_query_available_offset_B(pool, query);
++   return (uint32_t *)((char *)pool->mem->map + nvk_query_available_offset_B(pool, query));
+ }
+ 
+ static uint64_t
+@@ -246,7 +246,7 @@
+ static struct nvk_query_report *
+ nvk_query_report_map(struct nvk_query_pool *pool, uint32_t query)
+ {
+-   return pool->mem->map + nvk_query_report_offset_B(pool, query);
++   return (struct nvk_query_report *)((char *)pool->mem->map + nvk_query_report_offset_B(pool, query));
+ }
+ 
+ static void
+@@ -1039,7 +1039,7 @@
+                              struct nvk_shader *shader,
+                              const VkAllocationCallbacks *alloc)
+ {
+-   struct nvk_shader *old_shader = p_atomic_cmpxchg(shader_ptr, NULL, shader);
++   struct nvk_shader *old_shader = p_atomic_cmpxchg_ptr(shader_ptr, NULL, shader);
+    if (old_shader == NULL) {
+       return shader;
+    } else {
+diff --git a/src/nouveau/vulkan/nvk_shader.c b/src/nouveau/vulkan/nvk_shader.c
+--- a/src/nouveau/vulkan/nvk_shader.c
++++ b/src/nouveau/vulkan/nvk_shader.c
+@@ -601,7 +601,7 @@
+       memcpy(data, nir->constant_data, nir->constant_data_size);
+ 
+       assert(nir->constant_data_size <= data_size);
+-      memset(data + nir->constant_data_size, 0,
++      memset((char *)data + nir->constant_data_size, 0,
+              data_size - nir->constant_data_size);
+ 
+       shader->data_ptr = data;
+@@ -1274,9 +1274,18 @@
+    struct nvk_device *dev = container_of(vk_dev, struct nvk_device, vk);
+ 
+    nir_shader *mesh_shader = NULL;
+-   nir_shader *shaders[shader_count];
+-   struct nvk_cbuf_map cbuf_maps[shader_count];
+-   memset(cbuf_maps, 0, sizeof(cbuf_maps));
++   nir_shader *shaders_stack[MESA_SHADER_STAGES];
++   struct nvk_cbuf_map cbuf_maps_stack[MESA_SHADER_STAGES];
++   nir_shader **shaders = shader_count <= MESA_SHADER_STAGES
++      ? shaders_stack : malloc(shader_count * sizeof(*shaders));
++   struct nvk_cbuf_map *cbuf_maps = shader_count <= MESA_SHADER_STAGES
++      ? cbuf_maps_stack : malloc(shader_count * sizeof(*cbuf_maps));
++   if (shaders == NULL || cbuf_maps == NULL) {
++      if (shaders != shaders_stack) free(shaders);
++      if (cbuf_maps != cbuf_maps_stack) free(cbuf_maps);
++      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++   memset(cbuf_maps, 0, shader_count * sizeof(*cbuf_maps));
+ 
+    /* Lower shaders, notably lowering I/O. This is a prerequisite for
+     * intershader optimization.
+@@ -1335,10 +1344,14 @@
+          /* Memset the output array */
+          memset(shaders_out, 0, shader_count * sizeof(*shaders_out));
+ 
++         if (shaders != shaders_stack) free(shaders);
++         if (cbuf_maps != cbuf_maps_stack) free(cbuf_maps);
+          return result;
+       }
+    }
+ 
++   if (shaders != shaders_stack) free(shaders);
++   if (cbuf_maps != cbuf_maps_stack) free(cbuf_maps);
+    return VK_SUCCESS;
+ }
+ 
+@@ -1476,11 +1489,11 @@
+    return !blob->out_of_memory;
+ }
+ 
+-#define WRITE_STR(field, ...) ({                               \
++#define WRITE_STR(field, ...) do {                             \
+    memset(field, 0, sizeof(field));                            \
+    UNUSED int i = snprintf(field, sizeof(field), __VA_ARGS__); \
+    assert(i > 0 && i < sizeof(field));                         \
+-})
++} while (0)
+ 
+ static VkResult
+ nvk_shader_get_executable_properties(
+diff --git a/src/nouveau/vulkan/nvk_shader.h b/src/nouveau/vulkan/nvk_shader.h
+--- a/src/nouveau/vulkan/nvk_shader.h
++++ b/src/nouveau/vulkan/nvk_shader.h
+@@ -74,7 +74,7 @@
+ PRAGMA_DIAGNOSTIC_PUSH
+ PRAGMA_DIAGNOSTIC_ERROR(-Wpadded)
+ struct nvk_cbuf {
+-   enum nvk_cbuf_type type;
++   uint8_t type; /* enum nvk_cbuf_type */
+    uint8_t desc_set;
+    uint8_t dynamic_idx;
+    uint8_t _pad;
+diff --git a/src/nouveau/vulkan/nvk_upload_queue.c b/src/nouveau/vulkan/nvk_upload_queue.c
+--- a/src/nouveau/vulkan/nvk_upload_queue.c
++++ b/src/nouveau/vulkan/nvk_upload_queue.c
+@@ -183,7 +183,7 @@
+       });
+ 
+       dst_addr += data_size;
+-      src += data_size;
++      src = (const char *)src + data_size;
+       size -= data_size;
+    }
+ 
+diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
+--- a/src/nouveau/vulkan/nvk_wsi.c
++++ b/src/nouveau/vulkan/nvk_wsi.c
+@@ -3,9 +3,16 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "nvk_wsi.h"
++#include "nvk_device.h"
++#include "nvk_device_memory.h"
+ #include "nvk_instance.h"
+ #include "nvkmd/nvkmd.h"
+ #include "wsi_common.h"
++#ifdef _WIN32
++#include "vk_fence.h"
++#include "vk_sync.h"
++#include "nvkmd/petra/nvkmd_petra.h"
++#endif
+ 
+ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
+ nvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
+@@ -13,6 +20,35 @@
+    VK_FROM_HANDLE(nvk_physical_device, pdev, physicalDevice);
+    return vk_instance_get_proc_addr_unchecked(pdev->vk.instance, pName);
+ }
++
++#ifdef _WIN32
++static bool
++nvk_wsi_petra_can_present(VkDevice _device, void *hwnd)
++{
++   VK_FROM_HANDLE(nvk_device, dev, _device);
++   return nvkmd_petra_wsi_can_present(dev->nvkmd, hwnd);
++}
++
++static bool
++nvk_wsi_petra_present(VkDevice _device, VkDeviceMemory _mem, void *hwnd,
++                      uint32_t width, uint32_t height, uint32_t row_pitch,
++                      VkFormat format, bool vsync, bool premul_alpha,
++                      VkFence _fence)
++{
++   VK_FROM_HANDLE(nvk_device, dev, _device);
++   VK_FROM_HANDLE(nvk_device_memory, mem, _mem);
++   VK_FROM_HANDLE(vk_fence, fence, _fence);
++   if (fence) {
++      struct vk_sync *sync = vk_fence_get_active_sync(fence);
++      if (sync)
++         vk_sync_wait(&dev->vk, sync, 0, VK_SYNC_WAIT_COMPLETE, UINT64_MAX);
++   }
++   uint32_t fmt = (format == VK_FORMAT_R8G8B8A8_UNORM ||
++                   format == VK_FORMAT_R8G8B8A8_SRGB) ? 1u : 0u;
++   return nvkmd_petra_wsi_present(dev->nvkmd, mem->mem, hwnd, width, height,
++                                  row_pitch, fmt, vsync, premul_alpha);
++}
++#endif
+ 
+ VkResult
+ nvk_init_wsi(struct nvk_physical_device *pdev)
+@@ -23,7 +59,11 @@
+    if (pdev->vk.instance->enabled_extensions.KHR_display)
+       display_fd = nvkmd_pdev_get_drm_primary_fd(pdev->nvkmd);
+    struct wsi_device_options wsi_options = {
++#ifdef _WIN32
++      .sw_device = true
++#else
+       .sw_device = false
++#endif
+    };
+    result = wsi_device_init(&pdev->wsi_device,
+                             nvk_physical_device_to_handle(pdev),
+@@ -37,6 +77,11 @@
+    pdev->wsi_device.supports_scanout = false;
+    pdev->wsi_device.supports_modifiers =
+       pdev->vk.supported_extensions.table.EXT_image_drm_format_modifier;
++#ifdef _WIN32
++   pdev->wsi_device.win32.petra_can_present = nvk_wsi_petra_can_present;
++   pdev->wsi_device.win32.petra_present = nvk_wsi_petra_present;
++   pdev->wsi_device.win32.petra_vram_wsi = (pdev->info.vram_size_B > 0);
++#endif
+ 
+    pdev->vk.wsi_device = &pdev->wsi_device;
+ 
+diff --git a/src/nouveau/vulkan/nvkmd/nvkmd.c b/src/nouveau/vulkan/nvkmd/nvkmd.c
+--- a/src/nouveau/vulkan/nvkmd/nvkmd.c
++++ b/src/nouveau/vulkan/nvkmd/nvkmd.c
+@@ -4,13 +4,17 @@
+  */
+ 
+ #include "nvkmd.h"
++#ifdef _WIN32
++#include "petra/nvkmd_petra.h"
++#else
+ #include "nouveau/nvkmd_nouveau.h"
++#include <unistd.h>
++#endif
+ #include "nv_push.h"
+ #include "util/cache_ops.h"
+ #include "util/u_math.h"
+ 
+ #include <inttypes.h>
+-#include <unistd.h>
+ 
+ static void
+ nvkmd_dev_add_mem(struct nvkmd_dev *dev,
+@@ -88,8 +92,13 @@
+                               enum nvk_debug debug_flags,
+                               struct nvkmd_pdev **pdev_out)
+ {
++#ifdef _WIN32
++   (void)drm_device;
++   return nvkmd_petra_try_create_pdev(log_obj, debug_flags, pdev_out);
++#else
+    return nvkmd_nouveau_try_create_pdev(drm_device, log_obj,
+                                         debug_flags, pdev_out);
++#endif
+ }
+ 
+ VkResult MUST_CHECK
+@@ -289,8 +298,8 @@
+    nvkmd_mem_sync_map_from_gpu(mem, mem_offset_B, dump_size_B);
+ 
+    struct nv_push push = {
+-      .start = mem->map + mem_offset_B,
+-      .end = mem->map + mem_offset_B + dump_size_B,
++      .start = (uint32_t *)((char *)mem->map + mem_offset_B),
++      .end = (uint32_t *)((char *)mem->map + mem_offset_B + dump_size_B),
+    };
+    vk_push_print(fp, &push, &dev->pdev->dev_info);
+ 
+@@ -464,7 +473,7 @@
+ 
+    if (util_has_cache_ops()) {
+       void *map = client_map ? mem->client_map : mem->map;
+-      util_flush_range(map + offset_B, range_B);
++      util_flush_range((char *)map + offset_B, range_B);
+    } else {
+       mem->ops->sync_to_gpu(mem, offset_B, range_B);
+    }
+@@ -483,7 +492,7 @@
+ 
+    if (util_has_cache_ops()) {
+       void *map = client_map ? mem->client_map : mem->map;
+-      util_flush_inval_range(map + offset_B, range_B);
++      util_flush_inval_range((char *)map + offset_B, range_B);
+    } else {
+       mem->ops->sync_from_gpu(mem, offset_B, range_B);
+    }
+diff --git a/src/nouveau/vulkan/rust/video/decode/h264.rs b/src/nouveau/vulkan/rust/video/decode/h264.rs
+--- a/src/nouveau/vulkan/rust/video/decode/h264.rs
++++ b/src/nouveau/vulkan/rust/video/decode/h264.rs
+@@ -617,15 +617,15 @@
+         nvh264.set_log2_max_frame_num_minus4(
+             sps.log2_max_frame_num_minus4.into(),
+         );
+-        nvh264.set_chroma_format_idc(sps.chroma_format_idc);
+-        nvh264.set_pic_order_cnt_type(sps.pic_order_cnt_type);
++        nvh264.set_chroma_format_idc(sps.chroma_format_idc as u32);
++        nvh264.set_pic_order_cnt_type(sps.pic_order_cnt_type as u32);
+         nvh264.set_pic_init_qp_minus26(pps.pic_init_qp_minus26.into());
+         nvh264.set_chroma_qp_index_offset(pps.chroma_qp_index_offset.into());
+         nvh264.set_second_chroma_qp_index_offset(
+             pps.second_chroma_qp_index_offset.into(),
+         );
+ 
+-        nvh264.set_weighted_bipred_idc(pps.weighted_bipred_idc);
++        nvh264.set_weighted_bipred_idc(pps.weighted_bipred_idc as u32);
+         nvh264.set_frame_num(std_pic_info.frame_num.into());
+ 
+         nvh264.CurrFieldOrderCnt[0] = if std_pic_info.PicOrderCnt[0] != i32::MAX
+diff --git a/src/vulkan/util/vk_dispatch_table_gen.py b/src/vulkan/util/vk_dispatch_table_gen.py
+--- a/src/vulkan/util/vk_dispatch_table_gen.py
++++ b/src/vulkan/util/vk_dispatch_table_gen.py
+@@ -593,7 +593,7 @@
+ 
+ static bool vk_function_is_stub(PFN_vkVoidFunction func)
+ {
+-   return (func == vk_entrypoint_stub) || (get_function_target(func) == get_function_target(vk_entrypoint_stub));
++   return (func == NULL) || (func == vk_entrypoint_stub) || (get_function_target(func) == get_function_target(vk_entrypoint_stub));
+ }
+ #endif
+ 
+@@ -610,7 +610,6 @@
+         memset(dispatch_table, 0, sizeof(*dispatch_table));
+         for (unsigned i = 0; i < ARRAY_SIZE(${type}_compaction_table); i++) {
+ #ifdef _MSC_VER
+-            assert(entry[i] != NULL);
+             if (vk_function_is_stub(entry[i]))
+ #else
+             if (entry[i] == NULL)
+@@ -624,7 +623,6 @@
+         for (unsigned i = 0; i < ARRAY_SIZE(${type}_compaction_table); i++) {
+             unsigned disp_index = ${type}_compaction_table[i];
+ #ifdef _MSC_VER
+-            assert(entry[i] != NULL);
+             if (disp[disp_index] == NULL && !vk_function_is_stub(entry[i]))
+ #else
+             if (disp[disp_index] == NULL)
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -2886,7 +2886,7 @@
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      if (wsi->sw && !swapchain->image_info.petra_vram) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+@@ -3075,6 +3075,22 @@
+ {
+    return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                  0 /* deny_props */, type_bits);
++}
++
++static uint32_t
++wsi_select_petra_vram_memory_type(const struct wsi_device *wsi,
++                                  uint32_t type_bits)
++{
++   /* Prefer BAR-visible VRAM (DEVICE_LOCAL | HOST_VISIBLE) so discrete GPUs
++    * with a partial BAR1 aperture (e.g. RTX 3080 Ti 256 MB BAR1) place linear
++    * swapchain blit buffers in CPU/display-visible VRAM. */
++   uint32_t vis = wsi_select_memory_type(
++      wsi,
++      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
++      0 /* deny_props */, type_bits);
++   if (vis != UINT32_MAX)
++      return vis;
++   return wsi_select_device_memory_type(wsi, type_bits);
+ }
+ 
+ static uint32_t
+@@ -3587,10 +3603,12 @@
+    if (result != VK_SUCCESS)
+       return result;
+ 
+-   result = chain->wsi->MapMemory(chain->device, image->blit.memory,
+-                                  0, VK_WHOLE_SIZE, 0, &image->cpu_map);
+-   if (result != VK_SUCCESS)
+-      return result;
++   if (!info->petra_vram) {
++      result = chain->wsi->MapMemory(chain->device, image->blit.memory,
++                                     0, VK_WHOLE_SIZE, 0, &image->cpu_map);
++      if (result != VK_SUCCESS)
++         return result;
++   }
+ 
+    return VK_SUCCESS;
+ }
+@@ -3633,9 +3651,11 @@
+                                  1 /* size_align */,
+                                  info);
+ 
+-      info->select_blit_dst_memory_type = wsi_select_host_memory_type;
++      info->select_blit_dst_memory_type = params->petra_vram
++         ? wsi_select_petra_vram_memory_type : wsi_select_host_memory_type;
+       info->select_image_memory_type = wsi_select_device_memory_type;
+       info->create_mem = wsi_create_cpu_buffer_image_mem;
++      info->petra_vram = params->petra_vram;
+    } else {
+       /* Force the image to be linear */
+       info->create.tiling = VK_IMAGE_TILING_LINEAR;
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -145,6 +145,13 @@
+       VkResult (*create_image_memory)(VkDevice device, void *resource,
+                                       const VkAllocationCallbacks *alloc,
+                                       VkDeviceMemory *out);
++      /* PetraOS zero-copy VRAM swapchain present hooks. */
++      bool (*petra_can_present)(VkDevice device, void *hwnd);
++      bool (*petra_present)(VkDevice device, VkDeviceMemory mem, void *hwnd,
++                            uint32_t width, uint32_t height, uint32_t row_pitch,
++                            VkFormat format, bool vsync, bool premul_alpha,
++                            VkFence fence);
++      bool petra_vram_wsi;
+    } win32;
+ 
+    struct {
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -59,6 +59,7 @@
+    struct wsi_base_image_params base;
+ 
+    uint8_t *(*alloc_shm)(struct wsi_image *image, unsigned size);
++   bool petra_vram;
+ };
+ 
+ struct wsi_drm_image_params {
+@@ -107,6 +108,7 @@
+    bool explicit_sync;
+ 
+    bool prime_use_linear_modifier;
++   bool petra_vram;
+ 
+    /* Not really part of VkImageCreateInfo but needed to figure out the
+     * number of planes we need to bind.
+diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win32.cpp
+--- a/src/vulkan/wsi/wsi_common_win32.cpp
++++ b/src/vulkan/wsi/wsi_common_win32.cpp
+@@ -107,6 +107,11 @@
+    uint64_t                     flip_sequence;
+    VkResult                     status;
+    VkExtent2D                 extent;
++   VkFormat                   format;
++   bool                       petra_vram;
++   bool                       premul_alpha;
++   int32_t                    last_presented_idx;
++   int32_t                    prev_presented_idx;
+    HWND wnd;
+    HDC chain_dc;
+    struct wsi_win32_image     images[0];
+@@ -191,6 +196,9 @@
+        * expose more than two image per swapchain.
+        */
+       caps->surfaceCapabilities.minImageCount = caps->surfaceCapabilities.maxImageCount = 2;
++   } else if (wsi_device->win32.petra_vram_wsi) {
++      caps->surfaceCapabilities.minImageCount = 3;
++      caps->surfaceCapabilities.maxImageCount = 0;
+    } else {
+       caps->surfaceCapabilities.minImageCount = 1;
+       /* Software callbacke, there is no real maximum */
+@@ -212,9 +220,12 @@
+    caps->surfaceCapabilities.maxImageArrayLayers = 1;
+ 
+    caps->surfaceCapabilities.supportedCompositeAlpha =
+-      VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
+-      VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
+-      VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR;
++      wsi_device->win32.petra_vram_wsi
++         ? (VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
++            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR)
++         : (VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR |
++            VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR |
++            VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR);
+ 
+    VkImageUsageFlags image_usage = wsi_caps_get_image_usage();
+ 
+@@ -417,7 +428,10 @@
+ {
+    const VkPresentModeKHR *array;
+    size_t array_size;
+-   if (wsi_device->sw || !wsi_device->win32.get_d3d12_command_queue) {
++   if (wsi_device->win32.petra_vram_wsi) {
++      array = present_modes_dxgi;
++      array_size = ARRAY_SIZE(present_modes_dxgi);
++   } else if (wsi_device->sw || !wsi_device->win32.get_d3d12_command_queue) {
+       array = present_modes_gdi;
+       array_size = ARRAY_SIZE(present_modes_gdi);
+    } else {
+@@ -558,6 +572,45 @@
+    return VK_SUCCESS;
+ }
+ 
++static bool
++wsi_win32_image_init_gdi(struct wsi_win32_swapchain *chain,
++                         struct wsi_win32_image *image)
++{
++   if (!chain->chain_dc) {
++      chain->chain_dc = GetDC(chain->wnd);
++      if (!chain->chain_dc)
++         return false;
++   }
++   if (!image->sw.dc) {
++      image->sw.dc = CreateCompatibleDC(chain->chain_dc);
++      if (!image->sw.dc)
++         return false;
++   }
++   if (!image->sw.bmp) {
++      BITMAPINFO info = { 0 };
++      info.bmiHeader.biSize = sizeof(BITMAPINFO);
++      info.bmiHeader.biWidth = chain->extent.width;
++      info.bmiHeader.biHeight = -(LONG)chain->extent.height;
++      info.bmiHeader.biPlanes = 1;
++      info.bmiHeader.biBitCount = 32;
++      info.bmiHeader.biCompression = BI_RGB;
++
++      HBITMAP bmp = CreateDIBSection(image->sw.dc, &info, DIB_RGB_COLORS,
++                                     &image->sw.ppvBits, NULL, 0);
++      if (!bmp || !image->sw.ppvBits)
++         return false;
++
++      SelectObject(image->sw.dc, bmp);
++
++      BITMAP header;
++      int status = GetObject(bmp, sizeof(BITMAP), &header);
++      (void)status;
++      image->sw.bmp_row_pitch = header.bmWidthBytes;
++      image->sw.bmp = bmp;
++   }
++   return true;
++}
++
+ static VkResult
+ wsi_win32_image_init(VkDevice device_h,
+                      struct wsi_win32_swapchain *chain,
+@@ -574,31 +627,11 @@
+    chain->wnd = win32_surface->hwnd;
+    image->chain = chain;
+ 
+-   if (chain->dxgi)
++   if (chain->dxgi || chain->petra_vram)
+       return VK_SUCCESS;
+ 
+-   chain->chain_dc = GetDC(chain->wnd);
+-   image->sw.dc = CreateCompatibleDC(chain->chain_dc);
+-   HBITMAP bmp = NULL;
+-
+-   BITMAPINFO info = { 0 };
+-   info.bmiHeader.biSize = sizeof(BITMAPINFO);
+-   info.bmiHeader.biWidth = create_info->imageExtent.width;
+-   info.bmiHeader.biHeight = -create_info->imageExtent.height;
+-   info.bmiHeader.biPlanes = 1;
+-   info.bmiHeader.biBitCount = 32;
+-   info.bmiHeader.biCompression = BI_RGB;
+-
+-   bmp = CreateDIBSection(image->sw.dc, &info, DIB_RGB_COLORS, &image->sw.ppvBits, NULL, 0);
+-   assert(bmp && image->sw.ppvBits);
+-
+-   SelectObject(image->sw.dc, bmp);
+-
+-   BITMAP header;
+-   int status = GetObject(bmp, sizeof(BITMAP), &header);
+-   (void)status;
+-   image->sw.bmp_row_pitch = header.bmWidthBytes;
+-   image->sw.bmp = bmp;
++   if (!wsi_win32_image_init_gdi(chain, image))
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+    return VK_SUCCESS;
+ }
+@@ -625,10 +658,27 @@
+    struct wsi_win32_swapchain *chain =
+       (struct wsi_win32_swapchain *) drv_chain;
+ 
++   if (chain->prev_presented_idx >= 0 || chain->last_presented_idx >= 0) {
++      mtx_lock(&chain->acquire_mutex);
++      if (chain->prev_presented_idx >= 0 &&
++          (uint32_t)chain->prev_presented_idx < chain->base.image_count) {
++         chain->images[chain->prev_presented_idx].state = WSI_IMAGE_IDLE;
++      }
++      if (chain->last_presented_idx >= 0 &&
++          (uint32_t)chain->last_presented_idx < chain->base.image_count) {
++         chain->images[chain->last_presented_idx].state = WSI_IMAGE_IDLE;
++      }
++      u_cnd_monotonic_broadcast(&chain->acquire_cond);
++      mtx_unlock(&chain->acquire_mutex);
++      chain->prev_presented_idx = -1;
++      chain->last_presented_idx = -1;
++   }
++
+    for (uint32_t i = 0; i < chain->base.image_count; i++)
+       wsi_win32_image_finish(chain, allocator, &chain->images[i]);
+ 
+-   DeleteDC(chain->chain_dc);
++   if (chain->chain_dc)
++      DeleteDC(chain->chain_dc);
+ 
+    if (chain->surface->current_swapchain == chain)
+       chain->surface->current_swapchain = NULL;
+@@ -837,6 +887,81 @@
+ 
+    if (chain->dxgi)
+       return wsi_win32_queue_present_dxgi(chain, image, damage);
++
++   if (chain->petra_vram) {
++      VkDeviceMemory mem = (image->base.blit.buffer != VK_NULL_HANDLE)
++         ? image->base.blit.memory : image->base.memory;
++      bool vsync = (chain->base.present_mode == VK_PRESENT_MODE_FIFO_KHR);
++      VkFence fence = chain->base.fences ? chain->base.fences[image_index] : VK_NULL_HANDLE;
++      if (chain->base.wsi->win32.petra_present(chain->base.device, mem, chain->wnd,
++                                               chain->extent.width, chain->extent.height,
++                                               image->base.row_pitches[0],
++                                               chain->format, vsync, chain->premul_alpha,
++                                               fence)) {
++         if (chain->base.image_count >= 3) {
++            mtx_lock(&chain->acquire_mutex);
++            image->state = WSI_IMAGE_QUEUED;
++            if (chain->prev_presented_idx >= 0 &&
++                (uint32_t)chain->prev_presented_idx != image_index) {
++               chain->images[chain->prev_presented_idx].state = WSI_IMAGE_IDLE;
++               u_cnd_monotonic_broadcast(&chain->acquire_cond);
++            }
++            chain->prev_presented_idx = chain->last_presented_idx;
++            chain->last_presented_idx = (int32_t)image_index;
++            mtx_unlock(&chain->acquire_mutex);
++         } else if (chain->base.image_count == 2) {
++            mtx_lock(&chain->acquire_mutex);
++            image->state = WSI_IMAGE_QUEUED;
++            if (chain->last_presented_idx >= 0 &&
++                (uint32_t)chain->last_presented_idx != image_index) {
++               chain->images[chain->last_presented_idx].state = WSI_IMAGE_IDLE;
++               u_cnd_monotonic_broadcast(&chain->acquire_cond);
++            }
++            chain->last_presented_idx = (int32_t)image_index;
++            mtx_unlock(&chain->acquire_mutex);
++         } else {
++            wsi_win32_set_image_idle(chain, image);
++         }
++         return chain->status;
++      }
++
++      /* Zero-copy present failed: disable zero-copy on this swapchain and fall back to GDI. */
++      chain->petra_vram = false;
++      chain->base.image_info.petra_vram = false;
++      if (chain->prev_presented_idx >= 0 &&
++          (uint32_t)chain->prev_presented_idx < chain->base.image_count &&
++          (uint32_t)chain->prev_presented_idx != image_index) {
++         wsi_win32_set_image_idle(chain, &chain->images[chain->prev_presented_idx]);
++      }
++      if (chain->last_presented_idx >= 0 &&
++          (uint32_t)chain->last_presented_idx < chain->base.image_count &&
++          (uint32_t)chain->last_presented_idx != image_index) {
++         wsi_win32_set_image_idle(chain, &chain->images[chain->last_presented_idx]);
++      }
++      chain->prev_presented_idx = -1;
++      chain->last_presented_idx = -1;
++      if (fence != VK_NULL_HANDLE) {
++         chain->base.wsi->WaitForFences(chain->base.device, 1, &fence, true, ~0ull);
++      }
++   }
++
++   if (!image->base.cpu_map) {
++      VkDeviceMemory mem = (image->base.blit.buffer != VK_NULL_HANDLE)
++         ? image->base.blit.memory : image->base.memory;
++      if (chain->base.wsi->MapMemory(chain->base.device, mem, 0, VK_WHOLE_SIZE,
++                                     0, &image->base.cpu_map) != VK_SUCCESS) {
++         wsi_win32_set_image_idle(chain, image);
++         chain->status = VK_ERROR_OUT_OF_DATE_KHR;
++         return chain->status;
++      }
++   }
++   if (!image->sw.ppvBits || !chain->chain_dc) {
++      if (!wsi_win32_image_init_gdi(chain, image)) {
++         wsi_win32_set_image_idle(chain, image);
++         chain->status = VK_ERROR_MEMORY_MAP_FAILED;
++         return chain->status;
++      }
++   }
+ 
+    char *ptr = (char *)image->base.cpu_map;
+    char *dptr = (char *)image->sw.ppvBits;
+@@ -943,7 +1068,18 @@
+ 
+    assert(create_info->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
+ 
+-   const unsigned num_images = create_info->minImageCount;
++   bool supports_dxgi = wsi->dxgi.factory &&
++                        wsi->dxgi.dcomp &&
++                        wsi->wsi->win32.get_d3d12_command_queue;
++   bool use_petra_vram = !supports_dxgi &&
++                         wsi_device->win32.petra_can_present &&
++                         wsi_device->win32.petra_present &&
++                         create_info->imageExtent.width <= 4096 &&
++                         create_info->imageExtent.height <= 4096 &&
++                         wsi_device->win32.petra_can_present(device, surface->base.hwnd);
++   const unsigned num_images = (use_petra_vram && create_info->minImageCount < 3u)
++      ? 3u : create_info->minImageCount;
++
+    struct wsi_win32_swapchain *chain;
+    size_t size = sizeof(*chain) + num_images * sizeof(chain->images[0]);
+ 
+@@ -975,11 +1111,10 @@
+ 
+    struct wsi_cpu_image_params cpu_image_params = {
+       { WSI_IMAGE_TYPE_CPU },
++      NULL,
++      use_petra_vram,
+    };
+ 
+-   bool supports_dxgi = wsi->dxgi.factory &&
+-                        wsi->dxgi.dcomp &&
+-                        wsi->wsi->win32.get_d3d12_command_queue;
+    struct wsi_base_image_params *image_params = supports_dxgi ?
+       &dxgi_image_params.base : &cpu_image_params.base;
+ 
+@@ -1000,6 +1135,13 @@
+    chain->base.queue_present = wsi_win32_queue_present;
+    chain->base.present_mode = wsi_swapchain_get_present_mode(wsi_device, create_info);
+    chain->extent = create_info->imageExtent;
++   chain->format = create_info->imageFormat;
++   chain->petra_vram = use_petra_vram;
++   chain->premul_alpha =
++      (create_info->compositeAlpha == VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) ||
++      (create_info->compositeAlpha == VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR);
++   chain->last_presented_idx = -1;
++   chain->prev_presented_idx = -1;
+ 
+    chain->wsi = wsi;
+    chain->status = VK_SUCCESS;

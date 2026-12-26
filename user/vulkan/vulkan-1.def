@@ -1,0 +1,17 @@
+LIBRARY vulkan-1
+EXPORTS
+    vkGetInstanceProcAddr
+    vkGetDeviceProcAddr
+    vkCreateInstance
+    vkDestroyInstance
+    vkEnumerateInstanceVersion
+    vkEnumerateInstanceExtensionProperties
+    vkEnumerateInstanceLayerProperties
+    vkEnumerateDeviceLayerProperties
+    vkEnumeratePhysicalDevices
+    vkGetPhysicalDeviceProperties
+    vkGetPhysicalDeviceFeatures
+    vkGetPhysicalDeviceQueueFamilyProperties
+    vkGetPhysicalDeviceMemoryProperties
+    vkCreateDevice
+    vkDestroyDevice

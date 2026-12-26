@@ -1,0 +1,40 @@
+# Changelog
+
+## PetraOS 0.5 — Initial Public Release
+
+First public release of PetraOS, an experimental bare-metal 64-bit x86-64 UEFI operating system that runs unmodified Windows programs natively without Windows, Linux, or Wine.
+
+### Kernel, Boot & Core Runtime
+- Bare-metal x86-64 UEFI bootloader (`BOOTX64.EFI`) with a graphical boot progress screen (`Esc` toggles live file-load log).
+- Multiprocessor support (ACPI MADT, up to 64 logical CPUs) with AVX, AVX2, and AVX-512 state saving (`XSAVEOPT`), 4-level paging, and a 1000 Hz preemptive scheduler with fair FIFO mutexes and priority inheritance.
+- Native PE32+ (64-bit) and PE32 (32-bit WoW64) executable/DLL loader with W^X protections, relocations, TLS, and ring-3 exception delivery.
+- Clean-room user-mode system DLLs: `ntdll.dll` (x64 stack unwinding, SEH/VEH, heap), `ucrtbase.dll`, `vcruntime140.dll`, `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH & RTTI), `dwrite.dll` (DirectWrite + Unicode font fallback), `vulkan-1.dll`, `glu32.dll` (OpenGL Utility polygon tessellator), plus 32-bit `SysWOW64` counterparts.
+- Broad Win32 API implementation covering files, coherent memory-mapped sections, IOCP, overlapped named pipes, fibers, registry, ConPTY (`CreatePseudoConsole`), `ReadDirectoryChangesW`, custom title bars (`WM_NCCALCSIZE`/`WM_NCHITTEST`), raw mouse/keyboard input, DirectInput 8 (`dinput8` keyboard & mouse state), and native Open/Save/Pick-Folder dialogs (`comdlg32` & COM `IFileDialog`).
+- Live compatibility diagnostics and user-mode shim generator (`shimfix.exe` + **Settings > Compatibility**).
+- Kernel ChaCha20 CSPRNG (`RDSEED`/`RDRAND` seeded with fast key erasure and RFC 8439 self-test) backing `ProcessPrng`, `BCryptGenRandom`, `CryptGenRandom`, `RtlGenRandom`, TCP ISNs, Dev Mode nonces, and WPA2-PSK SNonces.
+- In-RAM `kexec` kernel hot-reload and opt-in HMAC-authenticated LAN Dev Mode (`dev on`, `petra push-os`, `petra screen`, `petra exec`, etc.).
+
+### Graphics, Display & Direct3D / Vulkan
+- **AMD GPU driver (`amdgpu`):** Full bare-metal Navi 21 (RX 6900 XT) bring-up via PSP 11.0.7 + SMU 11.0.7, multi-VMID GPUVM (`1..7` for Vulkan, `0` for compute), MEC0 Wave32 GPU desktop compositor, double-buffered DCN 3.0 VSync flips, and zero-copy VRAM Vulkan WSI; plus RDNA 3 Phoenix / Hawk Point (Radeon 780M/760M/740M, GFX11) support.
+- **NVIDIA GPU driver (`nvgpu`):** Bare-metal Ampere GA102 (RTX 3080 Ti) bring-up with signed `r535.113.01` GSP-RM firmware, 5-level 49-bit GMMU, GPFIFO/2D/CE/3D channels, hardware-accelerated GPU desktop compositor (`FERMI_TWOD_A` + `AMPERE_DMA_COPY_B`), zero-copy VRAM Vulkan WSI for windowed and fullscreen apps, GPU bilinear resolution scaling, and NVDisplay 5.0 EDID & HDMI/DP audio.
+- **Vulkan & Direct3D:** Mesa 26.3.1 RADV + ACO (`vulkan_radeon.dll`) and Mesa 26.3.1 NVK + NAK (`vulkan_nouveau.dll`), built for both 64-bit and 32-bit (`SysWOW64`), paired with DXVK for Direct3D 8, 9, 10, and 11 support.
+- High-refresh display support (up to 100 Hz) and automatic CPU compositing fallback on UEFI GOP when no supported GPU is active.
+
+### Desktop & Built-In Programs
+- Kernel-native compositing desktop with custom window theme, taskbar, configurable Applications menu, `Super+Space` command palette (launcher, window switcher, file search, calculator, commands, AI quick questions), clipboard, and tear-free PNG screenshots.
+- Built-in terminal and `cmd.exe` supporting Tab completion and `.cmd`, `.bat`, and `.sh` scripts.
+- Included apps: File Manager (`files.exe` with multi-select and recursive copy/delete), Text Editor (`edit.exe`), Web Browser (`browser.exe` powered by litehtml, QuickJS-NG, TLS, WebP/SVG/PNG/JPEG), Image Viewer (`images.exe`), Media Player (`player.exe`), HD Screen Recorder (`recorder.exe` with OpenH264 + FDK-AAC + audio loopback), Paint (`paint.exe`), Calculator (`calc.exe`), Clock (`clock.exe`), Resource Monitor (`monitor.exe` with per-process CPU/RAM/VRAM telemetry), Settings (`settings.exe`), ZIP utility (`zip.exe`), and TinyCC C compiler (`tcc.exe`).
+
+### AI-Native OS Features
+- System AI Bus (`\\.\pipe\ai`) backed by local GGUF models (`petrallm` on AMD RX 6900 XT RDNA 2 shaders or AVX2 CPU, tested with Qwen 2.5 and Qwen4-35B-A3B) or optional cloud providers (OpenAI, Anthropic, Google Gemini, custom HTTP).
+- Petra AI Chat (`chat.exe`) with conversation history, token/context stats, and `Super+Space` quick answers.
+- Kernel-native Computer Use (`PetraUiTreeQuery` / `PetraUiSendInput` / `cu.exe`) that reads live window text and controls directly without screenshots, guarded by per-action user permissions and UIPI.
+- Copy-on-write transactional sandboxes (`tx run/diff/commit/discard`) with configurable network isolation and taskbar commit/discard controls.
+- Privacy Path Tags protecting `W:\`, `C:\private`, and user-configured folders by blocking outbound network access for any process that reads them and forcing related AI queries to stay local.
+- Global AI off switch and full prompt/permission controls in Settings.
+
+### Hardware, Storage, Networking & Audio
+- **Storage & Filesystems:** Multi-controller NVMe, SATA AHCI, and USB 2.0/3.x Mass Storage; read/write exFAT (strictly restricted to partitions labeled `PETRAOS`) and strictly read-only NTFS (`W:`) with WOF decompression.
+- **USB:** Multi-controller xHCI (USB 3.x/2.x), hubs, HID keyboards & mice, runtime hotplug, and USB Audio.
+- **Networking:** IPv4, ARP, UDP, TCP, DHCP, DNS; Intel `e1000`/`e1000e`/`igb` Ethernet driver; vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP and Intel Wi-Fi 6 AX201/AX200 driver + Settings Wi-Fi UI.
+- **Audio:** 48 kHz integer kernel mixer (WASAPI, WinMM & XAudio 2.7 PCM voices), USB Audio (UAC1/UAC2), Intel HD Audio analog codecs, and GPU HDMI/DisplayPort audio with monitor ELD detection.

@@ -1,0 +1,13 @@
+LIBRARY glu32
+EXPORTS
+    gluNewTess
+    gluDeleteTess
+    gluTessBeginPolygon
+    gluTessEndPolygon
+    gluTessBeginContour
+    gluTessEndContour
+    gluTessVertex
+    gluTessCallback
+    gluTessProperty
+    gluGetTessProperty
+    gluTessNormal

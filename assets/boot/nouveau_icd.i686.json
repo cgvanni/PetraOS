@@ -1,0 +1,8 @@
+{
+    "ICD": {
+        "api_version": "1.4.363",
+        "library_arch": "32",
+        "library_path": "C:\\PetraOS\\system\\SysWOW64\\vulkan_nouveau.dll"
+    },
+    "file_format_version": "1.0.1"
+}

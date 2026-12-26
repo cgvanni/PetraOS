@@ -1,0 +1,724 @@
+Changes to litehtml v0.10 for the PetraOS browser, applied by tools/fetch.py.
+litehtml is distributed under the BSD 3-clause licence (third_party/litehtml/LICENSE).
+
+1. css::find_candidates(): indexed selector lookup + ancestor bloom filter.
+2. render_item::layout_result: formatting-context layout pass memoization for deep flex/table trees.
+3. string_id.cpp, render_item::begin_layout(): thread-safe deque storage and thread-local pass ids.
+4. render_item::calc_extent(): vertical extent culling for paint and hit testing.
+5. flex_line.cpp / render_flex.cpp: guard 0/0 NaN in distribute_free_space_shrink when flex-basis is 0 and empty m_lines division.
+
+
+--- a/include/litehtml/el_anchor.h
++++ b/include/litehtml/el_anchor.h
+@@ -11,7 +11,7 @@
+ 		explicit el_anchor(const std::shared_ptr<litehtml::document>& doc);
+ 
+ 		void	on_click() override;
+-		void	apply_stylesheet(const litehtml::css& stylesheet) override;
++		void	apply_stylesheet(const litehtml::css& stylesheet, ancestor_filter& ancestors) override;
+ 	};
+ }
+ 
+
+--- a/include/litehtml/element.h
++++ b/include/litehtml/element.h
+@@ -87,7 +87,9 @@
+ 
+ 		virtual void				set_attr(const char* name, const char* val);
+ 		virtual const char*			get_attr(const char* name, const char* def = nullptr) const;
+-		virtual void				apply_stylesheet(const litehtml::css& stylesheet);
++		void						apply_stylesheet(const litehtml::css& stylesheet);
++		virtual void				apply_stylesheet(const litehtml::css& stylesheet, ancestor_filter& ancestors);
++		virtual void				count_ancestor_keys(ancestor_filter& ancestors, int count) const {}
+ 		virtual void				refresh_styles();
+ 		virtual bool				is_white_space() const;
+ 		virtual bool				is_space() const;
+
+--- a/include/litehtml/html_tag.h
++++ b/include/litehtml/html_tag.h
+@@ -49,7 +49,8 @@
+ 
+ 		void				set_attr(const char* name, const char* val) override;
+ 		const char*			get_attr(const char* name, const char* def = nullptr) const override;
+-		void				apply_stylesheet(const litehtml::css& stylesheet) override;
++		void				apply_stylesheet(const litehtml::css& stylesheet, ancestor_filter& ancestors) override;
++		void				count_ancestor_keys(ancestor_filter& ancestors, int count) const override;
+ 		void				refresh_styles() override;
+ 
+ 		bool				is_white_space() const override;
+
+--- a/include/litehtml/render_item.h
++++ b/include/litehtml/render_item.h
+@@ -27,7 +27,32 @@
+         margins						                m_borders;
+         position					                m_pos;
+         bool                                        m_skip;
++		// Vertical range that this item and its descendants can occupy, relative to the parent like
++		// m_pos. Drawing and hit testing leave items out whose range does not contain the place.
++		static constexpr pixel_t					extent_unbounded = 1e8f;
++		pixel_t										m_extent_top = -extent_unbounded;
++		pixel_t										m_extent_bottom = extent_unbounded;
++
++		void add_extent(const render_item& child, pixel_t offset);
+         std::vector<std::shared_ptr<render_item>>   m_positioned;
++
++		struct layout_result
++		{
++			containing_block_context cb;
++			bool second_pass;
++			pixel_t x, y;
++			rendered_width ret;
++			position pos;
++			margins margin, padding, border;
++		};
++		static const size_t						no_layout = (size_t) -1;
++		static thread_local unsigned				s_layout_pass;
++		std::vector<layout_result>					m_layouts;
++		unsigned									m_layout_pass = 0;
++		size_t										m_layout_placed = no_layout;
++		size_t										m_layout_wanted = no_layout;
++
++		void place_descendants();
+     	std::shared_ptr<scroll_view>				m_scroll_view;
+ 
+ 		containing_block_context calculate_containing_block_context(const containing_block_context& cb_context);
+@@ -434,6 +459,10 @@
+ 
+ 		rendered_width render(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
+ 							  formatting_context* fmt_ctx, bool second_pass = false);
++		static void begin_layout();
++		void end_layout();
++		virtual void calc_extent();
++		bool is_in_extent(pixel_t top, pixel_t bottom) const { return m_extent_top < bottom && m_extent_bottom > top; }
+ 		void apply_relative_shift(const containing_block_context &containing_block_size);
+         void calc_outlines( pixel_t parent_width );
+         pixel_t calc_auto_margins(pixel_t parent_width);	// returns left margin
+
+--- a/include/litehtml/render_table.h
++++ b/include/litehtml/render_table.h
+@@ -25,6 +25,7 @@
+ 		}
+ 		void draw_children(uint_ptr hdc, pixel_t x, pixel_t y, const position* clip, draw_flag flag, int zindex) override;
+ 		pixel_t get_draw_vertical_offset() override;
++		void calc_extent() override;
+ 		std::shared_ptr<render_item> init() override;
+ 	};
+ 
+
+--- a/include/litehtml/stylesheet.h
++++ b/include/litehtml/stylesheet.h
+@@ -1,6 +1,7 @@
+ #ifndef LH_STYLESHEET_H
+ #define LH_STYLESHEET_H
+ 
++#include <unordered_map>
+ #include "css_selector.h"
+ #include "css_tokenizer.h"
+ 
+@@ -40,9 +41,31 @@
+ 	css_token block;
+ };
+ 
++class ancestor_filter
++{
++	unsigned short	m_count[4096] = {};
++public:
++	enum key_type { key_tag, key_id, key_class };
++	static unsigned	key(key_type type, string_id name)	{ return ((unsigned) name * 3u + (unsigned) type) % 4096u; }
++	bool			has(unsigned key) const				{ return m_count[key] != 0; }
++	void			add(string_id tag, string_id id, const std::vector<string_id>& classes, int count)
++	{
++		m_count[key(key_tag, tag)] += (unsigned short) count;
++		m_count[key(key_id, id)] += (unsigned short) count;
++		for(const auto& cls : classes) m_count[key(key_class, cls)] += (unsigned short) count;
++	}
++};
++
+ class css
+ {
++	typedef std::unordered_map<int, std::vector<size_t>> index_map;
+ 	css_selector::vector	m_selectors;
++	index_map				m_by_id;
++	index_map				m_by_class;
++	index_map				m_by_tag;
++	std::vector<size_t>		m_by_none;
++	std::vector<unsigned>	m_ancestor_keys;
++	std::vector<size_t>		m_ancestor_first;
+ public:
+ 
+ 	const css_selector::vector& selectors() const
+@@ -54,8 +77,10 @@
+ 	void	parse_css_stylesheet(const Input& input, string baseurl, shared_ptr<document> doc, media_query_list_list::ptr media = nullptr, bool top_level = true);
+ 
+ 	void	sort_selectors();
++	void	find_candidates(const ancestor_filter& ancestors, string_id tag, string_id id, const std::vector<string_id>& classes, std::vector<size_t>& out) const;
+ 
+ private:
++	void	index_selectors();
+ 	bool	parse_style_rule(raw_rule::ptr rule, string baseurl, shared_ptr<document> doc, media_query_list_list::ptr media);
+ 	void	parse_import_rule(raw_rule::ptr rule, string baseurl, shared_ptr<document> doc, media_query_list_list::ptr media);
+ 	void	add_selector(const css_selector::ptr& selector);
+
+--- a/include/litehtml/types.h
++++ b/include/litehtml/types.h
+@@ -376,6 +376,11 @@
+ 			}
+ 
+ 			typed_pixel& operator=(const typed_pixel& v) = default;
++
++			bool same(const typed_pixel& v) const
++			{
++				return type == v.type && (value == v.value || (value != value && v.value != v.value));
++			}
+ 		};
+ 
+ 		typed_pixel width;						// width of the containing block
+@@ -401,6 +406,14 @@
+ 				context_idx(0),
+ 				size_mode(size_mode_normal)
+ 		{}
++
++		bool same(const containing_block_context& v) const
++		{
++			return width.same(v.width) && render_width.same(v.render_width) &&
++				   min_width.same(v.min_width) && max_width.same(v.max_width) &&
++				   height.same(v.height) && min_height.same(v.min_height) && max_height.same(v.max_height) &&
++				   context_idx == v.context_idx && size_mode == v.size_mode;
++		}
+ 
+ 		containing_block_context new_width(pixel_t w, uint32_t _size_mode = size_mode_normal) const
+ 		{
+
+--- a/src/document.cpp
++++ b/src/document.cpp
+@@ -514,7 +514,9 @@
+ 			m_root_render->render_positioned(rt);
+ 		} else
+ 		{
++			render_item::begin_layout();
+ 			ret = m_root_render->render(0, 0, cb_context, nullptr).natural_width;
++			m_root_render->end_layout();
+ 			if(m_root_render->fetch_positioned())
+ 			{
+ 				m_fixed_boxes.clear();
+@@ -524,6 +526,7 @@
+ 			m_size.height	= 0;
+ 			m_root_render->calc_document_size(m_size);
+ 		}
++		m_root_render->calc_extent();
+ 	}
+ 	return ret;
+ }
+
+--- a/src/el_anchor.cpp
++++ b/src/el_anchor.cpp
+@@ -16,11 +16,11 @@
+ 	}
+ }
+ 
+-void litehtml::el_anchor::apply_stylesheet( const litehtml::css& stylesheet )
++void litehtml::el_anchor::apply_stylesheet( const litehtml::css& stylesheet, ancestor_filter& ancestors )
+ {
+ 	if( get_attr("href") )
+ 	{
+ 		m_pseudo_classes.push_back(_link_);
+ 	}
+-	html_tag::apply_stylesheet(stylesheet);
++	html_tag::apply_stylesheet(stylesheet, ancestors);
+ }
+
+--- a/src/element.cpp
++++ b/src/element.cpp
+@@ -471,7 +471,16 @@
+ void element::set_tagName( const char* /*tag*/ )									LITEHTML_EMPTY_FUNC
+ void element::set_data( const char* /*data*/ )										LITEHTML_EMPTY_FUNC
+ void element::set_attr( const char* /*name*/, const char* /*val*/ )					LITEHTML_EMPTY_FUNC
+-void element::apply_stylesheet( const litehtml::css& /*stylesheet*/ )				LITEHTML_EMPTY_FUNC
++void element::apply_stylesheet( const litehtml::css& stylesheet )
++{
++	ancestor_filter ancestors;
++	for(auto el = parent(); el; el = el->parent())
++	{
++		el->count_ancestor_keys(ancestors, 1);
++	}
++	apply_stylesheet(stylesheet, ancestors);
++}
++void element::apply_stylesheet( const litehtml::css& /*stylesheet*/, ancestor_filter& /*ancestors*/ )	LITEHTML_EMPTY_FUNC
+ void element::refresh_styles()														LITEHTML_EMPTY_FUNC
+ void element::on_click()															LITEHTML_EMPTY_FUNC
+ void element::compute_styles( bool /*recursive*/ )									LITEHTML_EMPTY_FUNC
+
+--- a/src/flex_line.cpp
++++ b/src/flex_line.cpp
+@@ -194,7 +194,13 @@
+ 					// the line. Set the item’s target main size to its flex base size minus a fraction of the
+ 					// absolute value of the remaining free space proportional to the ratio. 
+ 
+-					item->main_size = item->base_size + remaining_free_space * item->scaled_flex_shrink_factor / sum_scaled_flex_shrink_factor;
++					if (sum_scaled_flex_shrink_factor != 0)
++					{
++						item->main_size = item->base_size + remaining_free_space * item->scaled_flex_shrink_factor / sum_scaled_flex_shrink_factor;
++					} else
++					{
++						item->main_size = item->base_size;
++					}
+ 				}
+ 			}
+ 		}
+
+--- a/src/html_tag.cpp
++++ b/src/html_tag.cpp
+@@ -179,24 +179,18 @@
+ 	return nullptr;
+ }
+ 
+-void litehtml::html_tag::apply_stylesheet( const litehtml::css& stylesheet )
+-{
+-	for(const auto& sel : stylesheet.selectors())
+-	{
+-		// optimization
+-		{
+-			const auto& r = sel->m_right;
+-			if (r.m_tag != star_id && r.m_tag != m_tag)
+-				continue;
+-
+-			if (!r.m_attrs.empty())
+-			{
+-				const auto& attr = r.m_attrs[0];
+-				if (attr.type == select_class && !(attr.name in m_classes))
+-					continue;
+-			}
+-		}
+-
++void litehtml::html_tag::count_ancestor_keys( ancestor_filter& ancestors, int count ) const
++{
++	ancestors.add(m_tag, m_id, m_classes, count);
++}
++
++void litehtml::html_tag::apply_stylesheet( const litehtml::css& stylesheet, ancestor_filter& ancestors )
++{
++	std::vector<size_t> candidates;
++	stylesheet.find_candidates(ancestors, m_tag, m_id, m_classes, candidates);
++	for(size_t candidate : candidates)
++	{
++		const auto& sel = stylesheet.selectors()[candidate];
+ 		int apply = select(*sel, false);
+ 
+ 		if(apply != select_no_match)
+@@ -268,13 +262,15 @@
+ 		}
+ 	}
+ 
++	count_ancestor_keys(ancestors, 1);
+ 	for(auto& el : m_children)
+ 	{
+ 		if(el->css().get_display() != display_inline_text)
+ 		{
+-			el->apply_stylesheet(stylesheet);
+-		}
+-	}
++			el->apply_stylesheet(stylesheet, ancestors);
++		}
++	}
++	count_ancestor_keys(ancestors, -1);
+ }
+ 
+ void litehtml::html_tag::get_content_size( size& sz, pixel_t max_width )
+
+--- a/src/render_block_context.cpp
++++ b/src/render_block_context.cpp
+@@ -155,6 +155,7 @@
+ 
+ litehtml::pixel_t litehtml::render_item_block_context::get_first_baseline()
+ {
++	place_descendants();
+ 	if(m_children.empty())
+ 	{
+ 		return height() - margin_bottom();
+@@ -165,6 +166,7 @@
+ 
+ litehtml::pixel_t litehtml::render_item_block_context::get_last_baseline()
+ {
++	place_descendants();
+ 	if(m_children.empty())
+ 	{
+ 		return height() - margin_bottom();
+
+--- a/src/render_flex.cpp
++++ b/src/render_flex.cpp
+@@ -127,7 +127,7 @@
+ 	/////////////////////////////////////////////////////////////////
+ 	/// Distribute free cross size for align-content: stretch
+ 	/////////////////////////////////////////////////////////////////
+-	if(css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0)
++	if(css().get_flex_align_content() == flex_align_content_stretch && free_cross_size > 0 && !m_lines.empty())
+ 	{
+ 		pixel_t add = free_cross_size / (pixel_t) m_lines.size();
+ 		if(add > 0)
+@@ -389,6 +389,7 @@
+ 
+ litehtml::pixel_t litehtml::render_item_flex::get_first_baseline()
+ {
++	place_descendants();
+ 	if(css().get_flex_direction() == flex_direction_row || css().get_flex_direction() == flex_direction_row_reverse)
+ 	{
+ 		if(!m_lines.empty())
+@@ -416,6 +417,7 @@
+ 
+ litehtml::pixel_t litehtml::render_item_flex::get_last_baseline()
+ {
++	place_descendants();
+ 	if(css().get_flex_direction() == flex_direction_row || css().get_flex_direction() == flex_direction_row_reverse)
+ 	{
+ 		if(!m_lines.empty())
+
+--- a/src/render_inline_context.cpp
++++ b/src/render_inline_context.cpp
+@@ -317,6 +317,7 @@
+ 
+ void litehtml::render_item_inline_context::apply_vertical_align()
+ {
++	place_descendants();
+ 	if(!m_line_boxes.empty())
+ 	{
+ 		pixel_t add			   = 0;
+@@ -344,12 +345,15 @@
+             {
+                 box->y_shift(add);
+             }
++			m_layout_placed = no_layout;
++			m_layout_wanted = no_layout;
+         }
+     }
+ }
+ 
+ litehtml::pixel_t litehtml::render_item_inline_context::get_first_baseline()
+ {
++	place_descendants();
+ 	pixel_t bl;
+ 	if(!m_line_boxes.empty())
+ 	{
+@@ -364,6 +368,7 @@
+ 
+ litehtml::pixel_t litehtml::render_item_inline_context::get_last_baseline()
+ {
++	place_descendants();
+ 	pixel_t bl;
+ 	if(!m_line_boxes.empty())
+ 	{
+
+--- a/src/render_item.cpp
++++ b/src/render_item.cpp
+@@ -1,5 +1,6 @@
+ #include "render_item.h"
+ #include "document.h"
++#include <atomic>
+ #include <typeinfo>
+ #include "document_container.h"
+ #include "types.h"
+@@ -31,6 +32,32 @@
+ 													   const containing_block_context& containing_block_size,
+ 													   formatting_context* fmt_ctx, bool second_pass)
+ {
++	const bool keep = (src_el()->is_block_formatting_context() || !fmt_ctx) && !m_children.empty() && !src_el()->is_replaced();
++	if(keep)
++	{
++		if(m_layout_pass != s_layout_pass)
++		{
++			m_layouts.clear();
++			m_layout_pass = s_layout_pass;
++			m_layout_placed = no_layout;
++		}
++		for(size_t i = 0; i < m_layouts.size(); i++)
++		{
++			const layout_result& res = m_layouts[i];
++			if(res.second_pass == second_pass && res.cb.same(containing_block_size))
++			{
++				m_pos = res.pos;
++				m_pos.x += x - res.x;
++				m_pos.y += y - res.y;
++				m_margins = res.margin;
++				m_padding = res.padding;
++				m_borders = res.border;
++				m_layout_wanted = i;
++				return res.ret;
++			}
++		}
++	}
++
+ 	calc_outlines(containing_block_size.width);
+ 
+ 	m_pos.clear();
+@@ -42,19 +69,100 @@
+ 	m_pos.x += content_left;
+ 	m_pos.y += content_top;
+ 
+-
++	rendered_width ret;
+ 	if(src_el()->is_block_formatting_context() || ! fmt_ctx)
+ 	{
+ 		formatting_context fmt;
+-		auto			   ret = _render(x, y, containing_block_size, &fmt, second_pass);
++		ret = _render(x, y, containing_block_size, &fmt, second_pass);
+ 		fmt.apply_relative_shift(containing_block_size);
+-		return ret;
+-	}
+-
+-	fmt_ctx->push_position(x + content_left, y + content_top);
+-	auto ret = _render(x, y, containing_block_size, fmt_ctx, second_pass);
+-	fmt_ctx->pop_position(x + content_left, y + content_top);
++	} else
++	{
++		fmt_ctx->push_position(x + content_left, y + content_top);
++		ret = _render(x, y, containing_block_size, fmt_ctx, second_pass);
++		fmt_ctx->pop_position(x + content_left, y + content_top);
++	}
++	if(keep)
++	{
++		m_layout_placed = m_layout_wanted = m_layouts.size();
++		m_layouts.push_back({containing_block_size, second_pass, x, y, ret, m_pos, m_margins, m_padding, m_borders});
++	}
+ 	return ret;
++}
++
++thread_local unsigned litehtml::render_item::s_layout_pass = 0;
++
++void litehtml::render_item::begin_layout()
++{
++	static std::atomic<unsigned> last_pass(0);
++	s_layout_pass = ++last_pass;
++}
++
++void litehtml::render_item::place_descendants()
++{
++	if(m_layout_pass != s_layout_pass || m_layout_wanted == m_layout_placed || m_layout_wanted >= m_layouts.size())
++	{
++		return;
++	}
++	const layout_result res = m_layouts[m_layout_wanted];
++	const position pos = m_pos;
++	const margins margin = m_margins;
++	const margins padding = m_padding;
++	const margins border = m_borders;
++
++	m_layouts.erase(m_layouts.begin() + (std::ptrdiff_t) m_layout_wanted);
++	render(res.x, res.y, res.cb, nullptr, res.second_pass);
++
++	m_pos = pos;
++	m_margins = margin;
++	m_padding = padding;
++	m_borders = border;
++}
++
++void litehtml::render_item::end_layout()
++{
++	place_descendants();
++	std::vector<layout_result>().swap(m_layouts);
++	m_layout_placed = m_layout_wanted = no_layout;
++	for(const auto& el : m_children)
++	{
++		el->end_layout();
++	}
++}
++
++void litehtml::render_item::add_extent(const render_item& child, pixel_t offset)
++{
++	m_extent_top	= child.m_extent_top <= -extent_unbounded ? -extent_unbounded : std::min(m_extent_top, child.m_extent_top + offset);
++	m_extent_bottom	= child.m_extent_bottom >= extent_unbounded ? extent_unbounded : std::max(m_extent_bottom, child.m_extent_bottom + offset);
++}
++
++void litehtml::render_item::calc_extent()
++{
++	const pixel_t slack = 32;
++	m_extent_top	= m_pos.top() - m_padding.top - m_borders.top - slack;
++	m_extent_bottom	= m_pos.bottom() + m_padding.bottom + m_borders.bottom + slack;
++	if(src_el()->css().get_display() == display_inline || src_el()->css().get_display() == display_table_row)
++	{
++		position::vector boxes;
++		get_inline_boxes(boxes);
++		for(const auto& box : boxes)
++		{
++			m_extent_top	= std::min(m_extent_top, box.top() - m_padding.top - m_borders.top - slack);
++			m_extent_bottom	= std::max(m_extent_bottom, box.bottom() + m_padding.bottom + m_borders.bottom + slack);
++		}
++	}
++	for(const auto& el : m_children)
++	{
++		el->calc_extent();
++		if(!el->skip())
++		{
++			add_extent(*el, m_pos.y);
++		}
++	}
++	if(src_el()->css().get_position() == element_position_fixed)
++	{
++		m_extent_top	= -extent_unbounded;
++		m_extent_bottom	= extent_unbounded;
++	}
+ }
+ 
+ void litehtml::render_item::calc_outlines( pixel_t parent_width )
+@@ -642,6 +750,7 @@
+             {
+                 position pos = el->m_pos;
+ 				el->render(el->left(), el->top(), containing_block_size.new_width(el->width()), nullptr, true);
++				el->end_layout();
+                 el->m_pos = pos;
+             }
+ 
+@@ -840,7 +949,7 @@
+ 
+     for (const auto& el : m_children)
+     {
+-        if (el->is_visible())
++        if (el->is_visible() && (!clip || el->is_in_extent(clip->top() - pos.y, clip->bottom() - pos.y)))
+         {
+             bool process = true;
+             switch (flag)
+@@ -939,7 +1048,7 @@
+     {
+         const auto& el = *i;
+ 
+-        if(el->is_visible() && el->src_el()->css().get_display() != display_inline_text)
++        if(el->is_visible() && el->is_in_extent(el_pos.y, el_pos.y + 1) && el->src_el()->css().get_display() != display_inline_text)
+         {
+         	bool process = true;
+             switch(flag)
+
+--- a/src/render_table.cpp
++++ b/src/render_table.cpp
+@@ -471,7 +471,7 @@
+         for (int col = 0; col < m_grid->cols_count(); col++)
+         {
+             table_cell* cell = m_grid->cell(col, row);
+-            if (cell->el)
++            if (cell->el && (!clip || cell->el->is_in_extent(clip->top() - pos.y, clip->bottom() - pos.y)))
+             {
+                 if (flag == draw_block)
+                 {
+@@ -483,6 +483,25 @@
+     }
+ }
+ 
++void litehtml::render_item_table::calc_extent()
++{
++	render_item::calc_extent();
++	if(m_grid)
++	{
++		for(int row = 0; row < m_grid->rows_count(); row++)
++		{
++			for(int col = 0; col < m_grid->cols_count(); col++)
++			{
++				const table_cell* cell = m_grid->cell(col, row);
++				if(cell->el)
++				{
++					add_extent(*cell->el, m_pos.y);
++				}
++			}
++		}
++	}
++}
++
+ litehtml::pixel_t litehtml::render_item_table::get_draw_vertical_offset()
+ {
+     if(m_grid)
+
+--- a/src/string_id.cpp
++++ b/src/string_id.cpp
+@@ -1,6 +1,7 @@
+ #include "html.h"
+ #include "string_id.h"
+ #include <cassert>
++#include <deque>
+ 
+ #ifndef LITEHTML_NO_THREADS
+ 	#include <mutex>
+@@ -14,7 +15,8 @@
+ {
+ 
+ static std::map<string, string_id> map;
+-static std::vector<string> array;
++// A deque: _s() returns references, which must stay valid while another thread adds strings.
++static std::deque<string> array;
+ 
+ static int init()
+ {
+
+--- a/src/stylesheet.cpp
++++ b/src/stylesheet.cpp
+@@ -138,6 +138,75 @@
+ 			 return (*v1) < (*v2);
+ 		 }
+ 	);
++	index_selectors();
++}
++
++void css::index_selectors()
++{
++	m_by_id.clear();
++	m_by_class.clear();
++	m_by_tag.clear();
++	m_by_none.clear();
++	m_ancestor_keys.clear();
++	m_ancestor_first.clear();
++	for(size_t i = 0; i < m_selectors.size(); i++)
++	{
++		const css_element_selector& right = m_selectors[i]->m_right;
++		const css_attribute_selector* id = nullptr;
++		const css_attribute_selector* cls = nullptr;
++		for(const auto& attr : right.m_attrs)
++		{
++			if(attr.type == select_id && !id) id = &attr;
++			if(attr.type == select_class && !cls) cls = &attr;
++		}
++		if(id)								m_by_id[id->name].push_back(i);
++		else if(cls)						m_by_class[cls->name].push_back(i);
++		else if(right.m_tag != star_id)		m_by_tag[right.m_tag].push_back(i);
++		else								m_by_none.push_back(i);
++
++		m_ancestor_first.push_back(m_ancestor_keys.size());
++		for(const css_selector* sel = m_selectors[i].get(); sel->m_left; sel = sel->m_left.get())
++		{
++			if(sel->m_combinator != combinator_descendant && sel->m_combinator != combinator_child) continue;
++			const css_element_selector& left = sel->m_left->m_right;
++			if(left.m_tag != star_id)
++			{
++				m_ancestor_keys.push_back(ancestor_filter::key(ancestor_filter::key_tag, left.m_tag));
++			}
++			for(const auto& attr : left.m_attrs)
++			{
++				if(attr.type == select_id)		m_ancestor_keys.push_back(ancestor_filter::key(ancestor_filter::key_id, attr.name));
++				if(attr.type == select_class)	m_ancestor_keys.push_back(ancestor_filter::key(ancestor_filter::key_class, attr.name));
++			}
++		}
++	}
++	m_ancestor_first.push_back(m_ancestor_keys.size());
++}
++
++void css::find_candidates(const ancestor_filter& ancestors, string_id tag, string_id id, const std::vector<string_id>& classes, std::vector<size_t>& out) const
++{
++	out.clear();
++	auto add_all = [&](const std::vector<size_t>& positions)
++		{
++			for(size_t i : positions)
++			{
++				size_t k = m_ancestor_first[i];
++				const size_t end = m_ancestor_first[i + 1];
++				while(k < end && ancestors.has(m_ancestor_keys[k])) k++;
++				if(k == end) out.push_back(i);
++			}
++		};
++	auto add = [&](const index_map& map, int key)
++		{
++			auto found = map.find(key);
++			if(found != map.end()) add_all(found->second);
++		};
++	add_all(m_by_none);
++	add(m_by_tag, tag);
++	add(m_by_id, id);
++	for(const auto& cls : classes) add(m_by_class, cls);
++	std::sort(out.begin(), out.end());
++	out.erase(std::unique(out.begin(), out.end()), out.end());
+ }
+ 
+ } // namespace litehtml

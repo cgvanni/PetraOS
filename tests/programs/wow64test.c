@@ -1,0 +1,357 @@
+/* wow64test.c -- End-to-end 32-bit (WoW64) verification test for PetraOS.
+ * Built with MSVC x86 against PetraOS SysWOW64/ucrtbase.dll + vcruntime140.dll + ntdll.dll.
+ */
+#define _CRT_SECURE_NO_WARNINGS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include <string.h>
+#include <math.h>
+
+static int g_failures = 0;
+
+#define CHECK(cond, fmt, ...) do { \
+    if (!(cond)) { \
+        printf("FAIL: " fmt "\n", ##__VA_ARGS__); \
+        g_failures++; \
+    } \
+} while (0)
+
+#include "devcompat.h"
+
+static void dc_check(int cond, const char *name)
+{
+    CHECK(cond, "%s (err=%lu)", name, (unsigned long)GetLastError());
+}
+
+/* --------------------------------------------------- Threading test state */
+
+typedef DWORD (__stdcall *pfn_tls_get_t)(void);
+typedef void  (__stdcall *pfn_tls_set_t)(DWORD);
+
+static CRITICAL_SECTION g_cs;
+static SRWLOCK          g_srw = SRWLOCK_INIT;
+static LONG             g_cs_counter = 0;
+static LONG             g_srw_counter = 0;
+static DWORD            g_tls_idx = TLS_OUT_OF_INDEXES;
+static pfn_tls_get_t    g_dll_tls_get = NULL;
+static pfn_tls_set_t    g_dll_tls_set = NULL;
+static volatile LONG    g_tls_errors = 0;
+
+static DWORD WINAPI worker_proc(LPVOID param)
+{
+    DWORD id = (DWORD)(ULONG_PTR)param;
+    DWORD tag = 0xA5000000u | id;
+
+    if (!TlsSetValue(g_tls_idx, (LPVOID)(ULONG_PTR)tag))
+        InterlockedIncrement(&g_tls_errors);
+
+    if (g_dll_tls_get && g_dll_tls_set) {
+        DWORD init_v = g_dll_tls_get();
+        if (init_v != 0x12345678u)
+            InterlockedIncrement(&g_tls_errors);
+        g_dll_tls_set(0xBEEF0000u | id);
+    }
+
+    for (int i = 0; i < 200; i++) {
+        EnterCriticalSection(&g_cs);
+        g_cs_counter++;
+        LeaveCriticalSection(&g_cs);
+
+        AcquireSRWLockExclusive(&g_srw);
+        g_srw_counter++;
+        ReleaseSRWLockExclusive(&g_srw);
+    }
+
+    if ((DWORD)(ULONG_PTR)TlsGetValue(g_tls_idx) != tag)
+        InterlockedIncrement(&g_tls_errors);
+    if (g_dll_tls_get && g_dll_tls_get() != (0xBEEF0000u | id))
+        InterlockedIncrement(&g_tls_errors);
+
+    return 100u + id;
+}
+
+/* --------------------------------------------------- Helper: run child process */
+
+static int run_child(const char *cmd, DWORD *exit_code_out)
+{
+    char buf[256];
+    strncpy(buf, cmd, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof(si));
+    memset(&pi, 0, sizeof(pi));
+    si.cb = sizeof(si);
+
+    if (!CreateProcessA(NULL, buf, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        return 0;
+
+    DWORD wr = WaitForSingleObject(pi.hProcess, 15000);
+    DWORD ec = 0xFFFFFFFFu;
+    if (wr == WAIT_OBJECT_0)
+        GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (exit_code_out) *exit_code_out = ec;
+    return wr == WAIT_OBJECT_0;
+}
+
+/* --------------------------------------------------- Main */
+
+int main(int argc, char **argv)
+{
+    /* Child mode for CreateProcessA test */
+    if (argc >= 3 && strcmp(argv[1], "--child") == 0) {
+        int code = atoi(argv[2]);
+        printf("wow64child ok code=%d ptr=%u\n", code, (unsigned)sizeof(void *));
+        return code;
+    }
+    /* Fault isolation test mode (writes through NULL in 32-bit mode) */
+    if (argc >= 2 && strcmp(argv[1], "--crash") == 0) {
+        printf("wow64test: intentional NULL write\n");
+        fflush(stdout);
+        volatile DWORD *p = (volatile DWORD *)0;
+        *p = 0xDEADBEEFu;
+        return 0;
+    }
+
+    printf("=== wow64test (32-bit x86 PE32) ===\n");
+
+    /* 1. Architecture & WoW64 identification */
+    CHECK(sizeof(void *) == 4, "sizeof(void*) = %u (expected 4)", (unsigned)sizeof(void *));
+    CHECK(sizeof(SIZE_T) == 4, "sizeof(SIZE_T) = %u (expected 4)", (unsigned)sizeof(SIZE_T));
+
+    BOOL is_wow64 = FALSE;
+    CHECK(IsWow64Process(GetCurrentProcess(), &is_wow64) && is_wow64 == TRUE,
+          "IsWow64Process failed or returned FALSE (%d)", (int)is_wow64);
+
+    char wow_dir[260] = { 0 };
+    UINT wlen = GetSystemWow64DirectoryA(wow_dir, sizeof(wow_dir));
+    CHECK(wlen > 0 && strstr(wow_dir, "SysWOW64") != NULL,
+          "GetSystemWow64DirectoryA returned '%s' (len=%u)", wow_dir, wlen);
+
+    SYSTEM_INFO si, nsi;
+    memset(&si, 0, sizeof(si));
+    memset(&nsi, 0, sizeof(nsi));
+    GetSystemInfo(&si);
+    GetNativeSystemInfo(&nsi);
+    CHECK(si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_INTEL,
+          "GetSystemInfo arch=%u (expected INTEL=0)", (unsigned)si.wProcessorArchitecture);
+    CHECK(nsi.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64,
+          "GetNativeSystemInfo arch=%u (expected AMD64=9)", (unsigned)nsi.wProcessorArchitecture);
+    CHECK(si.dwPageSize == 4096, "page size=%lu", (unsigned long)si.dwPageSize);
+
+    char env_arch[64] = { 0 }, env_w6432[64] = { 0 };
+    GetEnvironmentVariableA("PROCESSOR_ARCHITECTURE", env_arch, sizeof(env_arch));
+    GetEnvironmentVariableA("PROCESSOR_ARCHITEW6432", env_w6432, sizeof(env_w6432));
+    CHECK(strcmp(env_arch, "x86") == 0, "PROCESSOR_ARCHITECTURE='%s'", env_arch);
+    CHECK(strcmp(env_w6432, "AMD64") == 0, "PROCESSOR_ARCHITEW6432='%s'", env_w6432);
+
+    /* 2. Memory, VirtualAlloc / VirtualQuery / Heap / UCRT malloc */
+    void *vm = VirtualAlloc(NULL, 65536, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    CHECK(vm != NULL, "VirtualAlloc failed");
+    if (vm) {
+        DWORD va = (DWORD)(ULONG_PTR)vm;
+        CHECK(va >= 0x00010000u && va < 0x7FFF0000u, "VirtualAlloc VA=0x%08lX out of 2GB range", (unsigned long)va);
+        memset(vm, 0x5A, 65536);
+        MEMORY_BASIC_INFORMATION mbi;
+        memset(&mbi, 0, sizeof(mbi));
+        SIZE_T q = VirtualQuery(vm, &mbi, sizeof(mbi));
+        CHECK(q == sizeof(mbi), "VirtualQuery returned %u (expected %u)", (unsigned)q, (unsigned)sizeof(mbi));
+        CHECK(mbi.BaseAddress == vm && mbi.RegionSize >= 65536 && mbi.State == MEM_COMMIT,
+              "VirtualQuery MBI mismatch base=%p sz=%u state=0x%lX", mbi.BaseAddress, (unsigned)mbi.RegionSize, (unsigned long)mbi.State);
+        DWORD oldp = 0;
+        CHECK(VirtualProtect(vm, 4096, PAGE_READONLY, &oldp), "VirtualProtect failed");
+        CHECK(VirtualFree(vm, 0, MEM_RELEASE), "VirtualFree failed");
+    }
+
+    HANDLE heap = GetProcessHeap();
+    CHECK(heap != NULL, "GetProcessHeap returned NULL");
+    char *hb = (char *)HeapAlloc(heap, HEAP_ZERO_MEMORY, 128);
+    CHECK(hb != NULL && hb[0] == 0 && hb[127] == 0, "HeapAlloc failed");
+    if (hb) {
+        strcpy(hb, "petra-wow64-heap");
+        hb = (char *)HeapReAlloc(heap, 0, hb, 512);
+        CHECK(hb != NULL && strcmp(hb, "petra-wow64-heap") == 0, "HeapReAlloc failed");
+        CHECK(HeapSize(heap, 0, hb) >= 512, "HeapSize too small");
+        CHECK(HeapFree(heap, 0, hb), "HeapFree failed");
+    }
+
+    char *mb = (char *)malloc(256);
+    CHECK(mb != NULL, "malloc failed");
+    if (mb) {
+        sprintf(mb, "ucrt-32 %d %.2f", 12345, 3.25);
+        CHECK(strcmp(mb, "ucrt-32 12345 3.25") == 0, "sprintf mismatch: '%s'", mb);
+        free(mb);
+    }
+
+    /* 3. 64-bit integer & FP compiler helpers (crt32_helpers) */
+    volatile int64_t a64 = -1000000000000LL;
+    volatile int64_t b64 = 37LL;
+    CHECK(a64 / b64 == -27027027027LL, "sdiv64 failed");
+    CHECK(a64 % b64 == -1LL, "srem64 failed");
+    volatile uint64_t ua = 0xF000000012345678ULL;
+    volatile uint64_t ub = 1000000ULL;
+    CHECK(ua / ub == 17293822569408ULL, "udiv64 failed");
+    CHECK((ua >> 36) == 0xF000000ULL, "ushr64 failed");
+    volatile double d = (double)a64;
+    CHECK((int64_t)d == -1000000000000LL, "ltod3/dtol3 roundtrip failed");
+    CHECK(fabs(sqrt(144.0) - 12.0) < 1e-9, "sqrt(144) failed");
+
+    /* 4. Win32 & UCRT File I/O (including 64-bit SetFilePointerEx) */
+    const char *tmp_path = "C:\\wow64_io.tmp";
+    HANDLE hf = CreateFileA(tmp_path, GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(hf != INVALID_HANDLE_VALUE, "CreateFileA failed err=%lu", (unsigned long)GetLastError());
+    if (hf != INVALID_HANDLE_VALUE) {
+        const char msg[] = "Hello32BitPetraOS!";
+        DWORD nw = 0, nr = 0;
+        CHECK(WriteFile(hf, msg, (DWORD)strlen(msg), &nw, NULL) && nw == strlen(msg),
+              "WriteFile failed nw=%lu", (unsigned long)nw);
+        LARGE_INTEGER dist, newpos, fsz;
+        dist.QuadPart = 5;
+        newpos.QuadPart = -1;
+        CHECK(SetFilePointerEx(hf, dist, &newpos, FILE_BEGIN) && newpos.QuadPart == 5,
+              "SetFilePointerEx failed pos=%lld", (long long)newpos.QuadPart);
+        char rbuf[32] = { 0 };
+        CHECK(ReadFile(hf, rbuf, 5, &nr, NULL) && nr == 5 && strcmp(rbuf, "32Bit") == 0,
+              "ReadFile failed nr=%lu buf='%s'", (unsigned long)nr, rbuf);
+        fsz.QuadPart = 0;
+        CHECK(GetFileSizeEx(hf, &fsz) && fsz.QuadPart == (LONGLONG)strlen(msg),
+              "GetFileSizeEx failed sz=%lld", (long long)fsz.QuadPart);
+        CloseHandle(hf);
+        CHECK(DeleteFileA(tmp_path), "DeleteFileA failed");
+    }
+
+    FILE *fp = fopen("C:\\wow64_crt.tmp", "wb");
+    CHECK(fp != NULL, "fopen write failed");
+    if (fp) {
+        fprintf(fp, "line=%d\n", 99);
+        fclose(fp);
+        fp = fopen("C:\\wow64_crt.tmp", "rb");
+        CHECK(fp != NULL, "fopen read failed");
+        if (fp) {
+            char line[64] = { 0 };
+            CHECK(fgets(line, sizeof(line), fp) != NULL && strcmp(line, "line=99\n") == 0,
+                  "fgets mismatch: '%s'", line);
+            fclose(fp);
+        }
+        remove("C:\\wow64_crt.tmp");
+    }
+
+    /* 5. Dynamic 32-bit DLL loading, relocations, __stdcall/__cdecl, PE32 TLS */
+    HMODULE hdll = LoadLibraryA("wow64dll.dll");
+    CHECK(hdll != NULL, "LoadLibraryA(wow64dll.dll) failed err=%lu", (unsigned long)GetLastError());
+    if (hdll) {
+        typedef int (__stdcall *pfn_add_t)(int, int);
+        typedef int (__cdecl   *pfn_mul_t)(int, int);
+        typedef LONG (__stdcall *pfn_cnt_t)(void);
+        typedef const char *(__stdcall *pfn_str_t)(void);
+        pfn_add_t p_add = (pfn_add_t)GetProcAddress(hdll, "wow64_dll_add");
+        pfn_mul_t p_mul = (pfn_mul_t)GetProcAddress(hdll, "wow64_dll_mul");
+        pfn_cnt_t p_pa  = (pfn_cnt_t)GetProcAddress(hdll, "wow64_dll_proc_attaches");
+        pfn_str_t p_str = (pfn_str_t)GetProcAddress(hdll, "wow64_dll_reloc_str");
+        g_dll_tls_get   = (pfn_tls_get_t)GetProcAddress(hdll, "wow64_dll_tls_get");
+        g_dll_tls_set   = (pfn_tls_set_t)GetProcAddress(hdll, "wow64_dll_tls_set");
+
+        CHECK(p_add && p_add(17, 25) == 42, "wow64_dll_add failed");
+        CHECK(p_mul && p_mul(6, 7) == 42, "wow64_dll_mul failed");
+        CHECK(p_pa && p_pa() == 1, "wow64dll DllMain proc attach count != 1");
+        CHECK(p_str && strcmp(p_str(), "wow64-reloc-ok") == 0,
+              "wow64dll reloc string mismatch: '%s'", p_str ? p_str() : "(null)");
+        CHECK(g_dll_tls_get && g_dll_tls_get() == 0x12345678u,
+              "wow64dll static TLS initial value mismatch");
+        if (g_dll_tls_set) g_dll_tls_set(0xCAFEBABEu);
+        CHECK(g_dll_tls_get && g_dll_tls_get() == 0xCAFEBABEu,
+              "wow64dll static TLS write mismatch");
+    }
+
+    /* 6. Multithreading, CRITICAL_SECTION, SRWLOCK, TLS, WaitForMultipleObjects */
+    InitializeCriticalSection(&g_cs);
+    g_tls_idx = TlsAlloc();
+    CHECK(g_tls_idx != TLS_OUT_OF_INDEXES, "TlsAlloc failed");
+    TlsSetValue(g_tls_idx, (LPVOID)0x77777777u);
+
+    HANDLE th[4];
+    for (int i = 0; i < 4; i++) {
+        DWORD tid = 0;
+        th[i] = CreateThread(NULL, 0, worker_proc, (LPVOID)(ULONG_PTR)(i + 1), 0, &tid);
+        CHECK(th[i] != NULL && tid != 0, "CreateThread %d failed", i);
+    }
+    DWORD wr = WaitForMultipleObjects(4, th, TRUE, 15000);
+    CHECK(wr == WAIT_OBJECT_0, "WaitForMultipleObjects returned 0x%lX", (unsigned long)wr);
+    for (int i = 0; i < 4; i++) {
+        DWORD ec = 0;
+        CHECK(GetExitCodeThread(th[i], &ec) && ec == (DWORD)(101 + i),
+              "thread %d exit code=%lu", i, (unsigned long)ec);
+        CloseHandle(th[i]);
+    }
+    CHECK(g_cs_counter == 800, "CRITICAL_SECTION counter=%ld (expected 800)", (long)g_cs_counter);
+    CHECK(g_srw_counter == 800, "SRWLOCK counter=%ld (expected 800)", (long)g_srw_counter);
+    CHECK(g_tls_errors == 0, "TLS errors=%ld", (long)g_tls_errors);
+    CHECK((DWORD)(ULONG_PTR)TlsGetValue(g_tls_idx) == 0x77777777u, "main thread TLS corrupted");
+    if (g_dll_tls_get)
+        CHECK(g_dll_tls_get() == 0xCAFEBABEu, "main thread static PE32 TLS corrupted");
+    TlsFree(g_tls_idx);
+    DeleteCriticalSection(&g_cs);
+
+    if (hdll) FreeLibrary(hdll);
+
+    /* 7. Time & 64-bit EDX:EAX returns */
+    ULONGLONG t1 = GetTickCount64();
+    LARGE_INTEGER freq, q1, q2;
+    CHECK(QueryPerformanceFrequency(&freq) && freq.QuadPart > 0, "QPF failed");
+    CHECK(QueryPerformanceCounter(&q1), "QPC 1 failed");
+    Sleep(15);
+    ULONGLONG t2 = GetTickCount64();
+    CHECK(QueryPerformanceCounter(&q2) && q2.QuadPart >= q1.QuadPart, "QPC monotonic failed");
+    CHECK(t2 >= t1, "GetTickCount64 went backwards");
+    FILETIME ft;
+    memset(&ft, 0, sizeof(ft));
+    GetSystemTimeAsFileTime(&ft);
+    CHECK(ft.dwLowDateTime != 0 || ft.dwHighDateTime != 0, "GetSystemTimeAsFileTime zero");
+
+    /* 8. Cross-architecture & same-architecture CreateProcessA + DLL rejection + msvcrt32 + GetFullPathNameA */
+    {
+        char full[260] = { 0 };
+        struct { char *fp; DWORD guard; } out = { NULL, 0x11223344u };
+        DWORD n = GetFullPathNameA("C:\\PetraOS\\system\\wow64test.exe", sizeof(full), full, &out.fp);
+        CHECK(n > 0 && out.fp != NULL && strcmp(out.fp, "wow64test.exe") == 0 && out.guard == 0x11223344u,
+              "GetFullPathNameA failed n=%lu fp='%s' guard=0x%08lX", (unsigned long)n, out.fp ? out.fp : "(null)", (unsigned long)out.guard);
+    }
+    {
+        HMODULE bad64 = LoadLibraryA("mylib.dll");
+        CHECK(bad64 == NULL, "64-bit DLL mylib.dll unexpectedly loaded in 32-bit process");
+        if (bad64) FreeLibrary(bad64);
+    }
+    {
+        HMODULE hmsv = LoadLibraryA("msvcrt.dll");
+        CHECK(hmsv != NULL, "LoadLibraryA(msvcrt.dll) 32-bit failed");
+        if (hmsv) {
+            typedef int (__cdecl *pfn_sn_t)(char *, size_t, const char *, ...);
+            pfn_sn_t p_sn = (pfn_sn_t)GetProcAddress(hmsv, "_snprintf");
+            char sbuf[64] = { 0 };
+            CHECK(p_sn && p_sn(sbuf, sizeof(sbuf), "msv32=%d", 2026) > 0 && strcmp(sbuf, "msv32=2026") == 0,
+                  "msvcrt32 _snprintf failed: '%s'", sbuf);
+            FreeLibrary(hmsv);
+        }
+    }
+    dc_run_all(dc_check);
+
+    DWORD ec32 = 0, ec64 = 0;
+    CHECK(run_child("wow64test.exe --child 77", &ec32) && ec32 == 77,
+          "32-bit child CreateProcessA failed ec=%lu", (unsigned long)ec32);
+    CHECK(run_child("hello.exe", &ec64) && ec64 == 0,
+          "64-bit child CreateProcessA from 32-bit parent failed ec=%lu", (unsigned long)ec64);
+
+    if (g_failures == 0) {
+        printf("WOW64TEST PASS\n");
+        return 0;
+    }
+    printf("WOW64TEST FAIL (%d failures)\n", g_failures);
+    return 1;
+}
