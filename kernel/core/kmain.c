@@ -174,6 +174,13 @@ static void cmd_path(const char *cmd, const char *args, int what)
     if (e != FS_OK) kprintf("%s: %s: %s\n", cmd, path, fs_strerror(e));
 }
 
+static u32 s_last_exit[MAX_CONSOLES];
+/* Per console: 0 = local interactive, 1 = Dev Mode EXEC, 2 = menu script (apps.cfg),
+   3 = local console line typed after injected input, 4 = writable disk script. */
+static u8  s_remote[MAX_CONSOLES], s_blocked[MAX_CONSOLES];
+static int shell_path_is_protected_full(const char *full, int protect_petraos_root);
+static int shell_path_is_read_protected_full(const char *full);
+
 /* copy and ren. A directory as the target means "into it, same name". */
 static void cmd_two(const char *cmd, const char *args, int copy)
 {
@@ -205,6 +212,20 @@ static void cmd_two(const char *cmd, const char *args, int copy)
         ksnprintf(into, sizeof into, "%s\\%s", to, base);
         if (kstrlen(into) < VFS_PATH) kstrlcpy(to, into, sizeof to);
     }
+    int con = con_current_id();
+    if (s_remote[con] && (s_remote[con] == 2 || s_remote[con] == 4 || !dev_allow_hw())) {
+        char f_from[VFS_PATH], f_to[VFS_PATH];
+        int ok_from = vfs_full(from, f_from);
+        int ok_to   = vfs_full(to, f_to);
+        if (!ok_from || !ok_to ||
+            shell_path_is_protected_full(f_to, 1) ||
+            (!copy && shell_path_is_protected_full(f_from, 1)) ||
+            shell_path_is_read_protected_full(f_from)) {
+            kprintf("dev: blocked: %s cannot access protected/private files without 'dev on --allow-hw'\n", cmd);
+            s_blocked[con] = 1;
+            return;
+        }
+    }
     int e = copy ? vfs_copy(from, to, 0, &bytes) : vfs_rename(from, to);
     if (e != FS_OK) {
         kprintf("%s: %s\n", cmd, fs_strerror(e));
@@ -232,13 +253,9 @@ static void cmd_disk(void)
     if (ntfs_mounted() && vfs_usage("W:\\", &total, &avail) == FS_OK)
         kprintf("  W: NTFS volume \"%s\" (%s, READ-ONLY), %llu MB\n",
                 ntfs_label(), ntfs_disk_name(), total >> 20);
+    else if (disk_has_ntfs_candidate())
+        kprintf("  W: NTFS volume (off -- enable in Files, Settings -> Security, or 'privacy windows on')\n");
 }
-
-static u32 s_last_exit[MAX_CONSOLES];
-/* Per console: 0 = local interactive, 1 = Dev Mode EXEC, 2 = menu script (apps.cfg),
-   3 = local console line typed after injected input, 4 = writable disk script. */
-static u8  s_remote[MAX_CONSOLES], s_blocked[MAX_CONSOLES];
-static int shell_path_is_protected_full(const char *full, int protect_petraos_root);
 
 static void cmd_dmesg(const char *args)
 {
@@ -976,13 +993,33 @@ static int shell_path_is_protected_full(const char *full, int protect_petraos_ro
         return 1;
     if (kstrnicmp(full + 3, "PetraOS\\dev.key", 15) == 0 && (full[18] == 0 || full[18] == '\\'))
         return 1;
+    if (kstricmp(full + 3, "PetraOS\\config\\privacy.cfg") == 0 ||
+        kstricmp(full + 3, "PetraOS\\config\\ntfs.cfg") == 0 ||
+        kstricmp(full + 3, "PetraOS\\config\\.__ntfs_tmp.cfg") == 0 ||
+        kstricmp(full + 3, "PetraOS\\config\\ai.cfg") == 0 ||
+        kstricmp(full + 3, "ai.cfg") == 0)
+        return 1;
     if (kstricmp(full + 3, ".__dev_tmp.bin") == 0)
         return 1;
-    if (protect_petraos_root && kstricmp(full + 3, "PetraOS") == 0)
+    if (protect_petraos_root &&
+        (kstricmp(full + 3, "PetraOS") == 0 || kstricmp(full + 3, "PetraOS\\config") == 0))
         return 1;
     usize flen = kstrlen(full);
     if (flen >= 7 && kstricmp(full + flen - 4, ".efi") == 0)
         return 1;
+    return 0;
+}
+
+static int shell_path_is_read_protected_full(const char *full)
+{
+    if (!full || !*full) return 0;
+    if (privacy_is_path(full)) return 1;
+    if (full[0] == 'C' && full[1] == ':' && full[2] == '\\') {
+        if (kstrnicmp(full + 3, "PetraOS\\dev.key", 15) == 0 && (full[18] == 0 || full[18] == '\\'))
+            return 1;
+        if (kstricmp(full + 3, "PetraOS\\config\\ai.cfg") == 0 || kstricmp(full + 3, "ai.cfg") == 0)
+            return 1;
+    }
     return 0;
 }
 
@@ -1117,6 +1154,8 @@ const char *shell_remote_reject(const char *line, int local)
             return "this built-in command is blocked in menu scripts";
         return NULL;
     }
+    if (local == 1 && (a = match(p, "privacy")) != NULL && *a)
+        return "mutating 'privacy' commands after injected input are blocked (type the line yourself)";
     if (dev_allow_hw()) return NULL;
     if (match(p, "reboot") || match(p, "shutdown"))
         return "reboot/shutdown blocked without 'dev on --allow-hw'";
@@ -1285,6 +1324,8 @@ static void shell(void *arg)
         vfs_chdir("C:\\");
         win32_env_reload_cfg();                 /* load C:\PetraOS\config\env.cfg + C:\Home\.petra\env.cfg */
         privacy_reload_cfg();                   /* load C:\PetraOS\config\privacy.cfg */
+        if (privacy_mount_windows())
+            ntfs_init();                        /* only mount W: at boot when explicitly saved as Always */
         audio_load_config();                    /* restore saved C:\PetraOS\config\audio.cfg */
     }
     dev_resume_kexec();                         /* re-arm Dev Mode before heavy GPU/Wi-Fi boot init */

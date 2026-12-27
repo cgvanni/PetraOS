@@ -85,6 +85,7 @@ typedef struct NetDev {
    "net: eth0 Intel 82574L at 00:02.0, MAC 52:54:00:12:34:56". */
 int  e1000_init(void);
 int  alc_init(void);
+void alc_kexec_quiesce(void);
 
 /* ------------------------------------------------------------------ */
 /* Stack, lower edge (net.c), called by devices                         */

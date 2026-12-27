@@ -488,6 +488,22 @@ static void draw_sidebar(HDC dc)
         }
         y += rh + 4;
     }
+
+    if (!(g_ntfs_status & PETRA_NTFS_STATUS_MOUNTED) &&
+        (g_ntfs_status & PETRA_NTFS_STATUS_CANDIDATE) && y + 52 <= y1) {
+        int card_h = (y + 58 <= y1) ? 58 : (y1 - y);
+        round_fill(dc, 8, y, sw - 9, y + card_h, 6, C_BASE);
+        draw_drive_icon(dc, 14, y + 6, C_OVERLAY0);
+        ui_draw_ellipsis(dc, 34, y + 5, sw - 46, "Windows drive (off)", C_OVERLAY1);
+        int bx = 14, by = y + card_h - 26, bw = sw - 28, bh = 22;
+        ui_btn_add(g_side_btns, &g_nside_btns, 32, bx, by, bw, bh, ID_WIN_DRIVE_ON, "Turn on", 1, 0);
+        int idx = g_nside_btns - 1;
+        int hov = (idx == g_hover_side);
+        round_fill(dc, bx, by, bx + bw, by + bh, 5, hov ? C_BLUE : C_BLUE_DIM);
+        int tw = 7 * g_char_w;
+        SetTextColor(dc, hov ? C_CRUST : C_TEXT);
+        TextOutA(dc, bx + (bw - tw) / 2, by + (bh - g_char_h) / 2, "Turn on", 7);
+    }
 }
 
 static void draw_file_list(HDC dc)

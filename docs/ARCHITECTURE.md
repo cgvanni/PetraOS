@@ -78,7 +78,7 @@ Windows programs expect a valid PE memory layout, `TEB`/`PEB` structures reachab
 
 - **`C:\PetraOS\system\` (Immutable Boot Layer + Extras):** The boot RAM disk (including any `kexec` overlays) takes precedence under `C:\PetraOS\system\`, so stale copies on disk cannot shadow or untrust OS executables and system DLLs. Additional files on disk (such as Mesa/DXVK drivers or fonts) are merged seamlessly, and the system can still boot without any writable disk attached.
 - **`C:` (Read/Write exFAT):** `kernel/fs/exfat.c` inspects discovered NVMe, SATA, and USB block devices read-only and mounts a partition read/write **only** if it is an exFAT volume explicitly labeled `PETRAOS`. Includes both a read cache and a write-back cache.
-- **`W:` (Strictly Read-Only NTFS):** `kernel/fs/ntfs.c` and `ntfs_wof.c` mount the largest NTFS partition read-only with zero write code paths and full WOF (`XPRESS4K`/`8K`/`16K`/`LZX`) decompression—making it safe to run Windows apps or load large GGUF models directly from an existing Windows SSD.
+- **`W:` (Strictly Read-Only NTFS, Off by Default):** `kernel/fs/ntfs.c` and `ntfs_wof.c` keep the Windows NTFS partition completely unmounted at startup until explicitly enabled by the user (in Files, Settings -> Security, or local console `privacy w: on|always`). When enabled, it mounts strictly read-only with zero write code paths, full WOF (`XPRESS4K`/`8K`/`16K`/`LZX`) decompression, and outbound network blocking (`protect_nvme=1`) for processes that read `W:\*`.
 
 ### 4. Kernel Compositor & Display
 

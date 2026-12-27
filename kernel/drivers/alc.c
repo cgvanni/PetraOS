@@ -470,6 +470,7 @@ typedef struct AlcNic {
 static AlcNic s_nics[MAX_NETDEV];
 static int    s_nnics;
 static int    s_polled;
+static volatile int s_alc_quiescing;
 static int    s_chan, s_sleep_chan;
 
 static const u32 s_dma_burst_bytes[8] = { 128, 256, 512, 1024, 2048, 4096, 128, 128 };
@@ -643,13 +644,15 @@ static int alc_stop_mac(AlcNic *n)
     if (txq != 0xFFFFFFFFu && (txq & TXQ_CFG_ENB))
         wr32(n, ALC_TXQ_CFG, txq & ~TXQ_CFG_ENB);
     udelay(40);
-    if (!alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_RXQ | IDLE_STATUS_TXQ, 0, 20))
-        return 0;
+    int q_ok = alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_RXQ | IDLE_STATUS_TXQ, 0, 20);
 
+    /* Always disable MAC TX/RX even if the queues timed out so callers do not leave
+       the MAC receiving/transmitting during MASTER_RESET or failure teardown. */
     u32 mac = rd32(n, ALC_MAC_CFG);
     if (mac != 0xFFFFFFFFu && (mac & (MAC_CFG_TX_ENB | MAC_CFG_RX_ENB)))
         wr32(n, ALC_MAC_CFG, mac & ~(MAC_CFG_TX_ENB | MAC_CFG_RX_ENB));
-    return alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_RXMAC | IDLE_STATUS_TXMAC, 0, 20);
+    int m_ok = alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_RXMAC | IDLE_STATUS_TXMAC, 0, 20);
+    return q_ok && m_ok;
 }
 
 static void alc_fail(AlcNic *n, const char *why)
@@ -696,10 +699,12 @@ static void alc_osc_reset(AlcNic *n)
 
 static int alc_hw_reset(AlcNic *n)
 {
-    /* Always silence interrupts and drain queues/MAC before resetting. */
+    /* Always silence interrupts and attempt graceful queue/MAC drain before resetting.
+       Do NOT abort if alc_stop_mac() times out (e.g. after kexec cleared PCI Bus Master
+       mid-DMA): MASTER_RESET below hard-resets the stalled queues and MAC. */
     wr32(n, ALC_INTR_MASK, 0);
     wr32(n, ALC_INTR_STATUS, 0xFFFFFFFFu);
-    if (!alc_stop_mac(n)) return 0;
+    (void)alc_stop_mac(n);
 
     u32 pmcfg = 0;
     /* AR816x reset workaround (FreeBSD alc_reset). */
@@ -711,10 +716,11 @@ static int alc_hw_reset(AlcNic *n)
     }
 
     wr32(n, ALC_MASTER_CFG, rd32(n, ALC_MASTER_CFG) | MASTER_OOB_DIS_OFF | MASTER_RESET);
+    udelay(10);
 
-    if (!alc_wait_reg(n, ALC_MBOX_RD0_PROD_IDX, 0xFFFFFFFFu, 0, 20)) return 0;
-    if (!alc_wait_reg(n, ALC_MASTER_CFG, MASTER_RESET, 0, 20)) return 0;
-    if (!alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_ALL_MAC_Q, 0, 20)) return 0;
+    if (!alc_wait_reg(n, ALC_MBOX_RD0_PROD_IDX, 0xFFFFFFFFu, 0, 100)) return 0;
+    if (!alc_wait_reg(n, ALC_MASTER_CFG, MASTER_RESET, 0, 100)) return 0;
+    if (!alc_wait_reg(n, ALC_IDLE_STATUS, IDLE_STATUS_ALL_MAC_Q, 0, 100)) return 0;
 
     if (AR816X_REV(n->rev) <= AR816X_REV_A1 && (n->rev & 1u)) {
         wr32(n, ALC_MASTER_CFG, rd32(n, ALC_MASTER_CFG) | MASTER_CLK_SEL_DIS);
@@ -804,6 +810,7 @@ static int alc_read_mac(AlcNic *n)
 /* ----------------------------------------------------------- Link & HW setup */
 static void alc_apply_link(AlcNic *n, int up, u32 speed, int fdx)
 {
+    if (s_alc_quiescing) return;
     int changed = (n->nd.link != up) || (n->nd.speed_mbps != speed) || (n->full_duplex != fdx);
     if (!changed) return;
 
@@ -985,7 +992,9 @@ static void alc_setup_mac_irqs(const AlcNic *n)
 
 static int alc_program_hw(AlcNic *n)
 {
+    if (s_alc_quiescing) return 0;
     if (!alc_hw_reset(n)) return 0;
+    if (s_alc_quiescing) return 0;
     alc_init_pcie(n);
     alc_setup_rings(n);
     alc_setup_queues_dma(n);
@@ -1183,6 +1192,7 @@ static void alc_thread(void *arg)
     (void)arg;
     u64 last_check = g_ticks;
     for (;;) {
+        if (s_alc_quiescing) return;
         for (int i = 0; i < s_nnics; i++) {
             AlcNic *n = &s_nics[i];
             if (n->nd.failed) continue;
@@ -1394,4 +1404,21 @@ int alc_init(void)
         return 0;
     }
     return registered;
+}
+
+void alc_kexec_quiesce(void)
+{
+    s_alc_quiescing = 1;
+    for (int i = 0; i < s_nnics; i++) {
+        AlcNic *n = &s_nics[i];
+        n->nd.failed = 1;
+        n->nd.link = 0;
+        n->need_reset = 0;
+        if (!n->regs || rd32(n, ALC_MASTER_CFG) == 0xFFFFFFFFu)
+            continue;
+        if (!alc_hw_reset(n))
+            kprintf("net: %s: alc_kexec_quiesce reset timed out\n",
+                    n->nd.name[0] ? n->nd.name : "alc");
+        alc_disable_pci_irqs(&n->pci);
+    }
 }

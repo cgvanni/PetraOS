@@ -2697,6 +2697,35 @@ static void test_pipe_net_gui_regressions(void)
         HRESULT hr2 = fn_clr ? fn_clr(NULL, NULL, NULL) : S_OK;
         check(fn_clr != NULL && hr1 == (HRESULT)0x80004001L && iface == NULL && hr2 == (HRESULT)0x80004003L,
               "reg: mscoree.dll!CLRCreateInstance returns E_NOTIMPL/E_POINTER and zeroes *ppInterface");
+
+        /* NTFS (W:) default-off & privilege checks: ordinary ring-3 apps cannot trigger
+           the mount prompt, disable W:, or mutate privacy.cfg / ntfs.cfg. */
+        HMODULE hk32_ntfs = GetModuleHandleA("kernel32.dll");
+        typedef ULONGLONG (WINAPI *FnNtfs0)(void);
+        FnNtfs0 fn_nst = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsStatus") : NULL;
+        FnNtfs0 fn_npm = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsPromptMount") : NULL;
+        FnNtfs0 fn_ndi = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsDisable") : NULL;
+        check(fn_nst != NULL && fn_npm != NULL && fn_ndi != NULL,
+              "reg: PetraNtfs* exports present in kernel32.dll");
+        if (fn_nst && fn_npm && fn_ndi) {
+            ULONGLONG nst = fn_nst();
+            check((nst & 1ull) == 0ull || (nst & 4ull) != 0ull,
+                  "reg: W: NTFS drive is unmounted unless Always consent is saved");
+            check(fn_npm() == 3ull /* PETRA_NTFS_PROMPT_DENIED */,
+                  "reg: PetraNtfsPromptMount denied to ordinary ring-3 process");
+            check(fn_ndi() == 0ull /* PETRA_NTFS_DISABLE_DENIED */,
+                  "reg: PetraNtfsDisable denied to ordinary ring-3 process");
+            HANDLE hpriv = CreateFileA("C:\\PetraOS\\config\\privacy.cfg", GENERIC_WRITE, 0, NULL,
+                                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            check(hpriv == INVALID_HANDLE_VALUE,
+                  "reg: C:\\PetraOS\\config\\privacy.cfg write denied to ordinary ring-3 process");
+            if (hpriv != INVALID_HANDLE_VALUE) CloseHandle(hpriv);
+            HANDLE hntfs = CreateFileA("C:\\PetraOS\\config\\ntfs.cfg", GENERIC_WRITE, 0, NULL,
+                                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            check(hntfs == INVALID_HANDLE_VALUE,
+                  "reg: C:\\PetraOS\\config\\ntfs.cfg write denied to ordinary ring-3 process");
+            if (hntfs != INVALID_HANDLE_VALUE) CloseHandle(hntfs);
+        }
     }
 
     printf("compattest: pipe/net/gui regressions ok\n");

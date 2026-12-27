@@ -155,7 +155,8 @@ def run_dev_checks(run, dev_port, has_disk=True):
                 hw_put_blocked = True
                 hw_put_why = ""
                 for bad_hw in ("C:\\test_blocked.efi", "C:\\PetraOS\\kexec\\blocked.txt",
-                               "C:\\PetraOS\\system\\blocked.txt", "C:\\PetraOS\\dev.key"):
+                               "C:\\PetraOS\\system\\blocked.txt", "C:\\PetraOS\\dev.key",
+                               "C:\\PetraOS\\config\\privacy.cfg", "C:\\PetraOS\\config\\ntfs.cfg"):
                     try:
                         cli.put_bytes(b"blocked", bad_hw)
                         hw_put_blocked = False
@@ -163,13 +164,15 @@ def run_dev_checks(run, dev_port, has_disk=True):
                         break
                     except DevError:
                         pass
-                check("dev PUT refuses *.efi, system, kexec, and dev.key without --allow-hw",
+                check("dev PUT refuses *.efi, system, kexec, dev.key, and security configs without --allow-hw",
                       hw_put_blocked, hw_put_why)
 
-                # SEC-3: dmesg save / screenshot with relative or drive-relative protected paths must be blocked
+                # SEC-3 / H1 / H2: dmesg save, screenshot, ren bare-target, and copy src/dst protection
                 rel_blocked = True
                 rel_why = ""
-                for bad_cmd in ("dmesg save C:PetraOS\\dev.key", "screenshot PetraOS\\system\\shot.bmp"):
+                for bad_cmd in ("dmesg save C:PetraOS\\dev.key", "screenshot PetraOS\\system\\shot.bmp",
+                                "copy C:\\PetraOS\\dev.key C:\\dev_leak.txt",
+                                "ren C:\\PetraOS\\dev.key dev_moved.key"):
                     try:
                         rc_b, out_b = cli.exec_cmd(bad_cmd, timeout=15.0)
                         if rc_b != 126 and b"dev: blocked:" not in out_b:
@@ -178,7 +181,7 @@ def run_dev_checks(run, dev_port, has_disk=True):
                             break
                     except DevError:
                         pass
-                check("dev EXEC blocks relative protected paths in dmesg save and screenshot",
+                check("dev EXEC blocks protected/private paths in dmesg save, screenshot, copy, and ren",
                       rel_blocked, rel_why)
 
                 payload = bytes((i * 37 + 11) & 0xFF for i in range(98304))  # 96 KB (3 frames)

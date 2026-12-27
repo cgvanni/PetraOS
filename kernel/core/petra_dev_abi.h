@@ -82,6 +82,21 @@ typedef struct PetraDisplayStateAbi {
 #define PETRA_CFG_RELOAD_AUDIO   8u
 #define PETRA_CFG_RELOAD_PRIVACY 16u
 
+#define PETRA_NTFS_STATUS_MOUNTED   1u /* W: is currently mounted (read-only) */
+#define PETRA_NTFS_STATUS_CANDIDATE 2u /* an NTFS partition was seen on an attached disk */
+#define PETRA_NTFS_STATUS_ALWAYS    4u /* mount_windows=1 persisted in ntfs.cfg */
+
+#define PETRA_NTFS_PROMPT_CANCELLED   0u /* user cancelled or closed the prompt */
+#define PETRA_NTFS_PROMPT_MOUNTED     1u /* W: is now mounted (read-only) */
+#define PETRA_NTFS_PROMPT_NOT_FOUND   2u /* user approved, but no NTFS volume was found */
+#define PETRA_NTFS_PROMPT_DENIED      3u /* caller not permitted, busy, or non-GUI */
+#define PETRA_NTFS_PROMPT_SAVE_FAILED 4u /* W: mounted for this session, but saving Always failed */
+
+#define PETRA_NTFS_DISABLE_DENIED      0u /* caller not permitted */
+#define PETRA_NTFS_DISABLE_OFF         1u /* saved off and W: unmounted */
+#define PETRA_NTFS_DISABLE_BUSY        2u /* saved off; open W: handles prevent live unmount */
+#define PETRA_NTFS_DISABLE_SAVE_FAILED 3u /* failed to persist off state to disk */
+
 #define PETRA_WIFI_MAX_SCANS      24
 #define PETRA_WIFI_CMD_SCAN       1u
 #define PETRA_WIFI_CMD_CONNECT    2u /* arg1 = const PetraWifiConnectAbi * */

@@ -319,6 +319,13 @@ int  gui_msgbox(const char *title, const char *text, u32 type, struct Process *o
 int  gui_msgbox_ex(const char *title, const char *text, const int *ids,
                    const char *const *labels, int nbtn, int default_id,
                    int allow_cancel, struct Process *owner);
+/* Hardware-input-only modal prompt: WF_SYSTEM_PANEL, hidden from UI automation,
+   ignores injected input, fails closed (returns 2 = Cancel) when GUI is inactive. */
+int  gui_msgbox_secure(const char *title, const char *text, const int *ids,
+                       const char *const *labels, int nbtn, int default_id,
+                       struct Process *waiter);
+int  desktop_secure_prompt_active(void);
+int  wm_caller_has_hw_input(struct Process *p);
 /* Modal file open/save/folder dialog. mode: 0=Open, 1=Save, 2=Pick folder,
    optionally OR'd with GUI_FILEDLG_OVERWRITE_PROMPT in Save mode.
    Blocks the calling thread; returns 1 on OK (writing full path to out_path) or 0 on Cancel. */

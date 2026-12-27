@@ -4,6 +4,7 @@
 #include "file32_int.h"
 #include "fs_util.h"
 #include "gui.h"
+#include "petra_dev_abi.h"
 
 #define IMG_MAX        (512ull << 20)           /* largest program file on a disk  */
 #define NIMG           128
@@ -113,6 +114,10 @@ static int is_sys_protected(const char *full)
     if (kstricmp(full + 3, "PetraOS\\config\\privacy.cfg") == 0 &&
         !(g_proc && proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY)))
         return 1;
+    /* Kernel-owned NTFS startup consent record: no ring-3 process (not even Settings) may write it. */
+    if (kstricmp(full + 3, "PetraOS\\config\\ntfs.cfg") == 0 ||
+        kstricmp(full + 3, "PetraOS\\config\\.__ntfs_tmp.cfg") == 0)
+        return 1;
     if (is_ai_cfg(full) && !(g_proc && (proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY) ||
                                         proc_has_trust_cap(g_proc, TRUST_CAP_AGENT))))
         return 1;
@@ -165,10 +170,13 @@ int vfs_is_sys_protected(const char *full)
 static int  s_priv_nvme = 1;                    /* W:\* protected by default (configurable in Settings -> Security) */
 static int  s_priv_private = 1;                 /* C:\private protected by default */
 static int  s_tx_enabled = 1;                   /* transactional sandboxes (tx run) enabled by default */
+static int  s_mount_windows = 0;                /* W: NTFS drive mount at startup: OFF by default */
 static char s_priv_pfx[MAX_PRIV_PFX][VFS_PATH];
 static int  s_npriv_pfx;
+static KMutex s_priv_cfg_mtx;
 
 int privacy_tx_enabled(void) { return s_tx_enabled; }
+int privacy_mount_windows(void) { return s_mount_windows; }
 
 static int path_prefix_match(const char *full, const char *pfx)
 {
@@ -236,15 +244,112 @@ int privacy_remove_prefix(const char *prefix)
     return 0;
 }
 
+static void ntfs_load_consent_cfg(void)
+{
+    int mount_win = 0;
+    if (fs_mounted()) {
+        char buf[512];
+        i64 sz = vfs_read_file("C:\\PetraOS\\config\\ntfs.cfg", buf, sizeof(buf) - 1);
+        if (sz > 0) {
+            buf[sz] = 0;
+            i64 pos = 0;
+            if (sz >= 3 && (u8)buf[0] == 0xEF && (u8)buf[1] == 0xBB && (u8)buf[2] == 0xBF) pos = 3;
+            while (pos < sz) {
+                i64 start = pos;
+                while (pos < sz && buf[pos] != '\r' && buf[pos] != '\n') pos++;
+                i64 end = pos;
+                while (pos < sz && (buf[pos] == '\r' || buf[pos] == '\n')) pos++;
+                while (start < end && (buf[start] == ' ' || buf[start] == '\t')) start++;
+                while (end > start && (buf[end - 1] == ' ' || buf[end - 1] == '\t')) end--;
+                if (start >= end || buf[start] == '#') continue;
+                const char *s = buf + start;
+                usize len = (usize)(end - start);
+                const char *eq = NULL;
+                for (usize i = 0; i < len; i++) { if (s[i] == '=') { eq = s + i; break; } }
+                if (!eq) continue;
+                usize klen = (usize)(eq - s);
+                const char *v = eq + 1;
+                usize vlen = (usize)((s + len) - v);
+                while (klen > 0 && (s[klen - 1] == ' ' || s[klen - 1] == '\t')) klen--;
+                while (vlen > 0 && (*v == ' ' || *v == '\t')) { v++; vlen--; }
+                while (vlen > 0 && (v[vlen - 1] == ' ' || v[vlen - 1] == '\t')) vlen--;
+                if (klen == 13 && !kstrnicmp(s, "mount_windows", 13))
+                    mount_win = (vlen > 0 && (v[0] == '1' || v[0] == 't' || v[0] == 'T' || v[0] == 'y' || v[0] == 'Y')) ? 1 : 0;
+            }
+        }
+    }
+    s_mount_windows = mount_win;
+}
+
+static int ntfs_save_consent_cfg(int enable)
+{
+    if (!fs_mounted()) return 0;
+    kmutex_lock(&s_priv_cfg_mtx);
+    (void)fs_mkdir("\\PetraOS");
+    (void)fs_mkdir("\\PetraOS\\config");
+    char buf[160];
+    usize pos = (usize)ksnprintf(
+        buf, sizeof buf,
+        "# PetraOS kernel-owned NTFS (W:) startup consent (do not edit)\r\n"
+        "mount_windows=%d\r\n",
+        enable ? 1 : 0);
+    FsFile *f = NULL;
+    if (fs_open("\\PetraOS\\config\\.__ntfs_tmp.cfg", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC, &f) != FS_OK || !f) {
+        kmutex_unlock(&s_priv_cfg_mtx);
+        return 0;
+    }
+    i64 wr = fs_write(f, 0, buf, pos);
+    fs_close(f);
+    if (wr != (i64)pos || fs_sync() != FS_OK) {
+        (void)fs_remove("\\PetraOS\\config\\.__ntfs_tmp.cfg");
+        kmutex_unlock(&s_priv_cfg_mtx);
+        return 0;
+    }
+    FsStat st;
+    if (fs_stat("\\PetraOS\\config\\ntfs.cfg", &st) == FS_OK &&
+        fs_remove("\\PetraOS\\config\\ntfs.cfg") != FS_OK) {
+        (void)fs_remove("\\PetraOS\\config\\.__ntfs_tmp.cfg");
+        kmutex_unlock(&s_priv_cfg_mtx);
+        return 0;
+    }
+    if (fs_rename("\\PetraOS\\config\\.__ntfs_tmp.cfg", "\\PetraOS\\config\\ntfs.cfg") != FS_OK) {
+        (void)fs_remove("\\PetraOS\\config\\.__ntfs_tmp.cfg");
+        kmutex_unlock(&s_priv_cfg_mtx);
+        return 0;
+    }
+    s_mount_windows = enable ? 1 : 0;
+    int synced = (fs_sync() == FS_OK);
+    kmutex_unlock(&s_priv_cfg_mtx);
+    return synced;
+}
+
+static int ntfs_clear_consent_cfg(void)
+{
+    if (!fs_mounted()) {
+        s_mount_windows = 0;
+        return 1;
+    }
+    FsStat st;
+    if (!s_mount_windows && fs_stat("\\PetraOS\\config\\ntfs.cfg", &st) != FS_OK)
+        return 1;
+    return ntfs_save_consent_cfg(0);
+}
+
 void privacy_reload_cfg(void)
 {
     int nvme = 1, priv = 1, tx_en = 1;
     char pfxs[MAX_PRIV_PFX][VFS_PATH];
     int npfx = 0;
 
+    kmutex_lock(&s_priv_cfg_mtx);
     if (fs_mounted()) {
-        char buf[4096];
-        i64 sz = vfs_read_file("C:\\PetraOS\\config\\privacy.cfg", buf, sizeof(buf) - 1);
+        char *buf = (char *)pages_alloc(2, 0);
+        if (!buf) {
+            /* Keep existing in-memory policy on transient OOM rather than wiping custom paths. */
+            kmutex_unlock(&s_priv_cfg_mtx);
+            return;
+        }
+        i64 sz = vfs_read_file("C:\\PetraOS\\config\\privacy.cfg", buf, 2u * PAGE_SIZE - 1u);
         if (sz > 0) {
             buf[sz] = 0;
             i64 pos = 0;
@@ -289,6 +394,7 @@ void privacy_reload_cfg(void)
                 }
             }
         }
+        pages_free(buf, 2);
     }
 
     s_priv_nvme = nvme;
@@ -297,7 +403,69 @@ void privacy_reload_cfg(void)
     s_npriv_pfx = npfx;
     for (int i = 0; i < npfx; i++)
         kstrlcpy(s_priv_pfx[i], pfxs[i], VFS_PATH);
+    ntfs_load_consent_cfg();
+    kmutex_unlock(&s_priv_cfg_mtx);
     desktop_tx_changed();
+}
+
+u64 PetraNtfsStatus(u64 *a)
+{
+    (void)a;
+    u64 st = 0;
+    if (ntfs_mounted())            st |= PETRA_NTFS_STATUS_MOUNTED;
+    if (disk_has_ntfs_candidate()) st |= PETRA_NTFS_STATUS_CANDIDATE;
+    if (s_mount_windows)           st |= PETRA_NTFS_STATUS_ALWAYS;
+    return st;
+}
+
+u64 PetraNtfsPromptMount(u64 *a)
+{
+    (void)a;
+    /* Only untainted built-in Files or Settings (not sandboxed) handling genuine local
+       hardware input on their focused window may invoke the consent prompt. */
+    if (!g_proc || !g_proc->trusted_ramdisk || g_proc->tainted_code || g_proc->tx_id ||
+        (kstricmp(g_proc->name, "files.exe") != 0 && kstricmp(g_proc->name, "settings.exe") != 0))
+        return PETRA_NTFS_PROMPT_DENIED;
+    if (!g_gui || !wm_caller_has_hw_input(g_proc))
+        return PETRA_NTFS_PROMPT_DENIED;
+    if (ntfs_mounted())
+        return PETRA_NTFS_PROMPT_MOUNTED;
+    if (desktop_secure_prompt_active())
+        return PETRA_NTFS_PROMPT_DENIED;
+
+    static const int ids[3] = { 1, 3, 2 };
+    static const char *const labels[3] = { "Just this time", "Always", "Cancel" };
+    const char *body = s_priv_nvme
+        ? "Let PetraOS mount your NTFS (Windows) drive?\n"
+          "Strictly read-only - no write capability.\n"
+          "Programs reading W: are blocked from external network access."
+        : "Let PetraOS mount your NTFS (Windows) drive?\n"
+          "Strictly read-only - no write capability.\n"
+          "Warning: W: network blocking is currently OFF in Settings.";
+    int ans = gui_msgbox_secure("Windows drive (W:)", body, ids, labels, 3, 2, g_proc);
+
+    if (ans == 1)
+        return ntfs_init() ? PETRA_NTFS_PROMPT_MOUNTED : PETRA_NTFS_PROMPT_NOT_FOUND;
+    if (ans == 3) {
+        if (!ntfs_init())
+            return PETRA_NTFS_PROMPT_NOT_FOUND;
+        if (!ntfs_save_consent_cfg(1))
+            return PETRA_NTFS_PROMPT_SAVE_FAILED;
+        return PETRA_NTFS_PROMPT_MOUNTED;
+    }
+    return PETRA_NTFS_PROMPT_CANCELLED;
+}
+
+u64 PetraNtfsDisable(u64 *a)
+{
+    (void)a;
+    if (!g_proc || !proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY))
+        return PETRA_NTFS_DISABLE_DENIED;
+    int save_ok = ntfs_clear_consent_cfg();
+    int unmounted = ntfs_unmount();
+    if (!save_ok)
+        return PETRA_NTFS_DISABLE_SAVE_FAILED;
+    return unmounted ? PETRA_NTFS_DISABLE_OFF : PETRA_NTFS_DISABLE_BUSY;
 }
 
 void privacy_cmd(const char *arg)
@@ -373,12 +541,49 @@ void privacy_cmd(const char *arg)
             kprintf("privacy: prefix '%s' not found\n", p);
         return;
     }
+    if (arg && ((kstrnicmp(arg, "windows", 7) == 0 && (arg[7] == ' ' || arg[7] == '\t')) ||
+                (kstrnicmp(arg, "w:", 2) == 0 && (arg[2] == ' ' || arg[2] == '\t')))) {
+        const char *p = arg + (up(arg[1]) == ':' ? 3 : 8);
+        while (*p == ' ' || *p == '\t') p++;
+        if (kstricmp(p, "on") == 0 || kstricmp(p, "1") == 0) {
+            if (ntfs_init())
+                kprintf("privacy: Windows NTFS drive (W:) mounted READ-ONLY (this session)\n");
+            else
+                kprintf("privacy: no NTFS (Windows) drive found\n");
+        } else if (kstricmp(p, "always") == 0) {
+            if (ntfs_init()) {
+                if (ntfs_save_consent_cfg(1))
+                    kprintf("privacy: Windows NTFS drive (W:) mounted READ-ONLY and saved as Always\n");
+                else
+                    kprintf("privacy: Windows NTFS drive (W:) mounted READ-ONLY (this session; failed to save ntfs.cfg)\n");
+            } else {
+                kprintf("privacy: no NTFS (Windows) drive found\n");
+            }
+        } else if (kstricmp(p, "off") == 0 || kstricmp(p, "0") == 0) {
+            int save_ok = ntfs_clear_consent_cfg();
+            if (!save_ok)
+                kprintf("privacy: warning: failed to update C:\\PetraOS\\config\\ntfs.cfg\n");
+            if (ntfs_unmount())
+                kprintf("privacy: Windows NTFS drive (W:) OFF (unmounted)%s\n",
+                        save_ok ? "" : " -- warning: startup consent not saved");
+            else if (save_ok)
+                kprintf("privacy: Windows NTFS drive (W:) saved OFF for next restart (files still open on W:)\n");
+            else
+                kprintf("privacy: Windows NTFS drive (W:) still mounted (files open) and failed to update ntfs.cfg\n");
+        } else {
+            kprintf("usage: privacy windows <on|always|off>\n");
+        }
+        return;
+    }
     if (arg && kstricmp(arg, "reload") == 0) {
         privacy_reload_cfg();
         kprintf("privacy: reloaded C:\\PetraOS\\config\\privacy.cfg\n");
         return;
     }
     kprintf("Privacy-tagged paths (processes reading these lose external network):\n");
+    kprintf("  [volume]   W: NTFS drive (%s, startup=%s)\n",
+            ntfs_mounted() ? "MOUNTED READ-ONLY" : "OFF",
+            s_mount_windows ? "ALWAYS" : "OFF");
     kprintf("  [built-in] W:\\*          (%s)\n", s_priv_nvme ? "ON" : "OFF");
     kprintf("  [built-in] C:\\private    (%s)\n", s_priv_private ? "ON" : "OFF");
     kprintf("  [sandbox]  tx sandboxes  (%s)\n", s_tx_enabled ? "ON" : "OFF");

@@ -27,6 +27,9 @@ typedef ULONGLONG (WINAPI *FnPetraDisplaySetMode)(unsigned int, unsigned int, un
 typedef ULONGLONG (WINAPI *FnPetraConfigReload)(unsigned int);
 typedef ULONGLONG (WINAPI *FnPetraWifiQuery)(PetraWifiStateAbi *, unsigned int);
 typedef ULONGLONG (WINAPI *FnPetraWifiControl)(unsigned int, ULONGLONG, ULONGLONG);
+typedef ULONGLONG (WINAPI *FnPetraNtfsStatus)(void);
+typedef ULONGLONG (WINAPI *FnPetraNtfsPromptMount)(void);
+typedef ULONGLONG (WINAPI *FnPetraNtfsDisable)(void);
 
 #define MAX_APPS     64
 #define MAX_DRIVES   16
@@ -92,6 +95,9 @@ static FnPetraDisplaySetMode g_fn_disp_set;
 static FnPetraConfigReload   g_fn_cfg_reload;
 static FnPetraWifiQuery      g_fn_wifi_query;
 static FnPetraWifiControl    g_fn_wifi_ctl;
+static FnPetraNtfsStatus      g_fn_ntfs_status;
+static FnPetraNtfsPromptMount g_fn_ntfs_prompt;
+static FnPetraNtfsDisable     g_fn_ntfs_disable;
 
 /* Display tab state */
 static PetraDisplayStateAbi g_disp;
@@ -1013,6 +1019,9 @@ void entry(void)
         g_fn_cfg_reload = (FnPetraConfigReload)GetProcAddress(k32, "PetraConfigReload");
         g_fn_wifi_query = (FnPetraWifiQuery)GetProcAddress(k32, "PetraWifiQuery");
         g_fn_wifi_ctl   = (FnPetraWifiControl)GetProcAddress(k32, "PetraWifiControl");
+        g_fn_ntfs_status  = (FnPetraNtfsStatus)GetProcAddress(k32, "PetraNtfsStatus");
+        g_fn_ntfs_prompt  = (FnPetraNtfsPromptMount)GetProcAddress(k32, "PetraNtfsPromptMount");
+        g_fn_ntfs_disable = (FnPetraNtfsDisable)GetProcAddress(k32, "PetraNtfsDisable");
     }
 
     load_apps_config();

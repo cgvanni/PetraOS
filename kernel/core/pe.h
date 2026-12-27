@@ -410,6 +410,7 @@ int     privacy_add_prefix(const char *prefix);
 int     privacy_remove_prefix(const char *prefix);
 void    privacy_reload_cfg(void);
 int     privacy_tx_enabled(void);
+int     privacy_mount_windows(void);
 void    privacy_cmd(const char *arg);
 void    file32_pipe_mark_client_privacy(u32 pid, const char *reason);
 

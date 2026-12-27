@@ -521,6 +521,7 @@ NORETURN void kexec_commit(KexecPlan *plan)
     audio_kexec_quiesce();
     xhci_kexec_quiesce();
     wifi_kexec_quiesce();
+    alc_kexec_quiesce();
     pci_quiesce_dma();
     cpu_kexec_quiesce();
     /* Switch to the reserved 0..4 GB identity-map CR3 (clearing PGE to flush old global TLBs)

@@ -373,9 +373,10 @@ def machine_tests(args, disk, esp, has_ntfs=False, ntfs_big=None):
         t.append(("sqlitetest --dll C:\\PetraOS\\system\\SQLiteDB\\sqlite3.dll", ["sqlitetest: PASS"], ["FAIL", "PANIC", "unimplemented"], 120))
     if disk:
         mandel_size = os.path.getsize(os.path.join(esp, "mandel.exe"))
-        disk_want = ["exFAT volume"] + ([f'W: NTFS volume "PetraNTFS" (nvme{0 if args.usb_disk else 1}, READ-ONLY)'] if has_ntfs else [])
+        disk_want = ["exFAT volume"] + (["W: NTFS volume (off"] if has_ntfs else [])
+        disk_forbid = ['W: NTFS volume "PetraNTFS"'] if has_ntfs else []
         t += [
-            ("disk", disk_want, [], 30),
+            ("disk", disk_want, disk_forbid, 30),
             ("dir C:\\", ["readme.txt", "big.bin", "bin"], ["dir:"], 30),
             ("disktest C:\\test", ["free space back to the start", "disktest: PASS"], ["FAIL", "PANIC"], 300),
             ("disktest -big C:\\big.bin", ["above 4 GB) ok", "across the 4 GB boundary ok", "disktest: PASS"],
@@ -494,8 +495,13 @@ def machine_tests(args, disk, esp, has_ntfs=False, ntfs_big=None):
             ("aitest --tx-check-committed", ["updated after tx commit", "materialized after tx commit", "deleted after tx commit", "exited with code 0 "], ["FAIL:", "PANIC"], 30),
         ]
     if has_ntfs:
-        if not disk:
-            t.append(("disk", [f'W: NTFS volume "PetraNTFS" (sata1, READ-ONLY)'], ["PANIC"], 30))
+        ntfs_dev = "sata1" if not disk else f"nvme{0 if args.usb_disk else 1}"
+        t += [
+            # NTFS (W:) must be genuinely unmounted by default at boot until explicitly enabled.
+            ("dir W:\\", ["dir:"], ["big.bin", "hello.txt", "PANIC"], 30),
+            ("privacy w: on", ["mounted READ-ONLY (this session)"], ["no NTFS", "PANIC"], 30),
+            ("disk", [f'W: NTFS volume "PetraNTFS" ({ntfs_dev}, READ-ONLY)'], ["PANIC"], 30),
+        ]
         t += ntfs_read_tests(ntfs_big)
         t += [
             # views of the read-only NTFS volume read on first use; a child's 2 threads read every byte
@@ -520,5 +526,8 @@ def machine_tests(args, disk, esp, has_ntfs=False, ntfs_big=None):
             ("mkdir W:\\nope", ["mkdir:", "read-only"], ["PANIC"], 30),
             ("copy C:\\PetraOS\\system\\readme.txt W:\\nope.txt", ["copy:", "read-only"], ["bytes copied", "PANIC"], 30),
             ("del W:\\hello.txt", ["del:", "read-only"], ["PANIC"], 30),
+            # Turn W: back off and verify buffers are reclaimed and W: is inaccessible again.
+            ("privacy w: off", ["OFF (unmounted)"], ["PANIC"], 30),
+            ("dir W:\\", ["dir:"], ["big.bin", "hello.txt", "PANIC"], 30),
         ]
     return t

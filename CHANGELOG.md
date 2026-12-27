@@ -1,5 +1,14 @@
 # Changelog
 
+## PetraOS 0.5.2
+
+- Disable NTFS (`W:`) mounting by default; add hardware-input-only user opt-in (`Just this time` / `Always` / `Cancel`) in Files and **Settings > Security**, backed by kernel-only `C:\PetraOS\config\ntfs.cfg`, while preserving the `W:` outbound-network block
+- Fix AMD non-native resolution distortion by rendering to an off-screen logical surface and scaling via an RDNA 2 MEC0 bilinear compute shader while preserving native scanout timing
+- Switch `petrallm` from exclusive VMID 0 compute to isolated VMID `1..7` GPUVM contexts so local AI runs concurrently with Vulkan, D3D11, and desktop workloads
+- Harden VS Code and Win32/WoW64 paths (higher pipe/handle limits, clean overlapped pipe cancellation, `H_DDE0` handle separation, pinned heap backing for `GetClipboardData`/`GlobalSize`, `mscoree.dll!CLRCreateInstance`, 32-bit `NtReadFile`/`NtWriteFile`, and rate-limited ring-3 kernel warnings)
+- Fix Qualcomm Atheros / Killer Ethernet (`alc.c`) recovery across `kexec` hot-reloads by quiescing DMA before reboot and forcing `MASTER_RESET` on init
+- Add regression tests in `compattest`, `petrallm --selftest`, RDNA 2 shader simulation, and the QEMU console/dev test suites
+
 ## PetraOS 0.5.1
 
 - Add Qualcomm Atheros / Killer Ethernet driver (`alc.c`, AR816x/AR817x and Killer E2200–E2500)

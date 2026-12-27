@@ -23,7 +23,7 @@ enum {
     ID_AI_KEY, ID_AI_KEY_EDIT, ID_AI_KEY_SAVE, ID_AI_KEY_CLEAR, ID_AI_NAME, ID_AI_ENDPOINT, ID_AI_INSECURE, ID_AI_TEST, ID_AI_BOOT, ID_AI_CTX, ID_AI_STATS, ID_AI_INSTR,
     ID_IN_TAB, ID_IN_TEXT, ID_IN_SAVE, ID_IN_RESET, ID_IN_NUM,
     ID_CO_FIX, ID_CO_ASK, ID_CO_RUN, ID_CO_ADD, ID_CO_EDIT, ID_CO_REMOVE, ID_CO_SRC, ID_CO_PICK, ID_CO_AI, ID_CO_SAVE, ID_CO_CANCEL, ID_CO_FIELD,
-    ID_PRIV_W, ID_PRIV_C, ID_PRIV_TX, ID_PRIV_ADD, ID_PRIV_EDIT, ID_PRIV_REMOVE, ID_PRIV_RESET,
+    ID_PRIV_W, ID_PRIV_C, ID_PRIV_TX, ID_PRIV_WIN_ON, ID_PRIV_WIN_OFF, ID_PRIV_ADD, ID_PRIV_EDIT, ID_PRIV_REMOVE, ID_PRIV_RESET,
     ID_MONITOR, ID_FILES, ID_SCOPE, ID_PATH_ROW, ID_PATH_ADD, ID_PATH_EDIT, ID_PATH_UP, ID_PATH_REMOVE, ID_VAR_ROW, ID_VAR_ADD, ID_VAR_EDIT, ID_VAR_REMOVE,
     ID_ENV_RESET, ID_CFG_FOLDER, ID_DLG_BROWSE, ID_DLG_SAVE, ID_DLG_CANCEL, ID_DLG_FIELD, ID_EDLG_SAVE, ID_EDLG_CANCEL, ID_EDLG_FIELD,
     ID_AI_ALLOW_BASE                        /* reserves [ID_AI_ALLOW_BASE, ID_AI_ALLOW_BASE + AIP_COUNT) */
@@ -1369,10 +1369,39 @@ static int page_ai(HDC dc, int x, int y, int w)
 static int page_privacy(HDC dc, int x, int y, int w)
 {
     int i, n = g_sec_cfg.npaths;
+    unsigned int nst = g_fn_ntfs_status ? (unsigned int)g_fn_ntfs_status() : 0u;
+    int w_mounted = (nst & PETRA_NTFS_STATUS_MOUNTED) != 0;
+    int w_always  = (nst & PETRA_NTFS_STATUS_ALWAYS) != 0;
+    int w_cand    = (nst & PETRA_NTFS_STATUS_CANDIDATE) != 0;
     if (n < MAX_PRIV_PATHS) button(dc, x + w - btn_w(dc, "Add Path", 1), y - 1, "Add Path", 1, ID_PRIV_ADD, 0);
     y = title(dc, x, y, "Security");
     y = para(dc, x, y - 6, w, "Processes that read protected paths are tainted until exit: outbound network connections and cloud AI access are blocked.", C_SUBTEXT) + 10;
-    card(dc, x, y, w, 2 * 56 + n * ROW_H);
+    card(dc, x, y, w, 3 * 56 + n * ROW_H);
+    {
+        const char *sub = w_mounted
+            ? (w_always ? "Mounted read-only automatically at startup (W:\\)"
+                        : "Mounted read-only for this session only (W:\\)")
+            : (w_always ? "Set to mount at startup (no NTFS drive currently mounted)"
+                        : (w_cand ? "Off by default - not mounted until you turn it on"
+                                  : "Off by default - no NTFS drive detected"));
+        if (w_always && !w_mounted) {
+            int bw_off = btn_w(dc, "Turn off", 0);
+            int bw_on  = btn_w(dc, "Mount", 1);
+            two_lines(dc, x + 16, y + 4, w - bw_off - bw_on - 44, "Windows NTFS Drive (W:, read-only)", sub, C_OVERLAY1);
+            button(dc, x + w - bw_off - 16, y + 13, "Turn off", 0, ID_PRIV_WIN_OFF, 0);
+            button(dc, x + w - bw_off - bw_on - 24, y + 13, "Mount", 1, ID_PRIV_WIN_ON, 0);
+        } else {
+            const char *blbl = (w_mounted || w_always) ? "Turn off" : "Turn on";
+            int bw = btn_w(dc, blbl, !(w_mounted || w_always));
+            two_lines(dc, x + 16, y + 4, w - bw - 36, "Windows NTFS Drive (W:, read-only)", sub, C_OVERLAY1);
+            if (w_mounted || w_always)
+                button(dc, x + w - bw - 16, y + 13, blbl, 0, ID_PRIV_WIN_OFF, 0);
+            else
+                button(dc, x + w - bw - 16, y + 13, blbl, 1, ID_PRIV_WIN_ON, 0);
+        }
+        y += 56;
+        line(dc, x, y, w);
+    }
     two_lines(dc, x + 16, y + 4, w - 90, "Protect Windows NVMe (W:\\)", "Disable to run networked apps (e.g. Brave) located on W:\\", C_OVERLAY1);
     toggle(dc, x + w - 56, y + 17, g_sec_cfg.protect_nvme, ID_PRIV_W, 0);
     y += 56;
@@ -2162,6 +2191,32 @@ static void act(int id, int arg)
     case ID_PRIV_W:      g_sec_cfg.protect_nvme = !g_sec_cfg.protect_nvme; save_sec_config(); break;
     case ID_PRIV_C:      g_sec_cfg.protect_private = !g_sec_cfg.protect_private; save_sec_config(); break;
     case ID_PRIV_TX:     g_sec_cfg.sandbox_tx = !g_sec_cfg.sandbox_tx; save_sec_config(); break;
+    case ID_PRIV_WIN_ON:
+        if (g_fn_ntfs_prompt) {
+            ULONGLONG r = g_fn_ntfs_prompt();
+            refresh_system_info();
+            if (r == PETRA_NTFS_PROMPT_MOUNTED)
+                set_status("Windows NTFS drive (W:) mounted read-only", C_GREEN);
+            else if (r == PETRA_NTFS_PROMPT_SAVE_FAILED)
+                set_status("Mounted for this session (could not save Always setting)", C_YELLOW);
+            else if (r == PETRA_NTFS_PROMPT_NOT_FOUND)
+                set_status("No NTFS (Windows) drive found", C_YELLOW);
+            else if (r == PETRA_NTFS_PROMPT_DENIED)
+                set_status("Use the mouse or keyboard directly to turn on Windows drive", C_YELLOW);
+        }
+        break;
+    case ID_PRIV_WIN_OFF:
+        if (g_fn_ntfs_disable) {
+            ULONGLONG r = g_fn_ntfs_disable();
+            refresh_system_info();
+            if (r == PETRA_NTFS_DISABLE_OFF)
+                set_status("Windows NTFS drive (W:) turned off and unmounted", C_GREEN);
+            else if (r == PETRA_NTFS_DISABLE_BUSY)
+                set_status("Saved off - close programs using W: or restart to unmount", C_YELLOW);
+            else if (r == PETRA_NTFS_DISABLE_SAVE_FAILED)
+                set_status("Could not update startup consent (ntfs.cfg)", C_RED);
+        }
+        break;
     case ID_PRIV_ADD:    open_env_dialog(EDLG_PRIV_PATH, -1); break;
     case ID_PRIV_EDIT:   open_env_dialog(EDLG_PRIV_PATH, arg); break;
     case ID_PRIV_REMOVE:
@@ -2174,6 +2229,14 @@ static void act(int id, int arg)
                                             "Settings", MB_YESNO | MB_ICONWARNING) != IDYES) break;
         sec_cfg_reset_defaults(&g_sec_cfg);
         save_sec_config();
+        if (g_fn_ntfs_disable) {
+            ULONGLONG r = g_fn_ntfs_disable();
+            refresh_system_info();
+            if (r == PETRA_NTFS_DISABLE_BUSY)
+                set_status("Defaults saved - close programs using W: or restart to unmount", C_YELLOW);
+            else if (r == PETRA_NTFS_DISABLE_SAVE_FAILED)
+                set_status("Could not update NTFS startup consent (ntfs.cfg)", C_RED);
+        }
         break;
 
     case ID_MONITOR:     launch_exe_path("C:\\PetraOS\\system\\monitor.exe", "", "Resource Monitor"); break;

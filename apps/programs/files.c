@@ -416,6 +416,7 @@ static void on_action(int id)
     case ID_DELETE:     start_delete(); break;
     case ID_DLG_OK:     commit_dialog(); break;
     case ID_DLG_CANCEL: close_dialog(); break;
+    case ID_WIN_DRIVE_ON: mount_windows_drive(); break;
     case ID_PICK_UP:
         if (!is_root_dir(g_pick_dir)) {
             char up[300]; parent_dir(g_pick_dir, up, sizeof up, NULL, 0);

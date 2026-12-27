@@ -186,6 +186,7 @@ typedef struct FsFile FsFile;       /* an open file                      */
    it found (kprintf). Without a disk or volume every fs_* call returns
    FS_ENODEV. */
 void disk_init(void);
+int  disk_has_ntfs_candidate(void); /* 1 if an attached disk has an NTFS partition (no extra I/O) */
 int  fs_mounted(void);
 const char *fs_label(void);         /* volume label, "" if none          */
 void fs_usage(u64 *total_bytes, u64 *free_bytes);
@@ -223,7 +224,8 @@ int  fs_sync_freeze(void);                  /* the same, and no thread can chang
 /* ------------------------------------------------------------------ */
 typedef struct NtfsFile NtfsFile;
 
-void ntfs_init(void);                       /* probe all disks read-only for NTFS (called by disk_init) */
+int  ntfs_init(void);                       /* probe all disks read-only for NTFS; 1 if mounted */
+int  ntfs_unmount(void);                    /* unmount W: and free NTFS buffers; 0 if files still open */
 void ntfs_on_disk_detach(int disk_idx);     /* unmount W: if its backing disk is unplugged */
 int  ntfs_mounted(void);
 const char *ntfs_label(void);

@@ -154,4 +154,5 @@ int  tx_format_diff_text(u32 id, char *out, usize cap);
     X(SetConsoleScreenBufferSize) X(SetConsoleWindowInfo) \
     X(ScrollConsoleScreenBufferA) X(ScrollConsoleScreenBufferW) X(GetLargestConsoleWindowSize) \
     X(GenerateConsoleCtrlEvent) \
-    X(PetraPrivacyQuery) X(PetraPipePeerPrivacy) X(PetraTxOp)
+    X(PetraPrivacyQuery) X(PetraPipePeerPrivacy) X(PetraTxOp) \
+    X(PetraNtfsStatus) X(PetraNtfsPromptMount) X(PetraNtfsDisable)

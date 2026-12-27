@@ -455,9 +455,12 @@ static int handle_put(int sock, u32 seq, const u8 *payload, u32 len, u8 *fbuf)
         int is_sys = (kstricmp(full, "C:\\PetraOS\\system") == 0 || kstrnicmp(full, "C:\\PetraOS\\system\\", 18) == 0);
         int is_kex = (kstricmp(full, "C:\\PetraOS\\kexec") == 0 || kstrnicmp(full, "C:\\PetraOS\\kexec\\", 17) == 0);
         int is_key = (kstricmp(full, "C:\\PetraOS\\dev.key") == 0 || kstrnicmp(full, "C:\\PetraOS\\dev.key\\", 19) == 0);
-        if (is_efi || is_sys || is_kex || is_key) {
+        int is_cfg = (kstricmp(full, "C:\\PetraOS\\config") == 0 ||
+                      kstrnicmp(full, "C:\\PetraOS\\config\\", 18) == 0 ||
+                      kstricmp(full, "C:\\ai.cfg") == 0);
+        if (is_efi || is_sys || is_kex || is_key || is_cfg) {
             kprintf("dev: blocked PUT to %s without --allow-hw\n", full);
-            return dev_send_err(sock, seq, "uploading kernel/system/key files requires 'dev on --allow-hw'");
+            return dev_send_err(sock, seq, "uploading kernel/system/key/security config files requires 'dev on --allow-hw'");
         }
     }
 
@@ -603,9 +606,11 @@ static int handle_get(int sock, u32 seq, const u8 *payload, u32 len, u8 *fbuf)
     char full[VFS_PATH];
     if (!vfs_full(path, full)) return dev_send_err(sock, seq, "invalid path");
     if (!s_dev_allow_hw &&
-        (kstricmp(full, "C:\\PetraOS\\dev.key") == 0 || kstrnicmp(full, "C:\\PetraOS\\dev.key\\", 19) == 0)) {
+        (kstricmp(full, "C:\\PetraOS\\dev.key") == 0 || kstrnicmp(full, "C:\\PetraOS\\dev.key\\", 19) == 0 ||
+         kstricmp(full, "C:\\PetraOS\\config\\ai.cfg") == 0 || kstricmp(full, "C:\\ai.cfg") == 0 ||
+         privacy_is_path(full))) {
         kprintf("dev: blocked GET of %s without --allow-hw\n", full);
-        return dev_send_err(sock, seq, "reading dev.key requires 'dev on --allow-hw'");
+        return dev_send_err(sock, seq, "reading protected/private files requires 'dev on --allow-hw'");
     }
 
     FsStat st;

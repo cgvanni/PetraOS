@@ -58,6 +58,7 @@ typedef struct NtfsRunList {
 
 struct NtfsFile {
     int        used;
+    u32        gen;                     /* mount generation when opened */
     u64        mft_rec;
     u64        data_size;
     u64        init_size;
@@ -145,6 +146,7 @@ static IndxCacheSlot s_indx_cache[NTFS_INDX_CACHE_N];
 static u64      s_indx_lru;
 static NtfsDirCache s_dir_cache;
 static NtfsFile s_files[NTFS_MAX_OPEN];
+static u32      s_ntfs_gen;
 
 /* ------------------------------------------- Low-Level Read-Only Disk I/O */
 
@@ -962,16 +964,22 @@ static void ntfs_free_bufs(void)
     s_io_buf = s_mft_buf = s_mft_ext = s_indx_buf = s_alist_buf = s_bmp_buf = s_wof_comp_buf = s_mft_cache_data = s_indx_cache_data = NULL;
     s_open_runs = NULL;
     s_indx_cache_pages = 0;
+    for (u32 i = 0; i < NTFS_MFT_CACHE_N; i++) s_mft_cache[i].valid = 0;
+    for (u32 i = 0; i < NTFS_INDX_CACHE_N; i++) s_indx_cache[i].valid = 0;
     s_dir_cache.valid = 0;
     s_io_disk = -1;
 }
 
-void ntfs_init(void)
+int ntfs_init(void)
 {
     int nd = disk_count();
-    if (!nd) return;
+    if (!nd) return 0;
 
     kmutex_lock(&g_ntfs);
+    if (NV.mounted) {
+        kmutex_unlock(&g_ntfs);
+        return 1;
+    }
     s_io_buf         = pages_alloc(NTFS_IO_BYTES / PAGE_SIZE, 0);
     s_mft_buf        = pages_alloc(1, 0);
     s_mft_ext        = pages_alloc(1, 0);
@@ -984,7 +992,7 @@ void ntfs_init(void)
     if (!s_io_buf || !s_mft_buf || !s_mft_ext || !s_indx_buf || !s_alist_buf || !s_bmp_buf || !s_wof_comp_buf || !s_open_runs || !s_mft_cache_data) {
         ntfs_free_bufs();
         kmutex_unlock(&g_ntfs);
-        return;
+        return 0;
     }
 
     NtfsCand best;
@@ -996,7 +1004,7 @@ void ntfs_init(void)
     if (!have) {
         ntfs_free_bufs();
         kmutex_unlock(&g_ntfs);
-        return;
+        return 0;
     }
 
     memset(&NV, 0, sizeof NV);
@@ -1044,6 +1052,9 @@ void ntfs_init(void)
     if (!NV.label[0]) kstrlcpy(NV.label, "Windows", sizeof NV.label);
 
     NV.mounted = ok;
+    if (ok) {
+        if (!++s_ntfs_gen) ++s_ntfs_gen;
+    }
     s_io_disk = -1;                     /* may hold blocks of other disks from probing */
     if (!ok)
         ntfs_free_bufs();
@@ -1054,6 +1065,28 @@ void ntfs_init(void)
         kprintf("ntfs: W: (%s, READ-ONLY): NTFS volume \"%s\" %llu MB (%uB clus, %u MFT runs)\n",
                 d ? d->name : "?", NV.label, NV.total_bytes >> 20, NV.clus_size, NV.mft_nruns);
     }
+    return ok;
+}
+
+int ntfs_unmount(void)
+{
+    kmutex_lock(&g_ntfs);
+    if (!NV.mounted) {
+        kmutex_unlock(&g_ntfs);
+        return 1;
+    }
+    for (int i = 0; i < NTFS_MAX_OPEN; i++) {
+        if (s_files[i].used && s_files[i].gen == s_ntfs_gen) {
+            kmutex_unlock(&g_ntfs);
+            return 0;
+        }
+    }
+    NV.mounted = 0;
+    ntfs_free_bufs();
+    memset(&NV, 0, sizeof NV);
+    kmutex_unlock(&g_ntfs);
+    kprintf("ntfs: unmounted W:\n");
+    return 1;
 }
 
 void ntfs_on_disk_detach(int disk_idx)
@@ -1062,10 +1095,8 @@ void ntfs_on_disk_detach(int disk_idx)
     if (NV.mounted && NV.disk_idx == disk_idx) {
         const DiskDev *d = disk_get(disk_idx);
         NV.mounted = 0;
-        s_io_disk = -1;
-        for (u32 i = 0; i < NTFS_MFT_CACHE_N; i++) s_mft_cache[i].valid = 0;
-        for (u32 i = 0; i < NTFS_INDX_CACHE_N; i++) s_indx_cache[i].valid = 0;
-        s_dir_cache.valid = 0;
+        ntfs_free_bufs();
+        memset(&NV, 0, sizeof NV);
         kprintf("ntfs: %s unplugged -- unmounted W:\n", d ? d->name : "?");
     }
     kmutex_unlock(&g_ntfs);
@@ -1177,6 +1208,7 @@ int ntfs_open(const char *path, NtfsFile **out)
     }
 
     f->used             = 1;
+    f->gen              = s_ntfs_gen;
     f->mft_rec          = rec_no;
     f->data_size        = dsz;
     f->init_size        = isz;
@@ -1282,6 +1314,7 @@ i64 ntfs_read(NtfsFile *f, u64 off, void *buf, u64 n)
     kmutex_lock(&g_ntfs);
     if (!NV.mounted) { kmutex_unlock(&g_ntfs); return FS_ENODEV; }
     if (!f || !f->used) { kmutex_unlock(&g_ntfs); return FS_EINVAL; }
+    if (f->gen != s_ntfs_gen) { kmutex_unlock(&g_ntfs); return FS_ENODEV; }
     if (off >= f->data_size) { kmutex_unlock(&g_ntfs); return 0; }
     if (n > f->data_size - off) n = f->data_size - off;
     if (f->wof) {

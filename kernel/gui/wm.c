@@ -836,10 +836,10 @@ static void raise_one(Window *w)
     int i = z_index(w), top = s_nz - 1;
     if (i < 0) return;
     /* CAPGPU-4: kernel WF_SYSTEM_PANEL always stays above every non-panel window
-       (including ring-3 WS_EX_TOPMOST popups) so the REC pill cannot be covered. */
+       (including ring-3 WS_EX_TOPMOST popups) so panels and secure prompts cannot be covered. */
     if (!(w->flags & WF_SYSTEM_PANEL))
         while (top > i && (s_z[top]->flags & WF_SYSTEM_PANEL)) top--;
-    if (!(w->flags & WF_TOPMOST))               /* normal windows stay below the topmost ones */
+    if (!(w->flags & (WF_TOPMOST | WF_SYSTEM_PANEL)))
         while (top > i && (s_z[top]->flags & WF_TOPMOST)) top--;
     if (i == top) return;
     memmove(&s_z[i], &s_z[i + 1], (usize)(top - i) * sizeof s_z[0]);
@@ -1100,7 +1100,7 @@ Window *wm_create(const char *title, i32 x, i32 y, i32 cw, i32 ch, u32 flags,
     int at = s_nz;
     if (!(flags & WF_SYSTEM_PANEL))
         while (at > 0 && (s_z[at - 1]->flags & WF_SYSTEM_PANEL)) at--;
-    if (!(flags & WF_TOPMOST))
+    if (!(flags & (WF_TOPMOST | WF_SYSTEM_PANEL)))
         while (at > 0 && (s_z[at - 1]->flags & WF_TOPMOST)) at--;
     memmove(&s_z[at + 1], &s_z[at], (usize)(s_nz - at) * sizeof s_z[0]);
     s_z[at] = w;
@@ -2028,6 +2028,17 @@ static void wm_check_disp_confirm(void)
     } else {
         gpudev_display()->revert_timing();
     }
+}
+
+int wm_caller_has_hw_input(struct Process *p)
+{
+    if (!p || !s_focus || s_focus->owner != p) return 0;
+    if (!g_thread || g_thread->in_hw_input == 0u || g_thread->last_hw_us == 0ull) return 0;
+    u64 now = time_us();
+    if (now - g_thread->last_hw_us > 5000000ull) return 0;
+    if (g_thread->last_hw_us <= s_last_injected_input_us) return 0;
+    if (dev_injected_within(5u * HZ)) return 0;
+    return 1;
 }
 
 int wm_set_display_mode(u32 w, u32 h, u32 hz)

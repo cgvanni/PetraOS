@@ -1167,13 +1167,15 @@ void desktop_screenshot(void)
 #define DLG_MAX_BTN 6
 
 typedef struct Dialog {
-    int     used, done, result, waited, allow_cancel;
+    int     used, done, result, waited, allow_cancel, hw_only;
     Window *w;
     struct Process *owner;
+    struct Process *waiter;             /* process blocked in gui_msgbox_secure (w->owner stays NULL) */
     const Font *body_font;
     char    text[1024];
     struct { u16 off, len; } line[DLG_LINES];
-    int     nlines, nbtn, sel, hover;
+    int     nlines, nbtn, sel, hover, down_btn;
+    u64     arm_us;                     /* hw_only: ignore approvals before this timestamp */
     int     id[DLG_MAX_BTN];
     char    label[DLG_MAX_BTN][48];
     char    mnem[DLG_MAX_BTN];
@@ -1184,10 +1186,18 @@ typedef struct Dialog {
 static Dialog s_dlg[UI_MSGBOXES];
 u32 g_ui_dialog_serial;
 
+int desktop_secure_prompt_active(void)
+{
+    for (int i = 0; i < UI_MSGBOXES; i++)
+        if (s_dlg[i].used && s_dlg[i].hw_only && !s_dlg[i].done)
+            return 1;
+    return 0;
+}
+
 Window *gui_msgbox_ui(int slot, u32 *serial, UiItemFn item, void *ctx)
 {
     const Dialog *d = &s_dlg[slot];
-    if (!d->used || !d->w || d->done) return NULL;
+    if (!d->used || !d->w || d->done || d->hw_only) return NULL;
     *serial = d->serial;
     i32 lh = (d->body_font ? d->body_font : &font_ui)->height + 3, cw = wm_client(d->w).w;
     for (int i = 0; item && i < d->nlines; i++)
@@ -1242,30 +1252,56 @@ static void dlg_event(Window *w, const WmEvent *e)
     Dialog *d = w->user;
     int hit = -1, cancel = d->allow_cancel;
     for (int i = 0; i < d->nbtn; i++) {
-        if ((e->type == WE_MOUSE_MOVE || e->type == WE_MOUSE_UP) && rect_has(d->btn[i], e->x, e->y)) hit = i;
+        if ((e->type == WE_MOUSE_MOVE || e->type == WE_MOUSE_DOWN || e->type == WE_MOUSE_UP) &&
+            rect_has(d->btn[i], e->x, e->y))
+            hit = i;
         if (d->id[i] == 2) cancel = 1;
     }
     switch (e->type) {
     case WE_MOUSE_MOVE: case WE_MOUSE_LEAVE:
+        if (e->type == WE_MOUSE_LEAVE) d->down_btn = -1;
         if (hit != d->hover) {
             d->hover = hit;
             dlg_draw(d);
         }
         break;
+    case WE_MOUSE_DOWN:
+        if (e->button != 0) break;
+        if (d->hw_only) {
+            if (e->injected || dev_injected_within(HZ)) { d->down_btn = -1; break; }
+            if (hit >= 0 && d->id[hit] != 2 && time_us() < d->arm_us) { d->down_btn = -1; break; }
+        }
+        d->down_btn = hit;
+        break;
     case WE_MOUSE_UP:
-        if (hit >= 0 && e->button == 0) dlg_finish(d, d->id[hit]);
+        if (e->button != 0) break;
+        if (d->hw_only) {
+            int down = d->down_btn;
+            d->down_btn = -1;
+            if (e->injected || dev_injected_within(HZ)) break;
+            if (hit < 0 || hit != down) break;
+            if (d->id[hit] != 2 && time_us() < d->arm_us) break;
+            dlg_finish(d, d->id[hit]);
+            break;
+        }
+        d->down_btn = -1;
+        if (hit >= 0) dlg_finish(d, d->id[hit]);
         break;
     case WE_KEY:
         if (!e->down) break;
-        if (e->vk == 0x0D || e->vk == 0x20) {
-            dlg_finish(d, d->id[d->sel]);
-        } else if (e->vk == 0x1B) {             /* Esc = Cancel, or OK when that is the only choice */
+        if (e->vk == 0x1B) {                    /* Esc = Cancel, or OK when that is the only choice */
             if (cancel) dlg_finish(d, 2);
             else if (d->nbtn == 1) dlg_finish(d, d->id[0]);
+            break;
+        }
+        if (d->hw_only && (e->injected || dev_injected_within(HZ))) break;
+        if (e->vk == 0x0D || e->vk == 0x20) {
+            if (d->hw_only && d->id[d->sel] != 2 && time_us() < d->arm_us) break;
+            dlg_finish(d, d->id[d->sel]);
         } else if (e->vk == 0x09 || e->vk == 0x27 || e->vk == 0x25) {
             d->sel = (d->sel + (e->vk == 0x25 ? d->nbtn - 1 : 1)) % d->nbtn;
             dlg_draw(d);
-        } else {
+        } else if (!d->hw_only) {
             for (int i = 0; i < d->nbtn; i++)   /* mnemonic or first letter of a button */
                 if (e->ch && d->mnem[i] && (e->ch | 0x20) == (d->mnem[i] | 0x20)) {
                     dlg_finish(d, d->id[i]);
@@ -1302,11 +1338,13 @@ void desktop_proc_exit(struct Process *p)
     }
     for (int i = 0; i < 4; i++) {
         Dialog *d = &s_dlg[i];
-        if (!d->used || d->owner != p) continue;
+        if (!d->used || (d->owner != p && d->waiter != p)) continue;
         Window *w = d->w;
         d->w = NULL;
+        d->result = 2;
         d->done = 1;
         d->used = 0;
+        if (d->waited) sched_wake(d);
         if (w && w->used) wm_destroy(w);
     }
 }
@@ -1335,29 +1373,35 @@ static void dlg_copy_label(char *dst, usize cap, const char *src, char *mnem_out
 static int dlg_open_ex_cb(const char *title, const char *text, const int *ids,
                           const char *const *labels, int nbtn, int default_id,
                           int allow_cancel, struct Process *owner, int wait,
-                          void (*on_done)(int result))
+                          void (*on_done)(int result), int hw_only,
+                          struct Process *waiter)
 {
     if (nbtn < 1) nbtn = 1;
     if (nbtn > DLG_MAX_BTN) nbtn = DLG_MAX_BTN;
     Dialog *d = NULL;
     for (int i = 0; i < 4 && !d; i++)
         if (!s_dlg[i].used) d = &s_dlg[i];
-    if (!g_gui) {                       /* no desktop: say it on the console, take the default */
+    if (!g_gui) {                       /* no desktop: fail closed on secure prompts */
+        if (hw_only) return 2;
         kprintf("[%s] %s\n", title, text);
         return ids[0];
     }
     if (!d) {
         kprintf("desktop: dialog table full (4); [%s] %s\n", title, text);
-        return 0;
+        return hw_only ? 2 : 0;
     }
     memset(d, 0, sizeof *d);
     d->used = 1;
     d->serial = ++g_ui_dialog_serial;
-    d->owner = owner;
+    d->owner = hw_only ? NULL : owner;
+    d->waiter = waiter;
+    d->hw_only = hw_only;
     d->waited = wait;
     d->allow_cancel = allow_cancel;
     d->on_done = on_done;
     d->hover = -1;
+    d->down_btn = -1;
+    d->arm_us = hw_only ? (time_us() + 700000ull) : 0ull;
     d->nbtn = nbtn;
     d->sel = 0;
     for (int i = 0; i < nbtn; i++) {
@@ -1412,11 +1456,13 @@ static int dlg_open_ex_cb(const char *title, const char *text, const int *ids,
         d->btn[i] = rect_wh(bx, by, btn_ws[i], BTN_H);
         bx += btn_ws[i] + 12;
     }
-    d->w = wm_create(title, (g_scr_w - cw) / 2, (g_scr_h - ch) / 2 - 20, cw, ch, WF_DECOR, dlg_event, d, owner);
+    if (hw_only) wm_set_clip(NULL);
+    u32 wflags = hw_only ? (WF_DECOR | WF_TOPMOST | WF_SYSTEM_PANEL) : WF_DECOR;
+    d->w = wm_create(title, (g_scr_w - cw) / 2, (g_scr_h - ch) / 2 - 20, cw, ch, wflags, dlg_event, d, d->owner);
     if (!d->w) {
         d->used = 0;
         kprintf("desktop: dialog window failed; [%s] %s\n", title, text);
-        return 0;
+        return hw_only ? 2 : 0;
     }
     dlg_draw(d);
     wm_show(d->w, 1);
@@ -1432,7 +1478,14 @@ static int dlg_open_ex(const char *title, const char *text, const int *ids,
                        const char *const *labels, int nbtn, int default_id,
                        int allow_cancel, struct Process *owner, int wait)
 {
-    return dlg_open_ex_cb(title, text, ids, labels, nbtn, default_id, allow_cancel, owner, wait, NULL);
+    return dlg_open_ex_cb(title, text, ids, labels, nbtn, default_id, allow_cancel, owner, wait, NULL, 0, NULL);
+}
+
+int gui_msgbox_secure(const char *title, const char *text, const int *ids,
+                      const char *const *labels, int nbtn, int default_id,
+                      struct Process *waiter)
+{
+    return dlg_open_ex_cb(title, text, ids, labels, nbtn, default_id, 1, NULL, 1, NULL, 1, waiter);
 }
 
 static int dlg_open(const char *title, const char *text, u32 type, struct Process *owner, int wait)
@@ -3318,7 +3371,7 @@ static void gui_net_status(void)
                   (ns.dns >> 24) & 0xFF, (ns.dns >> 16) & 0xFF, (ns.dns >> 8) & 0xFF, ns.dns & 0xFF,
                   ns.rx_bytes / 1024, ns.tx_bytes / 1024);
     }
-    dlg_open_ex_cb("Network Status", text, ids, labels, 2, 1, 1, NULL, 0, net_status_done);
+    dlg_open_ex_cb("Network Status", text, ids, labels, 2, 1, 1, NULL, 0, net_status_done, 0, NULL);
 }
 
 static void gui_dev_status(void)

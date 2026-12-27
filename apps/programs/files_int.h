@@ -12,6 +12,7 @@
 #pragma once
 #define UI_STATE __declspec(selectany)
 #include "ui_kit.h"
+#include "../../kernel/core/petra_dev_abi.h"
 
 #define C_BLUE_DIM   RGB(44, 58, 92)
 #define C_GREEN_DIM  RGB(42, 74, 56)
@@ -24,7 +25,7 @@
 #define COL_HDR_H    28
 #define STATUS_H     24
 #define ROW_H        30
-#define SIDEBAR_W    156
+#define SIDEBAR_W    184
 #define SCROLL_W     10
 
 #define MAX_ENTRIES  512
@@ -71,7 +72,7 @@ enum {
     ID_SEARCH_BOX, ID_SEARCH_CLR,
     ID_NEWDIR, ID_NEWFILE, ID_RENAME, ID_COPY, ID_CUT, ID_PASTE,
     ID_MOVE_TO, ID_COPY_TO, ID_EDIT, ID_OPEN, ID_CPATH, ID_DELETE, ID_SELECT_ALL,
-    ID_DLG_OK, ID_DLG_CANCEL, ID_PICK_UP,
+    ID_DLG_OK, ID_DLG_CANCEL, ID_PICK_UP, ID_WIN_DRIVE_ON,
     ID_CRUMB0 = 100,
     ID_DRIVE0 = 200,
     ID_PLACE0 = 240,
@@ -143,6 +144,8 @@ extern int g_cw, g_ch;
 extern int g_char_w, g_char_h;
 extern DriveInfo g_drives[MAX_DRIVES];
 extern int g_ndrives;
+extern unsigned int g_ntfs_status;
+void mount_windows_drive(void);
 extern UiBtn g_hdr_btns[32];
 extern int g_nhdr_btns, g_hover_hdr;
 extern RECT g_path_pill, g_search_pill;
@@ -262,7 +265,7 @@ static inline void join_path(char *out, int cap, const char *dir, const char *na
 
 static inline int is_root_dir(const char *dir) { return mlen(dir) <= 3 && dir[1] == ':'; }
 
-static inline int sidebar_w(void) { return g_cw >= 640 ? SIDEBAR_W : 0; }
+static inline int sidebar_w(void) { return g_cw >= 520 ? SIDEBAR_W : 0; }
 
 static inline int list_top(void)    { return HEADER_H + COL_HDR_H; }
 

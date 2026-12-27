@@ -1396,6 +1396,7 @@ u64 GetSystemMetricsForDpi(u64 *a)   { return GetSystemMetrics(a); }
 
 u64 SetCursorPos(u64 *a)
 {
+    if (desktop_secure_prompt_active()) return fail(5u /* ERROR_ACCESS_DENIED */);
     wm_set_cursor_pos(A32(0), A32(1));
     return 1;
 }
@@ -1412,6 +1413,7 @@ u64 ShowCursor(u64 *a)
 
 u64 ClipCursor(u64 *a)
 {
+    if (desktop_secure_prompt_active()) return fail(5u /* ERROR_ACCESS_DENIED */);
     GuiProc *gp = gp_get();
     if (!a[0]) {
         if (gp) gp->has_clip = 0;

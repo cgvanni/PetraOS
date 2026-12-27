@@ -106,8 +106,55 @@ void parent_dir(const char *dir, char *out, int cap, char *child_out, int child_
 
 /* ------------------------------------------------------------- filesystem */
 
+typedef ULONGLONG (WINAPI *FnPetraNtfsStatus)(void);
+typedef ULONGLONG (WINAPI *FnPetraNtfsPromptMount)(void);
+
+static FnPetraNtfsStatus      g_fn_ntfs_status;
+static FnPetraNtfsPromptMount g_fn_ntfs_prompt;
+static int                    g_ntfs_api_init;
+unsigned int                  g_ntfs_status;
+
+static void init_ntfs_api(void)
+{
+    if (g_ntfs_api_init) return;
+    g_ntfs_api_init = 1;
+    HMODULE k32 = GetModuleHandleA("kernel32.dll");
+    if (k32) {
+        g_fn_ntfs_status = (FnPetraNtfsStatus)GetProcAddress(k32, "PetraNtfsStatus");
+        g_fn_ntfs_prompt = (FnPetraNtfsPromptMount)GetProcAddress(k32, "PetraNtfsPromptMount");
+    }
+}
+
+void mount_windows_drive(void)
+{
+    init_ntfs_api();
+    if (!g_fn_ntfs_prompt) return;
+    ULONGLONG res = g_fn_ntfs_prompt();
+    if (res == PETRA_NTFS_PROMPT_MOUNTED || res == PETRA_NTFS_PROMPT_SAVE_FAILED) {
+        refresh_dir_ex(NULL, 0);
+        scpy(g_dir, "W:\\", sizeof g_dir);
+        refresh_dir_ex(NULL, 1);
+        if (res == PETRA_NTFS_PROMPT_SAVE_FAILED) {
+            scpy(g_status_msg, "Mounted for this session (could not save Always setting)", sizeof g_status_msg);
+            inv_all();
+        }
+    } else if (res == PETRA_NTFS_PROMPT_NOT_FOUND) {
+        refresh_dir_ex(NULL, 0);
+        scpy(g_status_msg, "No NTFS (Windows) drive found", sizeof g_status_msg);
+        inv_all();
+    } else if (res == PETRA_NTFS_PROMPT_DENIED) {
+        scpy(g_status_msg, "Use the mouse or keyboard directly to turn on Windows drive", sizeof g_status_msg);
+        inv_all();
+    } else {
+        g_ntfs_status = g_fn_ntfs_status ? (unsigned int)g_fn_ntfs_status() : 0u;
+        inv_all();
+    }
+}
+
 static void refresh_drives_and_places(void)
 {
+    init_ntfs_api();
+    g_ntfs_status = g_fn_ntfs_status ? (unsigned int)g_fn_ntfs_status() : 0u;
     DWORD mask = GetLogicalDrives();
     g_ndrives = 0;
     for (int i = 0; i < 26 && g_ndrives < MAX_DRIVES; i++) {

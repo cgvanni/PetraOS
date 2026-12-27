@@ -1535,20 +1535,28 @@ static Node *node_find(u64 key)
 
 /* ------------------------------------------------------------ mounting */
 
+#define MAX_DISKS 24
+static u8 s_disk_has_ntfs[MAX_DISKS];
+
 static int is_exfat_dev(int disk_idx, u64 lba)
 {
     const DiskDev *d = disk_get(disk_idx);
     if (!d || !d->dev.present || !d->dev.block_size || lba >= d->dev.nblocks) return 0;
     if (lba > (~0ull / d->dev.block_size)) return 0;
     char sig[8];
-    return fs_dev_read_bytes(disk_idx, d->dev.block_size, d->dev.nblocks,
-                             lba * (u64)d->dev.block_size + 3u, sig, 8, g_scratch) &&
-           memcmp(sig, "EXFAT   ", 8) == 0;
+    if (!fs_dev_read_bytes(disk_idx, d->dev.block_size, d->dev.nblocks,
+                           lba * (u64)d->dev.block_size + 3u, sig, 8, g_scratch))
+        return 0;
+    if (memcmp(sig, "NTFS    ", 8) == 0 && disk_idx >= 0 && disk_idx < MAX_DISKS)
+        s_disk_has_ntfs[disk_idx] = 1;
+    return memcmp(sig, "EXFAT   ", 8) == 0;
 }
 
 /* Enumerate all exFAT candidate ranges (lba, len) on disk `disk_idx`. */
 static int find_volumes(int disk_idx, FsPart *out, int max)
 {
+    if (disk_idx >= 0 && disk_idx < MAX_DISKS)
+        s_disk_has_ntfs[disk_idx] = 0;
     FsPart all[16];
     int np = fs_scan_partitions(disk_idx, all, (int)ARRAY_LEN(all), g_scratch);
     int nc = 0;
@@ -1726,10 +1734,17 @@ fail:
 }
 
 /* ------------------------------------------------- unified disk registry */
-#define MAX_DISKS 24
 static DiskDev s_all_disks[MAX_DISKS];
 static int     s_nall_disks;
 static int     s_active_disk = -1;
+
+int disk_has_ntfs_candidate(void)
+{
+    for (int i = 0; i < s_nall_disks && i < MAX_DISKS; i++)
+        if (s_all_disks[i].dev.present && s_disk_has_ntfs[i])
+            return 1;
+    return 0;
+}
 
 int disk_register(const DiskDev *d)
 {
@@ -1965,6 +1980,8 @@ void disk_handle_detach(int index)
 
     kmutex_lock(&g_fs);
     s_all_disks[index].dev.present = 0;
+    if (index >= 0 && index < MAX_DISKS)
+        s_disk_has_ntfs[index] = 0;
     int was_active = (index == s_active_disk && g_mounted);
     if (was_active) {
         g_mounted = 0;
@@ -2047,7 +2064,7 @@ void disk_init(void)
     } else {
         kprintf("disk: %d disk(s) found, %s\n", ndisks, err ? err : "not mounted");
     }
-    ntfs_init();
+    /* NTFS (W:) is disabled by default; mounted only after ntfs.cfg opt-in or user approval. */
     g_disk_init_done = 1;
 }
 

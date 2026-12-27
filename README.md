@@ -4,7 +4,7 @@
 
 **A bare-metal 64-bit operating system that runs unmodified Windows programs natively — with custom AMD & NVIDIA GPU drivers, Vulkan/Direct3D, Wi-Fi 6, and built-in local AI.**
 
-![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-blue)
+![Version 0.5.2](https://img.shields.io/badge/version-0.5.2-blue)
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
 ![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)
@@ -29,7 +29,7 @@ PetraOS is written from scratch for x86-64 UEFI PCs. It does not contain Windows
 - **Modern compositing desktop:** Graphical UEFI boot screen, custom window theme, GPU desktop compositing with zero-copy Vulkan WSI on both AMD Navi 21 and NVIDIA GA102, high-refresh displays up to 100 Hz (AMD), `Super+Space` command palette, and 15+ built-in apps including an HD screen recorder and a web browser.
 - **Full networking, Wi-Fi 6 & audio:** Wired Gigabit Ethernet, vendor-neutral 802.11 Wi-Fi 6 (WPA2-PSK, Intel AX201/AX200), IPv4/TCP/UDP/DHCP/DNS, and 48 kHz multi-stream audio over USB Audio, Intel HD Audio, and GPU HDMI/DisplayPort.
 - **Built-in local AI with hard OS guardrails:** Run local GGUF models on GPU or CPU (`petrallm`), control desktop apps via kernel UI trees without screenshots, isolate programs in copy-on-write transactional sandboxes (`tx`), and block private files from network access at the kernel level.
-- **Safe dual-boot storage:** Only writes to an exFAT partition explicitly labeled `PETRAOS` (`C:`). Existing Windows NTFS drives mount strictly read-only (`W:`) with WOF decompression.
+- **Safe dual-boot storage:** Only writes to an exFAT partition explicitly labeled `PETRAOS` (`C:`). Existing Windows NTFS drives stay unmounted by default and mount strictly read-only (`W:`) with WOF decompression only when explicitly turned on in Files or Settings.
 
 ```mermaid
 flowchart TB
@@ -55,7 +55,7 @@ flowchart TB
 | **Windows Runtime** | Native PE32+ (64-bit) and PE32 (32-bit WoW64) loader; clean-room Ring-3 `ntdll.dll` (SEH/VEH/x64 unwinding), `ucrtbase.dll`, `vcruntime140.dll`, `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH/RTTI), `dwrite.dll` (DirectWrite + Unicode fallback), `vulkan-1.dll`, `glu32.dll` (polygon tessellator), plus 32-bit `SysWOW64` equivalents; IOCP, overlapped named pipes, coherent memory-mapped sections, fibers, ConPTY, `ReadDirectoryChangesW`, registry, native Open/Save/Folder dialogs, custom title bars (`WM_NCCALCSIZE`/`WM_NCHITTEST`), raw mouse/keyboard input, DirectInput 8 keyboard & mouse state |
 | **Graphics & 3D** | **AMD:** Navi 21 (RX 6900 XT) PSP/SMU bring-up, multi-VMID GPUVM, RDNA 2 Wave32 GPU desktop compositor, DCN 3.0 VSync page flips, zero-copy VRAM Vulkan WSI, high-refresh output up to 100 Hz, plus RDNA 3 Phoenix/Hawk Point (780M/760M/740M) support.<br>**NVIDIA:** Ampere GA102 (RTX 3080 Ti) signed GSP-RM 535.113.01 bring-up, 5-level GMMU, GPFIFO/2D/CE/3D channels, GPU desktop compositor (`FERMI_TWOD_A` + Copy Engine) with zero-copy VRAM Vulkan WSI and hardware bilinear resolution scaling, plus NVDisplay 5.0 EDID & HDMI/DP audio.<br>**APIs:** Mesa 26.3.1 RADV + ACO (`vulkan_radeon.dll`) and NVK + NAK (`vulkan_nouveau.dll`) in both 64-bit and 32-bit; Direct3D 8, 9, 10, and 11 via DXVK; automatic UEFI GOP CPU compositing fallback |
 | **Desktop & Shell** | Kernel-native compositing window manager with custom window theme, rounded corners, shadows, translucent popups, taskbar, configurable Applications menu, `Super+Space` command palette (app launcher, window switcher, file search, calculator, shell commands, AI quick questions), clipboard, tear-free PNG screenshots, OS-wide Unicode font fallback, multi-terminal support with Tab completion, built-in `cmd.exe`, and `.cmd` / `.bat` / `.sh` script execution |
-| **Storage & Filesystems** | Multi-controller NVMe, SATA (AHCI), and USB 2.0/3.x Mass Storage; read/write exFAT (`C:`) with read and write-back caches (strictly mounts only partitions labeled `PETRAOS`); strictly read-only NTFS (`W:`) with Windows WOF (`XPRESS` / `LZX`) decompression; unified `C:\Home` user directory layout |
+| **Storage & Filesystems** | Multi-controller NVMe, SATA (AHCI), and USB 2.0/3.x Mass Storage; read/write exFAT (`C:`) with read and write-back caches (strictly mounts only partitions labeled `PETRAOS`); opt-in, strictly read-only NTFS (`W:`, off by default) with Windows WOF (`XPRESS` / `LZX`) decompression; unified `C:\Home` user directory layout |
 | **Networking & Wi-Fi** | IPv4, ARP, UDP, TCP, DHCP, DNS, Winsock (`ws2_32`); Intel Gigabit Ethernet (`e1000`/`e1000e`/`igb`) and Qualcomm Atheros / Killer E2200–E2500 Gigabit Ethernet (`alc.c`); vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP (hardened against KRACK, open-twin downgrade, and FragAttacks), Intel Wi-Fi 6 AX201/AX200 driver, and Settings Wi-Fi UI |
 | **Audio** | 48 kHz stereo fixed-point kernel mixer (up to 128 streams), WASAPI, WinMM (`waveOut`) and XAudio 2.7 (PCM/float source voices), USB Audio (UAC1/UAC2), Intel PCH HD Audio (analog), and GPU HDMI/DisplayPort HDA audio with monitor ELD detection and hot-plug switching |
 | **Media & Recording** | Built-in HD screen recorder (`recorder.exe` — H.264 via OpenH264, AAC-LC via FDK-AAC, GPU capture + mixed audio loopback, `Alt+F9` / `Win+Shift+R`) and Media Player (`player.exe`) |
@@ -206,9 +206,9 @@ python tools\build_mesa.py --driver all --arch both
 
 ### Option A: Prebuilt USB Image (Fastest)
 
-The release image (`PetraOS-0.5.1-usb.img.zip`) comes pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`):
+The release image (`PetraOS-0.5.2-usb.img.zip`) comes pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`):
 
-1. Download `PetraOS-0.5.1-usb.img.zip` from **Releases** and extract `PetraOS-0.5.1-usb.img`.
+1. Download `PetraOS-0.5.2-usb.img.zip` from **Releases** and extract `PetraOS-0.5.2-usb.img`.
 2. Flash the `.img` file to a USB drive (4 GB or larger) using [Rufus](https://rufus.ie/) (Windows), [balenaEtcher](https://etcher.balena.io/), or `dd`.
 3. *(Recommended)* Windows will mount the `PETRAOS` data partition (for example as `E:`). Run `tools\prep_baremetal.py` once to fetch your GPU firmware, Intel Wi-Fi 6 firmware, and official portable Brave and/or VS Code directly onto that partition:
    ```bat
@@ -227,13 +227,13 @@ The release image (`PetraOS-0.5.1-usb.img.zip`) comes pre-partitioned with both 
 1. Build PetraOS (`petra build`, plus `tools\build_mesa.py` if using a supported AMD or NVIDIA GPU).
 2. Either generate a flashable dual-partition `.img` (and optional `.zip`):
    ```bat
-   petra usb-img local\PetraOS-0.5.1-usb.img --zip
+   petra usb-img local\PetraOS-0.5.2-usb.img --zip
    ```
    Or copy boot files directly onto an existing FAT32 boot partition (`D:`):
    ```bat
    petra usb D:
    ```
-   If partitioning manually, also create an **exFAT** partition labeled **`PETRAOS`** so PetraOS mounts it read/write as `C:`. (PetraOS ignores all other exFAT partitions; if an NTFS partition is present, the largest one mounts strictly read-only as `W:`.)
+   If partitioning manually, also create an **exFAT** partition labeled **`PETRAOS`** so PetraOS mounts it read/write as `C:`. (PetraOS ignores all other exFAT partitions; NTFS drives stay unmounted until explicitly turned on as read-only `W:` in Files or Settings.)
 
 ### Web Browsing & Development (Brave / VS Code)
 
