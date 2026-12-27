@@ -10,6 +10,7 @@
 struct Process;
 
 /* Shared hardware-accelerated desktop compositor opcodes & LUT descriptor. */
+#define GPU_COMP_MAX_OPS 1024
 enum {
     WM_COMP_BLIT    = 1,    /* opaque 2D rect blit (wallpaper, window body, or Vulkan VRAM) */
     WM_COMP_SHADOW  = 2,    /* drop shadow darken using VRAM shadow LUT                     */

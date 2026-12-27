@@ -312,8 +312,10 @@ u64  WSAAccept(u64 *a);
 u64  WSAConnect(u64 *a);
 u64  WSASend(u64 *a);
 u64  WSASendTo(u64 *a);
+u64  WSASendMsg(u64 *a);
 u64  WSARecv(u64 *a);
 u64  WSARecvFrom(u64 *a);
+u64  WSARecvMsg(u64 *a);
 u64  WSADuplicateSocketW(u64 *a);
 u64  WSAGetOverlappedResult(u64 *a);
 /* Unimplemented ws2_32 functions (e.g. WSAAsyncSelect): SOCKET_ERROR with

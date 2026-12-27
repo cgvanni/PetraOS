@@ -1211,11 +1211,13 @@ void amdgpu_cmd_regdump(void)
             ip_r32(HWID_GC, 0, s_regs.mc_vm_agp_top),
             ip_r32(HWID_GC, 0, s_regs.mc_vm_sys_aper_lo),
             ip_r32(HWID_GC, 0, s_regs.mc_vm_sys_aper_hi));
-    kprintf("    GCVM:     L1_TLB=0x%08x  L2_CNTL=0x%08x  CTX0_CNTL=0x%08x  FAULT=0x%08x\n",
+    AmdVmFault vf;
+    amdgpu_read_vm_fault_raw(&vf);
+    kprintf("    GCVM:     L1_TLB=0x%08x  L2_CNTL=0x%08x  CTX0_CNTL=0x%08x  FAULT=0x%08x (vmid=%u addr=0x%llx)\n",
             ip_r32(HWID_GC, 0, s_regs.mc_vm_l1_tlb_cntl),
             ip_r32(HWID_GC, 0, GC_VM_L2_CNTL),
             ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl),
-            ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS));
+            vf.status, vf.vmid, vf.fault_addr);
 
     /* MMHUB */
     kprintf("    MMHUB:    FB_BASE=0x%08x  FB_TOP=0x%08x  L2_CNTL=0x%08x  CTX0_CNTL=0x%08x\n",

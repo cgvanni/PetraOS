@@ -6,8 +6,8 @@
 #define ERROR_ABANDONED_WAIT_0     735
 
 /* --------------------------------------------------- IOCP */
-#define MAX_IOCP          64
-#define MAX_IOCP_PER_PROC 16
+#define MAX_IOCP          128
+#define MAX_IOCP_PER_PROC 32
 #define IOCP_RING         256
 typedef char iocp_handles_fit[(H_IOCP0 >= H_MAP_END && H_IOCP0 + 4ull * MAX_IOCP <= H_IOCP_END) ? 1 : -1];
 

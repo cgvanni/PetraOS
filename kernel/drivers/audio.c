@@ -637,6 +637,7 @@ int audio_stream_reset(Process *caller, int sid)
     AudioStream *st = stream_for_caller(caller, sid);
     if (!st) return 0;
     st->rpos = st->wpos;
+    st->frames_played = 0;
     st->rs_phase = 0;
     st->rs_have_prev = 0;
     st->event_accum = 0;

@@ -2212,8 +2212,358 @@ static void test_audit_regressions(void)
     printf("compattest: audit regressions ok\n");
 }
 
-int main(void)
+static int run_child_hwnd_mode(const char *hex_hwnd)
 {
+    unsigned long long hv = 0;
+    for (const char *p = hex_hwnd; *p; p++) {
+        hv <<= 4;
+        if (*p >= '0' && *p <= '9') hv |= (unsigned long long)(*p - '0');
+        else if (*p >= 'a' && *p <= 'f') hv |= (unsigned long long)(*p - 'a' + 10);
+        else if (*p >= 'A' && *p <= 'F') hv |= (unsigned long long)(*p - 'A' + 10);
+    }
+    HWND hw = (HWND)(uintptr_t)hv;
+    HANDLE hp = CreateFileA("\\\\.\\pipe\\petra_reg_hwnd_sync", GENERIC_READ | GENERIC_WRITE,
+                            0, NULL, OPEN_EXISTING, 0, NULL);
+    if (!hw || hp == INVALID_HANDLE_VALUE) return 10;
+
+    RECT rc = { 0 };
+    if (!GetClientRect(hw, &rc) || (rc.right - rc.left) <= 0) { CloseHandle(hp); return 11; }
+    HDC hdc = GetDC(hw);
+    if (!hdc) { CloseHandle(hp); return 12; }
+    if (WindowFromDC(hdc) != hw) { ReleaseDC(hw, hdc); CloseHandle(hp); return 13; }
+
+    DWORD n = 0;
+    char ch = 'R';
+    if (!WriteFile(hp, &ch, 1, &n, NULL) || n != 1) { ReleaseDC(hw, hdc); CloseHandle(hp); return 14; }
+    if (!ReadFile(hp, &ch, 1, &n, NULL) || n != 1 || ch != 'D') { ReleaseDC(hw, hdc); CloseHandle(hp); return 15; }
+
+    /* Parent destroyed hw and recycled its slot into a new window: dc_win() serial check must reject it. */
+    HWND after = WindowFromDC(hdc);
+    ReleaseDC(hw, hdc);
+    CloseHandle(hp);
+    return (after == NULL) ? 0 : 16;
+}
+
+static void test_pipe_net_gui_regressions(void)
+{
+    /* 1. Bidirectional >64 KB overlapped pipe writes (2 concurrent writes each way from 1 thread). */
+    {
+        const DWORD CHUNK = 80000;
+        HANDLE iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        check(iocp != NULL, "reg: pipe iocp");
+        HANDLE hsrv = CreateNamedPipeA("\\\\.\\pipe\\petra_pendwr_bidi",
+                                       PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
+        check(hsrv != INVALID_HANDLE_VALUE, "reg: create bidi pipe");
+        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_bidi",
+                                  GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        check(hcli != INVALID_HANDLE_VALUE, "reg: open bidi pipe");
+        if (iocp && hsrv != INVALID_HANDLE_VALUE && hcli != INVALID_HANDLE_VALUE) {
+            check(CreateIoCompletionPort(hsrv, iocp, 1, 0) == iocp, "reg: bind srv iocp");
+            check(CreateIoCompletionPort(hcli, iocp, 2, 0) == iocp, "reg: bind cli iocp");
+
+            BYTE *sb1 = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK);
+            BYTE *sb2 = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK);
+            BYTE *cb1 = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK);
+            BYTE *cb2 = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK);
+            BYTE *rd_s = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK * 2);
+            BYTE *rd_c = (BYTE *)HeapAlloc(GetProcessHeap(), 0, CHUNK * 2);
+            for (DWORD i = 0; i < CHUNK; i++) {
+                sb1[i] = (BYTE)((i * 7 + 1) & 0xFF);
+                sb2[i] = (BYTE)((i * 11 + 2) & 0xFF);
+                cb1[i] = (BYTE)((i * 13 + 3) & 0xFF);
+                cb2[i] = (BYTE)((i * 17 + 4) & 0xFF);
+            }
+            OVERLAPPED ovs1 = {}, ovs2 = {}, ovc1 = {}, ovc2 = {};
+            ovs1.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            ovs2.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            ovc1.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            ovc2.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+
+            BOOL r1 = WriteFile(hsrv, sb1, CHUNK, NULL, &ovs1);
+            check(!r1 && GetLastError() == ERROR_IO_PENDING, "reg: srv write 1 IO_PENDING");
+            BOOL r2 = WriteFile(hsrv, sb2, CHUNK, NULL, &ovs2);
+            check(!r2 && GetLastError() == ERROR_IO_PENDING, "reg: srv write 2 FIFO IO_PENDING");
+            BOOL r3 = WriteFile(hcli, cb1, CHUNK, NULL, &ovc1);
+            check(!r3 && GetLastError() == ERROR_IO_PENDING, "reg: cli write 1 IO_PENDING");
+            BOOL r4 = WriteFile(hcli, cb2, CHUNK, NULL, &ovc2);
+            check(!r4 && GetLastError() == ERROR_IO_PENDING, "reg: cli write 2 FIFO IO_PENDING");
+
+            /* Drain both directions alternately and verify exact FIFO byte order. */
+            DWORD got_c = 0, got_s = 0;
+            for (int iter = 0; iter < 64 && (got_c < CHUNK * 2 || got_s < CHUNK * 2); iter++) {
+                if (got_c < CHUNK * 2) {
+                    DWORD want = (CHUNK * 2 - got_c > 16384) ? 16384 : (CHUNK * 2 - got_c);
+                    DWORD n = 0;
+                    if (ReadFile(hcli, rd_c + got_c, want, &n, NULL)) got_c += n;
+                }
+                if (got_s < CHUNK * 2) {
+                    DWORD want = (CHUNK * 2 - got_s > 16384) ? 16384 : (CHUNK * 2 - got_s);
+                    DWORD n = 0;
+                    if (ReadFile(hsrv, rd_s + got_s, want, &n, NULL)) got_s += n;
+                }
+            }
+            check(got_c == CHUNK * 2 && memcmp(rd_c, sb1, CHUNK) == 0 && memcmp(rd_c + CHUNK, sb2, CHUNK) == 0,
+                  "reg: srv->cli 160KB FIFO byte order");
+            check(got_s == CHUNK * 2 && memcmp(rd_s, cb1, CHUNK) == 0 && memcmp(rd_s + CHUNK, cb2, CHUNK) == 0,
+                  "reg: cli->srv 160KB FIFO byte order");
+
+            int iocp_ok = 0;
+            for (int k = 0; k < 4; k++) {
+                DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
+                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 1000) && nb == CHUNK) iocp_ok++;
+            }
+            check(iocp_ok == 4, "reg: 4 overlapped pipe writes completed via IOCP");
+
+            CloseHandle(ovs1.hEvent); CloseHandle(ovs2.hEvent);
+            CloseHandle(ovc1.hEvent); CloseHandle(ovc2.hEvent);
+            HeapFree(GetProcessHeap(), 0, sb1); HeapFree(GetProcessHeap(), 0, sb2);
+            HeapFree(GetProcessHeap(), 0, cb1); HeapFree(GetProcessHeap(), 0, cb2);
+            HeapFree(GetProcessHeap(), 0, rd_s); HeapFree(GetProcessHeap(), 0, rd_c);
+        }
+        if (hcli != INVALID_HANDLE_VALUE) CloseHandle(hcli);
+        if (hsrv != INVALID_HANDLE_VALUE) CloseHandle(hsrv);
+        if (iocp) CloseHandle(iocp);
+    }
+
+    /* 2. CancelIoEx, DisconnectNamedPipe, and CloseHandle complete pending writes cleanly. */
+    {
+        const DWORD CHUNK = 80000;
+        BYTE *buf = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, CHUNK);
+        HANDLE iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+        HANDLE hsrv = CreateNamedPipeA("\\\\.\\pipe\\petra_pendwr_disc",
+                                       PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                       PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
+        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_disc",
+                                  GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        if (buf && iocp && hsrv != INVALID_HANDLE_VALUE && hcli != INVALID_HANDLE_VALUE) {
+            CreateIoCompletionPort(hsrv, iocp, 11, 0);
+            OVERLAPPED ov1 = {}, ov2 = {};
+            ov1.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            ov2.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov1) && GetLastError() == ERROR_IO_PENDING, "reg: disc wr1 pend");
+            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov2) && GetLastError() == ERROR_IO_PENDING, "reg: disc wr2 pend");
+            check(CancelIoEx(hsrv, &ov2) != 0, "reg: CancelIoEx on 2nd pending write");
+            check(WaitForSingleObject(ov2.hEvent, 500) == WAIT_OBJECT_0, "reg: CancelIoEx signaled ov2");
+            DisconnectNamedPipe(hsrv);
+            check(WaitForSingleObject(ov1.hEvent, 500) == WAIT_OBJECT_0, "reg: DisconnectNamedPipe completed ov1");
+            int got_pkts = 0;
+            for (int k = 0; k < 2; k++) {
+                DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
+                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 500)) got_pkts++;
+            }
+            check(got_pkts == 2, "reg: cancel+disconnect posted 2 IOCP completions");
+            CloseHandle(ov1.hEvent);
+            CloseHandle(ov2.hEvent);
+        }
+        if (hcli != INVALID_HANDLE_VALUE) CloseHandle(hcli);
+        if (hsrv != INVALID_HANDLE_VALUE) CloseHandle(hsrv);
+
+        HANDLE hsrv2 = CreateNamedPipeA("\\\\.\\pipe\\petra_pendwr_close",
+                                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                        PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
+        HANDLE hcli2 = CreateFileA("\\\\.\\pipe\\petra_pendwr_close",
+                                   GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                                   OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        if (buf && iocp && hsrv2 != INVALID_HANDLE_VALUE && hcli2 != INVALID_HANDLE_VALUE) {
+            CreateIoCompletionPort(hcli2, iocp, 22, 0);
+            OVERLAPPED ovc = {};
+            ovc.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            check(!WriteFile(hcli2, buf, CHUNK, NULL, &ovc) && GetLastError() == ERROR_IO_PENDING, "reg: close wr pend");
+            CloseHandle(hcli2);
+            hcli2 = INVALID_HANDLE_VALUE;
+            check(WaitForSingleObject(ovc.hEvent, 500) == WAIT_OBJECT_0, "reg: CloseHandle completed pending write");
+            DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
+            check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 500) && pov == &ovc,
+                  "reg: CloseHandle posted IOCP for pending write");
+            CloseHandle(ovc.hEvent);
+        }
+        if (hcli2 != INVALID_HANDLE_VALUE) CloseHandle(hcli2);
+        if (hsrv2 != INVALID_HANDLE_VALUE) CloseHandle(hsrv2);
+        if (iocp) CloseHandle(iocp);
+        if (buf) HeapFree(GetProcessHeap(), 0, buf);
+    }
+
+    /* 3. IOCP per-process limit > 16 (bumped to 32). */
+    {
+        HANDLE ports[24] = {};
+        int ok_cnt = 0;
+        for (int i = 0; i < 24; i++) {
+            ports[i] = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
+            if (ports[i]) ok_cnt++;
+        }
+        check(ok_cnt == 24, "reg: 24 simultaneous IOCPs per process");
+        for (int i = 0; i < 24; i++) if (ports[i]) CloseHandle(ports[i]);
+    }
+
+    /* 4. Winsock WSARecvMsg / WSASendMsg (QUIC/HTTP3): round-trip, MSG_TRUNC (sync + ov), GSO reject, TCP reject. */
+    {
+        WSADATA wd;
+        WSAStartup(MAKEWORD(2, 2), &wd);
+        typedef int (WSAAPI *PFN_WSARecvMsg)(SOCKET, LPWSAMSG, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+        typedef int (WSAAPI *PFN_WSASendMsg)(SOCKET, LPWSAMSG, DWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+        static const GUID g_recvmsg = { 0xf689d7c8, 0x6f1f, 0x436b, { 0x8a,0x53,0xe5,0x4f,0xe3,0x51,0xc3,0x22 } };
+        static const GUID g_sendmsg = { 0xa441e712, 0x754f, 0x43ca, { 0x84,0xa7,0x0d,0xee,0x44,0xcf,0x60,0x6d } };
+        SOCKET su1 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        SOCKET su2 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        SOCKET stcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        PFN_WSARecvMsg pRecvMsg = NULL;
+        PFN_WSASendMsg pSendMsg = NULL;
+        DWORD br = 0;
+        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_recvmsg, sizeof g_recvmsg,
+                       &pRecvMsg, sizeof pRecvMsg, &br, NULL, NULL) == 0 && pRecvMsg != NULL,
+              "reg: WSAIoctl WSAID_WSARECVMSG");
+        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_sendmsg, sizeof g_sendmsg,
+                       &pSendMsg, sizeof pSendMsg, &br, NULL, NULL) == 0 && pSendMsg != NULL,
+              "reg: WSAIoctl WSAID_WSASENDMSG");
+        if (pRecvMsg && pSendMsg && su1 != INVALID_SOCKET && su2 != INVALID_SOCKET) {
+            struct sockaddr_in a1 = {}, a2 = {};
+            a1.sin_family = AF_INET; a1.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a1.sin_port = 0;
+            a2.sin_family = AF_INET; a2.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a2.sin_port = 0;
+            bind(su1, (struct sockaddr *)&a1, sizeof a1);
+            bind(su2, (struct sockaddr *)&a2, sizeof a2);
+            int l1 = sizeof a1, l2 = sizeof a2;
+            getsockname(su1, (struct sockaddr *)&a1, &l1);
+            getsockname(su2, (struct sockaddr *)&a2, &l2);
+
+            /* Normal round-trip */
+            char tx[64];
+            for (int i = 0; i < 64; i++) tx[i] = (char)('A' + (i % 26));
+            WSABUF sbuf = { 12, tx };
+            WSAMSG smsg = {};
+            smsg.name = (LPSOCKADDR)&a2; smsg.namelen = sizeof a2;
+            smsg.lpBuffers = &sbuf; smsg.dwBufferCount = 1;
+            DWORD sent = 0;
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 12, "reg: WSASendMsg loopback");
+
+            char rx[64] = {}, ctrl[64] = {};
+            struct sockaddr_in from = {};
+            WSABUF rbuf = { sizeof rx, rx };
+            WSAMSG rmsg = {};
+            rmsg.name = (LPSOCKADDR)&from; rmsg.namelen = sizeof from;
+            rmsg.lpBuffers = &rbuf; rmsg.dwBufferCount = 1;
+            rmsg.Control.buf = ctrl; rmsg.Control.len = sizeof ctrl;
+            DWORD recvd = 0;
+            check(pRecvMsg(su2, &rmsg, &recvd, NULL, NULL) == 0 && recvd == 12 &&
+                  memcmp(rx, tx, 12) == 0 && from.sin_port == a1.sin_port && rmsg.Control.len == 0,
+                  "reg: WSARecvMsg loopback + Control.len==0");
+
+            /* Sync truncation -> WSAEMSGSIZE + MSG_TRUNC (0x0100) */
+            sbuf.len = 64;
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 64, "reg: WSASendMsg 64B");
+            rbuf.len = 16;
+            rmsg.dwFlags = 0;
+            rmsg.Control.len = sizeof ctrl;
+            int tr = pRecvMsg(su2, &rmsg, &recvd, NULL, NULL);
+            check(tr == SOCKET_ERROR && WSAGetLastError() == WSAEMSGSIZE &&
+                  (rmsg.dwFlags & 0x0100u) != 0 && (rmsg.dwFlags & 0x8000u) == 0,
+                  "reg: WSARecvMsg sync MSG_TRUNC");
+
+            /* Overlapped truncation -> WSA_IO_PENDING then rmsg.dwFlags updated with MSG_TRUNC */
+            WSAOVERLAPPED wov = {};
+            wov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+            rbuf.len = 16;
+            rmsg.dwFlags = 0;
+            rmsg.Control.len = sizeof ctrl;
+            int or1 = pRecvMsg(su2, &rmsg, NULL, &wov, NULL);
+            check(or1 == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING, "reg: WSARecvMsg overlapped pending");
+            pSendMsg(su1, &smsg, 0, &sent, NULL, NULL);
+            DWORD ov_bytes = 0, ov_flags = 0;
+            BOOL gor = WSAGetOverlappedResult(su2, &wov, &ov_bytes, TRUE, &ov_flags);
+            check(!gor && WSAGetLastError() == WSAEMSGSIZE &&
+                  (ov_flags & 0x0100u) != 0 && (rmsg.dwFlags & 0x0100u) != 0,
+                  "reg: WSARecvMsg overlapped MSG_TRUNC + dwFlags update");
+            CloseHandle(wov.hEvent);
+
+            /* WSASendMsg rejects UDP_SEND_MSG_SIZE (GSO) */
+            struct { SIZE_T len; INT level; INT type; DWORD seg_sz; } gso_cmsg = { 20, IPPROTO_UDP, 2, 1200 };
+            smsg.Control.buf = (char *)&gso_cmsg;
+            smsg.Control.len = sizeof gso_cmsg;
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == SOCKET_ERROR && WSAGetLastError() == WSAEINVAL,
+                  "reg: WSASendMsg rejects UDP_SEND_MSG_SIZE");
+            smsg.Control.buf = NULL; smsg.Control.len = 0;
+
+            /* TCP socket rejected with WSAEOPNOTSUPP */
+            if (stcp != INVALID_SOCKET) {
+                check(pSendMsg(stcp, &smsg, 0, &sent, NULL, NULL) == SOCKET_ERROR &&
+                      WSAGetLastError() == WSAEOPNOTSUPP, "reg: WSASendMsg rejects TCP");
+                rmsg.Control.len = sizeof ctrl;
+                check(pRecvMsg(stcp, &rmsg, &recvd, NULL, NULL) == SOCKET_ERROR &&
+                      WSAGetLastError() == WSAEOPNOTSUPP && rmsg.Control.len == sizeof ctrl,
+                      "reg: WSARecvMsg rejects TCP before mutating Control.len");
+            }
+        }
+        if (stcp != INVALID_SOCKET) closesocket(stcp);
+        if (su2 != INVALID_SOCKET) closesocket(su2);
+        if (su1 != INVALID_SOCKET) closesocket(su1);
+        WSACleanup();
+    }
+
+    /* 5. Direct-child GetDC (win_same_family), recycled HWND dc_win serial guard, and ShmObj owner transfer. */
+    {
+        WNDCLASSA wc = {};
+        wc.lpfnWndProc = DefWindowProcA;
+        wc.hInstance = GetModuleHandleA(NULL);
+        wc.lpszClassName = "CompatRegHost";
+        RegisterClassA(&wc);
+        HWND hwA = CreateWindowExA(0, "CompatRegHost", "HostA", WS_OVERLAPPEDWINDOW,
+                                   10, 10, 240, 160, NULL, NULL, wc.hInstance, NULL);
+        HANDLE hsync = CreateNamedPipeA("\\\\.\\pipe\\petra_reg_hwnd_sync", PIPE_ACCESS_DUPLEX,
+                                        PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
+        check(hwA != NULL && hsync != INVALID_HANDLE_VALUE, "reg: create host window + sync pipe");
+        if (hwA && hsync != INVALID_HANDLE_VALUE) {
+            char self_path[MAX_PATH] = {};
+            GetModuleFileNameA(NULL, self_path, MAX_PATH);
+            char cmd[512];
+            snprintf(cmd, sizeof cmd, "\"%s\" --child-hwnd %llx", self_path, (unsigned long long)(uintptr_t)hwA);
+            STARTUPINFOA si = {}; si.cb = sizeof si;
+            PROCESS_INFORMATION pi = {};
+            BOOL ok = CreateProcessA(self_path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+            check(ok != 0, "reg: spawn --child-hwnd");
+            if (ok) {
+                /* Exercise ShmObj owner_pid transfer on DuplicateHandle(DUPLICATE_CLOSE_SOURCE) -> child -> remote close. */
+                HANDLE hm = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL);
+                HANDLE hrem = NULL;
+                if (hm) {
+                    BOOL dok = DuplicateHandle(GetCurrentProcess(), hm, pi.hProcess, &hrem,
+                                               0, FALSE, DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
+                    check(dok && hrem != NULL, "reg: ShmObj transfer DUPLICATE_CLOSE_SOURCE");
+                    if (dok && hrem)
+                        DuplicateHandle(pi.hProcess, hrem, NULL, NULL, 0, FALSE, DUPLICATE_CLOSE_SOURCE);
+                }
+                ConnectNamedPipe(hsync, NULL);
+                char ch = 0; DWORD n = 0;
+                check(ReadFile(hsync, &ch, 1, &n, NULL) && n == 1 && ch == 'R', "reg: child acquired parent DC");
+                DestroyWindow(hwA);
+                HWND hwB = CreateWindowExA(0, "CompatRegHost", "HostB", WS_OVERLAPPEDWINDOW,
+                                           20, 20, 240, 160, NULL, NULL, wc.hInstance, NULL);
+                ch = 'D';
+                WriteFile(hsync, &ch, 1, &n, NULL);
+                check(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0, "reg: child exited");
+                DWORD ec = 999;
+                GetExitCodeProcess(pi.hProcess, &ec);
+                if (ec != 0) printf("compattest: --child-hwnd exit code=%lu\n", (unsigned long)ec);
+                check(ec == 0, "reg: child direct GetDC + dc_win recycled-slot serial guard");
+                if (hwB) DestroyWindow(hwB);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            } else {
+                DestroyWindow(hwA);
+            }
+        }
+        if (hsync != INVALID_HANDLE_VALUE) CloseHandle(hsync);
+    }
+
+    printf("compattest: pipe/net/gui regressions ok\n");
+}
+
+int main(int argc, char **argv)
+{
+    if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0)
+        return run_child_hwnd_mode(argv[2]);
+
     test_ntdll_and_pe();
     test_msvcrt_and_env();
     test_registry();
@@ -2233,6 +2583,7 @@ int main(void)
     test_ring3_helpers();
     test_vscode_conpty_and_watch();
     test_audit_regressions();
+    test_pipe_net_gui_regressions();
     dc_run_all(check);
     printf("compattest: timerqueue/dinput8/xaudio ok\n");
 

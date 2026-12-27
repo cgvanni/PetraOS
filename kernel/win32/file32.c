@@ -16,7 +16,7 @@ int vfs_replace(const char *dst, const char *src, const char *bak);
 #define MAX_DIR_QUEUES 512
 #define DW_QUEUE_CAP   16
 #define DW_REL_MAX     VFS_PATH
-#define PIPE_PAGES     4                        /* 16 KB ring buffer per pipe      */
+#define PIPE_PAGES     16                       /* 64 KB ring buffer per pipe      */
 #define PIPE_CAP       (PIPE_PAGES * PAGE_SIZE)
 #define ZC_BYTES       (8ull << 20)             /* read straight into user pages: per file system call */
 
@@ -64,11 +64,26 @@ typedef struct PendPipeRd {
     u64      ev;
 } PendPipeRd;
 
+typedef struct PendPipeWr {
+    u8       active;
+    Process *proc;
+    PipeEnd *pe;
+    u32      pe_serial;
+    u64      buf;
+    u32      len;
+    u32      done;
+    u64      ov;
+    u64      ev;
+} PendPipeWr;
+
+#define MAX_PIPE_PEND_WR 8
+
 /* Global cross-process refcounted anonymous pipe buffer. */
 typedef struct KernelPipe {
     u8         used;
     u8         detached;                        /* 1: server disconnected this named pipe session */
     u8         private_data;                    /* 1: a process that had read protected content wrote into it */
+    u8         pend_wr_cnt;                     /* active entries in pend_wr[0..pend_wr_cnt-1] */
     u8        *buf;                             /* PIPE_PAGES pages, freed when readers==0 && writers==0 */
     u32        rd, wr, len, cap;
     u32        readers, writers;                /* open handle refcounts across all processes */
@@ -77,6 +92,7 @@ typedef struct KernelPipe {
     u16        pcon_in_slot1;                   /* ConPTY input pipe slot+1, 0 = none (CON-8) */
     u32        pcon_in_gen;                     /* ConPTY generation for pcon_in_slot1 */
     PendPipeRd pend_rd;
+    PendPipeWr pend_wr[MAX_PIPE_PEND_WR];
 } KernelPipe;
 
 static KernelPipe s_kpipes[MAX_KPIPES];
@@ -273,21 +289,21 @@ static void dir_watch_q_push(DirWatchQ *q, const char *rel, u32 action)
 /* Pack queued events from q into user buffer buf[buf_len] in tp's address space.
    Returns 1 on success (*bytes_out set; 0 indicates overflow per Win32 RDCW spec),
    0 if buf is not writable. */
+static int pipe_uok_proc(const Process *p, u64 va, u64 len, int write);
+
 static int dir_watch_deliver_q(DirWatchQ *q, Process *tp, u64 buf, u32 buf_len, u64 ov, u32 *bytes_out)
 {
     if (!tp || tp->exiting || !tp->as) return 0;
     u64 saved_fva = g_thread->fill_va;
     u64 saved_flen = g_thread->fill_len;
-    u64 *saved_as = g_proc ? g_proc->as : NULL;
-    int switched = (tp != g_proc);
-    if (switched) {
-        g_thread->fill_va = 0;
-        g_thread->fill_len = 0;
-        as_switch(tp->as);
-    }
+    u64 *saved_as = this_cpu()->as;
+    int switched = (tp->as != saved_as);
+    g_thread->fill_va = 0;
+    g_thread->fill_len = 0;
+    if (switched) as_switch(tp->as);
     int wrote = 0;
     u32 total = 0;
-    if (w32_uok(buf, buf_len, 1)) {
+    if (pipe_uok_proc(tp, buf, buf_len, 1)) {
         u8 *dst = (u8 *)buf;
         if (q->overflow) {
             /* Buffer overflow: clear queue and report 0 bytes so caller rescans. */
@@ -332,16 +348,14 @@ static int dir_watch_deliver_q(DirWatchQ *q, Process *tp, u64 buf, u32 buf_len, 
             total = off;
         }
         wrote = 1;
-        if (ov && w32_uok(ov, 32, 1)) {
+        if (ov && pipe_uok_proc(tp, ov, 32, 1)) {
             *(u64 *)(ov + 0) = 0;          /* STATUS_SUCCESS */
             *(u64 *)(ov + 8) = total;
         }
     }
-    if (switched) {
-        g_thread->fill_va = saved_fva;
-        g_thread->fill_len = saved_flen;
-        if (saved_as) as_switch(saved_as);
-    }
+    if (switched) as_switch(saved_as);
+    g_thread->fill_va = saved_fva;
+    g_thread->fill_len = saved_flen;
     if (wrote && bytes_out) *bytes_out = total;
     return wrote;
 }
@@ -443,22 +457,18 @@ static int dir_watch_cancel_proc(Process *p, int file_idx, u64 ov, int closing, 
             if (!exiting && p->as) {
                 u64 saved_fva = g_thread->fill_va;
                 u64 saved_flen = g_thread->fill_len;
-                u64 *saved_as = g_proc ? g_proc->as : NULL;
-                int switched = (p != g_proc);
-                if (switched) {
-                    g_thread->fill_va = 0;
-                    g_thread->fill_len = 0;
-                    as_switch(p->as);
-                }
-                if (w32_uok(wov, 32, 1)) {
+                u64 *saved_as = this_cpu()->as;
+                int switched = (p->as != saved_as);
+                g_thread->fill_va = 0;
+                g_thread->fill_len = 0;
+                if (switched) as_switch(p->as);
+                if (pipe_uok_proc(p, wov, 32, 1)) {
                     *(u64 *)(wov + 0) = 0xC0000120ull; /* STATUS_CANCELLED */
                     *(u64 *)(wov + 8) = 0;
                 }
-                if (switched) {
-                    g_thread->fill_va = saved_fva;
-                    g_thread->fill_len = saved_flen;
-                    if (saved_as) as_switch(saved_as);
-                }
+                if (switched) as_switch(saved_as);
+                g_thread->fill_va = saved_fva;
+                g_thread->fill_len = saved_flen;
                 if (wev & ~1ull) sync_event_set(p, wev & ~1ull);
                 if (port && !(wev & 1ull)) iocp_post_proc(p, port, 0, key, wov);
             }
@@ -664,6 +674,146 @@ char s_shell_cwd[MAX_CONSOLES][VFS_PATH];
 
 /* ---------------------------------------------------- process state */
 
+static int pipe_uok_proc(const Process *p, u64 va, u64 len, int write)
+{
+    if (va + len < va) return 0;
+    if (p && p->is_wow64 && len &&
+        (va < WOW64_BASE || va >= WOW64_USER_MAX || len > WOW64_USER_MAX - va))
+        return 0;
+    return vm_user_ok(va, len, write);
+}
+
+static void pipe_note_npipe_write(const PipeEnd *pe, const Process *p)
+{
+    if (!pe || !p || !(p->net_blocked || p->tx_id)) return;
+    if (pe->npipe_idx < 0 || pe->npipe_idx >= MAX_NPIPES || pe->is_server) return;
+    NamedPipeInst *wnp = &s_npipes[pe->npipe_idx];
+    if (wnp->used && wnp->connected && wnp->inst_id == pe->npipe_inst_id) {
+        wnp->client_net_blocked = 1;
+        if (p->tx_id && !wnp->client_tx_id) wnp->client_tx_id = p->tx_id;
+        if (!wnp->client_privacy_reason[0])
+            kstrlcpy(wnp->client_privacy_reason,
+                     p->net_blocked ? p->privacy_reason : "tx_sandbox",
+                     sizeof wnp->client_privacy_reason);
+    }
+}
+
+static void pipe_finish_ov(Process *proc, PipeEnd *pe, u64 ov, u64 ev, u32 bytes, u64 status)
+{
+    if (!proc || proc->state != P_RUNNING || !proc->as) return;
+    u64 *saved_as = this_cpu()->as;
+    int switched = (proc->as != saved_as);
+    u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
+    g_thread->fill_va = 0;
+    g_thread->fill_len = 0;
+    if (switched) as_switch(proc->as);
+    if (ov && pipe_uok_proc(proc, ov, 32, 1)) {
+        *(u64 *)(ov + 0) = status;
+        *(u64 *)(ov + 8) = bytes;
+    }
+    if (switched) as_switch(saved_as);
+    g_thread->fill_va = saved_fva;
+    g_thread->fill_len = saved_flen;
+    if (ev & ~1ull)
+        sync_event_set(proc, ev & ~1ull);
+    if (pe && pe->used && pe->iocp_port && !(ev & 1ull))
+        iocp_post_proc(proc, pe->iocp_port, bytes, pe->iocp_key, ov);
+}
+
+static int pipe_pend_wr_cancel(KernelPipe *kp, Process *proc, const PipeEnd *pe, u64 ov, int silent)
+{
+    if (!kp || !kp->pend_wr_cnt) return 0;
+    int cancelled = 0;
+    for (u32 i = 0; i < kp->pend_wr_cnt; ) {
+        PendPipeWr *pw = &kp->pend_wr[i];
+        int match = (!proc || pw->proc == proc) && (!pe || pw->pe == pe) && (!ov || pw->ov == ov);
+        if (!match) { i++; continue; }
+        PendPipeWr done_pw = *pw;
+        for (u32 j = i + 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
+        kp->pend_wr_cnt--;
+        if (!silent && done_pw.pe && done_pw.pe->used && done_pw.pe->serial == done_pw.pe_serial)
+            pipe_finish_ov(done_pw.proc, done_pw.pe, done_pw.ov, done_pw.ev, done_pw.done, 0xC0000120ull);
+        cancelled++;
+    }
+    if (cancelled) {
+        sched_wake(&kp->wr);
+        sched_wake(&kp->ov_wait);
+    }
+    return cancelled;
+}
+
+static void pipe_complete_pend_wr(KernelPipe *kp, int broken)
+{
+    if (!kp || !kp->pend_wr_cnt) return;
+    while (kp->pend_wr_cnt > 0 && (broken || kp->len < kp->cap)) {
+        PendPipeWr *pw = &kp->pend_wr[0];
+        Process *pw_proc = pw->proc;
+        PipeEnd *pw_pe = pw->pe;
+        if (!pw_proc || pw_proc->state != P_RUNNING || !pw_proc->as ||
+            !pw_pe || !pw_pe->used || pw_pe->serial != pw->pe_serial) {
+            for (u32 j = 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
+            kp->pend_wr_cnt--;
+            sched_wake(&kp->wr);
+            sched_wake(&kp->ov_wait);
+            continue;
+        }
+        u64 *saved_as = this_cpu()->as;
+        int switched = (pw_proc->as != saved_as);
+        u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
+        g_thread->fill_va = 0;
+        g_thread->fill_len = 0;
+        if (switched) as_switch(pw_proc->as);
+        int buf_ok = 1, wrote = 0;
+        if (!broken && pw->done < pw->len && kp->len < kp->cap) {
+            u32 avail = kp->cap - kp->len;
+            u32 chunk = pw->len - pw->done;
+            if (chunk > avail) chunk = avail;
+            if (pipe_uok_proc(pw_proc, pw->buf + pw->done, chunk, 0)) {
+                u32 first = kp->cap - kp->wr;
+                if (first > chunk) first = chunk;
+                memcpy(kp->buf + kp->wr, (const u8 *)(pw->buf + pw->done), first);
+                if (chunk > first)
+                    memcpy(kp->buf, (const u8 *)(pw->buf + pw->done) + first, chunk - first);
+                kp->wr = (kp->wr + chunk) % kp->cap;
+                kp->len += chunk;
+                pw->done += chunk;
+                wrote = 1;
+            } else {
+                buf_ok = 0;
+            }
+        }
+        int finish = broken || !buf_ok || pw->done >= pw->len;
+        PendPipeWr done_pw;
+        if (finish) {
+            done_pw = *pw;
+            for (u32 j = 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
+            kp->pend_wr_cnt--;
+            if (done_pw.ov && pipe_uok_proc(pw_proc, done_pw.ov, 32, 1)) {
+                *(u64 *)(done_pw.ov + 0) = broken ? 0xC000014Bull : (buf_ok ? 0ull : 0xC0000005ull);
+                *(u64 *)(done_pw.ov + 8) = done_pw.done;
+            }
+        }
+        if (switched) as_switch(saved_as);
+        g_thread->fill_va = saved_fva;
+        g_thread->fill_len = saved_flen;
+        if (wrote) {
+            if (pw_proc->net_blocked || pw_proc->pipe_private) kp->private_data = 1;
+            pipe_note_npipe_write(pw_pe, pw_proc);
+            sched_wake(&kp->rd);
+        }
+        if (finish) {
+            if (done_pw.ev & ~1ull)
+                sync_event_set(pw_proc, done_pw.ev & ~1ull);
+            if (done_pw.pe->iocp_port && !(done_pw.ev & 1ull))
+                iocp_post_proc(pw_proc, done_pw.pe->iocp_port, done_pw.done, done_pw.pe->iocp_key, done_pw.ov);
+            sched_wake(&kp->wr);
+            sched_wake(&kp->ov_wait);
+        } else {
+            break;
+        }
+    }
+}
+
 static void pipe_complete_pend_rd(KernelPipe *kp, int broken)
 {
     if (!kp || !kp->pend_rd.active) return;
@@ -679,16 +829,14 @@ static void pipe_complete_pend_rd(KernelPipe *kp, int broken)
     u64 *saved_as = this_cpu()->as;
     int switched = (pr.proc->as != saved_as);
     u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
-    if (switched) {
-        g_thread->fill_va = 0;
-        g_thread->fill_len = 0;
-        as_switch(pr.proc->as);
-    }
+    g_thread->fill_va = 0;
+    g_thread->fill_len = 0;
+    if (switched) as_switch(pr.proc->as);
     u32 take = 0;
     int buf_ok = 1;
     if (!broken && pr.len && kp->len) {
         take = pr.len < kp->len ? pr.len : kp->len;
-        if (w32_uok(pr.buf, take, 1)) {
+        if (pipe_uok_proc(pr.proc, pr.buf, take, 1)) {
             u32 first = kp->cap - kp->rd;
             if (first > take) first = take;
             memcpy((void *)pr.buf, kp->buf + kp->rd, first);
@@ -702,19 +850,19 @@ static void pipe_complete_pend_rd(KernelPipe *kp, int broken)
             buf_ok = 0;
         }
     }
-    if (pr.ov && w32_uok(pr.ov, 32, 1)) {
+    if (pr.ov && pipe_uok_proc(pr.proc, pr.ov, 32, 1)) {
         *(u64 *)(pr.ov + 0) = broken ? 0xC000014Bull : (buf_ok ? 0ull : 0xC0000005ull);
         *(u64 *)(pr.ov + 8) = take;
     }
-    if (switched) {
-        g_thread->fill_va = saved_fva;
-        g_thread->fill_len = saved_flen;
-        as_switch(saved_as);
-    }
+    if (switched) as_switch(saved_as);
+    g_thread->fill_va = saved_fva;
+    g_thread->fill_len = saved_flen;
     if (pr.ev & ~1ull)
         sync_event_set(pr.proc, pr.ev & ~1ull);
     if (pr.pe->iocp_port && !(pr.ev & 1ull))
         iocp_post_proc(pr.proc, pr.pe->iocp_port, take, pr.pe->iocp_key, pr.ov);
+    if (take > 0)
+        pipe_complete_pend_wr(kp, 0);
     sched_wake(&kp->rd);
     sched_wake(&kp->ov_wait);
 }
@@ -727,6 +875,8 @@ static void kpipe_drop(int kidx, int is_write, u32 count)
     else          kp->readers = kp->readers > count ? kp->readers - count : 0;
     if (is_write && kp->writers == 0 && kp->len == 0)
         pipe_complete_pend_rd(kp, 1);
+    if (!is_write && kp->readers == 0)
+        pipe_complete_pend_wr(kp, 1);
     sched_wake(&kp->rd);
     sched_wake(&kp->wr);
     sched_wake(&kp->ov_wait);
@@ -797,13 +947,18 @@ void file32_proc_exit(Process *p)
     for (int i = 0; i < MAX_KPIPES; i++) {
         if (s_kpipes[i].used && s_kpipes[i].pend_rd.active && s_kpipes[i].pend_rd.proc == p)
             s_kpipes[i].pend_rd.active = 0;
+        if (s_kpipes[i].used && s_kpipes[i].pend_wr_cnt)
+            pipe_pend_wr_cancel(&s_kpipes[i], p, NULL, 0, 1);
     }
     for (int i = 0; i < MAX_PIPE_ENDS; i++) {
         if (s->pipes[i].used) {
             int rki = s->pipes[i].kpipe;
+            int wki = s->pipes[i].wr_kpipe >= 0 ? s->pipes[i].wr_kpipe : rki;
             if (rki >= 0 && rki < MAX_KPIPES && s_kpipes[rki].pend_rd.active &&
                 s_kpipes[rki].pend_rd.pe == &s->pipes[i])
                 s_kpipes[rki].pend_rd.active = 0;
+            if (wki >= 0 && wki < MAX_KPIPES && s_kpipes[wki].pend_wr_cnt)
+                pipe_pend_wr_cancel(&s_kpipes[wki], NULL, &s->pipes[i], 0, 1);
             if (s->pipes[i].wr_kpipe >= 0) {
                 u32 kp_gen = (rki >= 0 && rki < MAX_KPIPES && s_kpipes[rki].used) ? s_kpipes[rki].npipe_gen : 0;
                 u32 inst_id = s->pipes[i].npipe_inst_id;
@@ -1230,6 +1385,7 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
                 nw = (u8)(ww ? 1 : 0);
                 ne = (u8)(we ? 1 : 0);
             }
+            int mshm = m->shm;
             int ni = -1;
             int mr = inherit_map_into(src_p, dst_p, (int)mi, -1, nw, ne, 1, &ni);
             if (mr < 0) {
@@ -1242,7 +1398,11 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
                 ret = -1;
                 goto out;
             }
-            if (opts & 1u) file32_close_in(src_p, src_h);
+            if (opts & 1u) {
+                file32_close_in(src_p, src_h);
+                if (mshm >= 0 && src_p != dst_p)
+                    shm_transfer_owner(mshm, src_p->pid, dst_p->pid);
+            }
             *out_h = H_MAP0 + 4ull * (u64)ni;
             ret = 1;
             goto out;
@@ -1488,8 +1648,11 @@ int file32_close_in(Process *p, u64 h)
         if (pe->handles > 1) {
             pe->handles--;
         } else {
+            int wki_eff = wki >= 0 ? wki : ki;
             if (ki >= 0 && ki < MAX_KPIPES && s_kpipes[ki].pend_rd.active && s_kpipes[ki].pend_rd.pe == pe)
                 s_kpipes[ki].pend_rd.active = 0;
+            if (wki_eff >= 0 && wki_eff < MAX_KPIPES && s_kpipes[wki_eff].pend_wr_cnt)
+                pipe_pend_wr_cancel(&s_kpipes[wki_eff], p, pe, 0, 0);
             pe->used = 0;
             pe->handles = 0;
             pe->iocp_port = 0;
@@ -1885,6 +2048,7 @@ static u64 pipe_rw(u64 *a, int write)
             kp->len -= take;
             pipe_note_read(kp, g_proc);
             done = take;
+            pipe_complete_pend_wr(kp, 0);
             sched_wake(&kp->wr);
         }
         if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
@@ -1900,16 +2064,20 @@ static u64 pipe_rw(u64 *a, int write)
     }
     g_thread->sync_io_cancel = 0;
     /* M6: propagate writer's privacy/tx taint onto named pipe even on inherited/duplicated handles. */
-    if (g_proc && (g_proc->net_blocked || g_proc->tx_id) &&
-        pe->npipe_idx >= 0 && pe->npipe_idx < MAX_NPIPES && !pe->is_server) {
-        NamedPipeInst *wnp = &s_npipes[pe->npipe_idx];
-        if (wnp->used && wnp->connected && wnp->inst_id == pe->npipe_inst_id) {
-            wnp->client_net_blocked = 1;
-            if (g_proc->tx_id && !wnp->client_tx_id) wnp->client_tx_id = g_proc->tx_id;
-            if (!wnp->client_privacy_reason[0])
-                kstrlcpy(wnp->client_privacy_reason,
-                         g_proc->net_blocked ? g_proc->privacy_reason : "tx_sandbox",
-                         sizeof wnp->client_privacy_reason);
+    pipe_note_npipe_write(pe, g_proc);
+    int async_wr = (ov && !g_proc->is_wow64 && (pe->overlapped || pe->iocp_port) && !kp->pcon_in_slot1);
+    int pcon_cc_sent = 0;
+    if (kp->pcon_in_slot1 && n > 0) {
+        extern int pcon_on_ctrl_c_write(int slot, u32 gen);
+        if (w32_uok(buf, n, 0)) {
+            const u8 *src = (const u8 *)buf;
+            for (u32 ci = 0; ci < n; ci++) {
+                if (src[ci] == 0x03u) {
+                    if (pcon_on_ctrl_c_write((int)kp->pcon_in_slot1 - 1, kp->pcon_in_gen))
+                        pcon_cc_sent = 1;
+                    break;
+                }
+            }
         }
     }
     while (done < n) {
@@ -1918,7 +2086,26 @@ static u64 pipe_rw(u64 *a, int write)
         if (pipe_is_listening(pe)) return fail(ERROR_PIPE_LISTENING);
         if (kp->detached || !kp->readers) return pipe_broken(pn, ov, done);
         u32 avail = kp->cap - kp->len;
-        if (!avail) {
+        if (kp->pend_wr_cnt > 0 || !avail) {
+            if (async_wr) {
+                if (!w32_uok(ov, 32, 1)) return fail(ERROR_NOACCESS);
+                if (kp->pend_wr_cnt >= MAX_PIPE_PEND_WR) return fail(ERROR_NOT_ENOUGH_MEMORY);
+                u64 ev = *(const u64 *)(ov + 24);
+                PendPipeWr *pw = &kp->pend_wr[kp->pend_wr_cnt++];
+                pw->active = 1;
+                pw->proc = g_proc;
+                pw->pe = pe;
+                pw->pe_serial = ser;
+                pw->buf = buf;
+                pw->len = n;
+                pw->done = done;
+                pw->ov = ov;
+                pw->ev = ev;
+                *(u64 *)(ov + 0) = 0x103ull;          /* STATUS_PENDING */
+                *(u64 *)(ov + 8) = 0;
+                if (ev & ~1ull) { u64 eb[1] = { ev & ~1ull }; ResetEvent(eb); }
+                return fail(997);                     /* ERROR_IO_PENDING */
+            }
             g_thread->sync_io_chan = &kp->wr;
             sched_block(&kp->wr, 0);
             g_thread->sync_io_chan = NULL;
@@ -1937,26 +2124,19 @@ static u64 pipe_rw(u64 *a, int write)
         u32 chunk = n - done;
         if (chunk > avail) chunk = avail;
         if (!w32_uok(buf + done, chunk, 0)) return fail(ERROR_NOACCESS);
-        /* CON-8: if 0x03 (Ctrl+C) is written to a ConPTY input pipe while a foreground
-           child is attached, deliver Ctrl+C immediately (even if nobody is reading stdin). */
-        if (kp->pcon_in_slot1) {
-            extern int pcon_on_ctrl_c_write(int slot, u32 gen);
+        /* CON-8: strip 0x03 bytes already delivered as Ctrl+C above. */
+        if (pcon_cc_sent) {
             const u8 *src = (const u8 *)buf + done;
-            int has_cc = 0;
-            for (u32 ci = 0; ci < chunk; ci++)
-                if (src[ci] == 0x03u) { has_cc = 1; break; }
-            if (has_cc && pcon_on_ctrl_c_write((int)kp->pcon_in_slot1 - 1, kp->pcon_in_gen)) {
-                for (u32 ci = 0; ci < chunk; ci++) {
-                    if (src[ci] == 0x03u) continue;
-                    kp->buf[kp->wr] = src[ci];
-                    kp->wr = (kp->wr + 1) % kp->cap;
-                    kp->len++;
-                }
-                done += chunk;
-                pipe_complete_pend_rd(kp, 0);
-                sched_wake(&kp->rd);
-                continue;
+            for (u32 ci = 0; ci < chunk; ci++) {
+                if (src[ci] == 0x03u) continue;
+                kp->buf[kp->wr] = src[ci];
+                kp->wr = (kp->wr + 1) % kp->cap;
+                kp->len++;
             }
+            done += chunk;
+            pipe_complete_pend_rd(kp, 0);
+            sched_wake(&kp->rd);
+            continue;
         }
         u32 first = kp->cap - kp->wr;
         if (first > chunk) first = chunk;
@@ -2250,20 +2430,16 @@ static u64 open_named_pipe(const char *pname, int overlapped, u8 inheritable)
         u64 *saved_as = this_cpu()->as;
         int switched = (ov_proc->as != saved_as);
         u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
-        if (switched) {
-            g_thread->fill_va = 0;
-            g_thread->fill_len = 0;
-            as_switch(ov_proc->as);
-        }
-        if (w32_uok(ov_addr, 32, 1)) {
+        g_thread->fill_va = 0;
+        g_thread->fill_len = 0;
+        if (switched) as_switch(ov_proc->as);
+        if (pipe_uok_proc(ov_proc, ov_addr, 32, 1)) {
             *(u64 *)(ov_addr + 0) = 0;
             *(u64 *)(ov_addr + 8) = 0;
         }
-        if (switched) {
-            g_thread->fill_va = saved_fva;
-            g_thread->fill_len = saved_flen;
-            as_switch(saved_as);
-        }
+        if (switched) as_switch(saved_as);
+        g_thread->fill_va = saved_fva;
+        g_thread->fill_len = saved_flen;
         if (ov_ev & ~1ull)
             sync_event_set(ov_proc, ov_ev & ~1ull);
         if (ov_pe && ov_pe->used && ov_pe->iocp_port && !(ov_ev & 1ull))
@@ -2348,9 +2524,13 @@ u64 DisconnectNamedPipe(u64 *a)
         s_kpipes[old_c2s].detached = 1;
         if (s_kpipes[old_c2s].pend_rd.active && s_kpipes[old_c2s].pend_rd.pe == pe)
             s_kpipes[old_c2s].pend_rd.active = 0;
+        pipe_complete_pend_wr(&s_kpipes[old_c2s], 1);
     }
-    if (old_s2c >= 0 && old_s2c < MAX_KPIPES && s_kpipes[old_s2c].used)
+    if (old_s2c >= 0 && old_s2c < MAX_KPIPES && s_kpipes[old_s2c].used) {
         s_kpipes[old_s2c].detached = 1;
+        pipe_complete_pend_wr(&s_kpipes[old_s2c], 1);
+        pipe_complete_pend_rd(&s_kpipes[old_s2c], 1);
+    }
     np->kp_c2s = new_c2s;
     np->kp_s2c = new_s2c;
     np->connected = 0;
@@ -2494,6 +2674,15 @@ int file32_pipe_cancel_io(u64 h, u64 ov)
         sched_wake(&kp->ov_wait);
         cancelled = 1;
     }
+    {
+        KernelPipe *wkp = NULL;
+        if (pe->wr_kpipe >= 0 && pe->wr_kpipe < MAX_KPIPES && s_kpipes[pe->wr_kpipe].used)
+            wkp = &s_kpipes[pe->wr_kpipe];
+        else if (pe->is_write)
+            wkp = kp;
+        if (wkp && pipe_pend_wr_cancel(wkp, g_proc, pe, ov, 0))
+            cancelled = 1;
+    }
     if (pe->is_server && pe->npipe_idx >= 0 && pe->npipe_idx < MAX_NPIPES) {
         NamedPipeInst *np = &s_npipes[pe->npipe_idx];
         if (np->used && kp && np->gen == kp->npipe_gen && np->ov_addr && np->ov_proc == g_proc &&
@@ -2543,6 +2732,29 @@ int file32_pipe_ov_wait(u64 h, u64 ov)
             proc_check_kill();
         }
     }
+    {
+        KernelPipe *wkp = NULL;
+        if (pe->wr_kpipe >= 0 && pe->wr_kpipe < MAX_KPIPES && s_kpipes[pe->wr_kpipe].used)
+            wkp = &s_kpipes[pe->wr_kpipe];
+        else if (pe->is_write)
+            wkp = kp;
+        if (wkp) {
+            for (;;) {
+                int found = 0;
+                if (wkp->used) {
+                    for (u32 i = 0; i < wkp->pend_wr_cnt; i++)
+                        if (wkp->pend_wr[i].ov == ov) { found = 1; break; }
+                }
+                if (!found) break;
+                if (wkp->detached || !wkp->readers || wkp->len < wkp->cap) {
+                    pipe_complete_pend_wr(wkp, wkp->detached || !wkp->readers);
+                    continue;
+                }
+                sched_block(&wkp->ov_wait, 0);
+                proc_check_kill();
+            }
+        }
+    }
     return 1;
 }
 
@@ -2579,7 +2791,7 @@ int file32_pipe_write_kbuf(u64 h, const void *kbuf, u32 n, u32 *written)
         pe = pipe_rw_end(h, 1, &kp);
         if (!pe || pe->serial != ser || kp->detached || !kp->readers) break;
         u32 avail = kp->cap - kp->len;
-        if (avail == 0) {
+        if (avail == 0 || kp->pend_wr_cnt > 0) {
             sched_block(&kp->wr, 0);
             proc_check_kill();
             continue;
@@ -2625,6 +2837,7 @@ int file32_pipe_read_kbuf(u64 h, void *kbuf, u32 n, u32 *got)
     kp->rd = (kp->rd + take) % kp->cap;
     kp->len -= take;
     pipe_note_read(kp, g_proc);
+    pipe_complete_pend_wr(kp, 0);
     sched_wake(&kp->wr);
     if (got) *got = take;
     return 1;

@@ -7,8 +7,8 @@
 #define ERROR_INVALID_ADDRESS      487
 #define ERROR_FILE_INVALID         1006
 #define ERROR_MAPPED_ALIGNMENT     1132
-#define MAX_SHMS                   4096
-#define MAX_PROC_SHMS              2048
+#define MAX_SHMS                   8192
+#define MAX_PROC_SHMS              4096
 #define MAX_SHM_BYTES              (64ull << 20)
 #define MAX_FSHM_BYTES             (16ull << 20)
 
@@ -25,6 +25,7 @@ typedef struct ShmObj {
 } ShmObj;
 
 static ShmObj s_shms[MAX_SHMS];
+static int    s_shm_hi;         /* 1 + highest used slot in s_shms */
 static u32    s_fshm_active;    /* count of live file-backed ShmObj entries */
 
 static int shm_alloc_slot(void)
@@ -32,20 +33,31 @@ static int shm_alloc_slot(void)
     u32 pid = g_proc ? g_proc->pid : 0;
     int slot = -1;
     u32 proc_used = 0;
-    for (int i = 0; i < MAX_SHMS; i++) {
+    for (int i = 0; i < s_shm_hi; i++) {
         if (!s_shms[i].used) {
             if (slot < 0) slot = i;
         } else if (pid && s_shms[i].owner_pid == pid) {
             proc_used++;
         }
     }
+    if (slot < 0 && s_shm_hi < MAX_SHMS) slot = s_shm_hi;
     if (proc_used >= MAX_PROC_SHMS) {
-        kprintf("file32: process %s (pid %u) reached per-process shm cap (%u)\n",
-                g_proc ? g_proc->name : "?", pid, MAX_PROC_SHMS);
+        static u64 s_last_proc_log;
+        u64 now = time_us();
+        if (now - s_last_proc_log >= 5000000ull) {
+            s_last_proc_log = now;
+            kprintf("file32: process %s (pid %u) reached per-process shm cap (%u)\n",
+                    g_proc ? g_proc->name : "?", pid, MAX_PROC_SHMS);
+        }
         return -1;
     }
     if (slot < 0) {
-        kprintf("file32: global ShmObj table full (%u)\n", MAX_SHMS);
+        static u64 s_last_glob_log;
+        u64 now = time_us();
+        if (now - s_last_glob_log >= 5000000ull) {
+            s_last_glob_log = now;
+            kprintf("file32: global ShmObj table full (%u)\n", MAX_SHMS);
+        }
         return -1;
     }
     return slot;
@@ -67,6 +79,7 @@ static int shm_create(u64 size)
     s_shms[slot].phys = phys;
     s_shms[slot].va = va;
     s_shms[slot].npages = np;
+    if (slot + 1 > s_shm_hi) s_shm_hi = slot + 1;
     return slot;
 }
 
@@ -78,7 +91,7 @@ static int fshm_acquire(View *v, OFile *f, u64 fkey, u64 off, u64 len, int creat
 {
     if (err_out) *err_out = 0;
     if (!fkey || !len || len > MAX_FSHM_BYTES) return -1;
-    for (int i = 0; i < MAX_SHMS; i++) {
+    for (int i = 0; i < s_shm_hi; i++) {
         ShmObj *o = &s_shms[i];
         if (!o->used || o->fkey != fkey) continue;
         if (o->foff == off && o->npages * PAGE_SIZE >= len) {
@@ -117,6 +130,7 @@ static int fshm_acquire(View *v, OFile *f, u64 fkey, u64 off, u64 len, int creat
     s_shms[slot].phys = phys;
     s_shms[slot].va = va;
     s_shms[slot].npages = np;
+    if (slot + 1 > s_shm_hi) s_shm_hi = slot + 1;
     v->shm = slot;
     i64 r = fs_read(f->v.d, off, va, len);
     if (r < 0) {
@@ -128,7 +142,7 @@ static int fshm_acquire(View *v, OFile *f, u64 fkey, u64 off, u64 len, int creat
     if ((u64)r < len)
         memset((u8 *)va + (usize)r, 0, (usize)(len - (u64)r));
     /* Re-check if another thread published a matching backing while we blocked in fs_read. */
-    for (int i = 0; i < MAX_SHMS; i++) {
+    for (int i = 0; i < s_shm_hi; i++) {
         if (i == slot) continue;
         ShmObj *o = &s_shms[i];
         if (o->used && o->fkey == fkey && o->foff == off && o->npages * PAGE_SIZE >= len) {
@@ -150,6 +164,17 @@ static int fshm_acquire(View *v, OFile *f, u64 fkey, u64 off, u64 len, int creat
     return slot;
 }
 
+void shm_transfer_owner(int idx, u32 from_pid, u32 to_pid)
+{
+    if (idx < 0 || idx >= MAX_SHMS || !s_shms[idx].used) return;
+    if (s_shms[idx].owner_pid != from_pid || s_shms[idx].refs != 1u || !to_pid) return;
+    u32 dst_used = 0;
+    for (int i = 0; i < s_shm_hi; i++)
+        if (s_shms[i].used && s_shms[i].owner_pid == to_pid) dst_used++;
+    if (dst_used >= MAX_PROC_SHMS) return;
+    s_shms[idx].owner_pid = to_pid;
+}
+
 void shm_addref(int idx)
 {
     if (idx >= 0 && idx < MAX_SHMS && s_shms[idx].used)
@@ -163,6 +188,7 @@ void shm_drop(int idx)
         if (s_shms[idx].fkey && s_fshm_active) s_fshm_active--;
         dma_free(s_shms[idx].va, s_shms[idx].npages);
         memset(&s_shms[idx], 0, sizeof s_shms[idx]);
+        while (s_shm_hi > 0 && !s_shms[s_shm_hi - 1].used) s_shm_hi--;
     }
 }
 
@@ -170,7 +196,7 @@ void file32_fshm_sync_read(u64 fkey, u64 pos, void *kbuf, u64 len)
 {
     if (!s_fshm_active || !fkey || !len) return;
     u64 end = pos + len;
-    for (int i = 0; i < MAX_SHMS; i++) {
+    for (int i = 0; i < s_shm_hi; i++) {
         const ShmObj *o = &s_shms[i];
         if (!o->used || o->fkey != fkey) continue;
         u64 oend = o->foff + o->fbytes;
@@ -185,7 +211,7 @@ void file32_fshm_sync_write(u64 fkey, u64 pos, const void *kbuf, u64 len)
 {
     if (!s_fshm_active || !fkey || !len) return;
     u64 end = pos + len;
-    for (int i = 0; i < MAX_SHMS; i++) {
+    for (int i = 0; i < s_shm_hi; i++) {
         ShmObj *o = &s_shms[i];
         if (!o->used || o->fkey != fkey) continue;
         u64 oend = o->foff + o->fbytes;
@@ -203,7 +229,7 @@ u64 file32_fshm_min_size(u64 fkey)
     if (!fkey) return 0;
     u64 max_end = 0;
     if (s_fshm_active) {
-        for (int i = 0; i < MAX_SHMS; i++) {
+        for (int i = 0; i < s_shm_hi; i++) {
             const ShmObj *o = &s_shms[i];
             if (!o->used || o->fkey != fkey) continue;
             u64 oend = o->foff + o->fbytes;

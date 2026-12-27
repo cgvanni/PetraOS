@@ -445,6 +445,7 @@ int amdgpu_selftest(void)
             }
         }
         if (!wrote || (wrote & 7u) != 0 ||
+            mec0_compile_ib(ibd, 2u, ib_buf, ndw - 1u) != 0u ||
             ib_buf[0] != PM4_TYPE3(PM4_OP_ACQUIRE_MEM, 7u) ||
             ib_buf[7] != exp_start_gcr || !found_bar)
             fail |= (1 << 27);

@@ -212,7 +212,10 @@ static int rect_center_in(Rect inner, Rect outer)
 /* Return the existing text log for dc, or NULL if none is tracked yet. */
 static TextLog *text_log_find(const DC *dc)
 {
-    if (dc->kind == DC_WINDOW) return dc->win ? &dc->win->text_log : NULL;
+    if (dc->kind == DC_WINDOW) {
+        Win *w = dc_win(dc);
+        return w ? &w->text_log : NULL;
+    }
     GuiProc *gp = g_proc ? g_proc->gui_state : NULL;
     if (dc->kind != DC_MEMORY || !dc->bitmap || !gp) return NULL;
     for (int i = 0; i < MAX_BMP_LOG; i++)
@@ -313,7 +316,7 @@ static void win_log_text(DC *dc, const Target *t, Rect r, const char *s, i32 n)
     if (i == n) return;
     TextLog *l = text_log_get_or_create(dc, t->s.w, t->s.h);
     if (!l) return;
-    const Win *w = dc->kind == DC_WINDOW ? dc->win : NULL;
+    const Win *w = dc_win(dc);
     r = rect_move(r, -t->ox, -t->oy);
     if (w && w->builtin_ctrl == CTRL_EDIT && (w->style & 0x0020u /* ES_PASSWORD */)) text_log_put(l, r, "****", 4);
     else text_log_put(l, r, s, n);

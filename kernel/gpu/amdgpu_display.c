@@ -141,6 +141,15 @@ static u64 s_disp_dma_us_max;
 static u64 s_disp_comp_us_total;
 static u64 s_disp_comp_us_max;
 static u64 s_disp_comp_fence;
+static u64 s_comp_ib_fence[2];      /* Last MEC0 fence reading STAGE_COMP_IB0/1_OFF */
+static u64 s_cap_ib_fence;          /* Last MEC0 fence reading STAGE_CAP_IB_OFF */
+
+void amdgpu_disp_on_mec_reset(void)
+{
+    s_comp_ib_fence[0] = 0;
+    s_comp_ib_fence[1] = 0;
+    s_cap_ib_fence = 0;
+}
 static int s_disp_sdma_pending;     /* 1 while a timed-out WM SDMA0 copy is still incomplete */
 static u32 s_disp_sdma_pending_seq; /* SDMA0 host fence sequence of the timed-out copy */
 static int s_disp_wait_chan;
@@ -757,13 +766,24 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
     duv.user_sgprs[8]  = ow >> 3;
     duv.user_sgprs[9]  = 8u << scale_shift;
 
-    if (!mec0_submit_dispatch(&dy, 0, NULL) || !mec0_submit_dispatch(&duv, 0, NULL)) {
+    if (s_cap_ib_fence && !mec0_wait_fence_ex(s_cap_ib_fence, 0u, 1, 0)) {
         kmutex_unlock(&s_gpu_mtx);
         return -1;
     }
-    fseq = ++s_mec_fence_seq;
-    mec0_release_mem64(mec0_fence_mc(), fseq);
-    mec0_commit();
+    PetraGpuDispatchAbi cap_descs[2] = { dy, duv };
+    u32 cap_dw = mec0_compile_ib(cap_descs, 2u,
+                                 (volatile u32 *)(s_stage_cpu + STAGE_CAP_IB_OFF),
+                                 STAGE_CAP_IB_DW);
+    if (!cap_dw) {
+        kmutex_unlock(&s_gpu_mtx);
+        return -1;
+    }
+    amdgpu_hdp_flush();
+    if (!mec0_submit_vmid0_ib(stage_mc_addr(STAGE_CAP_IB_OFF), cap_dw, &fseq)) {
+        kmutex_unlock(&s_gpu_mtx);
+        return -1;
+    }
+    s_cap_ib_fence = fseq;
     s_cap_mec_fence = fseq;
     kmutex_unlock(&s_gpu_mtx);
 
@@ -1123,6 +1143,11 @@ static int comp_build_dispatch(const GpuCompOp *op, u64 dst_buf_mc, PetraGpuDisp
     }
 }
 
+/* Worst-case compiled IB size: 8 (init ACQUIRE_MEM) + 31 (initial SH regs) +
+   GPU_COMP_MAX_OPS * 49 (barrier 10 + pgm/rsrc/nt 16 + 16 user SGPRs 18 + DISPATCH 5) + 7 pad. */
+typedef char chk_comp_ib_dw[(39u + (u32)GPU_COMP_MAX_OPS * 49u + 7u <= STAGE_COMP_IB_DW) ? 1 : -1];
+static PetraGpuDispatchAbi s_comp_descs[GPU_COMP_MAX_OPS];
+
 int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
 {
     if (!s_disp_active || s_mec_failed) return 0;
@@ -1144,34 +1169,41 @@ int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
     int back_idx = s_disp_front ^ 1;
     u64 dst_mc = s_disp_buf_mc[back_idx];
 
-    if (!mec0_ensure_space(16u)) {
-        kmutex_unlock(&s_gpu_mtx);
-        return 0;
-    }
-    /* Invalidate GL2/GL1/L0/I$ so MEC0 sees fresh GFX0 swapchain & SDMA0 mirror writes. */
-    mec0_acquire_mem_all();
-
-    int emitted = 0;
-    for (int i = 0; i < nops; i++) {
-        PetraGpuDispatchAbi d;
-        if (!comp_build_dispatch(&ops[i], dst_mc, &d))
+    u32 emitted = 0;
+    for (int i = 0; i < nops && emitted < GPU_COMP_MAX_OPS; i++) {
+        if (!comp_build_dispatch(&ops[i], dst_mc, &s_comp_descs[emitted]))
             continue;
         if (emitted > 0)
-            d.num_user_sgprs |= PETRAGPU_DISPATCH_BARRIER;
-        if (!mec0_submit_dispatch(&d, 0, NULL)) {
-            kmutex_unlock(&s_gpu_mtx);
-            return 0;
-        }
+            s_comp_descs[emitted].num_user_sgprs |= PETRAGPU_DISPATCH_BARRIER;
         emitted++;
     }
     if (emitted > 0) {
-        if (!mec0_ensure_space(16u)) {
+        if (s_comp_ib_fence[back_idx] && !mec0_wait_fence_ex(s_comp_ib_fence[back_idx], 0u, 1, 0)) {
             kmutex_unlock(&s_gpu_mtx);
             return 0;
         }
-        fseq = ++s_mec_fence_seq;
-        mec0_release_mem64(mec0_fence_mc(), fseq);
-        mec0_commit();
+        u64 ib_off = back_idx ? STAGE_COMP_IB1_OFF : STAGE_COMP_IB0_OFF;
+        u32 ib_dw = mec0_compile_ib(s_comp_descs, emitted,
+                                    (volatile u32 *)(s_stage_cpu + ib_off),
+                                    STAGE_COMP_IB_DW);
+        if (!ib_dw) {
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        amdgpu_hdp_flush();
+        if (!mec0_ensure_space_ex(40u, 0)) {
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        /* Invalidate GL2/GL1/L0/I$ so MEC0 sees fresh GFX0 swapchain & SDMA0 mirror writes,
+           then run the compositor batch inside an explicit VMID-0 INDIRECT_BUFFER so it
+           can never inherit a user process's VMID latched by mec0_submit_ibs(). */
+        mec0_acquire_mem_all();
+        if (!mec0_submit_vmid0_ib(stage_mc_addr(ib_off), ib_dw, &fseq)) {
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        s_comp_ib_fence[back_idx] = fseq;
         s_disp_comp_fence = fseq;
     }
     kmutex_unlock(&s_gpu_mtx);
@@ -1182,7 +1214,11 @@ int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
             /* M4: do not poison shared s_mec_failed (petrallm/Vulkan share MEC0).
                Keep s_disp_comp_fence = fseq so amdgpu_disp_win_free() retains VRAM
                while fseq is still in flight, restore GOP scanout, and return 0. */
-            kprintf("amdgpu: compositor MEC0 fence %llu timed out (2000 ms); restoring GOP\n", fseq);
+            AmdVmFault vf;
+            amdgpu_read_vm_fault_raw(&vf);
+            kprintf("amdgpu: compositor MEC0 fence %llu timed out (2000 ms) LAST_FAULT=0x%08x(vmid=%u addr=0x%llx) GRBM=0x%08x/%08x; restoring GOP\n",
+                    fseq, vf.status, vf.vmid, vf.fault_addr,
+                    ip_r32(HWID_GC, 0, GC_GRBM_STATUS), ip_r32(HWID_GC, 0, GC_GRBM_STATUS2));
             amdgpu_disp_restore_gop_sync();
             return 0;
         }

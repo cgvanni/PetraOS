@@ -111,10 +111,10 @@ int gui32_proc_focused(void) { return g_proc && focus_hwnd(1) != 0; }
 int gui32_hwnd_target(u64 hwnd, Window **out_wm, i32 *out_ox, i32 *out_oy, Rect *out_clip)
 {
     Win *w = win_get(hwnd);
-    if (!w || !w->used || w->owner != g_proc)
+    if (!w || !w->used || !win_same_family(g_proc, w->owner))
         return 0;
     Win *root = win_in_root(w, out_ox, out_oy, out_clip);
-    if (!root || !root->wm || root->owner != g_proc)
+    if (!root || !root->wm || !win_same_family(g_proc, root->owner))
         return 0;
     if (out_wm) *out_wm = root->wm;
     return 1;
@@ -1046,7 +1046,7 @@ u64 GetClientRect(u64 *a)
 {
     if (a[0] == HWND_DESKTOP_WIN)
         return put_rect(a[1], rect(0, 0, g_scr_w, g_scr_h)) ? 1 : fail(ERROR_NOACCESS);
-    Win *w = win_live(a[0]);
+    Win *w = win_live_query(a[0]);
     if (!w) return 0;
     return put_rect(a[1], win_client(w)) ? 1 : fail(ERROR_NOACCESS);
 }
@@ -1055,7 +1055,7 @@ u64 GetWindowRect(u64 *a)
 {
     if (a[0] == HWND_DESKTOP_WIN)
         return put_rect(a[1], rect(0, 0, g_scr_w, g_scr_h)) ? 1 : fail(ERROR_NOACCESS);
-    Win *w = win_live(a[0]);
+    Win *w = win_live_query(a[0]);
     if (!w) return 0;
     if (w->is_child) {
         i32 ox = 0, oy = 0;
@@ -1068,7 +1068,7 @@ u64 GetWindowRect(u64 *a)
 
 static u64 map_point(u64 *a, i32 sign)      /* POINT between client and screen coordinates */
 {
-    Win *w = win_live(a[0]);
+    Win *w = win_live_query(a[0]);
     i32 *pt = (i32 *)a[1];
     if (!w) return 0;
     if (!uok(a[1], 8, 1)) return fail(ERROR_NOACCESS);

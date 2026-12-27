@@ -212,6 +212,7 @@ typedef struct DC {
     int  kind, has_clip, has_user_clip, opaque, in_paint;
     int  map_mode, save_depth;
     Win *win;                               /* DC_WINDOW */
+    u32  win_serial;                        /* matches win->serial to guard recycled slots */
     Window *batch_wm;                       /* BeginPaint batched damage target */
     Rect clip;                              /* BeginPaint: the update rectangle */
     Rect user_clip;                         /* SelectClipRgn / IntersectClipRect */
@@ -486,6 +487,21 @@ static inline Win *win_get(u64 h)                  /* any process's window */
     return &g_wins[i];
 }
 
+static inline Win *dc_win(const DC *dc)
+{
+    if (!dc || dc->kind != DC_WINDOW || !dc->win || !dc->win->used) return NULL;
+    return dc->win->serial == dc->win_serial ? dc->win : NULL;
+}
+
+static inline int win_same_family(const Process *caller, const Process *owner)
+{
+    if (!caller || !owner) return 0;
+    if (caller == owner) return 1;
+    if (owner->trust_caps != 0) return 0;
+    if (caller->tx_id != owner->tx_id) return 0;
+    return caller->parent_pid != 0 && caller->parent_pid == owner->pid;
+}
+
 static inline Win *win_mine(u64 h)                 /* sets the error */
 {
     Win *w = win_get(h);
@@ -494,13 +510,36 @@ static inline Win *win_mine(u64 h)                 /* sets the error */
     return NULL;
 }
 
-static inline Win *win_live(u64 h)                 /* mine, and still on the screen */
+static inline Win *win_drawable(u64 h)             /* mine or direct child (e.g. GPU process) */
 {
-    Win *w = win_mine(h);
+    Win *w = win_get(h);
+    if (w && win_same_family(g_proc, w->owner)) return w;
+    w32_set_err(ERROR_INVALID_WINDOW_HANDLE);
+    return NULL;
+}
+
+static inline Win *win_is_live(Win *w)
+{
     if (!w) return NULL;
     if (w->is_child) return win_root(w) ? w : (Win *)fail(ERROR_INVALID_WINDOW_HANDLE);
     if (!w->wm) return (Win *)fail(ERROR_INVALID_WINDOW_HANDLE);
     return w;
+}
+
+static inline Win *win_live(u64 h)                 /* mine, and still on the screen */
+{
+    return win_is_live(win_mine(h));
+}
+
+static inline Win *win_live_query(u64 h)           /* any live window (same sandbox), read-only */
+{
+    Win *w = win_get(h);
+    if (!w) { w32_set_err(ERROR_INVALID_WINDOW_HANDLE); return NULL; }
+    if (w->owner != g_proc && g_proc && g_proc->tx_id && (!w->owner || w->owner->tx_id != g_proc->tx_id)) {
+        w32_set_err(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    return win_is_live(w);
 }
 
 static inline Rect win_client(const Win *w)        /* client coordinates: (0, 0, width, height) */

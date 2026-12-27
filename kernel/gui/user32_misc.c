@@ -1265,8 +1265,8 @@ u64 WindowFromDC(u64 *a)
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
     if (dc->kind == DC_NULL) return HWND_DESKTOP_WIN;
-    if (dc->kind != DC_WINDOW || !dc->win || !dc->win->used) return 0;
-    return hwnd_of(dc->win);
+    Win *w = dc_win(dc);
+    return w ? hwnd_of(w) : 0;
 }
 
 u64 EnumThreadWindows(u64 *a)              /* (dwThreadId, lpfn, lParam) */

@@ -228,6 +228,19 @@ static int test_wasapi(void)
            (unsigned long long)clk_pos, (unsigned long long)clk_freq);
 
     IAudioClient_Stop(ac);
+    hr = IAudioClient_Reset(ac);
+    if (FAILED(hr)) {
+        printf("FAIL: Reset hr=0x%08lx\n", (unsigned long)hr);
+        return 1;
+    }
+    UINT64 pos_reset = 1;
+    IAudioClock_GetPosition(clk, &pos_reset, NULL);
+    if (pos_reset != 0) {
+        printf("FAIL: WASAPI clock position after Reset=%llu (expected 0)\n",
+               (unsigned long long)pos_reset);
+        return 1;
+    }
+    printf("WASAPI Reset zeroed clock position ok\n");
     if (vol) ISimpleAudioVolume_Release(vol);
     IAudioClock_Release(clk);
     IAudioRenderClient_Release(rc);

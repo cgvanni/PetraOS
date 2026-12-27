@@ -27,6 +27,7 @@
  * WSAEAFNOSUPPORT), raw sockets, and the functions that sock_unimpl answers (net.h).
  */
 #include "net.h"
+#include "pe.h"
 #include "sync.h"
 
 #define SDECL(f) u64 f(u64 *a);
@@ -44,7 +45,9 @@ SYNC32_LIST(SDECL)
 #define INVALID_SOCKET   (~0ull)
 #define MSG_OOB          1
 #define MSG_PEEK         2
+#define MSG_TRUNC        0x0100u
 #define MSG_PARTIAL      0x8000u
+#define UDP_SEND_MSG_SIZE 2
 #define FIONBIO          0x8004667Eu
 #define FIONREAD         0x4004667Fu
 #define SIOCATMARK       0x40047307u
@@ -186,6 +189,28 @@ typedef struct WsaOverlapped {
 } WsaOverlapped;
 typedef char chk_wsaov[sizeof(WsaOverlapped) == 32 ? 1 : -1];
 
+typedef struct WsaMsg64 {
+    u64 name;
+    i32 namelen;
+    u32 pad0;
+    u64 lpBuffers;
+    u32 dwBufferCount;
+    u32 pad1;
+    u32 ctrl_len;
+    u32 pad2;
+    u64 ctrl_buf;
+    u32 dwFlags;
+    u32 pad3;
+} WsaMsg64;
+typedef char chk_wsamsg[sizeof(WsaMsg64) == 56 ? 1 : -1];
+
+typedef struct WsaCmsgHdr64 {
+    u64 cmsg_len;
+    i32 cmsg_level;
+    i32 cmsg_type;
+} WsaCmsgHdr64;
+typedef char chk_wsacmsghdr[sizeof(WsaCmsgHdr64) == 16 ? 1 : -1];
+
 typedef struct HostEnt {
     u64 h_name;
     u64 h_aliases;
@@ -201,12 +226,14 @@ typedef char chk_hostent[sizeof(HostEnt) == 32 ? 1 : -1];
 typedef struct PendingSockRecv {
     u8     active;
     u8     cnt;
+    u8     is_recvmsg;
     u32    flags;
     u32    want;
     u64    ov_va;
     u64    ov_ev;
     u64    from_va;
     u64    fromlen_va;
+    u64    msg_flags_va;
     WSABuf bufs[MAX_OV_WSABUFS];
 } PendingSockRecv;
 
@@ -988,6 +1015,36 @@ u64 WSASendTo(u64 *a)                          /* (s, bufs, cnt, &sent, flags, t
     return wsa_send(a[0], a[1], (u32)a[2], a[3], (u32)a[4], a[5], (i32)a[6], a[7], a[8]);
 }
 
+u64 WSASendMsg(u64 *a)                         /* (s, lpMsg, dwFlags, &sent, ov, comp) */
+{
+    SockEnt *e = sk(a[0]);
+    WsaMsg64 msg;
+    if (!e) return SOCKET_ERROR;
+    if (IS_WOW64 || e->type != NS_UDP) return fail(WSAEOPNOTSUPP);
+    if (!a[1] || !w32_uok(a[1], sizeof msg, 0)) return fail(WSAEFAULT);
+    memcpy(&msg, (const void *)a[1], sizeof msg);
+    if (msg.ctrl_len) {
+        if (msg.ctrl_len < sizeof(WsaCmsgHdr64) || msg.ctrl_len > 1024u)
+            return fail(WSAEINVAL);
+        if (!msg.ctrl_buf || !w32_uok(msg.ctrl_buf, msg.ctrl_len, 0))
+            return fail(WSAEFAULT);
+        u32 off = 0;
+        while (off + sizeof(WsaCmsgHdr64) <= msg.ctrl_len) {
+            WsaCmsgHdr64 ch;
+            memcpy(&ch, (const void *)(msg.ctrl_buf + off), sizeof ch);
+            if (ch.cmsg_len < sizeof ch || ch.cmsg_len > msg.ctrl_len - off)
+                return fail(WSAEINVAL);
+            if (ch.cmsg_level == IPPROTO_UDP_ && ch.cmsg_type == UDP_SEND_MSG_SIZE)
+                return fail(WSAEINVAL);        /* UDP GSO segmentation unsupported */
+            u64 next = (u64)off + ((ch.cmsg_len + 7ull) & ~7ull);
+            if (next <= off || next > msg.ctrl_len) break;
+            off = (u32)next;
+        }
+    }
+    return wsa_send(a[0], msg.lpBuffers, msg.dwBufferCount, a[3], (u32)a[2],
+                    msg.name, msg.namelen, a[4], a[5]);
+}
+
 /* ------------------------------------------------------------ recv */
 
 /* The body of recv and recvfrom. from/fromlen as recvfrom's (0 for recv). */
@@ -1062,8 +1119,8 @@ u64 recvfrom(u64 *a)                           /* (s, buf, len, flags, from, fro
     return do_recv(e, a[1], len, (u32)a[3], a[4], a[5]);
 }
 
-/* Synchronous scatter/gather receive (WSARecv / WSARecvFrom). */
-static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 from, u64 fromlen, u64 ov, u64 comp)
+/* Synchronous scatter/gather receive (WSARecv / WSARecvFrom / WSARecvMsg). */
+static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 from, u64 fromlen, u64 ov, u64 comp, int is_recvmsg)
 {
     SockEnt *e = sk(s);
     WSABuf bufs[MAX_WSABUFS];
@@ -1116,12 +1173,14 @@ static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 fr
             }
             e->pend_rd.active = 1;
             e->pend_rd.cnt = (u8)cnt;
+            e->pend_rd.is_recvmsg = (u8)is_recvmsg;
             e->pend_rd.flags = flags;
             e->pend_rd.want = want;
             e->pend_rd.ov_va = ov;
             e->pend_rd.ov_ev = ov_ev;
             e->pend_rd.from_va = from;
             e->pend_rd.fromlen_va = fromlen;
+            e->pend_rd.msg_flags_va = is_recvmsg ? lpflags : 0;
             for (u32 i = 0; i < cnt; i++) e->pend_rd.bufs[i] = bufs[i];
             if (ov_ev && (ns_poll(e->id) & NP_READ))
                 sync_event_set(g_proc, ov_ev & ~1ull);
@@ -1152,7 +1211,7 @@ static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 fr
     es_arm(e, FD_READ);
     if (e->type == NS_UDP && (er = sa_out(from, fromlen, ip, port)) != 0) return fail((u32)er);
     if (!w32_uok(lpflags, 4, 1)) return fail(WSAEFAULT);
-    *(u32 *)lpflags = (e->type == NS_UDP && full > (u32)r) ? MSG_PARTIAL : 0;
+    *(u32 *)lpflags = (e->type == NS_UDP && full > (u32)r) ? (is_recvmsg ? MSG_TRUNC : MSG_PARTIAL) : 0;
     if (lprecvd) {
         if (!w32_uok(lprecvd, 4, 1)) return fail(WSAEFAULT);
         *(u32 *)lprecvd = (u32)r;
@@ -1164,12 +1223,26 @@ static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 fr
 
 u64 WSARecv(u64 *a)                            /* (s, bufs, cnt, &recvd, &flags, ov, comp) */
 {
-    return wsa_recv(a[0], a[1], (u32)a[2], a[3], a[4], 0, 0, a[5], a[6]);
+    return wsa_recv(a[0], a[1], (u32)a[2], a[3], a[4], 0, 0, a[5], a[6], 0);
 }
 
 u64 WSARecvFrom(u64 *a)                        /* (s, bufs, cnt, &recvd, &flags, from, fromlen, ov, comp) */
 {
-    return wsa_recv(a[0], a[1], (u32)a[2], a[3], a[4], a[5], a[6], a[7], a[8]);
+    return wsa_recv(a[0], a[1], (u32)a[2], a[3], a[4], a[5], a[6], a[7], a[8], 0);
+}
+
+u64 WSARecvMsg(u64 *a)                         /* (s, lpMsg, &recvd, ov, comp) */
+{
+    SockEnt *e = sk(a[0]);
+    WsaMsg64 msg;
+    if (!e) return SOCKET_ERROR;
+    if (IS_WOW64 || e->type != NS_UDP) return fail(WSAEOPNOTSUPP);
+    if (!a[1] || !w32_uok(a[1], sizeof msg, 1)) return fail(WSAEFAULT);
+    memcpy(&msg, (const void *)a[1], sizeof msg);
+    /* No ancillary control headers are emitted; zero Control.len per Winsock spec. */
+    *(u32 *)(a[1] + 32) = 0;
+    return wsa_recv(a[0], msg.lpBuffers, msg.dwBufferCount, a[2], a[1] + 48,
+                    msg.name, msg.name ? (a[1] + 8) : 0, a[3], a[4], 1);
 }
 
 u64 shutdown(u64 *a)                           /* (s, how) */
@@ -1443,8 +1516,26 @@ u64 WSAIoctl(u64 *a)
     case SIO_UDP_NETRESET:
         if (inlen < 4 || !w32_uok(a[2], 4, 0)) return fail(WSAEFAULT);
         break;
-    case SIO_GET_EXT_FN_PTR:
-        return fail(WSAEOPNOTSUPP);
+    case SIO_GET_EXT_FN_PTR: {
+        /* WSAID_WSARECVMSG = {f689d7c8-6f1f-436b-8a53-e54fe351c322}
+           WSAID_WSASENDMSG = {a441e712-754f-43ca-84a7-0dee44cf606d} */
+        u32 g[4];
+        u64 fn = 0;
+        if (inlen < 16 || !a[2] || !w32_uok(a[2], 16, 0)) return fail(WSAEFAULT);
+        if (IS_WOW64 || e->type != NS_UDP) return fail(WSAEOPNOTSUPP);
+        if (outlen < 8 || !a[4] || !w32_uok(a[4], 8, 1)) return fail(WSAEFAULT);
+        memcpy(g, (const void *)a[2], 16);
+        if (g[0] == 0xf689d7c8u && g[1] == 0x436b6f1fu &&
+            g[2] == 0x4fe5538au && g[3] == 0x22c351e3u)
+            fn = builtin_fn(-1, "WSARecvMsg");
+        else if (g[0] == 0xa441e712u && g[1] == 0x43ca754fu &&
+                 g[2] == 0xee0da784u && g[3] == 0x6d60cf44u)
+            fn = builtin_fn(-1, "WSASendMsg");
+        if (!fn) return fail(WSAEOPNOTSUPP);
+        *(u64 *)a[4] = fn;
+        ret = 8;
+        break;
+    }
     default:
         return fail(WSAEINVAL);
     }
@@ -2164,8 +2255,12 @@ int sock_ov_complete(u64 h, u64 ov_va, int wait, u32 *bytes_out, u32 *flags_out,
             }
             *(u64 *)(ov_va + 0) = 0;
             *(u64 *)(ov_va + 8) = (u64)r;
+            u32 out_flags = (e->type == NS_UDP && full > (u32)r)
+                ? (pr.is_recvmsg ? MSG_TRUNC : MSG_PARTIAL) : 0;
+            if (pr.is_recvmsg && pr.msg_flags_va && w32_uok(pr.msg_flags_va, 4, 1))
+                *(u32 *)pr.msg_flags_va = out_flags;
             if (bytes_out) *bytes_out = (u32)r;
-            if (flags_out) *flags_out = (e->type == NS_UDP && full > (u32)r) ? MSG_PARTIAL : 0;
+            if (flags_out) *flags_out = out_flags;
             if (er) { if (err_out) *err_out = (u32)er; return -1; }
             if (e->type == NS_UDP && full > (u32)r) { if (err_out) *err_out = WSAEMSGSIZE; return -1; }
             return 1;
@@ -2203,7 +2298,13 @@ u64 WSAGetOverlappedResult(u64 *a)             /* (s, lpOverlapped, lpcbTransfer
     u32 bytes = 0, fl = 0, err = 0;
     int cr = sock_ov_complete(a[0], a[1], (u32)a[3] != 0, &bytes, &fl, &err);
     if (cr != 0) {
-        if (cr < 0) return fail0(err);
+        if (cr < 0) {
+            if (err == WSAEMSGSIZE && w32_uok(a[2], 4, 1) && w32_uok(a[4], 4, 1)) {
+                *(u32 *)a[2] = bytes;
+                *(u32 *)a[4] = fl;
+            }
+            return fail0(err);
+        }
         if (!w32_uok(a[2], 4, 1) || !w32_uok(a[4], 4, 1)) return fail0(WSAEFAULT);
         *(u32 *)a[2] = bytes;
         *(u32 *)a[4] = fl;

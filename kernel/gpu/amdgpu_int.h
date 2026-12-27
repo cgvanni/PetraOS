@@ -30,8 +30,14 @@ typedef struct AmdFwImage {
 #define STAGE_MEC_RING_DW     65536u
 #define STAGE_MEC_RING_MASK   (STAGE_MEC_RING_DW - 1u)
 #define STAGE_MEC_WB_OFF      0x01612000ull     /* 4 KB MEC0 rptr/wptr/test/fence   */
+#define STAGE_MEC_NOP_IB_OFF  (STAGE_MEC_WB_OFF + 0x100ull) /* 32 B VMID0 NOP IB    */
 #define STAGE_COMP_CODE_OFF   0x01670000ull     /* 16 KB GPU desktop comp shaders   */
 #define STAGE_COMP_LUT_OFF    0x01674000ull     /* 32 KB GPU desktop comp LUTs      */
+#define STAGE_COMP_IB0_OFF    0x01F40000ull     /* 256 KB (64K dw) comp VMID0 IB 0  */
+#define STAGE_COMP_IB1_OFF    0x01F80000ull     /* 256 KB (64K dw) comp VMID0 IB 1  */
+#define STAGE_COMP_IB_DW      65536u
+#define STAGE_CAP_IB_OFF      0x01FC0000ull     /* 4 KB (1K dw) capture VMID0 IB    */
+#define STAGE_CAP_IB_DW       1024u
 #define STAGE_ZERO_OFF        0x01680000ull     /* 512 KB permanently zeroed VRAM   */
 #define STAGE_ZERO_SIZE       (512ull << 10)
 #define LIVE_VRAM_MIN_OFF     (128ull << 20)    /* 0..64M GOP, 64..96M kernel stage */
@@ -318,8 +324,10 @@ int mec0_wait_fence_ex(u64 expect, u32 timeout_ms, int ignore_killed, int mark_f
 int mec0_wait_fence(u64 expect, u32 timeout_ms);
 int mec0_submit_dispatch_ex(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fence_out, int mark_fail);
 int mec0_submit_dispatch(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fence_out);
-u32 mec0_compile_ib(const PetraGpuDispatchAbi *descs, u32 count, u32 *out, u32 cap_dw);
+u32 mec0_compile_ib(const PetraGpuDispatchAbi *descs, u32 count, volatile u32 *out, u32 cap_dw);
+int mec0_submit_vmid0_ib(u64 ib_mc, u32 dw_count, u64 *fence_out);
 int mec0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_out);
+void amdgpu_disp_on_mec_reset(void);
 int amdgpu_gfx0_init(void);
 u64 gfx0_emit_barrier_fence(void);
 int gfx0_wait_fence_ex(u64 expect, u32 timeout_ms, int ignore_killed, int mark_fail);
@@ -422,6 +430,17 @@ static inline void ip_w32(u16 hwid, u8 base_idx, u32 off, u32 val)
 {
     u32 r = 0;
     if (ip_reg(hwid, 0, base_idx, off, &r)) mmio_w32(r, val);
+}
+
+static inline void amdgpu_read_vm_fault_raw(AmdVmFault *out)
+{
+    u32 fstat = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS);
+    u32 flo   = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
+    u32 fhi   = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
+    out->valid      = (fstat != 0u && fstat != 0xFFFFFFFFu);
+    out->status     = fstat;
+    out->vmid       = (fstat >> 20) & 0xFu;
+    out->fault_addr = (((u64)fhi << 32) | (u64)flo) << 12;
 }
 
 static inline void amdgpu_hdp_flush(void)

@@ -34,7 +34,7 @@
 
 #define MAX_DIRTY    16
 #define MAX_STALE    16
-#define GPU_MAX_OPS  1024
+#define GPU_MAX_OPS  GPU_COMP_MAX_OPS
 #define FRAME_US     16667          /* frame period: 60 frames per second */
 #define TICK_US      (1000000 / HZ)
 #define BAND_PX      (1 << 17)      /* pixels per band: 512 KB of the back buffer, still cached when presented */

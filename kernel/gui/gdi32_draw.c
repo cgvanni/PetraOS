@@ -1453,8 +1453,9 @@ u64 GetRandomRgn(u64 *a)
     if (num == 1) return GetClipRgn(a);     /* CLIPRGN */
     if (num == 4) {                         /* SYSRGN: screen coordinates on WinXP+ */
         Rect r;
-        if (dc->kind == DC_WINDOW && dc->win && dc->win->wm) {
-            r = wm_client_rect(dc->win->wm);
+        Win *w = dc_win(dc);
+        if (w && w->wm) {
+            r = wm_client_rect(w->wm);
         } else {
             r = rect(0, 0, g_scr_w, g_scr_h);
         }

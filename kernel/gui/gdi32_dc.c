@@ -63,6 +63,7 @@ u64 dc_alloc(int kind, Win *w, DC **out)
         memset(dc, 0, sizeof *dc);
         dc->kind = kind;
         dc->win = w;
+        dc->win_serial = w ? w->serial : 0;
         dc->bk = 0xFFFFFF;
         dc->opaque = 1;
         dc->map_mode = 1;                   /* MM_TEXT */
@@ -113,9 +114,10 @@ int target_ex(DC *dc, Target *t, int write)
     t->bottom_up = 0;
     t->stride = 0;
     t->bpp = 32;
-    if (dc->kind == DC_WINDOW && dc->win && dc->win->used) {
+    Win *w = dc_win(dc);
+    if (w) {
         Rect wclip;
-        Win *root = win_in_root(dc->win, &t->ox, &t->oy, &wclip);
+        Win *root = win_in_root(w, &t->ox, &t->oy, &wclip);
         if (!root || !root->wm) return 0;
         t->wm = root->wm;
         t->s = wm_client(t->wm);

@@ -611,7 +611,7 @@ u64 EndPaint(u64 *a)
 u64 GetDC(u64 *a)
 {
     Win *w = NULL;
-    if (a[0] && a[0] != HWND_DESKTOP_WIN && !(w = win_mine(a[0]))) return 0;
+    if (a[0] && a[0] != HWND_DESKTOP_WIN && !(w = win_drawable(a[0]))) return 0;
     return dc_alloc(w ? DC_WINDOW : DC_NULL, w, NULL);
 }
 

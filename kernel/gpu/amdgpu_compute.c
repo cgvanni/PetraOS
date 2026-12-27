@@ -290,12 +290,18 @@ int amdgpu_mec0_init(void)
     stage_zero_vram(STAGE_MEC_EOP_OFF,  4096);
     stage_zero_vram(STAGE_MEC_MQD_OFF,  4096);
     stage_zero_vram(STAGE_MEC_WB_OFF,   4096);
+    {
+        volatile u32 *nop_ib = (volatile u32 *)(s_stage_cpu + STAGE_MEC_NOP_IB_OFF);
+        for (u32 i = 0; i < 8u; i++)
+            nop_ib[i] = PM4_NOP_SINGLE_DW;
+    }
     amdgpu_hdp_flush();
     s_mec_wptr = 0;
     s_mec_committed = 0;
     s_mec_rptr_cached = 0;
     s_mec_static_init = 0;
     s_mec_fence_seq = 0;
+    amdgpu_disp_on_mec_reset();
     if (s_host_fence_va)
         *(volatile u64 *)((volatile u8 *)s_host_fence_va + PETRAGPU_FENCE_MEC_OFF) = 0ull;
 
@@ -511,12 +517,11 @@ int mec0_wait_fence_ex(u64 expect, u32 timeout_ms, int ignore_killed, int mark_f
             u32 rptr = ip_r32(HWID_GC, 0, GC_CP_HQD_PQ_RPTR);
             u32 wptr = ip_r32(HWID_GC, 0, GC_CP_HQD_PQ_WPTR_LO);
             grbm_select(0, 0, 0, 0);
-            u32 flo  = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
-            u32 fhi  = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
-            u64 faddr = (((u64)fhi << 32) | flo) << 12;
+            AmdVmFault vf;
+            amdgpu_read_vm_fault_raw(&vf);
             kprintf("amdgpu: MEC0 timeout expect=%llu got=%llu sw_wptr=%llu HQD_ACT=0x%x RPTR=0x%x WPTR=0x%x CP_STAT=0x%08x FAULT=0x%08x FADDR=0x%llx\n",
                     expect, got, s_mec_wptr, act, rptr, wptr,
-                    ip_r32(HWID_GC, 0, GC_CP_STAT), ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS), faddr);
+                    ip_r32(HWID_GC, 0, GC_CP_STAT), vf.status, vf.fault_addr);
         }
         ring_mark_failed(&s_mec_failed, "MEC0", "fence wait timeout");
     }
@@ -614,7 +619,7 @@ int mec0_submit_dispatch(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fenc
 
 /* Compile a validated descriptor array into a self-contained GFX10.3 MEC PM4 stream.
    When out == NULL, returns the exact dword count without writing (sizing pass). */
-u32 mec0_compile_ib(const PetraGpuDispatchAbi *descs, u32 count, u32 *out, u32 cap_dw)
+u32 mec0_compile_ib(const PetraGpuDispatchAbi *descs, u32 count, volatile u32 *out, u32 cap_dw)
 {
     u32 n = 0;
 #define IB_PUSH(v) do { if (out) { if (n >= cap_dw) return 0; out[n] = (u32)(v); } n++; } while (0)
@@ -2040,6 +2045,26 @@ int gfx0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
     return 1;
 }
 
+int mec0_submit_vmid0_ib(u64 ib_mc, u32 dw_count, u64 *fence_out)
+{
+    if (!s_mec_ready || s_mec_failed || !dw_count || dw_count > 0xFFFFFu || (ib_mc & 3ull))
+        return 0;
+    if (!mec0_ensure_space_ex(24u, 0))
+        return 0;
+
+    mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
+    mec0_push((u32)(ib_mc & ~3ull));
+    mec0_push((u32)(ib_mc >> 32));
+    mec0_push(PM4_IB_VALID | (dw_count & 0xFFFFFu)); /* explicit VMID = 0 */
+    s_mec_static_init = 0;
+
+    u64 fseq = ++s_mec_fence_seq;
+    mec0_release_mem64(mec0_fence_mc(), fseq);
+    mec0_commit();
+    if (fence_out) *fence_out = fseq;
+    return 1;
+}
+
 int mec0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_out)
 {
     if (!s_mec_ready || s_mec_failed || !ibs || !count || count > 64u)
@@ -2051,7 +2076,7 @@ int mec0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
         }
         s_vmid_dirty[vmid] = 0;
     }
-    u32 need_dw = 32u + count * 4u;
+    u32 need_dw = 48u + count * 4u;
     if (!mec0_ensure_space_ex(need_dw, 0)) return 0;
 
     /* Full GL2/GLM/GL1/GLV/GLK/GLI sync matching Linux gfx_v10_0_ring_emit_mem_sync. */
@@ -2072,6 +2097,19 @@ int mec0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
         mec0_push((u32)(ibs[i].ib_va & ~3ull));
         mec0_push((u32)(ibs[i].ib_va >> 32));
         mec0_push(ctrl);
+    }
+
+    /* Drain user compute waves and restore MEC0's active VMID back to 0 via a
+       VMID-0 NOP IB so subsequent kernel VMID-0 dispatches never execute under
+       the user process's latched VMID. */
+    mec0_push(PM4_TYPE3(PM4_OP_EVENT_WRITE, 1u));
+    mec0_push(PM4_EVENT_CS_PARTIAL_FLUSH | PM4_EVENT_INDEX_PARTIAL_FLUSH);
+    {
+        u64 nop_mc = stage_mc_addr(STAGE_MEC_NOP_IB_OFF);
+        mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
+        mec0_push((u32)(nop_mc & ~3ull));
+        mec0_push((u32)(nop_mc >> 32));
+        mec0_push(PM4_IB_VALID | 8u);               /* VMID = 0 */
     }
 
     u64 seq = ++s_mec_fence_seq;

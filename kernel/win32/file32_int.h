@@ -125,6 +125,7 @@ typedef struct FState {
 extern u32 g_live_file_views;                   /* live file-backed Views across all processes (FS-9) */
 void shm_addref(int idx);
 void shm_drop(int idx);
+void shm_transfer_owner(int idx, u32 from_pid, u32 to_pid);
 void file32_fshm_flush_view(FState *s, const View *v);
 void file32_fshm_sync_read(u64 fkey, u64 pos, void *kbuf, u64 len);
 void file32_fshm_sync_write(u64 fkey, u64 pos, const void *kbuf, u64 len);

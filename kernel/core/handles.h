@@ -52,7 +52,7 @@
 #define H_MAP0              0xB0000ull
 #define H_MAP_END           0xC0000ull
 
-/* win32_iocp.c: I/O completion ports (H_IOCP0 + 4*i, i < MAX_IOCP: 0xC0000..0xC00FC) */
+/* win32_iocp.c: I/O completion ports (H_IOCP0 + 4*i, i < MAX_IOCP: 0xC0000..0xC01FC) */
 #define H_IOCP0             0xC0000ull
 #define H_IOCP_END          0xC1000ull
 
