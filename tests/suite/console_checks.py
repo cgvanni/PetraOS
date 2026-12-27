@@ -436,7 +436,8 @@ def machine_tests(args, disk, esp, has_ntfs=False, ntfs_big=None):
             ("petrallm --selftest", ["petrallm --selftest: PASS", "BatchSyscall=PASS",
                                      "batch with invalid descriptor rejected ok",
                                      "unfenced batch and unissued fence ok",
-                                     "WriteVram and IB ok", "GPU kernels SKIP (no AMD GPU)"],
+                                     "WriteVram and IB ok", "VMID1..7 isolation checks ok",
+                                     "GPU kernels SKIP (no AMD GPU)"],
              ["FAIL", "PANIC", "unimplemented"], 60),
             ("petrallm --selftest --force-tsc",
              ["petrallm --selftest: PASS", "BatchSyscall=PASS"] +

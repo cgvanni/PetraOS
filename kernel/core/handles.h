@@ -15,11 +15,10 @@
 #define H_THREAD_SELF       (~1ull)         /* GetCurrentThread() pseudo handle  */
 #define INVALID_HANDLE_VAL  (~0ull)
 
-/* file32*.c: directory searches and anonymous pipes (open files and file mappings: below).
+/* file32*.c: directory searches (open files, file mappings, and pipes: below).
  * MAX_FIND=64       -> H_FIND0 + 4*i covers 0x500..0x5FC (< 0x600).
- * MAX_PIPE_ENDS=128 -> H_PIPE0 + 4*i covers 0x700..0x8FC (< 0x900; win32_int.h uses 0x900..0xFFF). */
+ * Gap 0x900..0xFFF is used by win32_int.h (H_REG0, H_PCON0). */
 #define H_FIND0             0x500ull
-#define H_PIPE0             0x700ull        /* per-process pipe-end handle i: +4*i */
 
 /* sync32.c: threads, events, semaphores, mutexes, waitable timers */
 #define SYNC_HANDLE0        0x1000ull
@@ -39,10 +38,10 @@
 #define SOCK_HANDLE0        0x80000ull
 #define SOCK_HANDLE_END     0x90000ull
 
-/* sync32.c: waitable process handles (H_PROC0 + 4*i, i < H_PROC_MAX: 0x60000..0x600FC);
+/* sync32.c: waitable process handles (H_PROC0 + 4*i, i < H_PROC_MAX: 0x60000..0x603FC);
  * win32_process.c: Toolhelp snapshots (H_SNAP0 + 4*i) */
 #define H_PROC0             0x60000ull
-#define H_PROC_MAX          64u
+#define H_PROC_MAX          256u
 #define H_PROC_END          (H_PROC0 + 4ull * H_PROC_MAX)
 #define H_SNAP0             0x70000ull
 
@@ -55,6 +54,14 @@
 /* win32_iocp.c: I/O completion ports (H_IOCP0 + 4*i, i < MAX_IOCP: 0xC0000..0xC01FC) */
 #define H_IOCP0             0xC0000ull
 #define H_IOCP_END          0xC1000ull
+
+/* file32*.c: per-process pipe ends (H_PIPE0 + 4*i, i < MAX_PIPE_ENDS: 0xD0000..0xD07FC) */
+#define H_PIPE0             0xD0000ull
+#define H_PIPE_END          0xD1000ull
+
+/* user32_misc.c: PackDDElParam / UnpackDDElParam slots (H_DDE0 + i: 0xE0000..0xE001F) */
+#define H_DDE0              0xE0000ull
+#define H_DDE_END           0xE1000ull
 
 /* 16-bit window class atom space (ATOM, not a kernel HANDLE) */
 #define ATOM_BASE           0xC000ull

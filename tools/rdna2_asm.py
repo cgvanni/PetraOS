@@ -36,7 +36,7 @@ from rdna2.shaders_qwen4_batch import (
 from rdna2.shaders_comp import (
     COMP_SHADER_SLOT_BYTES, COMP_SHADER_SPECS, build_wm_alpha_rect, build_wm_blit_rect,
     build_wm_capture_uv, build_wm_capture_y, build_wm_cursor_blend, build_wm_rounded_edge,
-    build_wm_shadow_rect, comp_shader_reg_usage)
+    build_wm_scale_blit, build_wm_shadow_rect, comp_shader_reg_usage)
 from rdna2.tests import run_tests
 
 
@@ -123,6 +123,7 @@ COMP_SHADERS = [
     ("k_gfx1030_wm_cursor_blend",          build_wm_cursor_blend),
     ("k_gfx1030_wm_capture_y",             build_wm_capture_y),
     ("k_gfx1030_wm_capture_uv",            build_wm_capture_uv),
+    ("k_gfx1030_wm_scale_blit",            build_wm_scale_blit),
 ]
 
 def parse_petrallm_shaders(cpp_path):

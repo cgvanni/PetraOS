@@ -19,10 +19,11 @@
      Free:      hdr[0] = total, hdr[1] = next_free, [b+16] = prev_free, [b+total-8] = total
    Headers live in user memory and are validated before every dereference. */
 
-#define BLK_USED  1ull
-#define BLK_PF    2ull
-#define BLK_SZ    (~15ull)
-#define MIN_BLK   32ull
+#define BLK_USED   1ull
+#define BLK_PF     2ull
+#define BLK_PINNED 4ull                         /* kernel-owned block (e.g. clipboard); ring-3 cannot free/realloc */
+#define BLK_SZ     (~15ull)
+#define MIN_BLK    32ull
 
 static int heap_class(u64 total)
 {
@@ -200,6 +201,7 @@ u64 LocalFree(u64 *a)
     u64 p = a[0], total, req, pf;
     if (!p) return 0;
     if (!heap_block(p, &total, &req, &pf)) return p;
+    if (((const u64 *)(p - 16))[0] & BLK_PINNED) return p;
     heap_free_blk(p - 16, total, pf);
     return 0;                                   /* NULL = success */
 }
@@ -212,11 +214,30 @@ u64 HeapAlloc(u64 *a)
     return p ? p : fail(ERROR_NOT_ENOUGH_MEMORY);
 }
 
+/* Kernel-owned user-heap block (pinned so ring-3 GlobalFree/HeapFree/HeapReAlloc
+   cannot recycle it into a live uheap slab while the kernel caches the pointer). */
+u64 w32_halloc(u64 size)
+{
+    u64 p = heap_alloc(size, 0);
+    if (p) ((u64 *)(p - 16))[0] |= BLK_PINNED;
+    return p;
+}
+
+int w32_hset_size(u64 p, u64 size)
+{
+    u64 total, old, pf;
+    if (!heap_block(p, &total, &old, &pf) || size > total - 16) return 0;
+    if (!(((const u64 *)(p - 16))[0] & BLK_PINNED)) return 0;
+    ((u64 *)(p - 16))[1] = size;
+    return 1;
+}
+
 u64 HeapFree(u64 *a)
 {
     u64 p = a[2], total, req, pf;
     if (!p) return 1;
     if (!heap_block(p, &total, &req, &pf)) return fail(ERROR_INVALID_PARAMETER);
+    if (((const u64 *)(p - 16))[0] & BLK_PINNED) return fail(ERROR_INVALID_PARAMETER);
     heap_free_blk(p - 16, total, pf);
     return 1;
 }
@@ -227,6 +248,7 @@ u64 HeapReAlloc(u64 *a)
     u32 flags = (u32)a[1];
     u64 p = a[2], size = a[3], total, old, pf;
     if (!heap_block(p, &total, &old, &pf)) return fail(ERROR_INVALID_PARAMETER);
+    if (((const u64 *)(p - 16))[0] & BLK_PINNED) return fail(ERROR_INVALID_PARAMETER);
     if (size > VALLOC_BASE - HEAP_BASE - 32) return 0;
     u64 b = p - 16, need = (size + 16 + 15) & ~15ull;
     if (need < MIN_BLK) need = MIN_BLK;

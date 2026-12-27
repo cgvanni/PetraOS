@@ -1084,12 +1084,15 @@ int amdgpu_gart_map_user(u64 gart_off, u64 *as, u64 user_va, u64 npages)
         u64 hpa = vm_virt_to_phys(as, user_va + i * PAGE_SIZE);
         if (!hpa) {
             for (u64 j = 0; j < i; j++) ptes[start_idx + j] = 0ull;
-            (void)amdgpu_flush_gcvm_tlb(0);
-            return 0;
+            return amdgpu_flush_gcvm_tlb(0) ? 0 : -1;
         }
         ptes[start_idx + i] = (hpa & GPU_PTE_ADDR_MASK) | flags;
     }
-    return amdgpu_flush_gcvm_tlb(0);
+    if (!amdgpu_flush_gcvm_tlb(0)) {
+        for (u64 j = 0; j < npages; j++) ptes[start_idx + j] = 0ull;
+        return -1;
+    }
+    return 1;
 }
 
 int amdgpu_gart_unmap(u64 gart_off, u64 npages)
@@ -1540,7 +1543,7 @@ static void nbio77_set_sdma_doorbell_range(u32 db_idx, u32 db_size)
 
 int amdgpu_sdma0_init(void)
 {
-    if (s_sdma_failed) return 0;
+    if (s_gpu_quiesced || s_sdma_failed) return 0;
     if (s_sdma_ready) return 1;
     if (!amdgpu_stage_init() || !amdgpu_doorbell_init()) return 0;
 

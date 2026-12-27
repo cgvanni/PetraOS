@@ -1930,12 +1930,23 @@ static int wm_apply_display_mode_inner(u32 w, u32 h, u32 hz, int from_user, Proc
         if (s_gpu_mode) {
             const Surface *wp = desktop_wallpaper();
             if (!disp->set_viewport(w, h, wp ? wp->px : NULL, wp ? (u32)wp->pitch : 0u)) {
-                /* Roll back logical resolution and desktop layout so scanout stays consistent. */
+                /* Roll back logical resolution, desktop layout, wallpaper, and schedule
+                   a full repaint so a failed modeset never leaves a black/stale screen. */
                 g_scr_w  = (i32)cur_w;
                 g_scr_h  = (i32)cur_h;
                 s_back.w = (i32)cur_w;
                 s_back.h = (i32)cur_h;
                 desktop_on_resize((i32)cur_w, (i32)cur_h);
+                const Surface *old_wp = desktop_wallpaper();
+                (void)disp->set_viewport(cur_w, cur_h,
+                                         old_wp ? old_wp->px : NULL,
+                                         old_wp ? (u32)old_wp->pitch : 0u);
+                s_gpu_prev_dirty[0] = rect(0, 0, (i32)cur_w, (i32)cur_h);
+                s_gpu_nprev = 1;
+                add_dirty(rect(0, 0, (i32)cur_w, (i32)cur_h));
+                disp->bump_geom_gen();
+                s_need_frame = 1;
+                sched_wake(&s_chan);
                 return 0;
             }
         } else {

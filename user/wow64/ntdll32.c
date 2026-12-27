@@ -1336,6 +1336,138 @@ LONG NTAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGE
     return (LONG)0xC0000008L;
 }
 
+typedef struct _PETRA_IO_STATUS_BLOCK32 {
+    union {
+        LONG  Status;
+        PVOID Pointer;
+    };
+    ULONG_PTR Information;
+} PETRA_IO_STATUS_BLOCK32;
+
+static LONG dos_to_ntstatus32(DWORD e)
+{
+    switch (e) {
+    case 0: return 0;
+    case ERROR_FILE_NOT_FOUND:     return (LONG)0xC000000Fu; /* STATUS_NO_SUCH_FILE */
+    case ERROR_PATH_NOT_FOUND:     return (LONG)0xC000003Au; /* STATUS_OBJECT_PATH_NOT_FOUND */
+    case ERROR_ACCESS_DENIED:      return (LONG)0xC0000022u; /* STATUS_ACCESS_DENIED */
+    case ERROR_INVALID_HANDLE:     return (LONG)0xC0000008u; /* STATUS_INVALID_HANDLE */
+    case ERROR_NOT_ENOUGH_MEMORY:  return (LONG)0xC0000017u; /* STATUS_NO_MEMORY */
+    case ERROR_SHARING_VIOLATION:  return (LONG)0xC0000043u; /* STATUS_SHARING_VIOLATION */
+    case ERROR_HANDLE_EOF:         return (LONG)0xC0000011u; /* STATUS_END_OF_FILE */
+    case ERROR_INVALID_PARAMETER:  return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    case ERROR_BROKEN_PIPE:        return (LONG)0xC000014Bu; /* STATUS_PIPE_BROKEN */
+    case ERROR_DISK_FULL:          return (LONG)0xC000007Fu; /* STATUS_DISK_FULL */
+    case ERROR_PIPE_BUSY:          return (LONG)0xC00000AEu; /* STATUS_PIPE_BUSY */
+    case ERROR_NO_DATA:            return (LONG)0xC00000B1u; /* STATUS_PIPE_CLOSING */
+    case ERROR_PIPE_LISTENING:     return (LONG)0xC00000B3u; /* STATUS_PIPE_LISTENING */
+    case ERROR_OPERATION_ABORTED:  return (LONG)0xC0000120u; /* STATUS_CANCELLED */
+    case ERROR_IO_PENDING:         return (LONG)0x00000103u; /* STATUS_PENDING */
+    case ERROR_NOACCESS:           return (LONG)0xC0000005u; /* STATUS_ACCESS_VIOLATION */
+    default:                       return (LONG)0xC0000001u; /* STATUS_UNSUCCESSFUL */
+    }
+}
+
+/* Needed by 32-bit installers (e.g. VSCode inno_updater.exe) calling ntdll!NtWriteFile/NtReadFile. */
+LONG NTAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext,
+                      PETRA_IO_STATUS_BLOCK32 *IoStatusBlock, PVOID Buffer, ULONG Length,
+                      PLARGE_INTEGER ByteOffset, PULONG Key)
+{
+    (void)Key;
+    DWORD saved_err = teb_get_last_error();
+    DWORD ftype = GetFileType(FileHandle);
+    if (ApcRoutine || (ftype == FILE_TYPE_PIPE && (Event || ApcContext))) {
+        LONG st = (LONG)0xC00000BBu; /* STATUS_NOT_SUPPORTED */
+        if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
+        teb_set_last_error(saved_err);
+        return st;
+    }
+    if (Event) ResetEvent(Event);
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    DWORD got = 0;
+    BOOL ok;
+    if (ftype == FILE_TYPE_DISK && ByteOffset && ByteOffset->QuadPart >= 0) {
+        ov.Offset = ByteOffset->LowPart;
+        ov.OffsetHigh = (DWORD)ByteOffset->HighPart;
+        ok = ReadFile(FileHandle, Buffer, Length, &got, &ov);
+        if (ok) {
+            LARGE_INTEGER new_pos;
+            new_pos.QuadPart = ByteOffset->QuadPart + (LONGLONG)got;
+            SetFilePointerEx(FileHandle, new_pos, NULL, FILE_BEGIN);
+        }
+    } else {
+        ok = ReadFile(FileHandle, Buffer, Length, &got, NULL);
+    }
+    LONG st;
+    if (!ok) {
+        st = dos_to_ntstatus32(GetLastError());
+        if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = got; }
+    } else if (Length > 0 && got == 0) {
+        st = (LONG)0xC0000011u; /* STATUS_END_OF_FILE */
+        if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
+    } else {
+        st = 0;
+        if (IoStatusBlock) { IoStatusBlock->Status = 0; IoStatusBlock->Information = got; }
+    }
+    if (Event) SetEvent(Event);
+    teb_set_last_error(saved_err);
+    return st;
+}
+
+LONG NTAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID ApcContext,
+                       PETRA_IO_STATUS_BLOCK32 *IoStatusBlock, PVOID Buffer, ULONG Length,
+                       PLARGE_INTEGER ByteOffset, PULONG Key)
+{
+    (void)Key;
+    DWORD saved_err = teb_get_last_error();
+    DWORD ftype = GetFileType(FileHandle);
+    if (ApcRoutine || (ftype == FILE_TYPE_PIPE && (Event || ApcContext))) {
+        LONG st = (LONG)0xC00000BBu; /* STATUS_NOT_SUPPORTED */
+        if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
+        teb_set_last_error(saved_err);
+        return st;
+    }
+    if (Event) ResetEvent(Event);
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    DWORD wrote = 0;
+    BOOL ok;
+    if (ftype == FILE_TYPE_DISK && ByteOffset && ByteOffset->QuadPart == -1LL) {
+        /* FILE_WRITE_TO_END_OF_FILE (-1): append via OVERLAPPED ~0ull offset */
+        ov.Offset = 0xFFFFFFFFu;
+        ov.OffsetHigh = 0xFFFFFFFFu;
+        ok = WriteFile(FileHandle, Buffer, Length, &wrote, &ov);
+        if (ok) {
+            LARGE_INTEGER zero;
+            zero.QuadPart = 0;
+            SetFilePointerEx(FileHandle, zero, NULL, FILE_END);
+        }
+    } else if (ftype == FILE_TYPE_DISK && ByteOffset && ByteOffset->QuadPart >= 0) {
+        ov.Offset = ByteOffset->LowPart;
+        ov.OffsetHigh = (DWORD)ByteOffset->HighPart;
+        ok = WriteFile(FileHandle, Buffer, Length, &wrote, &ov);
+        if (ok) {
+            LARGE_INTEGER new_pos;
+            new_pos.QuadPart = ByteOffset->QuadPart + (LONGLONG)wrote;
+            SetFilePointerEx(FileHandle, new_pos, NULL, FILE_BEGIN);
+        }
+    } else {
+        ok = WriteFile(FileHandle, Buffer, Length, &wrote, NULL);
+    }
+    LONG st;
+    if (!ok) {
+        st = dos_to_ntstatus32(GetLastError());
+        if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = wrote; }
+    } else {
+        st = 0;
+        if (IoStatusBlock) { IoStatusBlock->Status = 0; IoStatusBlock->Information = wrote; }
+    }
+    if (Event) SetEvent(Event);
+    teb_set_last_error(saved_err);
+    return st;
+}
+
 BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 {
     (void)hinst; (void)reserved;

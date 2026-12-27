@@ -265,7 +265,7 @@ typedef struct GuiProc {
     u64      timer_seq;
     u64      capture_hwnd;
     u64      focus_hwnd;
-    u64      clip_uva;                      /* lazily allocated 64 KB user clipboard page block */
+    u64      clip_uva;                      /* lazily allocated 64 KB pinned process-heap clipboard block */
     i32      cur_cnt;                       /* ShowCursor counter (>= 0 visible) */
     int      has_clip;
     int      raw_mouse_en;

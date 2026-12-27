@@ -2556,6 +2556,149 @@ static void test_pipe_net_gui_regressions(void)
         if (hsync != INVALID_HANDLE_VALUE) CloseHandle(hsync);
     }
 
+    /* 6. GetClipboardData() returns GlobalSize-compatible HGLOBAL with exact byte size,
+          and GlobalSize/HeapSize on a raw page-aligned VirtualAlloc pointer does not fault. */
+    {
+        if (OpenClipboard(NULL)) {
+            EmptyClipboard();
+            const wchar_t wmsg[] = L"PetraOS clipboard test";
+            SIZE_T wbytes = sizeof(wmsg);
+            HGLOBAL hset = GlobalAlloc(GMEM_MOVEABLE, wbytes);
+            if (hset) {
+                void *p = GlobalLock(hset);
+                if (p) {
+                    memcpy(p, wmsg, wbytes);
+                    GlobalUnlock(hset);
+                }
+                SetClipboardData(CF_UNICODETEXT, hset);
+            }
+            HANDLE hget_w = GetClipboardData(CF_UNICODETEXT);
+            SIZE_T sz_w = hget_w ? GlobalSize(hget_w) : 0;
+            check(hget_w != NULL && sz_w == wbytes, "reg: GlobalSize(GetClipboardData(CF_UNICODETEXT)) exact");
+            /* Clipboard handle is OS-owned (BLK_PINNED): GlobalFree must reject it
+               and leave the process heap/slab intact. */
+            if (hget_w) {
+                HGLOBAL gf = GlobalFree((HGLOBAL)hget_w);
+                check(gf == (HGLOBAL)hget_w, "reg: GlobalFree(GetClipboardData) rejected (BLK_PINNED)");
+                void *big = HeapAlloc(GetProcessHeap(), 0, 65536);
+                check(big != NULL && big != hget_w, "reg: 64 KB HeapAlloc after rejected GlobalFree(clipboard)");
+                if (big) HeapFree(GetProcessHeap(), 0, big);
+            }
+            HANDLE hget_a = GetClipboardData(CF_TEXT);
+            SIZE_T sz_a = hget_a ? GlobalSize(hget_a) : 0;
+            check(hget_a != NULL && sz_a == strlen("PetraOS clipboard test") + 1,
+                  "reg: GlobalSize(GetClipboardData(CF_TEXT)) exact");
+            EmptyClipboard();
+            CloseClipboard();
+        }
+        void *vp = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        check(vp != NULL, "reg: VirtualAlloc for GlobalSize guard check");
+        if (vp) {
+            check(GlobalSize((HGLOBAL)vp) == 0, "reg: GlobalSize(VirtualAlloc ptr) returns 0 without fault");
+            check(HeapSize(GetProcessHeap(), 0, vp) == (SIZE_T)-1,
+                  "reg: HeapSize(VirtualAlloc ptr) returns -1 without fault");
+            VirtualFree(vp, 0, MEM_RELEASE);
+        }
+    }
+
+    /* 7. NamedPipeInst capacity (>64 concurrent named pipes), CloseHandle cancels pending
+          overlapped ConnectNamedPipe, DDE lParam handles are disjoint from pipe handles,
+          OpenProcess >64 capacity + forged H_PROC0+pid rejection, and CLRCreateInstance. */
+    {
+        const int NP_N = 80;
+        HANDLE srv[NP_N];
+        HANDLE cli[NP_N];
+        int all_ok = 1;
+        for (int round = 0; round < 2 && all_ok; round++) {
+            for (int i = 0; i < NP_N; i++) { srv[i] = INVALID_HANDLE_VALUE; cli[i] = INVALID_HANDLE_VALUE; }
+            for (int i = 0; i < NP_N; i++) {
+                char pname[64];
+                snprintf(pname, sizeof pname, "\\\\.\\pipe\\compat_np_%d_%d", round, i);
+                srv[i] = CreateNamedPipeA(pname, PIPE_ACCESS_DUPLEX,
+                                          PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                                          PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, NULL);
+                if (srv[i] == INVALID_HANDLE_VALUE) { all_ok = 0; break; }
+                cli[i] = CreateFileA(pname, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+                if (cli[i] == INVALID_HANDLE_VALUE) { all_ok = 0; break; }
+            }
+            if (all_ok) {
+                const char ping[4] = { 'P', 'I', 'N', 'G' };
+                char pong[4] = { 0 };
+                DWORD nw = 0, nr = 0;
+                if (!WriteFile(cli[NP_N - 1], ping, 4, &nw, NULL) || nw != 4 ||
+                    !ReadFile(srv[NP_N - 1], pong, 4, &nr, NULL) || nr != 4 ||
+                    memcmp(ping, pong, 4) != 0)
+                    all_ok = 0;
+            }
+            for (int i = 0; i < NP_N; i++) {
+                if (cli[i] != INVALID_HANDLE_VALUE) CloseHandle(cli[i]);
+                if (srv[i] != INVALID_HANDLE_VALUE) CloseHandle(srv[i]);
+            }
+        }
+        check(all_ok, "reg: 80 concurrent named pipes x2 rounds (>64 cap, no slot leak)");
+
+        /* Overlapped ConnectNamedPipe cancelled cleanly on CloseHandle */
+        HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+        HANDLE np_ov = CreateNamedPipeA("\\\\.\\pipe\\compat_np_cancel",
+                                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+                                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                                        1, 4096, 4096, 0, NULL);
+        if (ev && np_ov != INVALID_HANDLE_VALUE) {
+            OVERLAPPED ov;
+            memset(&ov, 0, sizeof ov);
+            ov.hEvent = ev;
+            BOOL rc = ConnectNamedPipe(np_ov, &ov);
+            DWORD err = rc ? 0 : GetLastError();
+            check(!rc && err == ERROR_IO_PENDING, "reg: overlapped ConnectNamedPipe pending");
+            CloseHandle(np_ov);
+            DWORD wr = WaitForSingleObject(ev, 500);
+            check(wr == WAIT_OBJECT_0 && (ULONG)ov.Internal == 0xC0000120UL,
+                  "reg: CloseHandle completes pending ConnectNamedPipe with STATUS_CANCELLED");
+            /* PackDDElParam handle range (H_DDE0 = 0xE0000) must not collide with H_PIPE0 (0xD0000) */
+            HMODULE hu32 = GetModuleHandleA("user32.dll");
+            typedef LPARAM (WINAPI *FnPackDDE)(UINT, UINT_PTR, UINT_PTR);
+            typedef BOOL   (WINAPI *FnFreeDDE)(UINT, LPARAM);
+            FnPackDDE fn_pack = hu32 ? (FnPackDDE)GetProcAddress(hu32, "PackDDElParam") : NULL;
+            FnFreeDDE fn_free = hu32 ? (FnFreeDDE)GetProcAddress(hu32, "FreeDDElParam") : NULL;
+            if (fn_pack && fn_free) {
+                LPARAM lp = fn_pack(0x03E4u /* WM_DDE_ACK */, 1, 2);
+                check(lp != 0 && (uintptr_t)lp != (uintptr_t)np_ov && ((uintptr_t)lp >= 0xE0000u),
+                      "reg: PackDDElParam uses H_DDE0 range disjoint from H_PIPE0");
+                fn_free(0x03E4u, lp);
+            }
+        }
+        if (ev) CloseHandle(ev);
+
+        /* OpenProcess >64 handles + forged H_PROC0+pid handle rejected by ReadProcessMemory */
+        const int PROC_N = 72;
+        HANDLE ph[PROC_N];
+        memset(ph, 0, sizeof ph);
+        DWORD my_pid = GetCurrentProcessId();
+        int ph_ok = 1;
+        for (int i = 0; i < PROC_N; i++) {
+            ph[i] = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, my_pid);
+            if (!ph[i]) { ph_ok = 0; break; }
+        }
+        for (int i = 0; i < PROC_N; i++)
+            if (ph[i]) CloseHandle(ph[i]);
+        check(ph_ok, "reg: 72 concurrent OpenProcess handles (>64 cap)");
+
+        DWORD probe_var = 0x12345678u, probe_out = 0;
+        SIZE_T nread = 0;
+        HANDLE forged = (HANDLE)(uintptr_t)(0x60000u + my_pid); /* H_PROC0 + pid */
+        BOOL rpm_ok = ReadProcessMemory(forged, &probe_var, &probe_out, sizeof probe_out, &nread);
+        check(!rpm_ok, "reg: forged H_PROC0+pid handle rejected by ReadProcessMemory");
+
+        HMODULE hmsc = LoadLibraryA("mscoree.dll");
+        typedef HRESULT (WINAPI *FnClrCreate)(const void *, const void *, void **);
+        FnClrCreate fn_clr = hmsc ? (FnClrCreate)GetProcAddress(hmsc, "CLRCreateInstance") : NULL;
+        void *iface = (void *)(uintptr_t)0x12345678u;
+        HRESULT hr1 = fn_clr ? fn_clr(NULL, NULL, &iface) : S_OK;
+        HRESULT hr2 = fn_clr ? fn_clr(NULL, NULL, NULL) : S_OK;
+        check(fn_clr != NULL && hr1 == (HRESULT)0x80004001L && iface == NULL && hr2 == (HRESULT)0x80004003L,
+              "reg: mscoree.dll!CLRCreateInstance returns E_NOTIMPL/E_POINTER and zeroes *ppInterface");
+    }
+
     printf("compattest: pipe/net/gui regressions ok\n");
 }
 

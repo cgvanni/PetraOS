@@ -638,9 +638,17 @@ int gpuvm_map_user(AmdGpuVm *vm, u64 gpu_va, u64 *as, u64 user_va, u64 npages, u
 void gpuvm_unmap(AmdGpuVm *vm, u64 gpu_va, u64 npages)
 {
     if (!vm || !vm->pdb2_va || (gpu_va & 0xFFF)) return;
-    for (u64 i = 0; i < npages; i++) {
-        u64 *e = gpuvm_walk(vm, gpu_va + i * GPU_PAGE_SIZE, 0);
-        if (e) *e = 0;
+    u64 i = 0;
+    while (i < npages) {
+        u64 va = gpu_va + i * GPU_PAGE_SIZE;
+        u64 slot = (va >> 12) & 511ull;
+        u64 chunk = 512ull - slot;
+        if (chunk > npages - i) chunk = npages - i;
+        u64 *e = gpuvm_walk(vm, va, 0);
+        if (e) {
+            for (u64 j = 0; j < chunk; j++) e[j] = 0;
+        }
+        i += chunk;
     }
     _mm_sfence();
 }

@@ -34,7 +34,7 @@
 #define ERROR_MORE_DATA            234
 #define ERROR_NOACCESS             998
 
-/* Local handle ranges in the free gap 0x900..0xFFF (handles.h: H_PIPE0..SYNC_HANDLE0). */
+/* Local handle ranges in the free gap 0x900..0xFFF (handles.h: H_FIND0..SYNC_HANDLE0). */
 #define H_REG0                     0x900ull
 #define H_PCON0                    0xB00ull    /* ConPTY HPCON handles (16 slots: 0xB00..0xB3C) */
 
@@ -325,7 +325,7 @@ W32API(PetraAudioQuery) W32API(PetraAudioControl) W32API(PetraEnumDevices)
 W32API(PetraDisplayQuery) W32API(PetraDisplaySetMode) W32API(PetraConfigReload)
 W32API(PetraWifiQuery) W32API(PetraWifiControl)
 W32API(CoTaskMemAlloc) W32API(CoTaskMemFree) W32API(CoIncrementMTAUsage)
-W32API(CoCreateFreeThreadedMarshaler) W32API(RoGetActivationFactory) W32API(SysAllocStringLen)
+W32API(CoCreateFreeThreadedMarshaler) W32API(CLRCreateInstance) W32API(RoGetActivationFactory) W32API(SysAllocStringLen)
 W32API(SysStringLen) W32API(SysFreeString) W32API(GetErrorInfo) W32API(GetProcessMemoryInfo)
 W32API(GetModuleFileNameExW) W32API(CallNtPowerInformation) W32API(stub_pdh_err)
 W32API(UiaGetReservedValue) W32API(MultiByteToWideChar) W32API(WideCharToMultiByte)

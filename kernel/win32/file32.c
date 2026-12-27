@@ -8,9 +8,9 @@ int iocp_post_proc(struct Process *p, u64 port, u32 bytes, u64 key, u64 ov);
 int vfs_same_path(const char *a, const char *b);
 int vfs_replace(const char *dst, const char *src, const char *bak);
 
-#define MAX_PIPE       256
+#define MAX_PIPE       1536
 #define MAX_KPIPES     MAX_PIPE
-#define MAX_NPIPES     64
+#define MAX_NPIPES     512
 #define MAX_DIR_WATCH  512
 #define MAX_DIR_WATCH_PER_PROC 256
 #define MAX_DIR_QUEUES 512
@@ -125,6 +125,7 @@ typedef struct NamedPipeInst {
     u64      ov_addr;
     u64      ov_event;
     PipeEnd *ov_pe;
+    u32      ov_pe_serial;
     Process *ov_proc;
     char     name[160];
 } NamedPipeInst;
@@ -720,6 +721,41 @@ static void pipe_finish_ov(Process *proc, PipeEnd *pe, u64 ov, u64 ev, u32 bytes
         iocp_post_proc(proc, pe->iocp_port, bytes, pe->iocp_key, ov);
 }
 
+static int pipe_pend_rd_cancel(KernelPipe *kp, Process *proc, const PipeEnd *pe, u64 ov)
+{
+    if (!kp || !kp->pend_rd.active) return 0;
+    if (proc && kp->pend_rd.proc != proc) return 0;
+    if (pe && kp->pend_rd.pe != pe) return 0;
+    if (ov && kp->pend_rd.ov != ov) return 0;
+    PendPipeRd pr = kp->pend_rd;
+    kp->pend_rd.active = 0;
+    if (pr.pe && pr.pe->used && pr.pe->serial == pr.pe_serial)
+        pipe_finish_ov(pr.proc, pr.pe, pr.ov, pr.ev, 0, 0xC0000120ull); /* STATUS_CANCELLED */
+    sched_wake(&kp->ov_wait);
+    return 1;
+}
+
+static int npipe_cancel_ov_connect(NamedPipeInst *np, Process *proc, const PipeEnd *pe, u64 ov)
+{
+    if (!np || !np->used || !np->ov_addr) return 0;
+    if (proc && np->ov_proc != proc) return 0;
+    if (pe && (np->ov_pe != pe || np->ov_pe_serial != pe->serial)) return 0;
+    if (ov && np->ov_addr != ov) return 0;
+    u64 ov_addr = np->ov_addr, ov_ev = np->ov_event;
+    PipeEnd *ov_pe = np->ov_pe;
+    u32 ov_ser = np->ov_pe_serial;
+    Process *ov_proc = np->ov_proc;
+    np->ov_addr = 0;
+    np->ov_event = 0;
+    np->ov_pe = NULL;
+    np->ov_pe_serial = 0;
+    np->ov_proc = NULL;
+    PipeEnd *iocp_pe = (ov_pe && ov_pe->used && ov_pe->serial == ov_ser) ? ov_pe : NULL;
+    pipe_finish_ov(ov_proc, iocp_pe, ov_addr, ov_ev, 0, 0xC0000120ull); /* STATUS_CANCELLED */
+    sched_wake(&np->conn_wait);
+    return 1;
+}
+
 static int pipe_pend_wr_cancel(KernelPipe *kp, Process *proc, const PipeEnd *pe, u64 ov, int silent)
 {
     if (!kp || !kp->pend_wr_cnt) return 0;
@@ -1265,19 +1301,19 @@ static void inherit_same_slot(Process *parent, Process *child, u64 h)
     FState *ps = parent ? (FState *)parent->file_state : NULL;
     FState *cs = child ? (FState *)child->file_state : NULL;
     if (!ps || !cs || !h || h == INVALID_HANDLE_VAL) return;
-    if (h >= H_MAP0 && !(h & 3)) {
+    if (h >= H_MAP0 && h < H_MAP_END && !(h & 3)) {
         u64 mi = (h - H_MAP0) / 4;
         if (mi < MAX_MAP && ps->maps[mi].used)
             inherit_map_into(parent, child, (int)mi, (int)mi, ps->maps[mi].write, ps->maps[mi].exec, 0, NULL);
         return;
     }
-    if (h >= H_PIPE0 && !(h & 3)) {
+    if (h >= H_PIPE0 && h < H_PIPE_END && !(h & 3)) {
         u64 pi = (h - H_PIPE0) / 4;
         if (pi < MAX_PIPE_ENDS && ps->pipes[pi].used)
             inherit_pipe_into(ps, cs, child, (int)pi, (int)pi);
         return;
     }
-    if (h >= H_FILE0 && !(h & 3)) {
+    if (h >= H_FILE0 && h < H_MAP0 && !(h & 3)) {
         u64 fi = (h - H_FILE0) / 4;
         if (fi < MAX_OPEN && ps->files[fi].used && ps->files[fi].open) {
             if (!cs->files[fi].used) inherit_file_into(parent, child, (int)fi, (int)fi, NULL);
@@ -1368,7 +1404,7 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
     FState *ss = (FState *)src_p->file_state;
     FState *ds = (FState *)dst_p->file_state;
     if (!ss || !ds) goto out;
-    if (src_h >= H_MAP0 && !(src_h & 3)) {
+    if (src_h >= H_MAP0 && src_h < H_MAP_END && !(src_h & 3)) {
         u64 mi = (src_h - H_MAP0) / 4;
         if (mi < MAX_MAP && ss->maps[mi].used) {
             Map *m = &ss->maps[mi];
@@ -1408,7 +1444,7 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
             goto out;
         }
     }
-    if (src_h >= H_PIPE0 && !(src_h & 3)) {
+    if (src_h >= H_PIPE0 && src_h < H_PIPE_END && !(src_h & 3)) {
         u64 pi = (src_h - H_PIPE0) / 4;
         if (pi < MAX_PIPE_ENDS && ss->pipes[pi].used &&
             !(src_p == dst_p && ss->pipes[pi].npipe_idx >= 0)) {
@@ -1432,7 +1468,7 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
             goto out;
         }
     }
-    if (src_h >= H_FILE0 && !(src_h & 3)) {
+    if (src_h >= H_FILE0 && src_h < H_MAP0 && !(src_h & 3)) {
         u64 fi = (src_h - H_FILE0) / 4;
         if (fi < MAX_OPEN && ss->files[fi].used && ss->files[fi].open) {
             int ni = -1;
@@ -1649,10 +1685,12 @@ int file32_close_in(Process *p, u64 h)
             pe->handles--;
         } else {
             int wki_eff = wki >= 0 ? wki : ki;
-            if (ki >= 0 && ki < MAX_KPIPES && s_kpipes[ki].pend_rd.active && s_kpipes[ki].pend_rd.pe == pe)
-                s_kpipes[ki].pend_rd.active = 0;
+            if (ki >= 0 && ki < MAX_KPIPES)
+                pipe_pend_rd_cancel(&s_kpipes[ki], NULL, pe, 0);
             if (wki_eff >= 0 && wki_eff < MAX_KPIPES && s_kpipes[wki_eff].pend_wr_cnt)
                 pipe_pend_wr_cancel(&s_kpipes[wki_eff], p, pe, 0, 0);
+            if (srv && ni >= 0 && ni < MAX_NPIPES)
+                npipe_cancel_ov_connect(&s_npipes[ni], NULL, pe, 0);
             pe->used = 0;
             pe->handles = 0;
             pe->iocp_port = 0;
@@ -2179,6 +2217,22 @@ static void pipe_end_init(PipeEnd *pe, int rki, int wki, int ni, int is_wr, int 
     pe->handles = 1;
 }
 
+static void kpipe_log_full(void)
+{
+    static int s_logged;
+    static u64 s_tick;
+    static u32 s_sup;
+    if (!s_logged || g_ticks - s_tick >= 5000u) {
+        kprintf("file32: global KernelPipe pool full (%u)%s\n", MAX_KPIPES,
+                s_sup ? " (rate-limited)" : "");
+        s_logged = 1;
+        s_tick = g_ticks;
+        s_sup = 0;
+    } else {
+        s_sup++;
+    }
+}
+
 u64 CreatePipe(u64 *a)                          /* (&hRead, &hWrite, sa, nSize) */
 {
     FState *s = g_proc->file_state;
@@ -2189,7 +2243,7 @@ u64 CreatePipe(u64 *a)                          /* (&hRead, &hWrite, sa, nSize) 
     for (int i = 0; i < MAX_KPIPES; i++)
         if (!s_kpipes[i].used) { ki = i; break; }
     if (ki < 0) {
-        kprintf("file32: global KernelPipe pool full (%u)\n", MAX_KPIPES);
+        kpipe_log_full();
         return fail(ERROR_TOO_MANY_OPEN_FILES);
     }
     for (int i = 0; i < MAX_PIPE_ENDS; i++) {
@@ -2309,6 +2363,7 @@ static int alloc_kpipe(u32 readers, u32 writers)
         s_kpipes[i].writers = writers;
         return i;
     }
+    kpipe_log_full();
     return -1;
 }
 
@@ -2333,7 +2388,18 @@ static u64 create_named_pipe(u64 *a, int wide)
     for (int i = 0; i < MAX_NPIPES; i++)
         if (!s_npipes[i].used) { ni = i; break; }
     if (ni < 0) {
-        kprintf("file32: NamedPipeInst table full (%u)\n", MAX_NPIPES);
+        static int s_npipe_full_logged;
+        static u64 s_npipe_full_tick;
+        static u32 s_npipe_full_sup;
+        if (!s_npipe_full_logged || g_ticks - s_npipe_full_tick >= 5000u) {
+            kprintf("file32: NamedPipeInst table full (%u)%s\n", MAX_NPIPES,
+                    s_npipe_full_sup ? " (rate-limited)" : "");
+            s_npipe_full_logged = 1;
+            s_npipe_full_tick = g_ticks;
+            s_npipe_full_sup = 0;
+        } else {
+            s_npipe_full_sup++;
+        }
         return fail_h(ERROR_TOO_MANY_OPEN_FILES);
     }
     for (int i = 0; i < MAX_PIPE_ENDS; i++)
@@ -2421,12 +2487,15 @@ static u64 open_named_pipe(const char *pname, int overlapped, u8 inheritable)
     if (np->ov_addr && np->ov_proc && np->ov_proc->state == P_RUNNING && np->ov_proc->as) {
         u64 ov_addr = np->ov_addr, ov_ev = np->ov_event;
         PipeEnd *ov_pe = np->ov_pe;
+        u32 ov_ser = np->ov_pe_serial;
         Process *ov_proc = np->ov_proc;
         np->ov_addr = 0;
         np->ov_event = 0;
         np->ov_pe = NULL;
+        np->ov_pe_serial = 0;
         np->ov_proc = NULL;
-        if (ov_pe && ov_pe->used) ov_pe->listening = 0;
+        int pe_alive = (ov_pe && ov_pe->used && ov_pe->serial == ov_ser);
+        if (pe_alive) ov_pe->listening = 0;
         u64 *saved_as = this_cpu()->as;
         int switched = (ov_proc->as != saved_as);
         u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
@@ -2442,7 +2511,7 @@ static u64 open_named_pipe(const char *pname, int overlapped, u8 inheritable)
         g_thread->fill_len = saved_flen;
         if (ov_ev & ~1ull)
             sync_event_set(ov_proc, ov_ev & ~1ull);
-        if (ov_pe && ov_pe->used && ov_pe->iocp_port && !(ov_ev & 1ull))
+        if (pe_alive && ov_pe->iocp_port && !(ov_ev & 1ull))
             iocp_post_proc(ov_proc, ov_pe->iocp_port, 0, ov_pe->iocp_key, ov_addr);
     }
     w32_set_err(0);
@@ -2477,6 +2546,7 @@ u64 ConnectNamedPipe(u64 *a)
         np->ov_addr = a[1];
         np->ov_event = ev;
         np->ov_pe = pe;
+        np->ov_pe_serial = pe->serial;
         np->ov_proc = g_proc;
         if (ev & ~1ull) { u64 eb[1] = { ev & ~1ull }; ResetEvent(eb); }
         return fail(997);                /* ERROR_IO_PENDING */
@@ -2522,8 +2592,7 @@ u64 DisconnectNamedPipe(u64 *a)
     s_kpipes[new_s2c].npipe_gen = new_gen;
     if (old_c2s >= 0 && old_c2s < MAX_KPIPES && s_kpipes[old_c2s].used) {
         s_kpipes[old_c2s].detached = 1;
-        if (s_kpipes[old_c2s].pend_rd.active && s_kpipes[old_c2s].pend_rd.pe == pe)
-            s_kpipes[old_c2s].pend_rd.active = 0;
+        pipe_pend_rd_cancel(&s_kpipes[old_c2s], NULL, pe, 0);
         pipe_complete_pend_wr(&s_kpipes[old_c2s], 1);
     }
     if (old_s2c >= 0 && old_s2c < MAX_KPIPES && s_kpipes[old_s2c].used) {
@@ -2531,6 +2600,7 @@ u64 DisconnectNamedPipe(u64 *a)
         pipe_complete_pend_wr(&s_kpipes[old_s2c], 1);
         pipe_complete_pend_rd(&s_kpipes[old_s2c], 1);
     }
+    npipe_cancel_ov_connect(np, NULL, NULL, 0);
     np->kp_c2s = new_c2s;
     np->kp_s2c = new_s2c;
     np->connected = 0;
@@ -2541,6 +2611,7 @@ u64 DisconnectNamedPipe(u64 *a)
     np->client_privacy_reason[0] = 0;
     np->ov_addr = np->ov_event = 0;
     np->ov_pe = NULL;
+    np->ov_pe_serial = 0;
     np->ov_proc = NULL;
     pe->kpipe = new_c2s;
     pe->wr_kpipe = new_s2c;
@@ -2657,23 +2728,8 @@ int file32_pipe_cancel_io(u64 h, u64 ov)
     PipeEnd *pe = pipe_of(h, &kp);
     if (!pe) return 0;
     int cancelled = 0;
-    if (kp && kp->pend_rd.active && kp->pend_rd.proc == g_proc && kp->pend_rd.pe == pe &&
-        (ov == 0 || kp->pend_rd.ov == ov)) {
-        PendPipeRd pr = kp->pend_rd;
-        kp->pend_rd.active = 0;
-        if (pr.ov && w32_uok(pr.ov, 32, 1)) {
-            *(u64 *)(pr.ov + 0) = 0xC0000120ull; /* STATUS_CANCELLED */
-            *(u64 *)(pr.ov + 8) = 0;
-        }
-        if (pr.ev & ~1ull) {
-            u64 eb[1] = { pr.ev & ~1ull };
-            SetEvent(eb);
-        }
-        if (pr.pe->iocp_port && !(pr.ev & 1ull))
-            iocp_post_proc(pr.proc, pr.pe->iocp_port, 0, pr.pe->iocp_key, pr.ov);
-        sched_wake(&kp->ov_wait);
+    if (kp && pipe_pend_rd_cancel(kp, g_proc, pe, ov))
         cancelled = 1;
-    }
     {
         KernelPipe *wkp = NULL;
         if (pe->wr_kpipe >= 0 && pe->wr_kpipe < MAX_KPIPES && s_kpipes[pe->wr_kpipe].used)
@@ -2685,26 +2741,9 @@ int file32_pipe_cancel_io(u64 h, u64 ov)
     }
     if (pe->is_server && pe->npipe_idx >= 0 && pe->npipe_idx < MAX_NPIPES) {
         NamedPipeInst *np = &s_npipes[pe->npipe_idx];
-        if (np->used && kp && np->gen == kp->npipe_gen && np->ov_addr && np->ov_proc == g_proc &&
-            (ov == 0 || np->ov_addr == ov)) {
-            u64 ov_addr = np->ov_addr, ov_ev = np->ov_event;
-            PipeEnd *ov_pe = np->ov_pe;
-            np->ov_addr = 0;
-            np->ov_event = 0;
-            np->ov_pe = NULL;
-            if (w32_uok(ov_addr, 32, 1)) {
-                *(u64 *)(ov_addr + 0) = 0xC0000120ull;
-                *(u64 *)(ov_addr + 8) = 0;
-            }
-            if (ov_ev & ~1ull) {
-                u64 eb[1] = { ov_ev & ~1ull };
-                SetEvent(eb);
-            }
-            if (ov_pe && ov_pe->used && ov_pe->iocp_port && !(ov_ev & 1ull))
-                iocp_post_proc(g_proc, ov_pe->iocp_port, 0, ov_pe->iocp_key, ov_addr);
-            sched_wake(&np->conn_wait);
+        if (np->used && kp && np->gen == kp->npipe_gen &&
+            npipe_cancel_ov_connect(np, g_proc, NULL, ov))
             cancelled = 1;
-        }
     }
     return cancelled;
 }

@@ -67,15 +67,18 @@ typedef struct AmdFwImage {
  *      or a quarantined VMID 0.
  */
 
-#define MAX_GPU_CTXS      8
-#define MAX_CTX_PINS      2048
-#define MAX_CTX_VRAM      2048
-#define MAX_CTX_IBS       32
-#define MAX_CTX_VMAPS     256
-#define MAX_CTX_VMMAPS    2048
+#define MAX_GPU_CTXS            8
+#define MAX_CTX_PINS            2048
+#define MAX_CTX_VRAM            2048
+#define MAX_CTX_IBS             32
+#define MAX_CTX_VMAPS           256
+#define MAX_CTX_VMMAPS          2048
+#define GPU_CTX_SCRATCH_IBS     4
+#define GPU_CTX_SCRATCH_IB_PAGES 128ull         /* 512 KB per kernel scratch IB (fits 2048 dispatches) */
 
 typedef struct GpuCtxPin {
     int used;
+    u8  draining;                   /* 1 while UnpinHost is draining SDMA0        */
     int pin_id;
     u64 gpu_va;
     u64 gart_off;
@@ -106,16 +109,19 @@ typedef struct GpuCtxVmMap {
     u64 gpu_va;
     u64 vram_pa;                    /* VRAM byte offset (valid when !is_user)     */
     u64 npages;
+    u64 vm_flags;                   /* PETRAGPU_VM_* flags                        */
 } GpuCtxVmMap;
 
 typedef struct GpuCtxIb {
     int  used;
+    u8   draining;                  /* 1 while DestroyIB is draining MEC0         */
     u32 *cpu;
     u64  pa;
     u64  npages;
     u64  gpu_va;
     u64  gart_off;
     u32  dw_count;
+    u64  last_fence;                /* last MEC0 seq emitted for this IB (0=unfenced) */
 } GpuCtxIb;
 
 typedef struct AmdVmFault {
@@ -141,8 +147,13 @@ typedef struct GpuCtx {
     u64          last_gfx_fence;    /* last GFX0 fence issued by this context     */
     u64          last_mec_seq;      /* last MEC0 seq submitted on this context    */
     u64          last_gfx_seq;      /* last GFX0 seq submitted on this context    */
+    u32          last_sdma_seq;     /* last SDMA0 seq submitted on this context   */
+    u32          kib_next;          /* round-robin index for VMID 1..7 scratch IB */
     u64          quar_mec_seq;      /* pending quarantine MEC0 barrier fence      */
     u64          quar_gfx_seq;      /* pending quarantine GFX0 barrier fence      */
+    u32         *kib_cpu[GPU_CTX_SCRATCH_IBS];
+    u64          kib_pa[GPU_CTX_SCRATCH_IBS];
+    u64          kib_fence[GPU_CTX_SCRATCH_IBS];
     AmdGpuVm     vm;                /* VMID 1..7 live page tables (or diag sim VM)*/
 #if AMDGPU_DIAG
     AmdRing      sdma;

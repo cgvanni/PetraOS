@@ -235,7 +235,7 @@ u64 K32GetPerformanceInfo(u64 *a)
 u64 ReadProcessMemory(u64 *a)            /* (hProc, base, buf, sz, &read) */
 {
     u64 h = a[0], src = a[1], dst = a[2], sz = a[3], pn = a[4];
-    if (h != H_PROCESS && h != H_PROC0 + (u64)g_proc->pid && sync_get_proc_id(h) != g_proc->pid)
+    if (h != H_PROCESS && sync_get_proc_id(h) != g_proc->pid)
         return fail(ERROR_ACCESS_DENIED);
     if (pn && !uok(pn, 8, 1)) return fail(ERROR_NOACCESS);
     if (!uok(src, sz, 0) || !uok(dst, sz, 1)) return fail(ERROR_NOACCESS);
@@ -246,7 +246,7 @@ u64 ReadProcessMemory(u64 *a)            /* (hProc, base, buf, sz, &read) */
 
 u64 VirtualQueryEx(u64 *a)               /* (hProc, addr, mbi, len) */
 {
-    if (a[0] != H_PROCESS && a[0] != H_PROC0 + (u64)g_proc->pid && sync_get_proc_id(a[0]) != g_proc->pid)
+    if (a[0] != H_PROCESS && sync_get_proc_id(a[0]) != g_proc->pid)
         return fail(ERROR_ACCESS_DENIED);
     u64 b[3] = { a[1], a[2], a[3] };
     return VirtualQuery(b);

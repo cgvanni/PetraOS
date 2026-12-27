@@ -730,10 +730,12 @@ static int run_selftest()
     bool batch_tested = false;
     if (gmod) {
         auto fn_info   = (FnGpuGetInfo)GetProcAddress(gmod, "PetraGpuGetInfo");
-        auto fn_create = (FnGpuCreateCtx)GetProcAddress(gmod, "PetraGpuCreateContext");
+        auto fn_create = (FnGpuCreateVmCtx)GetProcAddress(gmod, "PetraGpuCreateVmContext");
         auto fn_dest   = (FnGpuDestroyCtx)GetProcAddress(gmod, "PetraGpuDestroyContext");
         auto fn_alloc  = (FnGpuAllocVram)GetProcAddress(gmod, "PetraGpuAllocVram");
         auto fn_free   = (FnGpuFreeVram)GetProcAddress(gmod, "PetraGpuFreeVram");
+        auto fn_vmap   = (FnGpuVmMapVram)GetProcAddress(gmod, "PetraGpuVmMapVram");
+        auto fn_vunmap = (FnGpuVmUnmap)GetProcAddress(gmod, "PetraGpuVmUnmap");
         auto fn_pin    = (FnGpuPinHost)GetProcAddress(gmod, "PetraGpuPinHost");
         auto fn_unpin  = (FnGpuUnpinHost)GetProcAddress(gmod, "PetraGpuUnpinHost");
         auto fn_copy   = (FnGpuSubmitCopy)GetProcAddress(gmod, "PetraGpuSubmitCopy");
@@ -744,15 +746,23 @@ static int run_selftest()
         auto fn_mkib   = (FnGpuCreateIB)GetProcAddress(gmod, "PetraGpuCreateIB");
         auto fn_subib  = (FnGpuSubmitIB)GetProcAddress(gmod, "PetraGpuSubmitIB");
         auto fn_delib  = (FnGpuDestroyIB)GetProcAddress(gmod, "PetraGpuDestroyIB");
-        if (fn_info && fn_create && fn_dest && fn_alloc && fn_free && fn_batch && fn_wait) {
+        if (fn_info && fn_create && fn_dest && fn_alloc && fn_free && fn_vmap && fn_vunmap && fn_batch && fn_wait) {
             PetraGpuInfoAbi ginfo = {};
             fn_info(&ginfo, sizeof(ginfo));
-            uint64_t ctx = fn_create();
-            uint64_t va = 0, fence = 0;
-            if (!ctx || !fn_alloc(ctx, 4ull << 20, 0, &va) || !va || (va & ((2ull << 20) - 1ull)) != 0) {
-                printf("petrallm --selftest: FAIL GPU ctx/alloc (va=0x%llx)\n", (unsigned long long)va);
+            uint64_t ctx = fn_create(0);
+            uint64_t ctx2 = ctx ? fn_create(0) : 0; /* non-exclusive: second VM context must coexist */
+            uint64_t vpa = 0, va = PETRALLM_ARENA_GVA, fence = 0;
+            if (!ctx || !ctx2 || !fn_alloc(ctx, 4ull << 20, 0, &vpa) || !vpa ||
+                (vpa & ((2ull << 20) - 1ull)) != 0 ||
+                !fn_vmap(ctx, va, vpa, 4ull << 20, PETRAGPU_VM_WRITE | PETRAGPU_VM_EXE)) {
+                printf("petrallm --selftest: FAIL GPU vm ctx/alloc/map (ctx=%llu ctx2=%llu vpa=0x%llx)\n",
+                       (unsigned long long)ctx, (unsigned long long)ctx2, (unsigned long long)vpa);
+                if (ctx2) fn_dest(ctx2);
+                if (vpa) fn_free(ctx, vpa);
+                if (ctx) fn_dest(ctx);
                 ok = 0;
             } else {
+                fn_dest(ctx2);
                 bool shader_ready = true;
                 if (ginfo.present && fn_pin && fn_unpin && fn_copy) {
                     /* Live GPU: upload a real gfx1030 s_endpgm shader before dispatching! */
@@ -873,8 +883,37 @@ static int run_selftest()
                     }
                     if (ext_ok) printf("petrallm --selftest: WriteVram and IB ok\n");
                     else { printf("petrallm --selftest: FAIL WriteVram / IB\n"); ok = 0; }
+
+                    /* Negative VMID 1..7 isolation & bounds checks. */
+                    {
+                        auto fn_vmid0 = (FnGpuCreateCtx)GetProcAddress(gmod, "PetraGpuCreateContext");
+                        bool sec_ok = (!fn_vmid0 || fn_vmid0() == 0); /* petrallm no longer holds TRUST_CAP_VMID0 */
+                        /* Reserved kernel IB window & non-canonical bit-47 VAs must be rejected. */
+                        sec_ok = sec_ok &&
+                                 fn_vmap(ctx, (1ull << 47) - (16ull << 20), vpa, 4096, PETRAGPU_VM_WRITE) == 0 &&
+                                 fn_vmap(ctx, (1ull << 47), vpa, 4096, PETRAGPU_VM_WRITE) == 0;
+                        /* Read-only / non-exec VRAM mapping must reject WriteVram, SubmitCopy dst, and SubmitBatch/CreateIB. */
+                        uint64_t ro_va = va + (8ull << 20);
+                        if (fn_vmap(ctx, ro_va, vpa, 4096, 0)) {
+                            uint32_t tmp_dw[4] = { 1, 2, 3, 4 };
+                            PetraGpuDispatchAbi bad_nx = batch[0];
+                            bad_nx.shader_va = ro_va;
+                            uint64_t bad_ib = 0, dummy_f = 0;
+                            sec_ok = sec_ok &&
+                                     (!fn_wvram || fn_wvram(ctx, ro_va, tmp_dw, sizeof(tmp_dw), nullptr) == 0) &&
+                                     (!fn_copy  || fn_copy(ctx, ro_va, va, 256, &dummy_f) == 0) &&
+                                     fn_batch(ctx, &bad_nx, 1u, &dummy_f) == 0 &&
+                                     (!fn_mkib  || fn_mkib(ctx, &bad_nx, 1u, &bad_ib) == 0);
+                            fn_vunmap(ctx, ro_va, 4096);
+                        } else {
+                            sec_ok = false;
+                        }
+                        if (sec_ok) printf("petrallm --selftest: VMID1..7 isolation checks ok\n");
+                        else { printf("petrallm --selftest: FAIL VMID1..7 isolation checks\n"); ok = 0; }
+                    }
                 }
-                fn_free(ctx, va);
+                fn_vunmap(ctx, va, 4ull << 20);
+                fn_free(ctx, vpa);
                 fn_dest(ctx);
             }
         }

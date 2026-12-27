@@ -4,7 +4,7 @@
 
 **A bare-metal 64-bit operating system that runs unmodified Windows programs natively — with custom AMD & NVIDIA GPU drivers, Vulkan/Direct3D, Wi-Fi 6, and built-in local AI.**
 
-![Version 0.5](https://img.shields.io/badge/version-0.5-blue)
+![Version 0.5.1](https://img.shields.io/badge/version-0.5.1-blue)
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
 ![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)

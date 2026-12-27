@@ -190,6 +190,22 @@ u64 CoCreateFreeThreadedMarshaler(u64 *a)
     return E_NOINTERFACE;
 }
 
+/* mscoree.dll!CLRCreateInstance(rclsid, riid, ppInterface) -> E_NOTIMPL.
+   Needed by cpptools-srv2.exe (VSCode C/C++ IntelliSense server), which probes
+   for .NET CLR on startup and cleanly skips CLR hosting when unavailable. */
+u64 CLRCreateInstance(u64 *a)
+{
+    if (!a[2]) return 0x80004003ull; /* E_POINTER */
+    if (IS_WOW64) {
+        if (!uok(a[2], 4, 1)) return 0x80004003ull;
+        *(u32 *)a[2] = 0;
+    } else {
+        if (!uok(a[2], 8, 1)) return 0x80004003ull;
+        *(u64 *)a[2] = 0;
+    }
+    return E_NOTIMPL;
+}
+
 #define WINRT_UIS_MAGIC 0x55495331u /* 'UIS1' */
 
 typedef struct WinrtUisSub {

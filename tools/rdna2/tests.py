@@ -26,7 +26,7 @@ from .shaders_batch import (
     build_q4_k32_moe_gemv_x4, build_rmsnorm_batch_f32, build_rope_neox_batch_f32)
 from .shaders_comp import (
     build_wm_alpha_rect, build_wm_blit_rect, build_wm_cursor_blend,
-    build_wm_rounded_edge, build_wm_shadow_rect)
+    build_wm_rounded_edge, build_wm_scale_blit, build_wm_shadow_rect)
 from .shaders_qwen4_batch import (
     build_gdn_conv_silu_batch_f32, build_gdn_norm_gate_batch_f32, build_gdn_step_batch_f32,
     build_hc_collapse_batch_f32, build_hc_combine_batch_f32, build_hc_rmsnorm_batch_f32,
@@ -1839,8 +1839,88 @@ def test_batched_prefill_shaders(rng):
                 ca = (cp >> 24) & 0xFF
                 exp = (cp & 0xFFFFFF) if ca == 255 else (ref_mix(cp & 0xFFFFFF, dp, ca) if ca else dp)
                 assert got[gy * DP + gx_i] == exp, f"wm_cursor_blend mismatch ({lx},{y}) y0={y0_base}"
-    print(f"wm compositor (5 shaders: blit={len(sh_blit)}, shadow={len(sh_shad)}, rounded={len(sh_rnd)}, "
-          f"alpha={len(sh_alp)}, cursor={len(sh_cur)} dw, guards + 4GB carry): PASS")
+
+    # 13f. wm_scale_blit (1:1 exact, non-multiple-of-32 upscale, solid-color identity, guards + 4 GB carry)
+    sh_scl = build_wm_scale_blit()
+
+    def ref_bilerp_px(p00, p01, p10, p11, fx, fy):
+        wx1, wx0 = fx, 256 - fx
+        wy1, wy0 = fy, 256 - fy
+        out = 0
+        for sh in (0, 8, 16):
+            c00 = (p00 >> sh) & 0xFF
+            c01 = (p01 >> sh) & 0xFF
+            c10 = (p10 >> sh) & 0xFF
+            c11 = (p11 >> sh) & 0xFF
+            top = (c00 * wx0 + c01 * wx1 + 128) >> 8
+            bot = (c10 * wx0 + c11 * wx1 + 128) >> 8
+            res = (top * wy0 + bot * wy1 + 128) >> 8
+            out |= res << sh
+        return out
+
+    for (sw, sh_h, dw, dh, y0_base) in ((37, 11, 37, 11, 0), (37, 13, 53, 19, 0), (37, 13, 53, 19, 4096)):
+        tot_h = dh + GUARD_T + GUARD_B
+        dp_s = 72
+        sp_s = 48
+        dst_full = [0xDEADBEEF ^ (i * 0x10001) for i in range(tot_h * dp_s)]
+        src_px = [rng.getrandbits(24) for _ in range(sh_h * sp_s)]
+        # Put a solid-color block at the top-left (4x4) to verify exact flat-color identity.
+        for sy in range(4):
+            for sx in range(4):
+                src_px[sy * sp_s + sx] = 0x3377CC
+        struct.pack_into(f'<{len(dst_full)}I', cmem, DST_VA, *dst_full)
+        struct.pack_into(f'<{len(src_px)}I', cmem, SRC_VA, *src_px)
+        dst_rect_va = DST_VA + (GUARD_T * dp_s + GUARD_L) * 4
+        step_x = (((sw - 1) << 16) + ((dw - 1) >> 1)) // (dw - 1) if dw > 1 else 0x10000
+        step_y = (((sh_h - 1) << 16) + ((dh - 1) >> 1)) // (dh - 1) if dh > 1 else 0x10000
+        dlo, dhi = cross4g_base(dst_rect_va, y0_base, dp_s * 4) if y0_base else (dst_rect_va, 0)
+        v0_fp = (-y0_base * step_y) & 0xFFFFFFFF if y0_base else 0
+        if y0_base:
+            # Also exercise 4 GB carry on src_row0/src_row1 for y >= 2 by placing src across 2^64.
+            src_bias = sp_s * 4 * 2
+            slo, shi = split64((1 << 64) - src_bias)
+            for sy in range(2, sh_h):
+                struct.pack_into(f'<{sp_s}I', cmem, sy * sp_s * 4 - src_bias,
+                                 *src_px[sy * sp_s : (sy + 1) * sp_s])
+            # Start at y_off=4 so every sampled row has y0 >= 2.
+            y_start = 4
+            v0_fp = (y_start * step_y - y0_base * step_y) & 0xFFFFFFFF
+            dh_run = dh - y_start
+        else:
+            slo, shi = SRC_VA, 0
+            y_start = 0
+            dh_run = dh
+        gx = (dw + 31) // 32
+        for y in range(dh_run):
+            for xw in range(gx):
+                sim_wave32(sh_scl, cmem, [
+                    dlo, dhi, slo, shi, dp_s * 4, sp_s * 4, dw,
+                    sw - 1, sh_h - 1, 0, v0_fp, step_x, step_y,
+                ], tgid_x=xw, tgid_y=y0_base + y)
+        got = struct.unpack_from(f'<{len(dst_full)}I', cmem, DST_VA)
+        for gy in range(tot_h):
+            for gx_i in range(dp_s):
+                orig = dst_full[gy * dp_s + gx_i]
+                in_y = GUARD_T <= gy < GUARD_T + dh_run
+                in_x = GUARD_L <= gx_i < GUARD_L + dw
+                if not (in_y and in_x):
+                    assert got[gy * dp_s + gx_i] == orig, \
+                        f"wm_scale_blit guard OOB write ({gx_i},{gy}) y0={y0_base}"
+                    continue
+                ly, lx = gy - GUARD_T, gx_i - GUARD_L
+                sv = min((y_start + ly) * step_y, (sh_h - 1) << 16)
+                su = min(lx * step_x, (sw - 1) << 16)
+                y0, y1, fy = sv >> 16, min((sv >> 16) + 1, sh_h - 1), (sv >> 8) & 0xFF
+                x0, x1, fx = su >> 16, min((su >> 16) + 1, sw - 1), (su >> 8) & 0xFF
+                exp = ref_bilerp_px(src_px[y0 * sp_s + x0], src_px[y0 * sp_s + x1],
+                                    src_px[y1 * sp_s + x0], src_px[y1 * sp_s + x1], fx, fy)
+                assert got[gy * dp_s + gx_i] == exp, \
+                    f"wm_scale_blit mismatch ({lx},{ly}) {sw}x{sh_h}->{dw}x{dh} y0={y0_base}: got={got[gy*dp_s+gx_i]:#x} exp={exp:#x}"
+                if not y0_base and x1 < 4 and y1 < 4:
+                    assert got[gy * dp_s + gx_i] == 0x3377CC, "wm_scale_blit flat-color drift"
+
+    print(f"wm compositor (6 shaders: blit={len(sh_blit)}, shadow={len(sh_shad)}, rounded={len(sh_rnd)}, "
+          f"alpha={len(sh_alp)}, cursor={len(sh_cur)}, scale={len(sh_scl)} dw, guards + 4GB carry): PASS")
 
 
 def test_qwen4_batch_shaders():

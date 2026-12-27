@@ -391,7 +391,20 @@ static u64 proc_handle_alloc(int pwo_idx, u32 access)
         s_pwo[pwo_idx].refcount++;
         return H_PROC0 + 4ull * (u64)i;
     }
-    kprintf("sync32: process handle table full (%u)\n", H_PROC_MAX);
+    {
+        static int s_proc_full_logged;
+        static u64 s_proc_full_tick;
+        static u32 s_proc_full_sup;
+        if (!s_proc_full_logged || g_ticks - s_proc_full_tick >= 5000u) {
+            kprintf("sync32: process handle table full (%u)%s\n", H_PROC_MAX,
+                    s_proc_full_sup ? " (rate-limited)" : "");
+            s_proc_full_logged = 1;
+            s_proc_full_tick = g_ticks;
+            s_proc_full_sup = 0;
+        } else {
+            s_proc_full_sup++;
+        }
+    }
     return 0;
 }
 

@@ -270,7 +270,7 @@ u64 mec0_emit_barrier_fence(void)
 
 int amdgpu_mec0_init(void)
 {
-    if (s_mec_failed) return 0;
+    if (s_gpu_quiesced || s_mec_failed) return 0;
     if (s_mec_ready) return 1;
     if (!amdgpu_stage_init() || !amdgpu_doorbell_init()) return 0;
     if (!amdgpu_gc_common_init()) return 0;
@@ -1785,10 +1785,13 @@ void amdgpu_kexec_quiesce(void)
     kmutex_unlock(&s_gpu_mtx);
 }
 
+static u64 s_gfx_retry_after_us = 0;
+
 int amdgpu_gfx0_init(void)
 {
-    if (s_gfx_failed) return 0;
+    if (s_gpu_quiesced || s_gfx_failed) return 0;
     if (s_gfx_ready) return 1;
+    if (s_gfx_retry_after_us && time_us() < s_gfx_retry_after_us) return 0;
     if (!amdgpu_stage_init() || !amdgpu_doorbell_init()) return 0;
     if (!amdgpu_gc_common_init()) return 0;
     if (!amdgpu_mec0_init()) return 0;
@@ -1827,6 +1830,7 @@ int amdgpu_gfx0_init(void)
         kprintf("amdgpu: CPG not idle after autoload (CP_STAT=0x%08x)\n",
                 ip_r32(HWID_GC, 0, GC_CP_STAT));
         gfx0_dump_cpg("CPG_BUSY");
+        s_gfx_failed = 1;
         return 0;
     }
 
@@ -1842,9 +1846,12 @@ int amdgpu_gfx0_init(void)
     if (s_host_fence_va)
         *(volatile u64 *)((volatile u8 *)s_host_fence_va + PETRAGPU_FENCE_GFX_OFF) = 0ull;
 
-    /* Clear any pre-existing fault before starting GFX0. */
-    PetraGpuVmFaultAbi pre_flt;
-    amdgpu_query_vm_fault(&pre_flt, 1);
+    /* Clear pre-existing boot-time faults only before any compute work has run so lazy
+       GFX0 init cannot erase a latched fault belonging to an active compute VMID. */
+    if (!s_mec_fence_seq) {
+        PetraGpuVmFaultAbi pre_flt;
+        amdgpu_query_vm_fault(&pre_flt, 1);
+    }
 
     u64 ring_mc = stage_mc_addr(STAGE_GFX_RING_OFF);
     u64 rptr_mc = stage_mc_addr(STAGE_GFX_WB_OFF + 0x00);
@@ -1928,9 +1935,12 @@ int amdgpu_gfx0_init(void)
         : stage_mc_addr(STAGE_MEC_WB_OFF + 0xC0);
     mec0_release_mem64(kfence_mc, kf);
     mec0_commit();
-    if (!mec0_wait_fence(kf, 2000)) {
-        kprintf("amdgpu: gfx0_init KIQ MAP_QUEUES timeout\n");
+    /* Do not poison s_mec_failed on timeout: MEC0 may simply be busy with long compute
+       work; treat a timeout here as a retryable GFX0 init failure with backoff. */
+    if (!mec0_wait_fence_ex(kf, 2000, 1, 0)) {
+        kprintf("amdgpu: gfx0_init KIQ MAP_QUEUES timeout (retryable)\n");
         gfx0_dump_cpg("KIQ_MAP_FAIL");
+        s_gfx_retry_after_us = time_us() + 2000000ull;
         return 0;
     }
 
@@ -1944,6 +1954,7 @@ int amdgpu_gfx0_init(void)
     if ((hqd_act & 1u) == 0u || hqd_lo != (u32)hqd_base || hqd_hi != (u32)(hqd_base >> 32)) {
         kprintf("amdgpu: gfx0_init KIQ did not map GFX0 HQD\n");
         gfx0_dump_cpg("KIQ_UNMAPPED");
+        s_gfx_failed = 1;
         return 0;
     }
 
@@ -1967,6 +1978,7 @@ int amdgpu_gfx0_init(void)
     gfx0_dump_cpg("POST_UNHALT");
     if ((me_now & halt_mask) || st) {
         gfx0_dump_hang("GFX0_UNHALT");
+        s_gfx_failed = 1;
         return 0;
     }
 

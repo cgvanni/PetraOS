@@ -10,11 +10,24 @@
 
 #define FENCE_MEC_FLAG        PETRAGPU_FENCE_MEC_FLAG
 #define FENCE_GFX_FLAG        PETRAGPU_FENCE_GFX_FLAG
-#define GPU_CS_MAX_IBS        16u
-#define GPU_MAX_PROC_CTXS     4
-#define GPU_MAX_PROC_VMIDS    4
-#define GPU_MAX_PROC_PINS     2048u
-#define GPU_DISP_VRAM_RESERVE (128ull << 20)
+#define GPU_CS_MAX_IBS          16u
+#define GPU_MAX_PROC_CTXS       4
+#define GPU_MAX_PROC_VMIDS      4
+#define GPU_MAX_PROC_PINS       2048u
+#define GPU_MAX_PROC_GART_BYTES (64ull << 20)   /* per-process VMID 1..7 GART cap */
+#define GPU_DISP_VRAM_RESERVE   (128ull << 20)
+
+/* Top 16 MB of each VMID 1..7 context's 47-bit canonical low GPUVM address space
+   (0x0000_7FFF_FF00_0000..0x0000_7FFF_FFFF_FFFF; bit 47 must stay 0 on GFX10.3)
+   is reserved for kernel-owned read-only/executable PM4 IBs (4 x 512 KB scratch IBs
+   + 32 x 448 KB compiled user IBs). Ring-3 cannot map or write this range. */
+#define GPU_VM_USER_LIMIT       ((1ull << 47) - (16ull << 20))
+#define GPU_VM_KIB_BASE         GPU_VM_USER_LIMIT
+#define GPU_CTX_SCRATCH_IB_SZ   (GPU_CTX_SCRATCH_IB_PAGES * PAGE_SIZE)
+#define GPU_CTX_USER_IB_BASE    (GPU_VM_KIB_BASE + (u64)GPU_CTX_SCRATCH_IBS * GPU_CTX_SCRATCH_IB_SZ)
+#define GPU_CTX_USER_IB_STRIDE  (448ull << 10)
+#define GPU_VM_PIN_TAG          (1ull << 48)
+typedef char gpu_kib_window_fit[(GPU_CTX_USER_IB_BASE + (u64)MAX_CTX_IBS * GPU_CTX_USER_IB_STRIDE <= (1ull << 47)) ? 1 : -1];
 
 GpuCtx *s_ctxs[MAX_GPU_CTXS];
 int     s_vmid0_allow_all;      /* local-only kernel shell opt-in ('gpu vmid0 allow') */
@@ -220,6 +233,30 @@ static u32 gpu_proc_pin_count(const Process *p)
     return n;
 }
 
+static u64 gpu_proc_gart_bytes(const Process *p)
+{
+    u64 bytes = 0;
+    for (int i = 0; i < MAX_GPU_CTXS; i++) {
+        GpuCtx *c = s_ctxs[i];
+        if (!c || !c->used || c->owner != p || c->vmid == 0u || !c->pins) continue;
+        for (int j = 0; j < MAX_CTX_PINS; j++)
+            if (c->pins[j].used) bytes += c->pins[j].npages * PAGE_SIZE;
+    }
+    return bytes;
+}
+
+/* Rate-limit ring-3-reachable GPU limit/denial logs to once per 5 s (RULES 5). */
+static int gpu_log_allow(int *logged, u64 *tick, u32 *sup)
+{
+    if (!*logged || g_ticks - *tick >= 5000u) {
+        *logged = 1;
+        *tick = g_ticks;
+        return 1;
+    }
+    (*sup)++;
+    return 0;
+}
+
 /* PetraGpuSubmitBatch copies the ring-3 descriptor array once into a kernel
    buffer, validates the copy and emits from the copy (RULES 3.3). One buffer is
    kept in s_batch_buf between calls; a thread that enters while another thread
@@ -265,7 +302,7 @@ static int ctx_range_valid(const GpuCtx *c, u64 va, u64 bytes)
             return 1;
     }
     for (int i = 0; i < MAX_CTX_PINS; i++) {
-        if (c->pins[i].used && va >= c->pins[i].gpu_va &&
+        if (c->pins[i].used && !c->pins[i].draining && va >= c->pins[i].gpu_va &&
             va + bytes <= c->pins[i].gpu_va + c->pins[i].npages * PAGE_SIZE)
             return 1;
     }
@@ -396,10 +433,30 @@ static int ctx_destroy_locked(int slot, int unpin_live)
             for (int i = 0; i < MAX_CTX_VMMAPS; i++) {
                 if (!c->vmmaps[i].used) continue;
                 gpuvm_unmap(&c->vm, c->vmmaps[i].gpu_va, c->vmmaps[i].npages);
-                if (c->vmmaps[i].is_user && unpin_live && drain_ok && tlb_ok && c->vmmaps[i].pin_id)
-                    vm_unpin(c->vmmaps[i].pin_id);
+                if (c->vmmaps[i].is_user && c->vmmaps[i].pin_id) {
+                    if (unpin_live && drain_ok && tlb_ok)
+                        vm_unpin(c->vmmaps[i].pin_id);
+                    else if (c->live && unpin_live && destroyed_owner)
+                        destroyed_owner->gpu_quar_pins++;
+                }
                 c->vmmaps[i].used = 0;
             }
+        }
+        for (int i = 0; i < GPU_CTX_SCRATCH_IBS; i++) {
+            if (!c->kib_cpu[i]) continue;
+            gpuvm_unmap(&c->vm, GPU_VM_KIB_BASE + (u64)i * GPU_CTX_SCRATCH_IB_SZ, GPU_CTX_SCRATCH_IB_PAGES);
+            if (drain_ok && tlb_ok)
+                dma_free(c->kib_cpu[i], GPU_CTX_SCRATCH_IB_PAGES);
+            c->kib_cpu[i] = NULL;
+            c->kib_pa[i] = 0;
+            c->kib_fence[i] = 0;
+        }
+        for (int i = 0; i < MAX_CTX_IBS; i++) {
+            if (!c->ibs[i].used) continue;
+            gpuvm_unmap(&c->vm, c->ibs[i].gpu_va, c->ibs[i].npages);
+            if (drain_ok && tlb_ok)
+                dma_free(c->ibs[i].cpu, c->ibs[i].npages);
+            c->ibs[i].used = 0;
         }
         if (drain_ok && tlb_ok)
             gpuvm_destroy(&c->vm);
@@ -413,7 +470,7 @@ static int ctx_destroy_locked(int slot, int unpin_live)
         if (c->live) {
             gart_ok = amdgpu_gart_unmap(c->ibs[i].gart_off, c->ibs[i].npages);
             if (!gart_ok) { gpu_mark_all_rings_failed("IB teardown GART TLB flush timeout"); tlb_ok = 0; }
-            else if (s_live_gart) vram_free(s_live_gart, c->ibs[i].gart_off, c->ibs[i].npages * GPU_PAGE_SIZE);
+            else if (drain_ok && s_live_gart) vram_free(s_live_gart, c->ibs[i].gart_off, c->ibs[i].npages * GPU_PAGE_SIZE);
         }
 #if AMDGPU_DIAG
         else if (c->vmid == 0u) gpuvm_unmap(&c->vm, c->ibs[i].gpu_va, c->ibs[i].npages);
@@ -429,13 +486,17 @@ static int ctx_destroy_locked(int slot, int unpin_live)
             if (c->live) {
                 gart_ok = amdgpu_gart_unmap(c->pins[i].gart_off, c->pins[i].npages);
                 if (!gart_ok) { gpu_mark_all_rings_failed("Pin teardown GART TLB flush timeout"); tlb_ok = 0; }
-                else if (s_live_gart) vram_free(s_live_gart, c->pins[i].gart_off, c->pins[i].npages * GPU_PAGE_SIZE);
+                else if (sdma_ok && s_live_gart) vram_free(s_live_gart, c->pins[i].gart_off, c->pins[i].npages * GPU_PAGE_SIZE);
             }
 #if AMDGPU_DIAG
             else if (c->vmid == 0u) gpuvm_unmap(&c->vm, c->pins[i].gpu_va, c->pins[i].npages);
 #endif
-            if (unpin_live && drain_ok && gart_ok && c->pins[i].pin_id) vm_unpin(c->pins[i].pin_id);
-            else if (c->live && c->pins[i].pin_id && (!drain_ok || !gart_ok)) gpu_quarantine_proc(destroyed_owner);
+            if (unpin_live && drain_ok && gart_ok && c->pins[i].pin_id) {
+                vm_unpin(c->pins[i].pin_id);
+            } else if (c->live && c->pins[i].pin_id && (!drain_ok || !gart_ok)) {
+                if (unpin_live && destroyed_owner) destroyed_owner->gpu_quar_pins++;
+                gpu_quarantine_proc(destroyed_owner);
+            }
             c->pins[i].used = 0;
         }
     }
@@ -730,8 +791,13 @@ u64 PetraGpuCreateContext(u64 *a)
        restrict to allow-listed untainted ramdisk executables unless locally opted in
        via 'gpu vmid0 allow'. */
     if (!s_vmid0_allow_all && !proc_has_trust_cap(g_proc, TRUST_CAP_VMID0)) {
-        kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 restricted to allow-listed system compute tools (run 'gpu vmid0 allow' locally to override)\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?");
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 restricted to allow-listed system compute tools (run 'gpu vmid0 allow' locally to override)%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         w32_set_err(5u);
         return 0;
     }
@@ -742,35 +808,60 @@ u64 PetraGpuCreateContext(u64 *a)
     kmutex_lock(&s_gpu_mtx);
     if (s_gpu_quiesced) goto deny;
     if (gpu_vmid_quarantine_active(0u)) {
-        kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 quarantined pending teardown drain\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?");
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 quarantined pending teardown drain%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
     /* VMID0 requires exclusive GPU ownership: deny if another process owns VMID0 or any VMID 1..7. */
     if (s_gpu_owner_proc && s_gpu_owner_proc != g_proc) {
-        kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 owned by pid %u (%s)\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
-                s_gpu_owner_proc->pid, s_gpu_owner_proc->name);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID0 owned by pid %u (%s)%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    s_gpu_owner_proc->pid, s_gpu_owner_proc->name,
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
     for (int i = 0; i < MAX_GPU_CTXS; i++) {
         if (s_ctxs[i] && s_ctxs[i]->used && s_ctxs[i]->owner != g_proc) {
-            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): GPU active in pid %u (vmid %u)\n",
-                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
-                    s_ctxs[i]->owner ? s_ctxs[i]->owner->pid : 0u, s_ctxs[i]->vmid);
+            static int s_l; static u64 s_t; static u32 s_s;
+            if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+                kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): GPU active in pid %u (vmid %u)%s\n",
+                        g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                        s_ctxs[i]->owner ? s_ctxs[i]->owner->pid : 0u, s_ctxs[i]->vmid,
+                        s_s ? " (rate-limited)" : "");
+                s_s = 0;
+            }
             goto deny;
         }
     }
     for (u32 v = 1u; v < 8u; v++) {
         if (gpu_vmid_quarantine_active(v)) {
-            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID %u quarantined pending teardown drain\n",
-                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?", v);
+            static int s_l; static u64 s_t; static u32 s_s;
+            if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+                kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): VMID %u quarantined pending teardown drain%s\n",
+                        g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?", v,
+                        s_s ? " (rate-limited)" : "");
+                s_s = 0;
+            }
             goto deny;
         }
     }
     if (gpu_proc_ctx_count(g_proc) >= GPU_MAX_PROC_CTXS) {
-        kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): per-process context limit reached (%d)\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?", GPU_MAX_PROC_CTXS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateContext denied for pid %u (%s): per-process context limit reached (%d)%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?", GPU_MAX_PROC_CTXS,
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
 
@@ -778,7 +869,12 @@ u64 PetraGpuCreateContext(u64 *a)
     for (int i = 0; i < MAX_GPU_CTXS; i++)
         if (!s_ctxs[i]) { slot = i; break; }
     if (slot < 0) {
-        kprintf("amdgpu: PetraGpuCreateContext: context table full (MAX_GPU_CTXS=%d)\n", MAX_GPU_CTXS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateContext: context table full (MAX_GPU_CTXS=%d)%s\n",
+                    MAX_GPU_CTXS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
 
@@ -841,26 +937,46 @@ u64 PetraGpuCreateVmContext(u64 *a)
     kmutex_lock(&s_gpu_mtx);
     if (s_gpu_quiesced) goto deny;
     if (gpu_vmid_quarantine_active(0u)) {
-        kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): VMID0 quarantined pending teardown drain\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?");
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): VMID0 quarantined pending teardown drain%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
     if (s_gpu_owner_proc && s_gpu_owner_proc != g_proc) {
-        kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): VMID0 owned by pid %u (%s)\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
-                s_gpu_owner_proc->pid, s_gpu_owner_proc->name);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): VMID0 owned by pid %u (%s)%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    s_gpu_owner_proc->pid, s_gpu_owner_proc->name,
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
     if (gpu_proc_ctx_count(g_proc) >= GPU_MAX_PROC_CTXS ||
         gpu_proc_vmid_count(g_proc) >= GPU_MAX_PROC_VMIDS) {
-        kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): per-process limit reached (%d ctx / %d vmid)\n",
-                g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
-                GPU_MAX_PROC_CTXS, GPU_MAX_PROC_VMIDS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateVmContext denied for pid %u (%s): per-process limit reached (%d ctx / %d vmid)%s\n",
+                    g_proc ? g_proc->pid : 0u, g_proc ? g_proc->name : "?",
+                    GPU_MAX_PROC_CTXS, GPU_MAX_PROC_VMIDS,
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
     u32 vmid = gpu_alloc_vmid();
     if (!vmid) {
-        kprintf("amdgpu: PetraGpuCreateVmContext denied: all VMIDs 1..7 active\n");
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateVmContext denied: all VMIDs 1..7 active%s\n",
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
 
@@ -868,7 +984,12 @@ u64 PetraGpuCreateVmContext(u64 *a)
     for (int i = 0; i < MAX_GPU_CTXS; i++)
         if (!s_ctxs[i]) { slot = i; break; }
     if (slot < 0) {
-        kprintf("amdgpu: PetraGpuCreateVmContext: context table full (MAX_GPU_CTXS=%d)\n", MAX_GPU_CTXS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuCreateVmContext: context table full (MAX_GPU_CTXS=%d)%s\n",
+                    MAX_GPU_CTXS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         goto deny;
     }
 
@@ -879,7 +1000,9 @@ u64 PetraGpuCreateVmContext(u64 *a)
     memset(&hw, 0, sizeof hw);
     int has_hw = amdgpu_probe(&hw) && hw.is_supported;
     if (has_hw) {
-        if (!amdgpu_live_ensure(1) || !ctx_alloc_arrays(c, 1, 0) || !gpuvm_create(&c->vm)) {
+        /* Bring up SDMA0 + MEC0; GFX0 initializes lazily on first PETRAGPU_RING_GFX
+           SubmitCs so pure-compute workloads (e.g. petrallm) do not depend on GFX0. */
+        if (!amdgpu_live_ensure(0) || !ctx_alloc_arrays(c, 1, 0) || !gpuvm_create(&c->vm)) {
             gpuvm_destroy(&c->vm);
             ctx_free_arrays(c);
             pages_free(c, GPU_CTX_PAGES);
@@ -959,7 +1082,12 @@ static u64 gpu_alloc_vram_sys(u64 h, u64 size, u64 align, int want_vis, int requ
     for (int i = 0; i < MAX_CTX_VRAM; i++)
         if (!c->vrams[i].used) { vslot = i; break; }
     if (vslot < 0) {
-        kprintf("amdgpu: VRAM table full (MAX_CTX_VRAM=%d)\n", MAX_CTX_VRAM);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: VRAM table full (MAX_CTX_VRAM=%d)%s\n",
+                    MAX_CTX_VRAM, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
@@ -972,9 +1100,14 @@ static u64 gpu_alloc_vram_sys(u64 h, u64 size, u64 align, int want_vis, int requ
             u64 total_free = (s_live_vram_vis ? s_live_vram_vis->free_bytes : 0ull) +
                              (s_live_vram_hi  ? s_live_vram_hi->free_bytes  : 0ull);
             if (total_free < size || total_free - size < GPU_DISP_VRAM_RESERVE) {
-                kprintf("amdgpu: VRAM alloc (%llu B) denied for pid %u: preserving %llu MB display headroom (free=%llu MB)\n",
-                        size, g_proc ? g_proc->pid : 0u,
-                        GPU_DISP_VRAM_RESERVE >> 20, total_free >> 20);
+                static int s_l; static u64 s_t; static u32 s_s;
+                if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+                    kprintf("amdgpu: VRAM alloc (%llu B) denied for pid %u: preserving %llu MB display headroom (free=%llu MB)%s\n",
+                            size, g_proc ? g_proc->pid : 0u,
+                            GPU_DISP_VRAM_RESERVE >> 20, total_free >> 20,
+                            s_s ? " (rate-limited)" : "");
+                    s_s = 0;
+                }
                 kmutex_unlock(&s_gpu_mtx);
                 return 0;
             }
@@ -1210,7 +1343,12 @@ u64 PetraGpuMapVram(u64 *a)
         }
     }
     if (mslot < 0) {
-        kprintf("amdgpu: BAR0 vmap table full (MAX_CTX_VMAPS=%d)\n", MAX_CTX_VMAPS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: BAR0 vmap table full (MAX_CTX_VMAPS=%d)%s\n",
+                    MAX_CTX_VMAPS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
@@ -1270,7 +1408,7 @@ static u64 vm_flags_to_pte(u64 flags)
 static int vmmap_find_free_and_check(const GpuCtx *c, u64 gpu_va, u64 bytes)
 {
     if (!c->vmmaps || !bytes || (gpu_va & 0xFFFull)) return -1;
-    if (gpu_va + bytes < gpu_va || gpu_va + bytes > (1ull << 48)) return -1;
+    if (gpu_va + bytes < gpu_va || gpu_va + bytes > GPU_VM_USER_LIMIT) return -1;
     int slot = -1;
     for (int i = 0; i < MAX_CTX_VMMAPS; i++) {
         if (!c->vmmaps[i].used) {
@@ -1282,8 +1420,14 @@ static int vmmap_find_free_and_check(const GpuCtx *c, u64 gpu_va, u64 bytes)
         if (gpu_va < m1 && gpu_va + bytes > m0)
             return -1;
     }
-    if (slot < 0)
-        kprintf("amdgpu: VMID1 mapping table full (MAX_CTX_VMMAPS=%d)\n", MAX_CTX_VMMAPS);
+    if (slot < 0) {
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: VMID1 mapping table full (MAX_CTX_VMMAPS=%d)%s\n",
+                    MAX_CTX_VMMAPS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
+    }
     return slot;
 }
 
@@ -1329,6 +1473,7 @@ u64 PetraGpuVmMapVram(u64 *a)
     c->vmmaps[mslot].gpu_va = gpu_va;
     c->vmmaps[mslot].vram_pa = vram_off;
     c->vmmaps[mslot].npages = npages;
+    c->vmmaps[mslot].vm_flags = flags;
     if (c->live) s_vmid_dirty[c->vmid] = 1;
     kmutex_unlock(&s_gpu_mtx);
     return 1;
@@ -1352,8 +1497,13 @@ u64 PetraGpuVmMapUser(u64 *a)
     int mslot = vmmap_find_free_and_check(c, gpu_va, bytes);
     if (mslot < 0) { kmutex_unlock(&s_gpu_mtx); return 0; }
     if (gpu_proc_pin_count(g_proc) >= GPU_MAX_PROC_PINS) {
-        kprintf("amdgpu: PetraGpuVmMapUser denied for pid %u: per-process GPU pin limit reached (%u)\n",
-                g_proc ? g_proc->pid : 0u, GPU_MAX_PROC_PINS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuVmMapUser denied for pid %u: per-process GPU pin limit reached (%u)%s\n",
+                    g_proc ? g_proc->pid : 0u, GPU_MAX_PROC_PINS,
+                    s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
@@ -1373,6 +1523,7 @@ u64 PetraGpuVmMapUser(u64 *a)
     c->vmmaps[mslot].gpu_va = gpu_va;
     c->vmmaps[mslot].vram_pa = 0;
     c->vmmaps[mslot].npages = npages;
+    c->vmmaps[mslot].vm_flags = flags;
     c->pin_count++;
     if (c->live) s_vmid_dirty[c->vmid] = 1;
     kmutex_unlock(&s_gpu_mtx);
@@ -1558,15 +1709,40 @@ u64 PetraGpuSubmitCs(u64 *a)
             return 0;
         u64 ib_bytes = (u64)kibs[i].dw_count * 4ull;
         if (kibs[i].ib_va + ib_bytes < kibs[i].ib_va ||
-            kibs[i].ib_va + ib_bytes > (1ull << 48))
+            kibs[i].ib_va + ib_bytes > GPU_VM_USER_LIMIT)
             return 0;
     }
 
     kmutex_lock(&s_gpu_mtx);
+    if (s_gpu_quiesced) { kmutex_unlock(&s_gpu_mtx); return 0; }
     GpuCtx *c = ctx_lookup(h);
     if (!c || c->vmid < 1u || c->vmid >= 8u) {
         kmutex_unlock(&s_gpu_mtx);
         return 0;
+    }
+
+    /* H1: if lazy GFX0 init is needed while MEC0 has queued compute work, drain MEC0
+       without holding s_gpu_mtx so KIQ MAP_QUEUES does not stall behind long compute
+       batches or hold s_gpu_mtx across a multi-second wait. */
+    if (ring == PETRAGPU_RING_GFX && c->live && !s_gfx_ready) {
+        u32 cgen = c->gen;
+        if (s_mec_ready && !s_mec_failed && s_mec_fence_seq &&
+            !mec0_wait_fence_ex(s_mec_fence_seq, 0u, 1, 0)) {
+            u64 drain_seq = s_mec_fence_seq;
+            kmutex_unlock(&s_gpu_mtx);
+            (void)mec0_wait_fence_ex(drain_seq, 5000, 1, 0);
+            kmutex_lock(&s_gpu_mtx);
+            if (s_gpu_quiesced) { kmutex_unlock(&s_gpu_mtx); return 0; }
+            c = ctx_lookup(h);
+            if (!c || c->gen != cgen || c->vmid < 1u || c->vmid >= 8u) {
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+        }
+        if (!s_gfx_ready && !amdgpu_gfx0_init()) {
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
     }
 
     const u64 req_pte = GPU_PTE_VALID | GPU_PTE_EXE;
@@ -1592,8 +1768,15 @@ u64 PetraGpuSubmitCs(u64 *a)
                 return 0;
             }
         }
-        if (ring == PETRAGPU_RING_GFX) c->used_gfx = 1;
-        else c->used_mec = 1;
+        if (ring == PETRAGPU_RING_GFX) {
+            if (!s_gfx_ready) {
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+            c->used_gfx = 1;
+        } else {
+            c->used_mec = 1;
+        }
         ok = (ring == PETRAGPU_RING_GFX)
              ? gfx0_submit_ibs(c->vmid, kibs, count, &seq)
              : mec0_submit_ibs(c->vmid, kibs, count, &seq);
@@ -1647,14 +1830,38 @@ u64 PetraGpuPinHost(u64 *a)
 
     kmutex_lock(&s_gpu_mtx);
     GpuCtx *c = ctx_lookup(h);
-    if (!c || c->vmid != 0u) { kmutex_unlock(&s_gpu_mtx); return 0; }
+    if (!c) { kmutex_unlock(&s_gpu_mtx); return 0; }
     int pslot = -1;
     for (int i = 0; i < MAX_CTX_PINS; i++)
         if (!c->pins[i].used) { pslot = i; break; }
-    if (pslot < 0) { kmutex_unlock(&s_gpu_mtx); return 0; }
+    if (pslot < 0) {
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuPinHost: pin table full (MAX_CTX_PINS=%d)%s\n",
+                    MAX_CTX_PINS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
+        kmutex_unlock(&s_gpu_mtx);
+        return 0;
+    }
     if (gpu_proc_pin_count(g_proc) >= GPU_MAX_PROC_PINS) {
-        kprintf("amdgpu: PetraGpuPinHost denied for pid %u: per-process GPU pin limit reached (%u)\n",
-                g_proc ? g_proc->pid : 0u, GPU_MAX_PROC_PINS);
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuPinHost denied for pid %u: per-process GPU pin limit reached (%u)%s\n",
+                    g_proc ? g_proc->pid : 0u, GPU_MAX_PROC_PINS, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
+        kmutex_unlock(&s_gpu_mtx);
+        return 0;
+    }
+    if (c->vmid >= 1u && (npages * PAGE_SIZE > GPU_MAX_PROC_GART_BYTES ||
+        gpu_proc_gart_bytes(g_proc) + npages * PAGE_SIZE > GPU_MAX_PROC_GART_BYTES)) {
+        static int s_l; static u64 s_t; static u32 s_s;
+        if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+            kprintf("amdgpu: PetraGpuPinHost denied for pid %u: per-process GART cap (%llu MB) exceeded%s\n",
+                    g_proc ? g_proc->pid : 0u, GPU_MAX_PROC_GART_BYTES >> 20, s_s ? " (rate-limited)" : "");
+            s_s = 0;
+        }
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
@@ -1669,21 +1876,35 @@ u64 PetraGpuPinHost(u64 *a)
             kmutex_unlock(&s_gpu_mtx);
             return 0;
         }
-        if (!amdgpu_gart_map_user(goff, g_proc->as, uva, npages)) {
-            vram_free(s_live_gart, goff, npages * GPU_PAGE_SIZE);
-            vm_unpin(pin_id);
+        int gmap = amdgpu_gart_map_user(goff, g_proc->as, uva, npages);
+        if (gmap <= 0) {
+            if (gmap < 0) {
+                /* TLB flush timed out: fail closed, keep GART span and host pages pinned. */
+                gpu_mark_all_rings_failed("PinHost GART TLB flush timeout");
+                if (g_proc) g_proc->gpu_quar_pins++;
+                gpu_quarantine_proc(g_proc);
+            } else {
+                vram_free(s_live_gart, goff, npages * GPU_PAGE_SIZE);
+                vm_unpin(pin_id);
+            }
             kmutex_unlock(&s_gpu_mtx);
             return 0;
         }
-        gva = s_gart_start + goff;
+        /* VMID 1..7 gets a tagged SDMA-only DMA handle outside 48-bit GPUVM space so
+           it can never collide with PetraGpuVmMap* addresses or be accessed by shaders. */
+        gva = (c->vmid == 0u) ? (s_gart_start + goff) : (GPU_VM_PIN_TAG + goff);
     } else {
 #if AMDGPU_DIAG
-        gva = c->host_next;
-        u64 flags = GPU_PTE_READ | GPU_PTE_WRITE | GPU_PTE_MTYPE_NV10(GPU_MTYPE_CC);
-        if (!gpuvm_map_user(&c->vm, gva, g_proc->as, uva, npages, flags)) {
-            vm_unpin(pin_id);
-            kmutex_unlock(&s_gpu_mtx);
-            return 0;
+        if (c->vmid == 0u) {
+            gva = c->host_next;
+            u64 flags = GPU_PTE_READ | GPU_PTE_WRITE | GPU_PTE_MTYPE_NV10(GPU_MTYPE_CC);
+            if (!gpuvm_map_user(&c->vm, gva, g_proc->as, uva, npages, flags)) {
+                vm_unpin(pin_id);
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+        } else {
+            gva = GPU_VM_PIN_TAG + (c->host_next - CTX_HOST_BASE);
         }
         c->host_next += (npages + 1) * PAGE_SIZE;
 #else
@@ -1693,6 +1914,7 @@ u64 PetraGpuPinHost(u64 *a)
 #endif
     }
     c->pins[pslot].used = 1;
+    c->pins[pslot].draining = 0;
     c->pins[pslot].pin_id = pin_id;
     c->pins[pslot].gpu_va = gva;
     c->pins[pslot].gart_off = goff;
@@ -1710,31 +1932,119 @@ u64 PetraGpuUnpinHost(u64 *a)
     u64 h = a[0], gva = a[1];
     kmutex_lock(&s_gpu_mtx);
     GpuCtx *c = ctx_lookup(h);
-    if (!c || c->vmid != 0u) { kmutex_unlock(&s_gpu_mtx); return 0; }
-    for (int i = 0; i < MAX_CTX_PINS; i++) {
-        if (c->pins[i].used && c->pins[i].gpu_va == gva) {
-            if (c->live) {
-                if (!amdgpu_gart_unmap(c->pins[i].gart_off, c->pins[i].npages)) {
-                    gpu_mark_all_rings_failed("UnpinHost GART TLB flush timeout");
-                    kmutex_unlock(&s_gpu_mtx);
-                    return 0;
-                }
-                if (s_live_gart)
-                    vram_free(s_live_gart, c->pins[i].gart_off, c->pins[i].npages * GPU_PAGE_SIZE);
-            }
-#if AMDGPU_DIAG
-            else {
-                gpuvm_unmap(&c->vm, gva, c->pins[i].npages);
-            }
-#endif
-            vm_unpin(c->pins[i].pin_id);
-            if (c->pin_count) c->pin_count--;
-            c->pins[i].used = 0;
+    if (!c) { kmutex_unlock(&s_gpu_mtx); return 0; }
+    int pslot = -1;
+    for (int i = 0; i < MAX_CTX_PINS; i++)
+        if (c->pins[i].used && c->pins[i].gpu_va == gva) { pslot = i; break; }
+    if (pslot < 0 || c->pins[pslot].draining) { kmutex_unlock(&s_gpu_mtx); return 0; }
+
+    /* Mark draining before unlocking so concurrent PetraGpuSubmitCopy cannot start
+       new SDMA0 transfers against this pin, and capture the fixed last_sdma_seq once
+       so continuous copies on other pins cannot extend our wait into a false timeout. */
+    c->pins[pslot].draining = 1;
+    int target_pin_id = c->pins[pslot].pin_id;
+    u32 cgen = c->gen;
+    Process *own = c->owner;
+    u32 wait_seq = (c->live && c->used_sdma) ? c->last_sdma_seq : 0u;
+    u64 deadline = time_us() + 5000000ull;
+
+    while (c->live && wait_seq && !sdma0_wait_host_fence_ex(wait_seq, 0u, 1, 0)) {
+        u64 now = time_us();
+        if (now >= deadline) {
+            gpu_quarantine_proc(own);
             kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        u32 rem_ms = (u32)((deadline - now + 999ull) / 1000ull);
+        if (rem_ms > 5000u) rem_ms = 5000u;
+        kmutex_unlock(&s_gpu_mtx);
+        int ok = sdma0_wait_host_fence_ex(wait_seq, rem_ms, 1, 0);
+        kmutex_lock(&s_gpu_mtx);
+        if (!ok) {
+            gpu_quarantine_proc(own);
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        c = ctx_lookup(h);
+        if (!c || c->gen != cgen) { kmutex_unlock(&s_gpu_mtx); return 0; }
+        pslot = -1;
+        for (int i = 0; i < MAX_CTX_PINS; i++)
+            if (c->pins[i].used && c->pins[i].pin_id == target_pin_id) { pslot = i; break; }
+        if (pslot < 0) { kmutex_unlock(&s_gpu_mtx); return 0; }
+    }
+
+    if (c->live) {
+        if (!amdgpu_gart_unmap(c->pins[pslot].gart_off, c->pins[pslot].npages)) {
+            gpu_mark_all_rings_failed("UnpinHost GART TLB flush timeout");
+            gpu_quarantine_proc(own);
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        if (s_live_gart)
+            vram_free(s_live_gart, c->pins[pslot].gart_off, c->pins[pslot].npages * GPU_PAGE_SIZE);
+    }
+#if AMDGPU_DIAG
+    else if (c->vmid == 0u) {
+        gpuvm_unmap(&c->vm, gva, c->pins[pslot].npages);
+    }
+#endif
+    vm_unpin(c->pins[pslot].pin_id);
+    if (c->pin_count) c->pin_count--;
+    c->pins[pslot].used = 0;
+    c->pins[pslot].draining = 0;
+    kmutex_unlock(&s_gpu_mtx);
+    return 1;
+}
+
+/* Resolve a copy endpoint [va, va + bytes) for SDMA0.
+   - VMID 0: validated against owned VRAM/GART ranges; returns raw MC address.
+   - VMID 1..7: resolves either a tagged SDMA host pin (c->pins[]) to GART MC or
+     a mapped VRAM range (c->vmmaps[], enforcing PETRAGPU_VM_WRITE when writing)
+     to physical VRAM MC. */
+static int ctx_resolve_sdma_mc(const GpuCtx *c, u64 va, u64 bytes, int need_write, u64 *mc_out)
+{
+    if (!bytes || va + bytes < va) return 0;
+    if (c->vmid == 0u) {
+        if (c->live) {
+            if (!ctx_range_valid(c, va, bytes)) return 0;
+            if (mc_out) *mc_out = va;
             return 1;
         }
+#if AMDGPU_DIAG
+        if ((gpuvm_lookup(&c->vm, va) & GPU_PTE_VALID) &&
+            (gpuvm_lookup(&c->vm, va + bytes - 1ull) & GPU_PTE_VALID)) {
+            if (mc_out) *mc_out = va;
+            return 1;
+        }
+#endif
+        return 0;
     }
-    kmutex_unlock(&s_gpu_mtx);
+    if (va >= GPU_VM_PIN_TAG) {
+        for (int i = 0; i < MAX_CTX_PINS; i++) {
+            if (c->pins[i].used && !c->pins[i].draining && va >= c->pins[i].gpu_va &&
+                va + bytes <= c->pins[i].gpu_va + c->pins[i].npages * PAGE_SIZE) {
+                if (mc_out) *mc_out = c->live
+                    ? (s_gart_start + c->pins[i].gart_off + (va - c->pins[i].gpu_va))
+                    : va;
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (c->vmmaps) {
+        for (int i = 0; i < MAX_CTX_VMMAPS; i++) {
+            if (c->vmmaps[i].used && !c->vmmaps[i].is_user &&
+                va >= c->vmmaps[i].gpu_va &&
+                va + bytes <= c->vmmaps[i].gpu_va + c->vmmaps[i].npages * GPU_PAGE_SIZE) {
+                if (need_write && !(c->vmmaps[i].vm_flags & PETRAGPU_VM_WRITE))
+                    return 0;
+                if (mc_out) *mc_out = c->live
+                    ? (s_fb_start + c->vmmaps[i].vram_pa + (va - c->vmmaps[i].gpu_va))
+                    : va;
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 
@@ -1751,17 +2061,20 @@ u64 PetraGpuSubmitCopy(u64 *a)
         u64 n = bytes - off;
         if (n > (16ull << 20)) n = 16ull << 20;
         kmutex_lock(&s_gpu_mtx);
-        GpuCtx *c = ctx_lookup(h);
-        if (!c || c->vmid != 0u) { kmutex_unlock(&s_gpu_mtx); return 0; }
+        GpuCtx *c = s_gpu_quiesced ? NULL : ctx_lookup(h);
+        if (!c) { kmutex_unlock(&s_gpu_mtx); return 0; }
         if (c->live) {
+            u64 src_mc = 0, dst_mc = 0;
             if (!s_sdma_ready || s_sdma_failed ||
-                !ctx_range_valid(c, src_va + off, n) || !ctx_range_valid(c, dst_va + off, n)) {
+                !ctx_resolve_sdma_mc(c, src_va + off, n, 0, &src_mc) ||
+                !ctx_resolve_sdma_mc(c, dst_va + off, n, 1, &dst_mc)) {
                 kmutex_unlock(&s_gpu_mtx);
                 return 0;
             }
             _mm_sfence();
             c->used_sdma = 1;
-            seq = (u64)sdma0_submit_copy_host_fence(dst_va + off, src_va + off, n);
+            seq = (u64)sdma0_submit_copy_host_fence(dst_mc, src_mc, n);
+            if (seq) c->last_sdma_seq = (u32)seq;
             kmutex_unlock(&s_gpu_mtx);
             if (!seq) return 0;
             off += n;
@@ -1769,8 +2082,8 @@ u64 PetraGpuSubmitCopy(u64 *a)
                 return 0;
         } else {
 #if AMDGPU_DIAG
-            int sim_ok = (gpuvm_lookup(&c->vm, src_va) & GPU_PTE_VALID) &&
-                         (gpuvm_lookup(&c->vm, dst_va) & GPU_PTE_VALID);
+            int sim_ok = ctx_resolve_sdma_mc(c, src_va, bytes, 0, NULL) &&
+                         ctx_resolve_sdma_mc(c, dst_va, bytes, 1, NULL);
             if (sim_ok) {
                 seq = ++c->fence_seq;
                 sdma52_emit_copy_linear(&c->sdma, src_va, dst_va, (u32)bytes);
@@ -1793,11 +2106,17 @@ u64 PetraGpuSubmitCopy(u64 *a)
 }
 
 /* Check a kernel copy of a ring-3 dispatch descriptor and clear the GFX10.3
-   PRIV/DEBUG_MODE bits of COMPUTE_PGM_RSRC1 (VMID0 safety). 1 = may be emitted. */
+   PRIV/DEBUG_MODE bits of COMPUTE_PGM_RSRC1. 1 = may be emitted. */
 static int dispatch_desc_check(const GpuCtx *c, PetraGpuDispatchAbi *d)
 {
     if (!d->shader_va || (d->shader_va & 0xFFu) || (d->num_user_sgprs & 0xFFu) > 16u) return 0;
     d->rsrc1 &= ~(AMD_COMPUTE_PGM_RSRC1_PRIV | AMD_COMPUTE_PGM_RSRC1_DEBUG_MODE);
+    if (c->vmid >= 1u) {
+        if (d->shader_va >= GPU_VM_USER_LIMIT || d->shader_va + 256ull > GPU_VM_USER_LIMIT)
+            return 0;
+        return (gpuvm_lookup(&c->vm, d->shader_va) & (GPU_PTE_VALID | GPU_PTE_EXE)) ==
+               (GPU_PTE_VALID | GPU_PTE_EXE);
+    }
     if (c->live)
         return ctx_range_valid(c, d->shader_va, 256);
 #if AMDGPU_DIAG
@@ -1807,14 +2126,106 @@ static int dispatch_desc_check(const GpuCtx *c, PetraGpuDispatchAbi *d)
 #endif
 }
 
+/* Lazily allocate and map the 4 kernel-owned read-only/executable scratch IBs into
+   a live VMID 1..7 context's GPUVM, then acquire an idle round-robin slot (looping
+   under s_gpu_mtx after any unlocked fence wait so concurrent threads cannot race
+   onto an active IB slot). Caller holds s_gpu_mtx. */
+static int ctx_vm_acquire_kib(u64 h, GpuCtx **c_inout, u32 *slot_out, int *unlocked_out)
+{
+    if (unlocked_out) *unlocked_out = 0;
+    GpuCtx *c = *c_inout;
+    if (!s_mec_ready || s_mec_failed)
+        return 0;
+    if (!c->kib_cpu[0]) {
+        u64 pte = GPU_PTE_EXE | GPU_PTE_READ | GPU_PTE_MTYPE_NV10(GPU_MTYPE_UC);
+        for (int i = 0; i < GPU_CTX_SCRATCH_IBS; i++) {
+            u64 pa = 0;
+            u32 *cpu = (u32 *)dma_alloc(GPU_CTX_SCRATCH_IB_PAGES, 1, DMA_HIGH | DMA_ZERO, &pa);
+            u64 gva = GPU_VM_KIB_BASE + (u64)i * GPU_CTX_SCRATCH_IB_SZ;
+            if (!cpu || !gpuvm_map_host(&c->vm, gva, pa, GPU_CTX_SCRATCH_IB_PAGES, pte)) {
+                if (cpu) dma_free(cpu, GPU_CTX_SCRATCH_IB_PAGES);
+                for (int j = 0; j < i; j++) {
+                    gpuvm_unmap(&c->vm, GPU_VM_KIB_BASE + (u64)j * GPU_CTX_SCRATCH_IB_SZ, GPU_CTX_SCRATCH_IB_PAGES);
+                    dma_free(c->kib_cpu[j], GPU_CTX_SCRATCH_IB_PAGES);
+                    c->kib_cpu[j] = NULL;
+                    c->kib_pa[j] = 0;
+                }
+                return 0;
+            }
+            c->kib_cpu[i] = cpu;
+            c->kib_pa[i] = pa;
+            c->kib_fence[i] = 0;
+        }
+        s_vmid_dirty[c->vmid] = 1;
+    }
+
+    u32 cgen = c->gen;
+    u64 deadline = time_us() + 5000000ull;
+    for (;;) {
+        if (!s_mec_ready || s_mec_failed)
+            return 0;
+        u32 slot = c->kib_next & (GPU_CTX_SCRATCH_IBS - 1u);
+        if (!c->kib_fence[slot] || mec0_wait_fence_ex(c->kib_fence[slot], 0u, 1, 0)) {
+            *c_inout = c;
+            *slot_out = slot;
+            return 1;
+        }
+        u64 now = time_us();
+        if (now >= deadline) return 0;
+        u32 rem_ms = (u32)((deadline - now + 999ull) / 1000ull);
+        if (rem_ms > 5000u) rem_ms = 5000u;
+        u64 wait_seq = c->kib_fence[slot];
+        if (unlocked_out) *unlocked_out = 1;
+        kmutex_unlock(&s_gpu_mtx);
+        int ok = mec0_wait_fence_ex(wait_seq, rem_ms, 1, 0);
+        kmutex_lock(&s_gpu_mtx);
+        if (!ok) return 0;
+        c = ctx_lookup(h);
+        if (!c || c->gen != cgen || !c->live || c->vmid < 1u || !c->kib_cpu[0])
+            return 0;
+    }
+}
+
+static int ctx_vm_submit_kib_dw(GpuCtx *c, u32 slot, u32 dw_count, u64 *seq_out)
+{
+    if (!dw_count || dw_count > (u32)(GPU_CTX_SCRATCH_IB_SZ / 4ull))
+        return 0;
+    _mm_sfence();
+    if (s_vmid_pdb2_pa[c->vmid] != c->vm.pdb2_pa) {
+        if (!amdgpu_vmid_set_pd(c->vmid, c->vm.pdb2_pa)) {
+            gpu_mark_all_rings_failed("SubmitBatch VMID TLB flush timeout");
+            return 0;
+        }
+    }
+    PetraGpuCsIbAbi cs_ib;
+    cs_ib.ib_va    = GPU_VM_KIB_BASE + (u64)slot * GPU_CTX_SCRATCH_IB_SZ;
+    cs_ib.dw_count = dw_count;
+    cs_ib.flags    = 0u;
+    c->used_mec = 1;
+    u64 seq = 0;
+    if (!mec0_submit_ibs(c->vmid, &cs_ib, 1u, &seq))
+        return 0;
+    c->kib_fence[slot] = seq;
+    c->kib_next++;
+    if (seq > c->last_mec_seq) c->last_mec_seq = seq;
+    if (seq_out) *seq_out = seq;
+    return 1;
+}
+
 static PetraGpuDispatchAbi *batch_buf_get(void)
 {
     PetraGpuDispatchAbi *b = s_batch_buf;
     s_batch_buf = NULL;
     if (!b) {
         b = (PetraGpuDispatchAbi *)pages_alloc(GPU_BATCH_BUF_PAGES, 0);
-        if (!b) kprintf("amdgpu: PetraGpuSubmitBatch: no memory for the %llu-page descriptor copy\n",
-                        (u64)GPU_BATCH_BUF_PAGES);
+        if (!b) {
+            static int s_l; static u64 s_t; static u32 s_s;
+            if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+                kprintf("amdgpu: PetraGpuSubmitBatch: no memory for the %llu-page descriptor copy%s\n",
+                        (u64)GPU_BATCH_BUF_PAGES, s_s ? " (rate-limited)" : "");
+                s_s = 0;
+            }
+        }
     }
     return b;
 }
@@ -1838,12 +2249,27 @@ u64 PetraGpuSubmitDispatch(u64 *a)
     u64 seq = 0;
     int ok = 0;
     kmutex_lock(&s_gpu_mtx);
-    GpuCtx *c = ctx_lookup(h);
+    GpuCtx *c = s_gpu_quiesced ? NULL : ctx_lookup(h);
     if (c && c->vmid == 0u && dispatch_desc_check(c, &d)) {
         if (c->live) {
             c->used_mec = 1;
             ok = mec0_submit_dispatch_ex(&d, fence_out != 0, &seq, 0);
             mec0_flush();
+        } else {
+#if AMDGPU_DIAG
+            seq = ++c->fence_seq;
+            ok = 1;
+#endif
+        }
+    } else if (c && c->vmid >= 1u && dispatch_desc_check(c, &d)) {
+        if (c->live) {
+            u32 slot = 0;
+            int unlocked = 0;
+            if (ctx_vm_acquire_kib(h, &c, &slot, &unlocked) &&
+                (!unlocked || dispatch_desc_check(c, &d))) {
+                u32 dw = mec0_compile_ib(&d, 1u, c->kib_cpu[slot], (u32)(GPU_CTX_SCRATCH_IB_SZ / 4ull));
+                ok = ctx_vm_submit_kib_dw(c, slot, dw, &seq);
+            }
         } else {
 #if AMDGPU_DIAG
             seq = ++c->fence_seq;
@@ -1877,7 +2303,7 @@ u64 PetraGpuSubmitBatch(u64 *a)
     u64 seq = 0;
     int ok = 0;
     kmutex_lock(&s_gpu_mtx);
-    GpuCtx *c = ctx_lookup(h);
+    GpuCtx *c = s_gpu_quiesced ? NULL : ctx_lookup(h);
     if (c && c->vmid == 0u) {
         ok = 1;
         for (u32 i = 0; ok && i < count; i++)
@@ -1891,6 +2317,29 @@ u64 PetraGpuSubmitBatch(u64 *a)
                     mec0_commit();
             }
             mec0_flush();
+        } else if (ok) {
+#if AMDGPU_DIAG
+            seq = ++c->fence_seq;
+#else
+            ok = 0;
+#endif
+        }
+    } else if (c && c->vmid >= 1u) {
+        ok = 1;
+        for (u32 i = 0; ok && i < count; i++)
+            ok = dispatch_desc_check(c, &d[i]);
+        if (ok && c->live) {
+            u32 slot = 0;
+            int unlocked = 0;
+            ok = ctx_vm_acquire_kib(h, &c, &slot, &unlocked);
+            if (ok && unlocked) {
+                for (u32 i = 0; ok && i < count; i++)
+                    ok = dispatch_desc_check(c, &d[i]);
+            }
+            if (ok) {
+                u32 dw = mec0_compile_ib(d, count, c->kib_cpu[slot], (u32)(GPU_CTX_SCRATCH_IB_SZ / 4ull));
+                ok = ctx_vm_submit_kib_dw(c, slot, dw, &seq);
+            }
         } else if (ok) {
 #if AMDGPU_DIAG
             seq = ++c->fence_seq;
@@ -2000,7 +2449,7 @@ u64 PetraGpuWriteVram(u64 *a)
     int ok = 0;
     u64 seq = 0;
     kmutex_lock(&s_gpu_mtx);
-    GpuCtx *c = ctx_lookup(h);
+    GpuCtx *c = s_gpu_quiesced ? NULL : ctx_lookup(h);
     if (c && c->vmid == 0u) {
         if (c->live) {
             if (ctx_range_valid(c, dst_gva, bytes)) {
@@ -2044,6 +2493,48 @@ u64 PetraGpuWriteVram(u64 *a)
             if (ok && fence_out) seq = ++c->fence_seq;
 #endif
         }
+    } else if (c && c->vmid >= 1u && dst_gva + bytes >= dst_gva && dst_gva + bytes <= GPU_VM_USER_LIMIT) {
+        const u64 req_pte = GPU_PTE_VALID | GPU_PTE_WRITE;
+        u64 p_start = dst_gva & ~(GPU_PAGE_SIZE - 1ull);
+        u64 p_end   = (dst_gva + bytes - 1ull) & ~(GPU_PAGE_SIZE - 1ull);
+        int pages_ok = 1;
+        for (u64 p = p_start; p <= p_end; p += GPU_PAGE_SIZE) {
+            if ((gpuvm_lookup(&c->vm, p) & req_pte) != req_pte) { pages_ok = 0; break; }
+        }
+        if (pages_ok && c->live) {
+            u32 slot = 0;
+            int unlocked = 0;
+            if (ctx_vm_acquire_kib(h, &c, &slot, &unlocked)) {
+                if (unlocked) {
+                    for (u64 p = p_start; p <= p_end; p += GPU_PAGE_SIZE) {
+                        if ((gpuvm_lookup(&c->vm, p) & req_pte) != req_pte) { pages_ok = 0; break; }
+                    }
+                }
+                if (pages_ok) {
+                    const u32 *src_dw = (const u32 *)kb;
+                    u32 total_dw = (u32)(bytes >> 2), done = 0, n = 0;
+                    u32 *out = c->kib_cpu[slot];
+                    while (done < total_dw) {
+                        u32 chunk = total_dw - done;
+                        if (chunk > 256u) chunk = 256u;
+                        u64 cur_dst = dst_gva + ((u64)done << 2);
+                        out[n++] = PM4_TYPE3(PM4_OP_WRITE_DATA, 3u + chunk);
+                        out[n++] = PM4_WRITE_DATA_DST_TC_L2 | PM4_WRITE_DATA_WR_CONFIRM;
+                        out[n++] = (u32)cur_dst;
+                        out[n++] = (u32)(cur_dst >> 32);
+                        for (u32 j = 0; j < chunk; j++) out[n++] = src_dw[done + j];
+                        done += chunk;
+                    }
+                    while (n & 7u) out[n++] = PM4_NOP_SINGLE_DW;
+                    ok = ctx_vm_submit_kib_dw(c, slot, n, &seq);
+                }
+            }
+        } else if (pages_ok) {
+#if AMDGPU_DIAG
+            ok = 1;
+            if (fence_out) seq = ++c->fence_seq;
+#endif
+        }
     }
     kmutex_unlock(&s_gpu_mtx);
     batch_buf_put(kb);
@@ -2072,19 +2563,27 @@ u64 PetraGpuCreateIB(u64 *a)
     kmutex_lock(&s_gpu_mtx);
     GpuCtx *c = ctx_lookup(h);
     int islot = -1;
-    if (c && c->vmid == 0u) {
+    if (c) {
         for (int i = 0; i < MAX_CTX_IBS; i++)
             if (!c->ibs[i].used) { islot = i; break; }
-        if (islot < 0)
-            kprintf("amdgpu: PetraGpuCreateIB: IB table full (MAX_CTX_IBS=%u)\n", MAX_CTX_IBS);
+        if (islot < 0) {
+            static int s_l; static u64 s_t; static u32 s_s;
+            if (gpu_log_allow(&s_l, &s_t, &s_s)) {
+                kprintf("amdgpu: PetraGpuCreateIB: IB table full (MAX_CTX_IBS=%u)%s\n",
+                        MAX_CTX_IBS, s_s ? " (rate-limited)" : "");
+                s_s = 0;
+            }
+        }
     }
     int ok = (islot >= 0);
     for (u32 i = 0; ok && i < count; i++)
         ok = dispatch_desc_check(c, &d[i]);
     if (ok) {
         u32 dw_count = mec0_compile_ib(d, count, NULL, 0);
-        if (dw_count && dw_count <= 0xFFFFFu) {
-            u64 npages = ((u64)dw_count * 4ull + PAGE_SIZE - 1ull) / PAGE_SIZE;
+        u64 npages = dw_count ? (((u64)dw_count * 4ull + PAGE_SIZE - 1ull) / PAGE_SIZE) : 0ull;
+        int size_ok = (dw_count && dw_count <= 0xFFFFFu &&
+                       (c->vmid == 0u || npages * GPU_PAGE_SIZE <= GPU_CTX_USER_IB_STRIDE));
+        if (size_ok) {
             u64 pa = 0;
             u32 *cpu = (u32 *)dma_alloc(npages, 1, DMA_HIGH | DMA_ZERO, &pa);
             if (cpu) {
@@ -2093,7 +2592,14 @@ u64 PetraGpuCreateIB(u64 *a)
                 int mapped = 0;
                 if (wrote == dw_count) {
                     _mm_sfence();
-                    if (c->live) {
+                    if (c->vmid >= 1u) {
+                        gva = GPU_CTX_USER_IB_BASE + (u64)islot * GPU_CTX_USER_IB_STRIDE;
+                        u64 flags = GPU_PTE_EXE | GPU_PTE_READ | GPU_PTE_MTYPE_NV10(GPU_MTYPE_UC);
+                        if (gpuvm_map_host(&c->vm, gva, pa, npages, flags)) {
+                            if (c->live) s_vmid_dirty[c->vmid] = 1;
+                            mapped = 1;
+                        }
+                    } else if (c->live) {
                         if (s_live_gart && vram_alloc(s_live_gart, npages * GPU_PAGE_SIZE, GPU_PAGE_SIZE, &goff)) {
                             if (amdgpu_gart_map_dma(goff, pa, npages, 0)) {
                                 gva = s_gart_start + goff;
@@ -2115,13 +2621,15 @@ u64 PetraGpuCreateIB(u64 *a)
                     }
                 }
                 if (mapped) {
-                    c->ibs[islot].used     = 1;
-                    c->ibs[islot].cpu      = cpu;
-                    c->ibs[islot].pa       = pa;
-                    c->ibs[islot].npages   = npages;
-                    c->ibs[islot].gpu_va   = gva;
-                    c->ibs[islot].gart_off = goff;
-                    c->ibs[islot].dw_count = dw_count;
+                    c->ibs[islot].used       = 1;
+                    c->ibs[islot].draining   = 0;
+                    c->ibs[islot].cpu        = cpu;
+                    c->ibs[islot].pa         = pa;
+                    c->ibs[islot].npages     = npages;
+                    c->ibs[islot].gpu_va     = gva;
+                    c->ibs[islot].gart_off   = goff;
+                    c->ibs[islot].dw_count   = dw_count;
+                    c->ibs[islot].last_fence = 0;
                     ib_handle = (u64)(islot + 1);
                 } else if (cpu) {
                     dma_free(cpu, npages);
@@ -2145,25 +2653,46 @@ u64 PetraGpuSubmitIB(u64 *a)
     u64 seq = 0;
     int ok = 0;
     kmutex_lock(&s_gpu_mtx);
-    GpuCtx *c = ctx_lookup(h);
-    if (c && c->vmid == 0u && c->ibs[ib_h - 1].used) {
+    GpuCtx *c = s_gpu_quiesced ? NULL : ctx_lookup(h);
+    if (c && c->ibs[ib_h - 1].used && !c->ibs[ib_h - 1].draining) {
         GpuCtxIb *ib = &c->ibs[ib_h - 1];
         if (c->live) {
-            if (mec0_ensure_space_ex(16u, 0)) {
-                c->used_mec = 1;
-                mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
-                mec0_push((u32)(ib->gpu_va & ~3ull));
-                mec0_push((u32)(ib->gpu_va >> 32));
-                mec0_push(PM4_IB_VALID | (ib->dw_count & 0xFFFFFu)); /* VMID = 0 */
-                s_mec_static_init = 0;
-                if (fence_out) {
-                    seq = ++s_mec_fence_seq;
-                    mec0_release_mem64(mec0_fence_mc(), seq);
-                    mec0_commit();
-                } else {
-                    mec0_flush();
+            if (c->vmid == 0u) {
+                if (mec0_ensure_space_ex(16u, 0)) {
+                    c->used_mec = 1;
+                    mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
+                    mec0_push((u32)(ib->gpu_va & ~3ull));
+                    mec0_push((u32)(ib->gpu_va >> 32));
+                    mec0_push(PM4_IB_VALID | (ib->dw_count & 0xFFFFFu)); /* VMID = 0 */
+                    s_mec_static_init = 0;
+                    if (fence_out) {
+                        seq = ++s_mec_fence_seq;
+                        mec0_release_mem64(mec0_fence_mc(), seq);
+                        mec0_commit();
+                        ib->last_fence = seq;
+                        if (seq > c->last_mec_seq) c->last_mec_seq = seq;
+                    } else {
+                        ib->last_fence = 0; /* force barrier fence on DestroyIB */
+                        mec0_flush();
+                    }
+                    ok = 1;
                 }
-                ok = 1;
+            } else {
+                if (s_vmid_pdb2_pa[c->vmid] != c->vm.pdb2_pa &&
+                    !amdgpu_vmid_set_pd(c->vmid, c->vm.pdb2_pa)) {
+                    gpu_mark_all_rings_failed("SubmitIB VMID TLB flush timeout");
+                } else {
+                    PetraGpuCsIbAbi cs_ib;
+                    cs_ib.ib_va    = ib->gpu_va;
+                    cs_ib.dw_count = ib->dw_count;
+                    cs_ib.flags    = 0u;
+                    c->used_mec = 1;
+                    ok = mec0_submit_ibs(c->vmid, &cs_ib, 1u, &seq);
+                    if (ok) {
+                        ib->last_fence = seq;
+                        if (seq > c->last_mec_seq) c->last_mec_seq = seq;
+                    }
+                }
             }
         } else {
 #if AMDGPU_DIAG
@@ -2189,12 +2718,64 @@ u64 PetraGpuDestroyIB(u64 *a)
     if (ib_h < 1 || ib_h > MAX_CTX_IBS) return 0;
     kmutex_lock(&s_gpu_mtx);
     GpuCtx *c = ctx_lookup(h);
-    if (!c || c->vmid != 0u || !c->ibs[ib_h - 1].used) {
+    if (!c || !c->ibs[ib_h - 1].used || c->ibs[ib_h - 1].draining) {
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
     GpuCtxIb *ib = &c->ibs[ib_h - 1];
-    if (c->live) {
+    ib->draining = 1;
+    u32 *target_cpu = ib->cpu;
+    u32 cgen = c->gen;
+    if (c->live && c->used_mec) {
+        u64 wait_seq = ib->last_fence;
+        if (!wait_seq) {
+            /* Unfenced VMID 0 SubmitIB: emit a fresh MEC0 barrier fence before unmap/free. */
+            wait_seq = mec0_emit_barrier_fence();
+            if (!wait_seq) {
+                ib->draining = 0;
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+            ib->last_fence = wait_seq;
+        }
+        u64 deadline = time_us() + 5000000ull;
+        while (!mec0_wait_fence_ex(wait_seq, 0u, 1, 0)) {
+            u64 now = time_us();
+            if (now >= deadline) {
+                ib->draining = 0;
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+            u32 rem_ms = (u32)((deadline - now + 999ull) / 1000ull);
+            if (rem_ms > 5000u) rem_ms = 5000u;
+            kmutex_unlock(&s_gpu_mtx);
+            int ok = mec0_wait_fence_ex(wait_seq, rem_ms, 1, 0);
+            kmutex_lock(&s_gpu_mtx);
+            c = ctx_lookup(h);
+            if (!c || c->gen != cgen || !c->ibs[ib_h - 1].used || c->ibs[ib_h - 1].cpu != target_cpu) {
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+            ib = &c->ibs[ib_h - 1];
+            if (!ok) {
+                ib->draining = 0;
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+        }
+    }
+    if (c->vmid >= 1u) {
+        gpuvm_unmap(&c->vm, ib->gpu_va, ib->npages);
+        if (c->live) {
+            if (!amdgpu_flush_gcvm_tlb(c->vmid)) {
+                gpu_mark_all_rings_failed("DestroyIB VMID TLB flush timeout");
+                /* Keep ib->used=1 & draining=1 so fixed VA slot and DMA pages are retained. */
+                kmutex_unlock(&s_gpu_mtx);
+                return 0;
+            }
+            s_vmid_dirty[c->vmid] = 0;
+        }
+    } else if (c->live) {
         if (!amdgpu_gart_unmap(ib->gart_off, ib->npages)) {
             gpu_mark_all_rings_failed("DestroyIB GART TLB flush timeout");
             kmutex_unlock(&s_gpu_mtx);
@@ -2210,6 +2791,7 @@ u64 PetraGpuDestroyIB(u64 *a)
 #endif
     dma_free(ib->cpu, ib->npages);
     ib->used = 0;
+    ib->draining = 0;
     kmutex_unlock(&s_gpu_mtx);
     return 1;
 }

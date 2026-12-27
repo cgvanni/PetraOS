@@ -164,6 +164,8 @@ EXPORTS
     NtClose
     NtDelayExecution
     NtWaitForSingleObject
+    NtReadFile
+    NtWriteFile
 
     ; 32-bit kernel32 compatibility exports (resolved via pe_ntdll_fallback)
     InterlockedIncrement=ntdll32_InterlockedIncrement

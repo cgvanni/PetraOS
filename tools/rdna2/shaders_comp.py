@@ -796,6 +796,144 @@ def build_wm_capture_uv():
     return a.resolve()
 
 
+def _emit_bilerp_chan(a, v_out, shift, vp00, vp01, vp10, vp11,
+                      v_wx0, v_wx1, s_wy0, s_wy1, vt0, vt1, vt2):
+    """Bilinearly interpolate one 8-bit channel (at bit offset `shift`) of 4 BGRA pixels.
+    Computes exact rounded 8-bit fixed-point lerp:
+      top = (c00 * wx0 + c01 * wx1 + 128) >> 8
+      bot = (c10 * wx0 + c11 * wx1 + 128) >> 8
+      res = (top * wy0 + bot * wy1 + 128) >> 8
+    Exact identity on solid colors for all c in [0..255] and fx, fy in [0..255]."""
+    if shift == 0:
+        a.v_and_b32(vt0, LIT, vp00, lit=0xFF)
+        a.v_and_b32(vt1, LIT, vp01, lit=0xFF)
+    else:
+        a.v_lshrrev_b32(vt0, IMM(shift), vp00)
+        a.v_and_b32(vt0, LIT, vt0, lit=0xFF)
+        a.v_lshrrev_b32(vt1, IMM(shift), vp01)
+        a.v_and_b32(vt1, LIT, vt1, lit=0xFF)
+    a.v_mul_u32_u24(vt0, V(vt0), v_wx0)
+    a.v_mul_u32_u24(vt1, V(vt1), v_wx1)
+    a.v_add_nc_u32(vt0, V(vt0), vt1)
+    a.v_add_nc_u32(vt0, LIT, vt0, lit=128)
+    a.v_lshrrev_b32(vt0, IMM(8), vt0)
+
+    if shift == 0:
+        a.v_and_b32(vt1, LIT, vp10, lit=0xFF)
+        a.v_and_b32(vt2, LIT, vp11, lit=0xFF)
+    else:
+        a.v_lshrrev_b32(vt1, IMM(shift), vp10)
+        a.v_and_b32(vt1, LIT, vt1, lit=0xFF)
+        a.v_lshrrev_b32(vt2, IMM(shift), vp11)
+        a.v_and_b32(vt2, LIT, vt2, lit=0xFF)
+    a.v_mul_u32_u24(vt1, V(vt1), v_wx0)
+    a.v_mul_u32_u24(vt2, V(vt2), v_wx1)
+    a.v_add_nc_u32(vt1, V(vt1), vt2)
+    a.v_add_nc_u32(vt1, LIT, vt1, lit=128)
+    a.v_lshrrev_b32(vt1, IMM(8), vt1)
+
+    a.v_mul_u32_u24(vt0, S(s_wy0), vt0)
+    a.v_mul_u32_u24(vt1, S(s_wy1), vt1)
+    a.v_add_nc_u32(vt0, V(vt0), vt1)
+    a.v_add_nc_u32(vt0, LIT, vt0, lit=128)
+    if shift == 0:
+        a.v_lshrrev_b32(v_out, IMM(8), vt0)
+    else:
+        a.v_lshrrev_b32(vt0, IMM(8), vt0)
+        a.v_lshlrev_b32(vt0, IMM(shift), vt0)
+        a.v_or_b32(v_out, V(v_out), vt0)
+
+
+def build_wm_scale_blit():
+    """Bilinear 2D upscale/blit from logical BGRA8888 surface to native scanout rect.
+    grid = (ceil(rect_w/32), rect_h, 1), local = (32, 1, 1).
+    USER_SGPR = 13, TGID_X_EN = 1, TGID_Y_EN = 1:
+      s[0:1] = dst_base (dst_mc + (dst_y0*dst_pitch + dst_x0)*4)
+      s[2:3] = src_base (logical VRAM surface base at (0,0))
+      s4     = dst_stride_bytes
+      s5     = src_stride_bytes
+      s6     = rect_w
+      s7     = src_max_x (src_w - 1)
+      s8     = src_max_y (src_h - 1)
+      s9     = u0_fp     (16.16 starting source X coord for lx = 0)
+      s10    = v0_fp     (16.16 starting source Y coord for tgid_y = 0)
+      s11    = step_x_fp (16.16 source X increment per dst pixel; fits in u24)
+      s12    = step_y_fp (16.16 source Y increment per dst row)
+      s13    = tgid_x
+      s14    = tgid_y
+    VGPRS=1 (v0..v13), SGPRS=2 (s0..s21)."""
+    a = Asm()
+    _emit_mask_x(a, 6, 13, 1, 2, 15, "done")
+
+    # dst_row = dst_base + tgid_y * dst_stride
+    a.s_mul_i32(15, 14, 4)
+    a.s_add_u32(0, 0, 15); a.s_addc_u32(1, 1, IMM(0))
+
+    # sv = min(v0_fp + tgid_y * step_y_fp, src_max_y << 16)
+    a.s_mul_i32(15, 14, 12)
+    a.s_add_u32(15, 10, 15)
+    a.s_lshl_b32(16, 8, IMM(16))
+    a.s_cmp_lt_u32(15, 16)
+    a.s_cbranch_scc1("sv_ok")
+    a.s_mov_b32(15, 16)
+    a.label("sv_ok")
+
+    # s16 = y0, s17 = wy1 (0..255), s18 = wy0 (1..256), s19 = y1 = min(y0 + 1, src_max_y)
+    a.s_lshr_b32(16, 15, IMM(16))
+    a.s_lshr_b32(17, 15, IMM(8))
+    a.s_and_b32(17, 17, LIT, lit=0xFF)
+    a.s_sub_u32(18, LIT, 17, lit=256)
+    a.s_add_u32(19, 16, IMM(1))
+    a.s_cmp_lt_u32(19, 8)
+    a.s_cbranch_scc1("y1_ok")
+    a.s_mov_b32(19, 8)
+    a.label("y1_ok")
+
+    # s[20:21] = src_row0 = src_base + y0 * src_stride
+    # s[2:3]   = src_row1 = src_base + y1 * src_stride
+    a.s_mul_i32(15, 16, 5)
+    a.s_add_u32(20, 2, 15); a.s_addc_u32(21, 3, IMM(0))
+    a.s_mul_i32(15, 19, 5)
+    a.s_add_u32(2, 2, 15); a.s_addc_u32(3, 3, IMM(0))
+
+    # s15 = max_u_fp = src_max_x << 16
+    a.s_lshl_b32(15, 7, IMM(16))
+
+    # v2 = lx * 4 (dst byte off)
+    # v3 = vu = min(u0_fp + lx * step_x_fp, max_u_fp)
+    a.v_lshlrev_b32(2, IMM(2), 1)
+    a.v_mul_u32_u24(3, S(11), 1)
+    a.v_add_nc_u32(3, S(9), 3)
+    a.v_min_u32(3, S(15), 3)
+
+    # v4 = x0, v5 = wx1 (0..255), v6 = wx0 (1..256), v7 = x1 = min(x0 + 1, src_max_x)
+    a.v_lshrrev_b32(4, IMM(16), 3)
+    a.v_lshrrev_b32(5, IMM(8), 3)
+    a.v_and_b32(5, LIT, 5, lit=0xFF)
+    a.v_sub_nc_u32(6, LIT, 5, lit=256)
+    a.v_add_nc_u32(7, IMM(1), 4)
+    a.v_min_u32(7, S(7), 7)
+    a.v_lshlrev_b32(4, IMM(2), 4)
+    a.v_lshlrev_b32(7, IMM(2), 7)
+
+    # Load 2x2 neighborhood (v8=p00, v9=p01, v10=p10, v11=p11)
+    a.global_load_dword(8, 4, 20)
+    a.global_load_dword(9, 7, 20)
+    a.global_load_dword(10, 4, 2)
+    a.global_load_dword(11, 7, 2)
+    a.s_waitcnt(0)
+
+    # Bilinear interpolate B, G, R into v13 (scratch: v3, v4, v7)
+    _emit_bilerp_chan(a, 13, 0,  8, 9, 10, 11, 6, 5, 18, 17, 3, 4, 7)
+    _emit_bilerp_chan(a, 13, 8,  8, 9, 10, 11, 6, 5, 18, 17, 3, 4, 7)
+    _emit_bilerp_chan(a, 13, 16, 8, 9, 10, 11, 6, 5, 18, 17, 3, 4, 7)
+
+    a.global_store_dword(2, 13, 0, glc=1)
+    a.label("done")
+    a.s_endpgm()
+    return a.resolve()
+
+
 COMP_SHADER_SPECS = [
     ("k_gfx1030_wm_blit_rect",    "WM_BLIT_RECT",    build_wm_blit_rect,    8,  0x0000),
     ("k_gfx1030_wm_shadow_rect",  "WM_SHADOW_RECT",  build_wm_shadow_rect,  14, 0x0400),
@@ -804,4 +942,5 @@ COMP_SHADER_SPECS = [
     ("k_gfx1030_wm_cursor_blend", "WM_CURSOR_BLEND", build_wm_cursor_blend, 8,  0x1000),
     ("k_gfx1030_wm_capture_y",    "WM_CAPTURE_Y",    build_wm_capture_y,    8,  0x1400),
     ("k_gfx1030_wm_capture_uv",   "WM_CAPTURE_UV",   build_wm_capture_uv,   10, 0x1800),
+    ("k_gfx1030_wm_scale_blit",   "WM_SCALE_BLIT",   build_wm_scale_blit,   13, 0x1C00),
 ]

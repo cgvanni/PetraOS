@@ -239,36 +239,35 @@ u64 SetClipboardData(u64 *a)
     return hmem;
 }
 
+static u64 clip_deliver(GuiProc *gp, const void *src, u32 bytes)
+{
+    if (!bytes || bytes > CLIP_MAX_SIZE) return 0;
+    if (!gp->clip_uva || !w32_hset_size(gp->clip_uva, bytes)) {
+        gp->clip_uva = w32_halloc(CLIP_MAX_SIZE);
+        if (!gp->clip_uva) return fail(ERROR_NOT_ENOUGH_MEMORY);
+        if (!w32_hset_size(gp->clip_uva, bytes)) return 0;
+    }
+    if (!uok(gp->clip_uva, bytes, 1)) return 0;
+    memcpy((void *)gp->clip_uva, src, bytes);
+    return gp->clip_uva;
+}
+
 u64 GetClipboardData(u64 *a)
 {
     GuiProc *gp = gp_get();
     u32 fmt = (u32)a[0];
     if (!gp) return 0;
-    if (!gp->clip_uva) {
-        gp->clip_uva = w32_valloc(CLIP_MAX_SIZE);
-        if (!gp->clip_uva) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    }
     if (fmt == CF_TEXT || fmt == CF_OEMTEXT) {
         if (!s_clip_has_text) return 0;
-        u32 bytes = s_clip_text_len + 1;
-        if (!uok(gp->clip_uva, bytes, 1)) return 0;
-        memcpy((void *)gp->clip_uva, s_clip_text, bytes);
-        return gp->clip_uva;
+        return clip_deliver(gp, s_clip_text, s_clip_text_len + 1u);
     }
     if (fmt == CF_UNICODETEXT) {
         if (!s_clip_has_text) return 0;
-        u32 bytes = (s_clip_wtext_len + 1) * 2;
-        if (!uok(gp->clip_uva, bytes, 1)) return 0;
-        memcpy((void *)gp->clip_uva, s_clip_wtext, bytes);
-        return gp->clip_uva;
+        return clip_deliver(gp, s_clip_wtext, (s_clip_wtext_len + 1u) * 2u);
     }
     for (int i = 0; i < CLIP_MAX_FMTS; i++) {
-        if (s_clip_custom[i].used && s_clip_custom[i].fmt == fmt) {
-            u32 bytes = s_clip_custom[i].size;
-            if (!uok(gp->clip_uva, bytes, 1)) return 0;
-            memcpy((void *)gp->clip_uva, s_clip_cbuf + s_clip_custom[i].off, bytes);
-            return gp->clip_uva;
-        }
+        if (s_clip_custom[i].used && s_clip_custom[i].fmt == fmt)
+            return clip_deliver(gp, s_clip_cbuf + s_clip_custom[i].off, s_clip_custom[i].size);
     }
     return 0;
 }

@@ -5,6 +5,11 @@
 
 static constexpr uint32_t GPU_QT_Q8_BF16 = 0x100u; /* GPU-only: Q6_K -> int8 weights + BF16 half-block scales (d * scale rounded to BF16) */
 static constexpr uint32_t GPU_QT_Q6_BF16 = 0x101u; /* GPU-only: the Q8_BF16 weights in 6 bits, 896-byte tile per wave and block */
+static constexpr uint64_t PETRALLM_ARENA_GVA = 0x0000010000000000ull; /* 2 MB-aligned isolated GPUVM base */
+
+typedef uint64_t (*FnGpuCreateVmCtx)(uint64_t);
+typedef int      (*FnGpuVmMapVram)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+typedef int      (*FnGpuVmUnmap)(uint64_t, uint64_t, uint64_t);
 
 struct GpuMatrix {
     uint64_t qs4_va = 0;
@@ -26,10 +31,12 @@ struct GpuMoeStack {
 struct PetraGpuEngine {
     HMODULE             mod = nullptr;
     FnGpuGetInfo        get_info = nullptr;
-    FnGpuCreateCtx      create_ctx = nullptr;
+    FnGpuCreateVmCtx    create_vm_ctx = nullptr;
     FnGpuDestroyCtx     destroy_ctx = nullptr;
     FnGpuAllocVram      alloc_vram = nullptr;
     FnGpuFreeVram       free_vram = nullptr;
+    FnGpuVmMapVram      vm_map_vram = nullptr;
+    FnGpuVmUnmap        vm_unmap = nullptr;
     FnGpuPinHost        pin_host = nullptr;
     FnGpuUnpinHost      unpin_host = nullptr;
     FnGpuSubmitCopy     submit_copy = nullptr;
@@ -55,6 +62,7 @@ struct PetraGpuEngine {
     }
 
     /* Single VRAM arena + single pinned 16 MB Host staging buffer */
+    uint64_t arena_vpa = 0;
     uint64_t arena_va = 0;
     uint64_t arena_size = 0;
     uint64_t arena_cur = 0;
@@ -172,10 +180,12 @@ struct PetraGpuEngine {
         mod = LoadLibraryA("petragpu.dll");
         if (!mod) return false;
         get_info        = (FnGpuGetInfo)GetProcAddress(mod, "PetraGpuGetInfo");
-        create_ctx      = (FnGpuCreateCtx)GetProcAddress(mod, "PetraGpuCreateContext");
+        create_vm_ctx   = (FnGpuCreateVmCtx)GetProcAddress(mod, "PetraGpuCreateVmContext");
         destroy_ctx     = (FnGpuDestroyCtx)GetProcAddress(mod, "PetraGpuDestroyContext");
         alloc_vram      = (FnGpuAllocVram)GetProcAddress(mod, "PetraGpuAllocVram");
         free_vram       = (FnGpuFreeVram)GetProcAddress(mod, "PetraGpuFreeVram");
+        vm_map_vram     = (FnGpuVmMapVram)GetProcAddress(mod, "PetraGpuVmMapVram");
+        vm_unmap        = (FnGpuVmUnmap)GetProcAddress(mod, "PetraGpuVmUnmap");
         pin_host        = (FnGpuPinHost)GetProcAddress(mod, "PetraGpuPinHost");
         unpin_host      = (FnGpuUnpinHost)GetProcAddress(mod, "PetraGpuUnpinHost");
         submit_copy     = (FnGpuSubmitCopy)GetProcAddress(mod, "PetraGpuSubmitCopy");
@@ -183,14 +193,15 @@ struct PetraGpuEngine {
         submit_batch    = (FnGpuSubmitBatch)GetProcAddress(mod, "PetraGpuSubmitBatch");
         wait_fence      = (FnGpuWaitFence)GetProcAddress(mod, "PetraGpuWaitFence");
         map_fence       = (FnGpuMapFence)GetProcAddress(mod, "PetraGpuMapFence");
-        if (!get_info || !create_ctx || !destroy_ctx || !alloc_vram || !free_vram ||
-            !pin_host || !unpin_host || !submit_copy || !submit_dispatch || !wait_fence)
+        if (!get_info || !create_vm_ctx || !destroy_ctx || !alloc_vram || !free_vram ||
+            !vm_map_vram || !vm_unmap || !pin_host || !unpin_host || !submit_copy ||
+            !submit_dispatch || !wait_fence)
             return false;
 
         if (!get_info(&info, sizeof(info)) || !info.present)
             return false;
 
-        ctx = create_ctx();
+        ctx = create_vm_ctx(0);
         if (!ctx) return false;
 
         fence_page = nullptr;
@@ -200,13 +211,21 @@ struct PetraGpuEngine {
 
         arena_size = (required_vram + (2ull << 20) - 1) & ~((2ull << 20) - 1);
         arena_cur  = 0;
+        arena_vpa  = 0;
+        arena_va   = 0;
         gpu_err = false;
         gpu_err_reported = false;
-        if (!alloc_vram(ctx, arena_size, 2ull << 20, &arena_va) || !arena_va) {
+        if (!alloc_vram(ctx, arena_size, 2ull << 20, &arena_vpa) || !arena_vpa) {
             printf("petrallm: PetraGpuAllocVram(%llu MB) failed\n", (unsigned long long)(arena_size >> 20));
             shutdown();
             return false;
         }
+        if (!vm_map_vram(ctx, PETRALLM_ARENA_GVA, arena_vpa, arena_size, PETRAGPU_VM_WRITE | PETRAGPU_VM_EXE)) {
+            printf("petrallm: PetraGpuVmMapVram(%llu MB) failed\n", (unsigned long long)(arena_size >> 20));
+            shutdown();
+            return false;
+        }
+        arena_va = PETRALLM_ARENA_GVA;
         stage_cpu = (uint8_t *)VirtualAlloc(nullptr, (SIZE_T)stage_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!stage_cpu) { shutdown(); return false; }
         memset(stage_cpu, 0, (size_t)stage_size);
@@ -349,7 +368,8 @@ struct PetraGpuEngine {
         fence_page = nullptr;
         if (ctx) {
             if (stage_gva) { unpin_host(ctx, stage_gva); stage_gva = 0; }
-            if (arena_va)  { free_vram(ctx, arena_va);   arena_va = 0; }
+            if (arena_va)  { vm_unmap(ctx, arena_va, arena_size); arena_va = 0; }
+            if (arena_vpa) { free_vram(ctx, arena_vpa); arena_vpa = 0; }
             destroy_ctx(ctx);
             ctx = 0;
         }

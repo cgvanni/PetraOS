@@ -563,6 +563,7 @@ u64 GetClassInfoExW(u64 *a)
 
 /* DDE lParam packing helpers (used for single-instance shell open messages). */
 #define MAX_DDE_LPARAM 32
+typedef char dde_handles_fit[(H_DDE0 >= H_PIPE_END && H_DDE0 + MAX_DDE_LPARAM <= H_DDE_END) ? 1 : -1];
 typedef struct DdeSlot { int used; u64 lo, hi; } DdeSlot;
 static DdeSlot s_dde_slots[MAX_DDE_LPARAM];
 
@@ -573,7 +574,7 @@ u64 PackDDElParam(u64 *a)
             s_dde_slots[i].used = 1;
             s_dde_slots[i].lo = a[1];
             s_dde_slots[i].hi = a[2];
-            return 0xD0000ull + (u64)i;
+            return H_DDE0 + (u64)i;
         }
     }
     return 0;
@@ -582,8 +583,8 @@ u64 PackDDElParam(u64 *a)
 u64 UnpackDDElParam(u64 *a)
 {
     u64 h = a[1];
-    if (h >= 0xD0000ull && h < 0xD0000ull + MAX_DDE_LPARAM) {
-        DdeSlot *s = &s_dde_slots[h - 0xD0000ull];
+    if (h >= H_DDE0 && h < H_DDE0 + MAX_DDE_LPARAM) {
+        DdeSlot *s = &s_dde_slots[h - H_DDE0];
         if (!s->used) return 0;
         if (a[2]) { if (!uok(a[2], 8, 1)) return 0; *(u64 *)a[2] = s->lo; }
         if (a[3]) { if (!uok(a[3], 8, 1)) return 0; *(u64 *)a[3] = s->hi; }
@@ -597,9 +598,9 @@ u64 UnpackDDElParam(u64 *a)
 u64 ReuseDDElParam(u64 *a)
 {
     u64 h = a[0];
-    if (h >= 0xD0000ull && h < 0xD0000ull + MAX_DDE_LPARAM && s_dde_slots[h - 0xD0000ull].used) {
-        s_dde_slots[h - 0xD0000ull].lo = a[3];
-        s_dde_slots[h - 0xD0000ull].hi = a[4];
+    if (h >= H_DDE0 && h < H_DDE0 + MAX_DDE_LPARAM && s_dde_slots[h - H_DDE0].used) {
+        s_dde_slots[h - H_DDE0].lo = a[3];
+        s_dde_slots[h - H_DDE0].hi = a[4];
         return h;
     }
     u64 b[3] = { a[2], a[3], a[4] };
@@ -609,8 +610,8 @@ u64 ReuseDDElParam(u64 *a)
 u64 FreeDDElParam(u64 *a)
 {
     u64 h = a[1];
-    if (h >= 0xD0000ull && h < 0xD0000ull + MAX_DDE_LPARAM)
-        s_dde_slots[h - 0xD0000ull].used = 0;
+    if (h >= H_DDE0 && h < H_DDE0 + MAX_DDE_LPARAM)
+        s_dde_slots[h - H_DDE0].used = 0;
     return 1;
 }
 

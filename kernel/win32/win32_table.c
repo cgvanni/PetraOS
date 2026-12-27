@@ -1722,6 +1722,7 @@ const SysEntry g_syscalls[] = {
     { "ole32.dll", "_PetraXaOk6", xa_ok },
     { "cfgmgr32.dll", "DevGetObjectProperties", stub_e_notimpl },
     { "cfgmgr32.dll", "DevFreeObjectProperties", stub_zero },
+    { "mscoree.dll", "CLRCreateInstance", CLRCreateInstance },
 };
 const u32 g_nsyscalls = (u32)ARRAY_LEN(g_syscalls);
 

@@ -80,10 +80,23 @@ static void ensure_kheap_procs(void)
     _InterlockedExchange(&g_kheap_init, 1);
 }
 
+static __forceinline int uheap_ptr_valid_range(LPCVOID p)
+{
+    ULONG64 a = (ULONG64)p;
+    if (a >= KHEAP_LO && a < KHEAP_HI)
+        return (a & 15u) == 0u && a >= KHEAP_LO + 16u;
+    /* Direct VirtualAlloc blocks (UHEAP_LARGE_CLS) live in [KHEAP_HI, X64_VALLOC_END)
+       and always sit at page_base + 32, so lpMem - 32 is on the same mapped page. */
+    if (a >= KHEAP_HI && a < 0x0000003000000000ULL)
+        return (a & 0xFFFu) == 0x20u;
+    return 0;
+}
+
 static __forceinline int uheap_is_kernel(LPCVOID p)
 {
     ULONG64 a = (ULONG64)p;
-    return a >= KHEAP_LO && a < KHEAP_HI && (((const UHEAP_HDR *)p)[-1].magic_cls >> 32) != UHEAP_MAGIC;
+    return a >= KHEAP_LO + 16u && a < KHEAP_HI && (a & 15u) == 0u &&
+           (((const UHEAP_HDR *)p)[-1].magic_cls >> 32) != UHEAP_MAGIC;
 }
 
 static LPVOID kheap_alloc(HANDLE heap, DWORD flags, SIZE_T bytes)
@@ -250,6 +263,10 @@ LPVOID WINAPI HeapAlloc(HANDLE hHeap, DWORD dwFlags, SIZE_T dwBytes)
 BOOL WINAPI HeapFree(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem)
 {
     if (!lpMem) return TRUE;
+    if (!uheap_ptr_valid_range(lpMem)) {
+        nt_set_last_error(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (uheap_is_kernel(lpMem)) {
         ensure_kheap_procs();
         return g_pKHeapFree ? g_pKHeapFree(hHeap, dwFlags, lpMem) : FALSE;
@@ -294,7 +311,7 @@ BOOL WINAPI HeapFree(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem)
 
 SIZE_T WINAPI HeapSize(HANDLE hHeap, DWORD dwFlags, LPCVOID lpMem)
 {
-    if (!lpMem) return (SIZE_T)-1;
+    if (!lpMem || !uheap_ptr_valid_range(lpMem)) return (SIZE_T)-1;
     if (uheap_is_kernel(lpMem)) {
         ensure_kheap_procs();
         return g_pKHeapSize ? g_pKHeapSize(hHeap, dwFlags, lpMem) : (SIZE_T)-1;
@@ -306,7 +323,7 @@ SIZE_T WINAPI HeapSize(HANDLE hHeap, DWORD dwFlags, LPCVOID lpMem)
 
 LPVOID WINAPI HeapReAlloc(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem, SIZE_T dwBytes)
 {
-    if (!lpMem) {
+    if (!lpMem || !uheap_ptr_valid_range(lpMem)) {
         nt_set_last_error(ERROR_INVALID_PARAMETER);
         return NULL;
     }

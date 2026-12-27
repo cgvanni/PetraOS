@@ -21,9 +21,10 @@
 #define MAX_FIND       64
 #define MAX_MAP        4096
 #define MAX_VIEW       4096
+#define MAX_PIPE_ENDS  512
 typedef char file_handles_fit[(H_FILE0 + 4ull * MAX_OPEN <= H_MAP0 && H_MAP0 + 4ull * MAX_MAP <= H_MAP_END &&
+                               H_PIPE0 >= H_IOCP_END && H_PIPE0 + 4ull * MAX_PIPE_ENDS <= H_PIPE_END &&
                                H_FIND0 + 4ull * MAX_FIND <= 0x600) ? 1 : -1];
-#define MAX_PIPE_ENDS  128
 #define MAX_DLL_DIRS   16
 #define MAX_PATH       260
 #define IO_PAGES       256                      /* kernel buffer per call: 1 MB    */

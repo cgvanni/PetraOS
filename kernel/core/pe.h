@@ -272,7 +272,7 @@ enum { LIM_FILES, LIM_FINDS, LIM_MAPS, LIM_VIEWS, LIM_PIPES, LIM_SYNC, LIM_THREA
 /* Explicit per-capability trust bits granted ONLY to allow-listed built-in
    ramdisk executables that cannot load foreign code. Cleared permanently if
    the process loads a non-ramdisk DLL or creates/protects executable memory. */
-#define TRUST_CAP_VMID0    (1u << 0)           /* petrallm, gpu3dprobe, ggufbench */
+#define TRUST_CAP_VMID0    (1u << 0)           /* gpu3dprobe, ggufbench (petrallm uses isolated VMID 1..7) */
 #define TRUST_CAP_DISPLAY  (1u << 1)           /* settings.exe */
 #define TRUST_CAP_RECORDER (1u << 2)           /* recorder.exe (still requires desktop_is_rec_pid) */
 #define TRUST_CAP_AGENT    (1u << 3)           /* chat.exe: reads and drives the windows of other programs */
@@ -492,6 +492,8 @@ void    w32_set_err(u32 e);
 u64     w32_valloc(u64 size);                  /* VirtualAlloc(NULL, size, commit, read/write); 0 = failed */
 u64     w32_vreserve(u64 size, u32 prot);      /* VirtualAlloc(NULL, size, MEM_RESERVE, prot); 0 = failed */
 int     w32_vfree(u64 base);                   /* VirtualFree(base, 0, MEM_RELEASE) */
+u64     w32_halloc(u64 size);                  /* kernel process-heap block (GlobalSize/LocalSize-compatible) */
+int     w32_hset_size(u64 p, u64 size);        /* update requested size of a kernel heap block within capacity */
 int     w32_region_overlaps(u64 base, u64 size); /* 1 if [base, base+size) overlaps any VirtualAlloc region */
 int     builtin_dll(const char *name);         /* built-in DLL index or -1         */
 u64     builtin_fn(int dll, const char *fn);   /* thunk address or 0; dll -1 = any */

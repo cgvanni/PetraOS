@@ -36,6 +36,7 @@
 #define COMP_SH_CURSOR_OFF  (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_CURSOR_BLEND_OFF)
 #define COMP_SH_CAP_Y_OFF   (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_CAPTURE_Y_OFF)
 #define COMP_SH_CAP_UV_OFF  (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_CAPTURE_UV_OFF)
+#define COMP_SH_SCALE_OFF   (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_SCALE_BLIT_OFF)
 typedef char comp_shader_region_fits[(COMP_SHADER_TOTAL_BYTES <= (STAGE_COMP_LUT_OFF - STAGE_COMP_CODE_OFF)) ? 1 : -1];
 
 /* Compositor LUT slots inside STAGE_COMP_LUT_OFF (32 KB). */
@@ -63,6 +64,7 @@ typedef char comp_shader_region_fits[(COMP_SHADER_TOTAL_BYTES <= (STAGE_COMP_LUT
 #define RSRC1_CURSOR        RSRC1_MAKE(COMP_SHADER_WM_CURSOR_BLEND_VGPRS, COMP_SHADER_WM_CURSOR_BLEND_SGPRS)
 #define RSRC1_CAP_Y         RSRC1_MAKE(COMP_SHADER_WM_CAPTURE_Y_VGPRS,    COMP_SHADER_WM_CAPTURE_Y_SGPRS)
 #define RSRC1_CAP_UV        RSRC1_MAKE(COMP_SHADER_WM_CAPTURE_UV_VGPRS,   COMP_SHADER_WM_CAPTURE_UV_SGPRS)
+#define RSRC1_SCALE         RSRC1_MAKE(COMP_SHADER_WM_SCALE_BLIT_VGPRS,   COMP_SHADER_WM_SCALE_BLIT_SGPRS)
 #define RSRC2_2D(usgpr)     (((u32)(usgpr) << COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT) | \
                              COMPUTE_PGM_RSRC2_TGID_X_EN | COMPUTE_PGM_RSRC2_TGID_Y_EN)
 
@@ -71,12 +73,14 @@ static u32 s_disp_pipe;             /* active DCN 3.0 HUBP pipe (0..5) */
 static u32 s_disp_otg;              /* active DCN 3.0 OTG (0..5) */
 static u32 s_disp_w, s_disp_h, s_disp_pitch;
 static u32 s_native_w, s_native_h;  /* native panel/UEFI GOP resolution */
-static u32 s_orig_vp_dim, s_orig_scl_mode, s_orig_dscl_ctrl, s_orig_autocal;
-static u32 s_orig_rec_st, s_orig_rec_sz, s_orig_mpc_sz;
-static u32 s_orig_h_ratio, s_orig_v_ratio, s_orig_h_ratio_c, s_orig_v_ratio_c;
+static int s_disp_scaled;           /* 1 when logical (s_disp_w x s_disp_h) != native */
+static u32 s_disp_rec_x, s_disp_rec_y, s_disp_rec_w, s_disp_rec_h;
 static u64 s_disp_row_bytes;
 static u64 s_disp_fb_bytes;
-static u64 s_disp_buf_mc[2];        /* GPU MC addresses for double-buffered VRAM */
+static u64 s_native_fb_bytes;
+static u64 s_disp_buf_mc[2];        /* GPU MC addresses for double-buffered native scanout */
+static u64 s_disp_log_mc;           /* VRAM MC address of logical compositor surface (scaled modes) */
+static u64 s_disp_log_bytes;
 static u64 s_disp_wp_mc;            /* VRAM MC address of resident wallpaper */
 static u64 s_disp_wp_bytes;
 static u64 s_cap_vram_mc;           /* Dedicated VRAM I420 staging buffer for video capture */
@@ -354,6 +358,7 @@ static void comp_upload_shaders_and_luts(const GpuDispLuts *luts)
     stage_memcpy_to_vram(COMP_SH_CURSOR_OFF,  k_gfx1030_wm_cursor_blend, sizeof k_gfx1030_wm_cursor_blend);
     stage_memcpy_to_vram(COMP_SH_CAP_Y_OFF,   k_gfx1030_wm_capture_y,    sizeof k_gfx1030_wm_capture_y);
     stage_memcpy_to_vram(COMP_SH_CAP_UV_OFF,  k_gfx1030_wm_capture_uv,   sizeof k_gfx1030_wm_capture_uv);
+    stage_memcpy_to_vram(COMP_SH_SCALE_OFF,   k_gfx1030_wm_scale_blit,   sizeof k_gfx1030_wm_scale_blit);
 
     stage_zero_vram(STAGE_COMP_LUT_OFF, 0x6400);
     if (luts) {
@@ -530,7 +535,7 @@ int amdgpu_disp_win_upload(u64 dst_mc, const u32 *src_px, u32 pitch_px, u32 y0, 
 int amdgpu_disp_readback_front(u32 *dst_px)
 {
     u64 wait_t0 = time_us();
-    while (s_disp_readback_busy) {
+    while (s_disp_readback_busy || s_disp_modeset_busy) {
         if (time_us() - wait_t0 >= 2000000ull)
             return 0;
         sched_sleep(&s_disp_readback_busy, 1);
@@ -539,7 +544,7 @@ int amdgpu_disp_readback_front(u32 *dst_px)
         return 0;
 
     /* Hold s_disp_readback_busy across the entire readback so amdgpu_disp_flip()
-       cannot toggle s_disp_front and overwrite our source buffer mid-copy. */
+       and scaled amdgpu_disp_compose() cannot overwrite our source buffer mid-copy. */
     s_disp_readback_busy = 1;
     if (!amdgpu_disp_wait_flip(100) || !amdgpu_disp_wait_comp(500) ||
         !s_disp_active || s_sdma_failed) {
@@ -558,9 +563,10 @@ int amdgpu_disp_readback_front(u32 *dst_px)
     u64 off = 0;
     const u64 max_chunk = 16ull << 20;
     int ok = 1;
-    u64 src_mc = s_disp_buf_mc[s_disp_front];
-    while (off < s_disp_fb_bytes) {
-        u64 n = s_disp_fb_bytes - off;
+    u64 src_mc = (s_disp_scaled && s_disp_log_mc) ? s_disp_log_mc : s_disp_buf_mc[s_disp_front];
+    u64 fb_bytes = s_disp_fb_bytes;
+    while (off < fb_bytes) {
+        u64 n = fb_bytes - off;
         if (n > max_chunk) n = max_chunk;
         u64 addr = (u64)dst_px + off;
         u64 pa_start = addr & ~4095ull;
@@ -660,18 +666,9 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
 {
     if (!s_disp_active)
         return 0;
-    if (s_mec_failed || s_sdma_failed || !dst_contig)
+    if (s_mec_failed || s_sdma_failed || s_disp_modeset_busy || !dst_contig)
         return -1;
     if (scale_shift > 1u) scale_shift = 1u;
-
-    u32 ow = (s_disp_w >> scale_shift) & ~7u;
-    u32 oh = (s_disp_h >> scale_shift) & ~1u;
-    if (ow < 16u || oh < 16u) return -1;
-
-    u64 y_bytes  = (u64)ow * (u64)oh;
-    u64 uv_bytes = (u64)(ow >> 1) * (u64)(oh >> 1);
-    u64 total    = y_bytes + 2ull * uv_bytes;
-    if (total > (u64)max_bytes) return -1;
 
     u64 fseq = 0;
     u64 cap_mc = 0;
@@ -679,7 +676,21 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
 
     kmutex_lock(&s_gpu_mtx);
     if (!s_disp_active || s_mec_failed || !s_mec_ready || s_sdma_failed ||
-        s_cap_release_gen != cap_rel_gen) {
+        s_disp_modeset_busy || s_cap_release_gen != cap_rel_gen) {
+        kmutex_unlock(&s_gpu_mtx);
+        return -1;
+    }
+    u64 geom_gen = s_disp_geom_gen;
+    u32 ow = (s_disp_w >> scale_shift) & ~7u;
+    u32 oh = (s_disp_h >> scale_shift) & ~1u;
+    if (ow < 16u || oh < 16u) {
+        kmutex_unlock(&s_gpu_mtx);
+        return -1;
+    }
+    u64 y_bytes  = (u64)ow * (u64)oh;
+    u64 uv_bytes = (u64)(ow >> 1) * (u64)(oh >> 1);
+    u64 total    = y_bytes + 2ull * uv_bytes;
+    if (total > (u64)max_bytes) {
         kmutex_unlock(&s_gpu_mtx);
         return -1;
     }
@@ -705,7 +716,6 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
         }
     }
     cap_mc = s_cap_vram_mc;
-    u64 src_mc = s_disp_buf_mc[s_disp_front];
     u64 dst_u_mc = cap_mc + y_bytes;
     u64 dst_v_mc = dst_u_mc + uv_bytes;
 
@@ -715,11 +725,12 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
     }
     /* CAPGPU-6: re-validate after mec0_ensure_space (which may sleep). */
     if (!s_disp_active || s_mec_failed || !s_mec_ready || s_sdma_failed ||
+        s_disp_modeset_busy || s_disp_geom_gen != geom_gen ||
         s_cap_release_gen != cap_rel_gen || s_cap_vram_mc != cap_mc) {
         kmutex_unlock(&s_gpu_mtx);
         return -1;
     }
-    src_mc = s_disp_buf_mc[s_disp_front];
+    u64 src_mc = (s_disp_scaled && s_disp_log_mc) ? s_disp_log_mc : s_disp_buf_mc[s_disp_front];
     mec0_acquire_mem_all();
 
     PetraGpuDispatchAbi dy;
@@ -727,7 +738,10 @@ int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32
     dy.shader_va      = stage_mc_addr(COMP_SH_CAP_Y_OFF);
     dy.rsrc1          = RSRC1_CAP_Y;
     dy.rsrc2          = RSRC2_2D(COMP_SHADER_WM_CAPTURE_Y_USER_SGPRS);
-    dy.num_user_sgprs = COMP_SHADER_WM_CAPTURE_Y_USER_SGPRS;
+    /* In scaled mode capture reads s_disp_log_mc, which compose writes on the same MEC0
+       ring: emit CS_PARTIAL_FLUSH before dy so prior compose shader waves have drained. */
+    dy.num_user_sgprs = COMP_SHADER_WM_CAPTURE_Y_USER_SGPRS |
+                        (s_disp_scaled ? PETRAGPU_DISPATCH_BARRIER : 0u);
     dy.grid_x         = ((ow >> 2) + 31u) / 32u;
     dy.grid_y         = oh;
     dy.grid_z         = 1u;
@@ -975,20 +989,15 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
     s_disp_h            = height;
     s_native_w          = width;
     s_native_h          = height;
-    s_orig_vp_dim       = ip_r32(HWID_DMU, 2, DCN3_HUBP_VIEWPORT_DIM(pipe));
-    s_orig_scl_mode     = ip_r32(HWID_DMU, 2, DCN3_DSCL_MODE(pipe));
-    s_orig_dscl_ctrl    = ip_r32(HWID_DMU, 2, DCN3_DSCL_CONTROL(pipe));
-    s_orig_autocal      = ip_r32(HWID_DMU, 2, DCN3_DSCL_AUTOCAL(pipe));
-    s_orig_rec_st       = ip_r32(HWID_DMU, 2, DCN3_DSCL_RECOUT_START(pipe));
-    s_orig_rec_sz       = ip_r32(HWID_DMU, 2, DCN3_DSCL_RECOUT_SIZE(pipe));
-    s_orig_mpc_sz       = ip_r32(HWID_DMU, 2, DCN3_DSCL_MPC_SIZE(pipe));
-    s_orig_h_ratio      = ip_r32(HWID_DMU, 2, DCN3_DSCL_H_RATIO(pipe));
-    s_orig_v_ratio      = ip_r32(HWID_DMU, 2, DCN3_DSCL_V_RATIO(pipe));
-    s_orig_h_ratio_c    = ip_r32(HWID_DMU, 2, DCN3_DSCL_H_RATIO_C(pipe));
-    s_orig_v_ratio_c    = ip_r32(HWID_DMU, 2, DCN3_DSCL_V_RATIO_C(pipe));
+    s_disp_scaled       = 0;
+    s_disp_rec_x        = 0;
+    s_disp_rec_y        = 0;
+    s_disp_rec_w        = width;
+    s_disp_rec_h        = height;
     s_disp_pitch        = pitch;
     s_disp_row_bytes    = row_bytes;
     s_disp_fb_bytes     = fb_bytes;
+    s_native_fb_bytes   = fb_bytes;
     s_disp_buf_mc[0]    = buf0_mc;
     s_disp_buf_mc[1]    = buf1_mc;
     s_disp_front        = 0;
@@ -1144,14 +1153,76 @@ static int comp_build_dispatch(const GpuCompOp *op, u64 dst_buf_mc, PetraGpuDisp
 }
 
 /* Worst-case compiled IB size: 8 (init ACQUIRE_MEM) + 31 (initial SH regs) +
-   GPU_COMP_MAX_OPS * 49 (barrier 10 + pgm/rsrc/nt 16 + 16 user SGPRs 18 + DISPATCH 5) + 7 pad. */
-typedef char chk_comp_ib_dw[(39u + (u32)GPU_COMP_MAX_OPS * 49u + 7u <= STAGE_COMP_IB_DW) ? 1 : -1];
-static PetraGpuDispatchAbi s_comp_descs[GPU_COMP_MAX_OPS];
+   (GPU_COMP_MAX_OPS + 1) * 49 (barrier 10 + pgm/rsrc/nt 16 + 16 user SGPRs 18 + DISPATCH 5) + 7 pad. */
+typedef char chk_comp_ib_dw[(39u + ((u32)GPU_COMP_MAX_OPS + 1u) * 49u + 7u <= STAGE_COMP_IB_DW) ? 1 : -1];
+static PetraGpuDispatchAbi s_comp_descs[GPU_COMP_MAX_OPS + 1];
+
+static void comp_build_present_scale(u64 scan_buf_mc, PetraGpuDispatchAbi *d)
+{
+    memset(d, 0, sizeof *d);
+    u64 dst_base = scan_buf_mc + ((u64)s_disp_rec_y * s_disp_pitch + (u64)s_disp_rec_x) * 4ull;
+    d->local_x = 32u;
+    d->local_y = 1u;
+    d->local_z = 1u;
+    d->grid_x  = (s_disp_rec_w + 31u) / 32u;
+    d->grid_y  = s_disp_rec_h;
+    d->grid_z  = 1u;
+    if (s_disp_rec_w == s_disp_w && s_disp_rec_h == s_disp_h) {
+        d->shader_va      = stage_mc_addr(COMP_SH_BLIT_OFF);
+        d->rsrc1          = RSRC1_BLIT;
+        d->rsrc2          = RSRC2_2D(COMP_SHADER_WM_BLIT_RECT_USER_SGPRS);
+        d->num_user_sgprs = COMP_SHADER_WM_BLIT_RECT_USER_SGPRS | PETRAGPU_DISPATCH_BARRIER;
+        d->user_sgprs[0]  = (u32)dst_base;
+        d->user_sgprs[1]  = (u32)(dst_base >> 32);
+        d->user_sgprs[2]  = (u32)s_disp_log_mc;
+        d->user_sgprs[3]  = (u32)(s_disp_log_mc >> 32);
+        d->user_sgprs[4]  = (u32)s_disp_row_bytes;
+        d->user_sgprs[5]  = (u32)s_disp_row_bytes;
+        d->user_sgprs[6]  = s_disp_rec_w;
+        d->user_sgprs[7]  = 0u;
+    } else {
+        u32 step_x = (s_disp_rec_w > 1u)
+            ? (u32)((((u64)(s_disp_w - 1u) << 16) + ((u64)(s_disp_rec_w - 1u) >> 1)) / (u64)(s_disp_rec_w - 1u))
+            : 0x10000u;
+        u32 step_y = (s_disp_rec_h > 1u)
+            ? (u32)((((u64)(s_disp_h - 1u) << 16) + ((u64)(s_disp_rec_h - 1u) >> 1)) / (u64)(s_disp_rec_h - 1u))
+            : 0x10000u;
+        d->shader_va      = stage_mc_addr(COMP_SH_SCALE_OFF);
+        d->rsrc1          = RSRC1_SCALE;
+        d->rsrc2          = RSRC2_2D(COMP_SHADER_WM_SCALE_BLIT_USER_SGPRS);
+        d->num_user_sgprs = COMP_SHADER_WM_SCALE_BLIT_USER_SGPRS | PETRAGPU_DISPATCH_BARRIER;
+        d->user_sgprs[0]  = (u32)dst_base;
+        d->user_sgprs[1]  = (u32)(dst_base >> 32);
+        d->user_sgprs[2]  = (u32)s_disp_log_mc;
+        d->user_sgprs[3]  = (u32)(s_disp_log_mc >> 32);
+        d->user_sgprs[4]  = (u32)s_disp_row_bytes;
+        d->user_sgprs[5]  = (u32)s_disp_row_bytes;
+        d->user_sgprs[6]  = s_disp_rec_w;
+        d->user_sgprs[7]  = s_disp_w - 1u;
+        d->user_sgprs[8]  = s_disp_h - 1u;
+        d->user_sgprs[9]  = 0u;
+        d->user_sgprs[10] = 0u;
+        d->user_sgprs[11] = step_x;
+        d->user_sgprs[12] = step_y;
+    }
+}
 
 int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
 {
     if (!s_disp_active || s_mec_failed) return 0;
+    if (s_disp_modeset_busy) return -1;
     if (nops <= 0) return 1;
+
+    /* In scaled mode, ops write into the shared logical buffer s_disp_log_mc.
+       Wait for any active screenshot readback of s_disp_log_mc before writing it. */
+    if (s_disp_scaled && s_disp_readback_busy) {
+        u64 wt0 = time_us();
+        while (s_disp_scaled && s_disp_readback_busy) {
+            if (time_us() - wt0 >= 2000000ull)
+                return -1;
+            sched_sleep(&s_disp_readback_busy, 1);
+        }
+    }
 
     u64 t0 = time_us();
     u64 fseq = 0;
@@ -1161,22 +1232,25 @@ int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
-    /* M1: reject op list if window or swapchain VRAM backing changed while waiting on s_gpu_mtx. */
-    if (expected_geom_gen != s_disp_geom_gen) {
+    /* M1: reject op list if modeset or swapchain VRAM backing changed while waiting on s_gpu_mtx. */
+    if (s_disp_modeset_busy || expected_geom_gen != s_disp_geom_gen ||
+        (s_disp_scaled && (s_disp_readback_busy || !s_disp_log_mc))) {
         kmutex_unlock(&s_gpu_mtx);
         return -1;
     }
     int back_idx = s_disp_front ^ 1;
-    u64 dst_mc = s_disp_buf_mc[back_idx];
+    u64 dst_mc = s_disp_scaled ? s_disp_log_mc : s_disp_buf_mc[back_idx];
 
     u32 emitted = 0;
     for (int i = 0; i < nops && emitted < GPU_COMP_MAX_OPS; i++) {
         if (!comp_build_dispatch(&ops[i], dst_mc, &s_comp_descs[emitted]))
             continue;
-        if (emitted > 0)
+        if (emitted > 0 || s_disp_scaled)
             s_comp_descs[emitted].num_user_sgprs |= PETRAGPU_DISPATCH_BARRIER;
         emitted++;
     }
+    if (emitted > 0 && s_disp_scaled)
+        comp_build_present_scale(s_disp_buf_mc[back_idx], &s_comp_descs[emitted++]);
     if (emitted > 0) {
         if (s_comp_ib_fence[back_idx] && !mec0_wait_fence_ex(s_comp_ib_fence[back_idx], 0u, 1, 0)) {
             kmutex_unlock(&s_gpu_mtx);
@@ -1194,6 +1268,15 @@ int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
         if (!mec0_ensure_space_ex(40u, 0)) {
             kmutex_unlock(&s_gpu_mtx);
             return 0;
+        }
+        if (!s_disp_active || s_mec_failed || !s_mec_ready) {
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+        if (s_disp_modeset_busy || expected_geom_gen != s_disp_geom_gen ||
+            (s_disp_scaled && s_disp_readback_busy)) {
+            kmutex_unlock(&s_gpu_mtx);
+            return -1;
         }
         /* Invalidate GL2/GL1/L0/I$ so MEC0 sees fresh GFX0 swapchain & SDMA0 mirror writes,
            then run the compositor batch inside an explicit VMID-0 INDIRECT_BUFFER so it
@@ -1283,25 +1366,11 @@ int amdgpu_disp_wait_flip(u32 timeout_ms)
 
 static void dcn3_restore_gop_regs(void)
 {
-    if (s_native_w && s_native_h && (s_disp_w != s_native_w || s_disp_h != s_native_h)) {
-        u32 p = s_disp_pipe, o = s_disp_otg;
-        ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(o), 1u);
-        ip_w32(HWID_DMU, 2, DCN3_HUBP_VIEWPORT_DIM(p), s_orig_vp_dim);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_AUTOCAL(p),      s_orig_autocal);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_CONTROL(p),      s_orig_dscl_ctrl);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_START(p), s_orig_rec_st);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_SIZE(p),  s_orig_rec_sz);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_MPC_SIZE(p),     s_orig_mpc_sz);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO(p),      s_orig_h_ratio);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO(p),      s_orig_v_ratio);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO_C(p),    s_orig_h_ratio_c);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO_C(p),    s_orig_v_ratio_c);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_MODE(p),         s_orig_scl_mode);
-        ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(o), 0u);
-    }
+    /* DCN3 HUBP/DSCL stays at UEFI native 1:1 throughout; only flip back to GOP buf0. */
     dcn3_program_flip(s_disp_pipe, s_disp_buf_mc[0], 1);
     s_disp_front = 0;
     s_disp_flip_pending = 0;
+    s_disp_scaled = 0;
     s_disp_active = 0;
 }
 
@@ -2842,7 +2911,7 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     }
     if (!m) {
         kprintf("amdgpu: no safe %ux%u @ %u Hz timing fits current DP link (max pclk %u.%02u MHz)\n",
-                s_disp_w, s_disp_h, target_hz, s_dp_max_pclk_khz / 1000u, (s_dp_max_pclk_khz % 1000u) / 10u);
+                s_native_w, s_native_h, target_hz, s_dp_max_pclk_khz / 1000u, (s_dp_max_pclk_khz % 1000u) / 10u);
         goto out;
     }
 
@@ -2943,7 +3012,7 @@ void amdgpu_disp_cmd_hz(const char *arg)
                 s_dp_max_pclk_khz / 1000u, (s_dp_max_pclk_khz % 1000u) / 10u);
         for (int i = 0; i < s_num_modes; i++) {
             const Dcn3Timing *m = &s_modes[i];
-            if (m->h_active != s_disp_w || m->v_active != s_disp_h) continue;
+            if (m->h_active != s_native_w || m->v_active != s_native_h) continue;
             kprintf("    %ux%u @ %3u Hz  pclk=%u.%02u MHz  tot=%ux%u  [%s] %s\n",
                     m->h_active, m->v_active, m->hz,
                     m->pclk_khz / 1000u, (m->pclk_khz % 1000u) / 10u,
@@ -3004,45 +3073,52 @@ int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
         return 0;
     }
 
-    /* Wait for any pending flip or compositor pass before changing viewport. */
-    s_disp_modeset_busy = 1;
-    amdgpu_disp_wait_flip(100);
-    amdgpu_disp_wait_comp(500);
-
-    /* Upload fresh wallpaper at (w x h) into existing resident s_disp_wp_mc. */
-    if (wall_px && wall_pitch && s_disp_wp_mc) {
-        u64 wp_bytes = (u64)wall_pitch * (u64)h * 4ull;
-        if (wp_bytes <= s_disp_wp_bytes) {
-            kmutex_lock(&s_disp_gart_mtx);
-            disp_sdma_h2d_locked_gart(s_disp_wp_mc, wall_px, wp_bytes);
-            kmutex_unlock(&s_disp_gart_mtx);
+    /* Wait for any active readback, pending flip, or compositor pass before switching. */
+    u64 wt0 = time_us();
+    while (s_disp_readback_busy) {
+        if (time_us() - wt0 >= 2000000ull) {
+            kmutex_unlock(&s_disp_mtx);
+            return 0;
         }
+        sched_sleep(&s_disp_readback_busy, 1);
+    }
+    s_disp_modeset_busy = 1;
+    if (!amdgpu_disp_wait_flip(100) || !amdgpu_disp_wait_comp(500) ||
+        (s_cap_mec_fence && !mec0_wait_fence_ex(s_cap_mec_fence, 500, 1, 0))) {
+        s_disp_modeset_busy = 0;
+        sched_wake(&s_disp_readback_busy);
+        kmutex_unlock(&s_disp_mtx);
+        return 0;
     }
 
-    u32 p = s_disp_pipe, o = s_disp_otg;
-    ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(o), 1u);
-    u64 t0 = time_us();
-    while (!(ip_r32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(o)) & (1u << 8))) {
-        if (time_us() - t0 > 5000ull) break;
-        dcn3_poll_delay(20);
-    }
+    int scaled = (w != s_native_w || h != s_native_h);
+    u32 rec_x = 0, rec_y = 0, rec_w = s_native_w, rec_h = s_native_h;
 
-    if (w == s_native_w && h == s_native_h) {
-        /* Restore exact UEFI native viewport & DSCL configuration. */
-        ip_w32(HWID_DMU, 2, DCN3_HUBP_VIEWPORT_DIM(p), s_orig_vp_dim);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_AUTOCAL(p),      s_orig_autocal);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_CONTROL(p),      s_orig_dscl_ctrl);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_START(p), s_orig_rec_st);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_SIZE(p),  s_orig_rec_sz);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_MPC_SIZE(p),     s_orig_mpc_sz);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO(p),      s_orig_h_ratio);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO(p),      s_orig_v_ratio);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO_C(p),    s_orig_h_ratio_c);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO_C(p),    s_orig_v_ratio_c);
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_MODE(p),         s_orig_scl_mode);
-    } else {
+    if (scaled) {
+        /* Lazily allocate persistent logical compositor buffer in VRAM (same pitch as native). */
+        int log_fresh = 0;
+        if (!s_disp_log_mc || s_disp_log_bytes < s_native_fb_bytes) {
+            u64 need = (s_native_fb_bytes + 4095ull) & ~4095ull;
+            u64 off = 0;
+            kmutex_lock(&s_gpu_mtx);
+            int alloc_ok = (s_live_vram_hi && vram_alloc(s_live_vram_hi, need, 4096ull, &off)) ||
+                           (s_live_vram_vis && vram_alloc(s_live_vram_vis, need, 4096ull, &off));
+            if (alloc_ok) {
+                s_disp_log_mc = s_fb_start + off;
+                s_disp_log_bytes = need;
+                log_fresh = 1;
+            }
+            kmutex_unlock(&s_gpu_mtx);
+            if (!alloc_ok) {
+                kprintf("amdgpu: set_viewport: logical VRAM alloc failed (%llu B)\n", need);
+                s_disp_modeset_busy = 0;
+                sched_wake(&s_disp_readback_busy);
+                kmutex_unlock(&s_disp_mtx);
+                return 0;
+            }
+        }
+
         /* Compute largest aspect-preserving destination rect inside native panel. */
-        u32 rec_w, rec_h;
         if ((u64)w * (u64)s_native_h >= (u64)h * (u64)s_native_w) {
             rec_w = s_native_w;
             rec_h = (u32)(((u64)h * (u64)s_native_w) / (u64)w) & ~1u;
@@ -3054,41 +3130,65 @@ int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
         if (rec_h < h) rec_h = h;
         if (rec_w > s_native_w) rec_w = s_native_w;
         if (rec_h > s_native_h) rec_h = s_native_h;
-        u32 rec_x = ((s_native_w - rec_w) / 2u) & ~1u;
-        u32 rec_y = ((s_native_h - rec_h) / 2u) & ~1u;
-        int need_scale = (rec_w != w || rec_h != h);
+        rec_x = ((s_native_w - rec_w) / 2u) & ~1u;
+        rec_y = ((s_native_h - rec_h) / 2u) & ~1u;
 
-        ip_w32(HWID_DMU, 2, DCN3_HUBP_VIEWPORT_DIM(p), ((h & 0x3FFFu) << 16) | (w & 0x3FFFu));
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_START(p), ((rec_y & 0x1FFFu) << 16) | (rec_x & 0x1FFFu));
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_RECOUT_SIZE(p),  ((rec_h & 0x3FFFu) << 16) | (rec_w & 0x3FFFu));
-        ip_w32(HWID_DMU, 2, DCN3_DSCL_MPC_SIZE(p),     ((s_native_h & 0x3FFFu) << 16) | (s_native_w & 0x3FFFu));
-        if (need_scale) {
-            /* Hardware aspect-preserving upscale using DCN 3.0 DSCL AUTOSCALE + 444 RGB scaler. */
-            u32 h_rat = (u32)((((u64)w << 19) / (u64)rec_w) << 5) & 0x07FFFFFFu;
-            u32 v_rat = (u32)((((u64)h << 19) / (u64)rec_h) << 5) & 0x07FFFFFFu;
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO(p),   h_rat);
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO(p),   v_rat);
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_H_RATIO_C(p), h_rat);
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_V_RATIO_C(p), v_rat);
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_AUTOCAL(p),   1u); /* AUTOCAL_MODE_AUTOSCALE */
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_MODE(p),      (s_orig_scl_mode & ~7u) | 1u);
-        } else {
-            /* Crisp 1:1 pixel-exact centering (e.g. 2560x1440 inside 3440x1440). */
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_AUTOCAL(p),   0u);
-            ip_w32(HWID_DMU, 2, DCN3_DSCL_MODE(p),      (s_orig_scl_mode & ~7u) | 0u);
+        /* Clear the logical surface and the currently non-visible back scanout buffer
+           first; clear the visible front buffer last (after wallpaper upload succeeds) so
+           any failure before commit leaves the visible desktop intact. */
+        u64 log_zero_bytes = log_fresh ? s_disp_log_bytes : (s_disp_row_bytes * (u64)h);
+        int back_idx = s_disp_front ^ 1;
+        if (!sdma0_zero_vram_unlocked(s_disp_log_mc - s_fb_start, log_zero_bytes) ||
+            !sdma0_zero_vram_unlocked(s_disp_buf_mc[back_idx] - s_fb_start, s_native_fb_bytes)) {
+            s_disp_modeset_busy = 0;
+            sched_wake(&s_disp_readback_busy);
+            kmutex_unlock(&s_disp_mtx);
+            return 0;
         }
-        kprintf("amdgpu: DCN3 viewport %ux%u -> recout=(%u,%u %ux%u) %s\n",
-                w, h, rec_x, rec_y, rec_w, rec_h, need_scale ? "scaled" : "1:1");
     }
 
-    ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(o), 0u);
+    /* Upload fresh wallpaper at (w x h) into existing resident s_disp_wp_mc. */
+    if (wall_px && wall_pitch && s_disp_wp_mc) {
+        u64 wp_bytes = (u64)wall_pitch * (u64)h * 4ull;
+        if (wp_bytes <= s_disp_wp_bytes) {
+            kmutex_lock(&s_disp_gart_mtx);
+            int wp_ok = disp_sdma_h2d_locked_gart(s_disp_wp_mc, wall_px, wp_bytes);
+            kmutex_unlock(&s_disp_gart_mtx);
+            if (!wp_ok) {
+                s_disp_modeset_busy = 0;
+                sched_wake(&s_disp_readback_busy);
+                kmutex_unlock(&s_disp_mtx);
+                return 0;
+            }
+        }
+    }
 
+    if (scaled) {
+        if (!sdma0_zero_vram_unlocked(s_disp_buf_mc[s_disp_front] - s_fb_start, s_native_fb_bytes)) {
+            s_disp_modeset_busy = 0;
+            sched_wake(&s_disp_readback_busy);
+            kmutex_unlock(&s_disp_mtx);
+            return 0;
+        }
+    }
+
+    kmutex_lock(&s_gpu_mtx);
+    s_disp_scaled   = scaled;
+    s_disp_rec_x    = rec_x;
+    s_disp_rec_y    = rec_y;
+    s_disp_rec_w    = rec_w;
+    s_disp_rec_h    = rec_h;
     s_disp_w        = w;
     s_disp_h        = h;
     s_disp_fb_bytes = s_disp_row_bytes * (u64)h;
     s_disp_geom_gen++;
     s_disp_modeset_busy = 0;
+    kmutex_unlock(&s_gpu_mtx);
     sched_wake(&s_disp_readback_busy);
     kmutex_unlock(&s_disp_mtx);
+
+    kprintf("amdgpu: MEC0 viewport %ux%u -> (%u,%u %ux%u) %s\n",
+            w, h, rec_x, rec_y, rec_w, rec_h,
+            !scaled ? "native" : ((rec_w == w && rec_h == h) ? "1:1" : "bilinear"));
     return 1;
 }
