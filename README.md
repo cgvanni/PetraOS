@@ -206,9 +206,9 @@ python tools\build_mesa.py --driver all --arch both
 
 ### Option A: Prebuilt USB Image (Fastest)
 
-The release image (`PetraOS-0.5-usb.img.zip`) comes pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`):
+The release image (`PetraOS-0.5.1-usb.img.zip`) comes pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`):
 
-1. Download `PetraOS-0.5-usb.img.zip` from **Releases** and extract `PetraOS-0.5-usb.img`.
+1. Download `PetraOS-0.5.1-usb.img.zip` from **Releases** and extract `PetraOS-0.5.1-usb.img`.
 2. Flash the `.img` file to a USB drive (4 GB or larger) using [Rufus](https://rufus.ie/) (Windows), [balenaEtcher](https://etcher.balena.io/), or `dd`.
 3. *(Recommended)* Windows will mount the `PETRAOS` data partition (for example as `E:`). Run `tools\prep_baremetal.py` once to fetch your GPU firmware, Intel Wi-Fi 6 firmware, and official portable Brave and/or VS Code directly onto that partition:
    ```bat
@@ -227,7 +227,7 @@ The release image (`PetraOS-0.5-usb.img.zip`) comes pre-partitioned with both th
 1. Build PetraOS (`petra build`, plus `tools\build_mesa.py` if using a supported AMD or NVIDIA GPU).
 2. Either generate a flashable dual-partition `.img` (and optional `.zip`):
    ```bat
-   petra usb-img local\PetraOS-0.5-usb.img --zip
+   petra usb-img local\PetraOS-0.5.1-usb.img --zip
    ```
    Or copy boot files directly onto an existing FAT32 boot partition (`D:`):
    ```bat
@@ -273,7 +273,7 @@ To push updated kernels and apps over your local network instead of moving a USB
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md) — System layers, repository layout, GPU/Win32/WoW64/AI internals
-- [Changelog](CHANGELOG.md) — PetraOS 0.5 initial public release summary
+- [Changelog](CHANGELOG.md) — Release history and changes
 
 ---
 

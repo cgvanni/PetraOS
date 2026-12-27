@@ -1,5 +1,14 @@
 # Changelog
 
+## PetraOS 0.5.1
+
+- Add Qualcomm Atheros / Killer Ethernet driver (`alc.c`, AR816x/AR817x and Killer E2200–E2500)
+- Fix AMD MEC0 VMID isolation so user Vulkan/compute work no longer triggers compositor GPU faults
+- Fix Brave video scrubbing (implement `WSARecvMsg`/`WSASendMsg` and reset audio `frames_played` on stream reset)
+- Fix multi-process Chromium/Electron deadlocks and blank windows (async overlapped pipe write queue, 64 KB pipe buffers, `ShmObj` ownership transfer, cross-process child HWND drawing, higher IOCP cap)
+- Switch bundled Brave launchers to multi-process mode (fixes hanging Google/X OAuth popups)
+- Add regression tests in `compattest`, `audiotest`, and `gputest`
+
 ## PetraOS 0.5 — Initial Public Release
 
 First public release of PetraOS, an experimental bare-metal 64-bit x86-64 UEFI operating system that runs unmodified Windows programs natively without Windows, Linux, or Wine.
@@ -36,5 +45,5 @@ First public release of PetraOS, an experimental bare-metal 64-bit x86-64 UEFI o
 ### Hardware, Storage, Networking & Audio
 - **Storage & Filesystems:** Multi-controller NVMe, SATA AHCI, and USB 2.0/3.x Mass Storage; read/write exFAT (strictly restricted to partitions labeled `PETRAOS`) and strictly read-only NTFS (`W:`) with WOF decompression.
 - **USB:** Multi-controller xHCI (USB 3.x/2.x), hubs, HID keyboards & mice, runtime hotplug, and USB Audio.
-- **Networking:** IPv4, ARP, UDP, TCP, DHCP, DNS; Intel `e1000`/`e1000e`/`igb` and Qualcomm Atheros AR816x/AR817x / Killer E2200–E2500 (`alc.c`) Ethernet drivers; vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP and Intel Wi-Fi 6 AX201/AX200 driver + Settings Wi-Fi UI.
+- **Networking:** IPv4, ARP, UDP, TCP, DHCP, DNS; Intel `e1000`/`e1000e`/`igb` Ethernet driver; vendor-neutral 802.11 Wi-Fi stack with WPA2-PSK / AES-CCMP and Intel Wi-Fi 6 AX201/AX200 driver + Settings Wi-Fi UI.
 - **Audio:** 48 kHz integer kernel mixer (WASAPI, WinMM & XAudio 2.7 PCM voices), USB Audio (UAC1/UAC2), Intel HD Audio analog codecs, and GPU HDMI/DisplayPort audio with monitor ELD detection.

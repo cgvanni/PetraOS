@@ -335,7 +335,7 @@ def cmd_usb(args):
 
 def cmd_usb_img(args):
     if not args or args[0].startswith("-"):
-        args = [os.path.join("local", "PetraOS-0.5-usb.img")] + list(args)
+        args = [os.path.join("local", "PetraOS-0.5.1-usb.img")] + list(args)
     return run_script("tools/mkusb_img.py", args)
 
 

@@ -41,7 +41,7 @@ BRAVE_CMD_DEFAULT = (
     "rem Launch Brave Browser on PetraOS (requires portable Brave in C:\\Brave).\r\n"
     "rem Install from your host PC: python tools\\prep_baremetal.py --data-drive E: --brave\r\n"
     "cd \"C:\\Brave\"\r\n"
-    "brave.exe --no-sandbox --single-process --use-gl=angle --use-angle=vulkan "
+    "brave.exe --no-sandbox --use-gl=angle --use-angle=vulkan "
     "--ignore-gpu-blocklist --disable-gpu-vsync --no-first-run "
     "--disable-features=OptimizationGuideModelExecution,OnDeviceModelExecution,"
     "OnDeviceModelPerformanceParams,OnDeviceModelService,OptimizationGuideOnDeviceModel "
