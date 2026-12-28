@@ -1498,7 +1498,10 @@ static void wifi_try_autoconnect(WifiDev *w)
     }
     wifi_zero(pass, sizeof pass);
     if (!has_pmk && !want_open) return; /* C3: never autoconnect open unless explicitly saved as open */
-    (void)wifi_connect_pmk(w, ssid, (u8)kstrlen(ssid), pmk, has_pmk);
+    if (!wifi_connect_pmk(w, ssid, (u8)kstrlen(ssid), pmk, has_pmk)) {
+        sched_sleep(&s_worker_chan, 500);
+        (void)wifi_connect_pmk(w, ssid, (u8)kstrlen(ssid), pmk, has_pmk);
+    }
     wifi_zero(pmk, sizeof pmk);
 }
 
@@ -1651,6 +1654,10 @@ void wifi_kexec_quiesce(void)
 {
     for (int i = 0; i < s_ndevs; i++) {
         WifiDev *w = s_devs[i];
+        if (w->state >= WIFI_STATE_AUTH && w->has_bss && w->hw_up) {
+            (void)wifi_send_deauth(w, 3u);
+            udelay(15000);
+        }
         w->netdev.link = 0;
         w->has_bss = 0;
         wifi_clear_keys(w, 1);
