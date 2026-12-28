@@ -169,6 +169,7 @@ nvkmd_petra_create_ctx(struct nvkmd_dev *dev,
                        struct nvkmd_ctx **ctx_out);
 
 bool nvkmd_petra_wsi_can_present(struct nvkmd_dev *dev, void *hwnd);
+bool nvkmd_petra_wsi_mem_is_presentable(struct nvkmd_dev *dev, struct nvkmd_mem *mem);
 bool nvkmd_petra_wsi_present(struct nvkmd_dev *dev, struct nvkmd_mem *mem,
                              void *hwnd, uint32_t width, uint32_t height,
                              uint32_t row_pitch, uint32_t format, bool vsync,

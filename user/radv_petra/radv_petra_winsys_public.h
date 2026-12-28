@@ -21,6 +21,7 @@ VkResult radv_petra_winsys_create(const struct radeon_info *info, const BITSET_W
                                   uint64_t perftest_flags, struct radeon_winsys **winsys);
 
 bool radv_petra_wsi_can_present(struct radeon_winsys *rws, void *hwnd);
+bool radv_petra_wsi_mem_is_presentable(struct radeon_winsys *rws, struct radeon_winsys_bo *bo);
 bool radv_petra_wsi_present(struct radeon_winsys *rws, struct radeon_winsys_bo *bo, void *hwnd,
                             uint32_t width, uint32_t height, uint32_t row_pitch,
                             uint32_t format, bool vsync, bool premul_alpha);

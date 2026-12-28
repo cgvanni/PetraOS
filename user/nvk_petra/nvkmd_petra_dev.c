@@ -98,6 +98,14 @@ nvkmd_petra_wsi_can_present(struct nvkmd_dev *_dev, void *hwnd)
 }
 
 bool
+nvkmd_petra_wsi_mem_is_presentable(struct nvkmd_dev *_dev, struct nvkmd_mem *_mem)
+{
+   struct nvkmd_petra_dev *dev = nvkmd_petra_dev(_dev);
+   struct nvkmd_petra_mem *mem = nvkmd_petra_mem(_mem);
+   return dev && mem && mem->is_vram && mem->is_vram_vis;
+}
+
+bool
 nvkmd_petra_wsi_present(struct nvkmd_dev *_dev, struct nvkmd_mem *_mem,
                         void *hwnd, uint32_t width, uint32_t height,
                         uint32_t row_pitch, uint32_t format, bool vsync,

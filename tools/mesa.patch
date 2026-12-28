@@ -683,7 +683,7 @@ diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
  
        uint32_t queue_family_index = pdev->num_queues;
        for (uint32_t i = 0; i < pdev->num_queues; i++) {
-@@ -90,6 +96,30 @@
+@@ -90,6 +96,38 @@
     return NULL;
  }
  
@@ -693,6 +693,14 @@ diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
 +{
 +   VK_FROM_HANDLE(radv_device, device, _device);
 +   return radv_petra_wsi_can_present(device->ws, hwnd);
++}
++
++static bool
++radv_wsi_petra_mem_is_presentable(VkDevice _device, VkDeviceMemory _mem)
++{
++   VK_FROM_HANDLE(radv_device, device, _device);
++   VK_FROM_HANDLE(radv_device_memory, mem, _mem);
++   return mem && radv_petra_wsi_mem_is_presentable(device->ws, mem->bo);
 +}
 +
 +static bool
@@ -714,7 +722,7 @@ diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
  VkResult
  radv_init_wsi(struct radv_physical_device *pdev)
  {
-@@ -97,13 +127,25 @@
+@@ -97,13 +135,27 @@
  
     VkResult result =
        wsi_device_init(&pdev->wsi_device, radv_physical_device_to_handle(pdev), radv_wsi_proc_addr, &instance->vk.alloc,
@@ -735,8 +743,10 @@ diff --git a/src/amd/vulkan/radv_wsi.c b/src/amd/vulkan/radv_wsi.c
     pdev->wsi_device.get_blit_queue = radv_wsi_get_prime_blit_queue;
 +#ifdef _WIN32
 +   pdev->wsi_device.win32.petra_can_present = radv_wsi_petra_can_present;
++   pdev->wsi_device.win32.petra_mem_is_presentable = radv_wsi_petra_mem_is_presentable;
 +   pdev->wsi_device.win32.petra_present = radv_wsi_petra_present;
 +   pdev->wsi_device.win32.petra_vram_wsi = pdev->info.has_dedicated_vram;
++   pdev->wsi_device.win32.petra_vram_wsi_vis = false;
 +#endif
  
     for (uint32_t i = 0; i < ARRAY_SIZE(pdev->wsi_device.supports_protected); i++) {
@@ -3032,7 +3042,7 @@ diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
  
  static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
  nvk_wsi_proc_addr(VkPhysicalDevice physicalDevice, const char *pName)
-@@ -13,6 +20,35 @@
+@@ -13,6 +20,43 @@
     VK_FROM_HANDLE(nvk_physical_device, pdev, physicalDevice);
     return vk_instance_get_proc_addr_unchecked(pdev->vk.instance, pName);
  }
@@ -3043,6 +3053,14 @@ diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
 +{
 +   VK_FROM_HANDLE(nvk_device, dev, _device);
 +   return nvkmd_petra_wsi_can_present(dev->nvkmd, hwnd);
++}
++
++static bool
++nvk_wsi_petra_mem_is_presentable(VkDevice _device, VkDeviceMemory _mem)
++{
++   VK_FROM_HANDLE(nvk_device, dev, _device);
++   VK_FROM_HANDLE(nvk_device_memory, mem, _mem);
++   return mem && nvkmd_petra_wsi_mem_is_presentable(dev->nvkmd, mem->mem);
 +}
 +
 +static bool
@@ -3068,7 +3086,7 @@ diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
  
  VkResult
  nvk_init_wsi(struct nvk_physical_device *pdev)
-@@ -23,7 +59,11 @@
+@@ -23,7 +67,11 @@
     if (pdev->vk.instance->enabled_extensions.KHR_display)
        display_fd = nvkmd_pdev_get_drm_primary_fd(pdev->nvkmd);
     struct wsi_device_options wsi_options = {
@@ -3080,14 +3098,16 @@ diff --git a/src/nouveau/vulkan/nvk_wsi.c b/src/nouveau/vulkan/nvk_wsi.c
     };
     result = wsi_device_init(&pdev->wsi_device,
                              nvk_physical_device_to_handle(pdev),
-@@ -37,6 +77,11 @@
+@@ -37,6 +85,13 @@
     pdev->wsi_device.supports_scanout = false;
     pdev->wsi_device.supports_modifiers =
        pdev->vk.supported_extensions.table.EXT_image_drm_format_modifier;
 +#ifdef _WIN32
 +   pdev->wsi_device.win32.petra_can_present = nvk_wsi_petra_can_present;
++   pdev->wsi_device.win32.petra_mem_is_presentable = nvk_wsi_petra_mem_is_presentable;
 +   pdev->wsi_device.win32.petra_present = nvk_wsi_petra_present;
 +   pdev->wsi_device.win32.petra_vram_wsi = (pdev->info.vram_size_B > 0);
++   pdev->wsi_device.win32.petra_vram_wsi_vis = true;
 +#endif
  
     pdev->vk.wsi_device = &pdev->wsi_device;
@@ -3219,30 +3239,55 @@ diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
           wsi->WaitForFences(vk_device_to_handle(dev),
                              1, &swapchain->fences[image_index], true, ~0ull);
        }
-@@ -3075,6 +3075,22 @@
+@@ -3075,6 +3075,47 @@
  {
     return wsi_select_memory_type(wsi, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
                                   0 /* deny_props */, type_bits);
 +}
 +
 +static uint32_t
++wsi_try_select_memory_type(const struct wsi_device *wsi,
++                           VkMemoryPropertyFlags req_props,
++                           VkMemoryPropertyFlags deny_props,
++                           uint32_t type_bits)
++{
++   u_foreach_bit(t, type_bits) {
++      const VkMemoryType type = wsi->memory_props.memoryTypes[t];
++      if (deny_props & type.propertyFlags)
++         continue;
++      if (!(req_props & ~type.propertyFlags))
++         return t;
++   }
++   return UINT32_MAX;
++}
++
++static uint32_t
 +wsi_select_petra_vram_memory_type(const struct wsi_device *wsi,
 +                                  uint32_t type_bits)
 +{
-+   /* Prefer BAR-visible VRAM (DEVICE_LOCAL | HOST_VISIBLE) so discrete GPUs
-+    * with a partial BAR1 aperture (e.g. RTX 3080 Ti 256 MB BAR1) place linear
-+    * swapchain blit buffers in CPU/display-visible VRAM. */
-+   uint32_t vis = wsi_select_memory_type(
++   if (wsi->win32.petra_vram_wsi_vis) {
++      /* Prefer BAR-visible VRAM (DEVICE_LOCAL | HOST_VISIBLE) when the
++       * driver requires BAR-visible swapchain buffers (e.g. NVK BAR1 flip). */
++      uint32_t vis = wsi_try_select_memory_type(
++         wsi,
++         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
++         0 /* deny_props */, type_bits);
++      if (vis != UINT32_MAX)
++         return vis;
++   }
++   /* Prefer non-BAR DEVICE_LOCAL VRAM so linear swapchain blit buffers use
++    * the full VRAM pool instead of exhausting the small BAR0-visible window. */
++   uint32_t hi = wsi_try_select_memory_type(
 +      wsi,
-+      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
-+      0 /* deny_props */, type_bits);
-+   if (vis != UINT32_MAX)
-+      return vis;
++      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, type_bits);
++   if (hi != UINT32_MAX)
++      return hi;
 +   return wsi_select_device_memory_type(wsi, type_bits);
  }
  
  static uint32_t
-@@ -3587,10 +3603,12 @@
+@@ -3587,10 +3628,12 @@
     if (result != VK_SUCCESS)
        return result;
  
@@ -3259,7 +3304,7 @@ diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
  
     return VK_SUCCESS;
  }
-@@ -3633,9 +3651,11 @@
+@@ -3633,9 +3676,11 @@
                                   1 /* size_align */,
                                   info);
  
@@ -3275,17 +3320,19 @@ diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
 diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
 --- a/src/vulkan/wsi/wsi_common.h
 +++ b/src/vulkan/wsi/wsi_common.h
-@@ -145,6 +145,13 @@
+@@ -145,6 +145,15 @@
        VkResult (*create_image_memory)(VkDevice device, void *resource,
                                        const VkAllocationCallbacks *alloc,
                                        VkDeviceMemory *out);
 +      /* PetraOS zero-copy VRAM swapchain present hooks. */
 +      bool (*petra_can_present)(VkDevice device, void *hwnd);
++      bool (*petra_mem_is_presentable)(VkDevice device, VkDeviceMemory mem);
 +      bool (*petra_present)(VkDevice device, VkDeviceMemory mem, void *hwnd,
 +                            uint32_t width, uint32_t height, uint32_t row_pitch,
 +                            VkFormat format, bool vsync, bool premul_alpha,
 +                            VkFence fence);
 +      bool petra_vram_wsi;
++      bool petra_vram_wsi_vis;
     } win32;
  
     struct {
@@ -3553,7 +3600,7 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
  
     char *ptr = (char *)image->base.cpu_map;
     char *dptr = (char *)image->sw.ppvBits;
-@@ -943,7 +1068,18 @@
+@@ -943,7 +1068,20 @@
  
     assert(create_info->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
  
@@ -3567,13 +3614,15 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
 +                         create_info->imageExtent.width <= 4096 &&
 +                         create_info->imageExtent.height <= 4096 &&
 +                         wsi_device->win32.petra_can_present(device, surface->base.hwnd);
++
++retry_gdi:
 +   const unsigned num_images = (use_petra_vram && create_info->minImageCount < 3u)
 +      ? 3u : create_info->minImageCount;
 +
     struct wsi_win32_swapchain *chain;
     size_t size = sizeof(*chain) + num_images * sizeof(chain->images[0]);
  
-@@ -975,11 +1111,10 @@
+@@ -975,11 +1113,10 @@
  
     struct wsi_cpu_image_params cpu_image_params = {
        { WSI_IMAGE_TYPE_CPU },
@@ -3587,7 +3636,7 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
     struct wsi_base_image_params *image_params = supports_dxgi ?
        &dxgi_image_params.base : &cpu_image_params.base;
  
-@@ -1000,6 +1135,13 @@
+@@ -1000,6 +1137,13 @@
     chain->base.queue_present = wsi_win32_queue_present;
     chain->base.present_mode = wsi_swapchain_get_present_mode(wsi_device, create_info);
     chain->extent = create_info->imageExtent;
@@ -3601,3 +3650,32 @@ diff --git a/src/vulkan/wsi/wsi_common_win32.cpp b/src/vulkan/wsi/wsi_common_win
  
     chain->wsi = wsi;
     chain->status = VK_SUCCESS;
+@@ -1020,6 +1164,26 @@
+          goto fail;
+ 
+       chain->base.image_count++;
++   }
++
++   if (use_petra_vram && wsi_device->win32.petra_mem_is_presentable) {
++      bool all_presentable = true;
++      for (uint32_t i = 0; i < chain->base.image_count; i++) {
++         VkDeviceMemory mem = (chain->images[i].base.blit.buffer != VK_NULL_HANDLE)
++            ? chain->images[i].base.blit.memory : chain->images[i].base.memory;
++         if (!wsi_device->win32.petra_mem_is_presentable(device, mem)) {
++            all_presentable = false;
++            break;
++         }
++      }
++      if (!all_presentable) {
++         /* One or more swapchain images spilled out of VRAM (e.g. GTT fallback);
++          * rebuild the swapchain cleanly in host-cached GDI mode instead of
++          * presenting Image 0 to GPU-WSI and failing mid-stream on Image 1. */
++         wsi_win32_swapchain_destroy(&chain->base, allocator);
++         use_petra_vram = false;
++         goto retry_gdi;
++      }
+    }
+ 
+    *swapchain_out = &chain->base;
+ 
+    return VK_SUCCESS;

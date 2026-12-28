@@ -896,6 +896,14 @@ radv_petra_wsi_can_present(struct radeon_winsys *rws, void *hwnd)
 }
 
 bool
+radv_petra_wsi_mem_is_presentable(struct radeon_winsys *rws, struct radeon_winsys_bo *_bo)
+{
+   struct radv_petra_winsys *ws = radv_petra_winsys(rws);
+   struct radv_petra_winsys_bo *bo = radv_petra_winsys_bo(_bo);
+   return ws && ws->live && bo && bo->is_vram;
+}
+
+bool
 radv_petra_wsi_present_fenced(struct radeon_winsys *rws, struct radeon_winsys_bo *_bo, void *hwnd,
                               uint32_t width, uint32_t height, uint32_t row_pitch,
                               uint32_t format, bool vsync, bool premul_alpha,

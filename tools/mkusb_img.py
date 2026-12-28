@@ -8,7 +8,7 @@ Layout:
                pre-created with PetraOS\\firmware\\*, Apps, Home
 
 Usage:
-    python tools/mkusb_img.py local\\PetraOS-0.5.3-usb.img --zip
+    python tools/mkusb_img.py local\\PetraOS-0.5.4-dev-usb.img --zip
     python tools/mkusb_img.py out.img --esp-size 320M --data-size 3G
     python tools/mkusb_img.py out.img --add-dir local\\fw=\\PetraOS\\firmware
 
@@ -569,7 +569,7 @@ def build_usb_image(args):
 
 def main():
     ap = argparse.ArgumentParser(description="Build a flashable dual-partition GPT USB image for PetraOS.")
-    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.5.3-usb.img)")
+    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.5.4-dev-usb.img)")
     ap.add_argument("--esp", default=DEFAULT_ESP, help="source ESP folder (default: build\\esp)")
     ap.add_argument("--esp-size", default="320M", help="FAT32 boot partition size (default: 320M)")
     ap.add_argument("--data-size", default="3G", help="exFAT PETRAOS data partition size (default: 3G)")

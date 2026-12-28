@@ -1,5 +1,10 @@
 # Changelog
 
+## PetraOS 0.5.4-dev
+
+- Fixed Vulkan games slowing down and showing torn or leftover images when
+  maximized on AMD graphics cards. This affected PCs without Resizable BAR.
+
 ## PetraOS 0.5.3
 
 - The screen recorder now saves `.webm` files (VP9 video, Opus audio), and
