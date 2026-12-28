@@ -43,6 +43,7 @@ DEFAULT_DATA_DIRS = (
     "\\PetraOS\\firmware\\amdgpu",
     "\\PetraOS\\firmware\\nvidia\\ga102\\gsp",
     "\\PetraOS\\firmware\\iwlwifi",
+    "\\PetraOS\\firmware\\mediatek",
     "\\PetraOS\\config",
     "\\Apps",
     "\\Home",

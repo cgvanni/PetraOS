@@ -66,9 +66,11 @@
 
 /* Built-in hardware driver probe table (add future drivers here only). */
 extern int iwl_ax201_init(void);
+extern int mt7922_init(void);
 typedef int (*WifiDriverProbeFn)(void);
 static const WifiDriverProbeFn k_wifi_drivers[] = {
     iwl_ax201_init,
+    mt7922_init,
 };
 
 /* Global Wi-Fi device table & worker state */

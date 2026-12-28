@@ -2,7 +2,7 @@
 
 PetraOS is original code licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`Required Notice: Copyright 2026 cgvanni`).
 
-This file lists every third-party hardware definition, statically linked library, prebuilt driver/runtime, certificate bundle, and font included in the repository or in PetraOS release images (`build/esp` and `PetraOS-*-usb.img.zip`). Full texts of longer licenses (`Apache-2.0`, `LGPL-2.1`, `MPL-2.0`, and `OFL-1.1`) are included in the `licenses/` directory distributed alongside this file.
+This file lists every third-party hardware definition, statically linked library, prebuilt driver/runtime, certificate bundle, and font included in the repository or in PetraOS release images (`build/esp` and `PetraOS-*-usb.img.zip`). Full texts of longer licenses (`Apache-2.0`, `ISC`, `LGPL-2.1`, `MPL-2.0`, and `OFL-1.1`) are included in the `licenses/` directory distributed alongside this file.
 
 ---
 
@@ -269,6 +269,30 @@ HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
 LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
 OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 SUCH DAMAGE.
+```
+
+### MediaTek MT7922 / MT7921 (Connac2) Wi-Fi Definitions & Sequences (ISC License)
+
+Files: `kernel/wifi/mt7922_reg.h`, `kernel/wifi/mt7922_mcu.inl`, `kernel/wifi/mt7922.c`
+
+Hardware register definitions, WFDMA0 ring initialization, Connac2 TXD/RXD descriptor formats, firmware patch/RAM headers, and MCU command/TLV structures cross-checked against the ISC-licensed `mt76` driver from Linux `v6.12` (`drivers/net/wireless/mediatek/mt76/`: `mt76.h`, `dma.h`, `dma.c`, `mcu.c`, `mac80211.c`, `mt76_connac.h`, `mt76_connac_mcu.h`, `mt76_connac_mcu.c`, `mt76_connac_mac.c`, `mt76_connac2_mac.h`, `mt792x.h`, `mt792x_regs.h`, `mt792x_core.c`, `mt792x_dma.c`, `mt792x_mac.c`, `mt7921/mt7921.h`, `mt7921/regs.h`, `mt7921/mcu.h`, `mt7921/pci.c`, `mt7921/pci_mac.c`, `mt7921/pci_mcu.c`, `mt7921/mcu.c`, `mt7921/mac.c`, `mt7921/init.c`, `mt7921/main.c`). The full text of the ISC license is also included in `licenses/ISC.txt`.
+
+```text
+Copyright (C) 2016 Felix Fietkau <nbd@nbd.name>
+Copyright (C) 2019 Lorenzo Bianconi <lorenzo.bianconi83@gmail.com>
+Copyright (C) 2020-2023 MediaTek Inc.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
 ```
 
 ---

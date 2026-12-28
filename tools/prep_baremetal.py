@@ -32,6 +32,7 @@ VSCODE_CMD_ASSET = os.path.join(ROOT, "assets", "boot", "vscode.cmd")
 LINUX_AMD_FW_BASE = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdgpu/"
 LINUX_NV_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/nvidia/ga102/gsp/"
 LINUX_IWL_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/intel/iwlwifi/"
+LINUX_MTK_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/mediatek/"
 BRAVE_RELEASES_API = "https://api.github.com/repos/brave/brave-browser/releases/latest"
 VSCODE_RELEASES_API = "https://update.code.visualstudio.com/api/update/win32-x64-archive/stable/latest"
 USER_AGENT = "petra-prep/1.0"
@@ -109,6 +110,11 @@ IWL_WIFI_FW = [
     ("iwlwifi-Qu-c0-hr-b0-77.ucode", "Intel Wi-Fi 6 AX201 Qu-C0 (API-77)"),
     ("iwlwifi-QuZ-a0-hr-b0-77.ucode", "Intel Wi-Fi 6 AX201 QuZ-A0 HR (API-77)"),
     ("iwlwifi-QuZ-a0-jf-b0-77.ucode", "Intel Wi-Fi 6 AX201 QuZ-A0 JF (API-77)"),
+]
+
+MTK_WIFI_FW = [
+    ("WIFI_MT7922_patch_mcu_1_1_hdr.bin", "MediaTek MT7922 / AMD RZ616 ROM patch"),
+    ("WIFI_RAM_CODE_MT7922_1.bin",        "MediaTek MT7922 / AMD RZ616 WM RAM firmware"),
 ]
 
 FW_SETS = {
@@ -214,6 +220,28 @@ def check_iwl_blob(data):
     return True, f"TLV ({human or 'ok'})"
 
 
+def check_mtk_blob(name, data):
+    if "patch" in name:
+        if len(data) < 96:
+            return False, f"too small ({len(data)} B)"
+        build = data[0:16].split(b"\0", 1)[0].decode("ascii", errors="replace").strip()
+        n_region = struct.unpack_from(">I", data, 44)[0]
+        if n_region == 0 or 96 + n_region * 64 > len(data):
+            return False, f"bad patch header (regions={n_region})"
+        for i in range(n_region):
+            stype, offs, _, _, slen = struct.unpack_from(">IIIII", data, 96 + i * 64)
+            if (stype & 0xFFFF) != 2 or offs + slen > len(data):
+                return False, f"bad patch section {i} (type=0x{stype:x} offs=0x{offs:x} len={slen})"
+        return True, f"patch ({build or 'ok'}, {n_region} region(s))"
+    if len(data) < 36:
+        return False, f"too small ({len(data)} B)"
+    n_region = data[-34]
+    if n_region == 0 or 36 + n_region * 40 > len(data):
+        return False, f"bad RAM trailer (regions={n_region})"
+    ver = data[-29:-19].split(b"\0", 1)[0].decode("ascii", errors="replace").strip()
+    return True, f"WM RAM ({ver or 'ok'}, {n_region} region(s))"
+
+
 def check_firmware_dir(fw_dir, gpu="navi21"):
     ok = True
     for label, fw_list, kind in selected_fw_sets(gpu):
@@ -305,6 +333,45 @@ def fetch_wifi_dir(wifi_dir):
             f.write(data)
         print(f"{len(data):,} B")
     return check_wifi_dir(wifi_dir)
+
+
+def check_mtk_wifi_dir(mtk_dir):
+    print(f"\nChecking MediaTek Wi-Fi 6E (MT7922 / RZ616) firmware in: {mtk_dir}")
+    ok = True
+    for name, desc in MTK_WIFI_FW:
+        p = os.path.join(mtk_dir, name)
+        if not os.path.exists(p):
+            print(f"  MISS {name:<36} -- {desc}")
+            ok = False
+            continue
+        with open(p, "rb") as f:
+            data = f.read()
+        valid, info = check_mtk_blob(name, data)
+        status = "ok  " if valid else "BAD "
+        if not valid:
+            ok = False
+        print(f"  {status} {name:<36} {len(data):>10,} B  {info}")
+    return ok
+
+
+def fetch_mtk_wifi_dir(mtk_dir):
+    os.makedirs(mtk_dir, exist_ok=True)
+    print(f"\nDownloading MediaTek Wi-Fi 6E (MT7922 / RZ616) firmware into: {mtk_dir}")
+    for name, _ in MTK_WIFI_FW:
+        dst = os.path.join(mtk_dir, name)
+        if os.path.exists(dst):
+            with open(dst, "rb") as f:
+                valid, _ = check_mtk_blob(name, f.read())
+            if valid:
+                print(f"  skip {name:<36} (already exists, {os.path.getsize(dst):,} B)")
+                continue
+        url = LINUX_MTK_FW_BASE + name
+        print(f"  get  {name:<36} ... ", end="", flush=True)
+        data = http_get_bytes(url, timeout=60)
+        with open(dst, "wb") as f:
+            f.write(data)
+        print(f"{len(data):,} B")
+    return check_mtk_wifi_dir(mtk_dir)
 
 
 def _safe_extract_zip(zf, dest_dir):
@@ -460,7 +527,7 @@ def setup_data_drive(data_drive, gpu=None, wifi=False, brave=False, vscode=False
     if not os.path.isdir(root):
         sys.exit(f"Data drive does not exist or is not a directory: {root}")
     for rel in ("PetraOS\\firmware\\amdgpu", "PetraOS\\firmware\\nvidia\\ga102\\gsp",
-                "PetraOS\\firmware\\iwlwifi", "Apps", "Home"):
+                "PetraOS\\firmware\\iwlwifi", "PetraOS\\firmware\\mediatek", "Apps", "Home"):
         os.makedirs(os.path.join(root, rel), exist_ok=True)
 
     ok = True
@@ -480,6 +547,8 @@ def setup_data_drive(data_drive, gpu=None, wifi=False, brave=False, vscode=False
     if wifi:
         wifi_dir = os.path.join(root, "PetraOS", "firmware", "iwlwifi")
         ok = fetch_wifi_dir(wifi_dir) and ok
+        mtk_dir = os.path.join(root, "PetraOS", "firmware", "mediatek")
+        ok = fetch_mtk_wifi_dir(mtk_dir) and ok
     if brave:
         ok = install_brave(root, force=force) and ok
     if vscode:
@@ -536,7 +605,7 @@ def main():
     ap.add_argument("--gpu", choices=("navi21", "phoenix", "phoenix2", "ga102", "all"), default=None,
                     help="GPU firmware set (navi21, phoenix, phoenix2, ga102, or all)")
     ap.add_argument("--wifi", action="store_true",
-                    help="download & validate Intel Wi-Fi 6 (AX200/AX201) firmware into <data-drive>\\PetraOS\\firmware\\iwlwifi\\")
+                    help="download & validate Intel AX200/AX201 and MediaTek MT7922 Wi-Fi firmware onto <data-drive>")
     ap.add_argument("--brave", action="store_true",
                     help="download, verify SHA-256, and extract official portable Brave into <data-drive>\\Brave\\")
     ap.add_argument("--vscode", action="store_true",
