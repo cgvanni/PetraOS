@@ -101,57 +101,58 @@ static void hda_read_eld(HdaDev *h, u8 codec, u8 pin,
 }
 
 /* Program an HDMI or DisplayPort Audio InfoFrame (2ch, 48 kHz, 16-bit LPCM) via DIP verbs.
- * Matches Linux sound/pci/hda/patch_hdmi.c including NVIDIA's nv_dp_workaround. */
+ * Standard HDMI and DisplayPort sequences follow FreeBSD sys/dev/sound/pci/hda/hdaa.c
+ * (BSD-2-Clause): stop DIP transmit, clear the 32-byte DIP buffer, write the Audio
+ * InfoFrame header and 2-channel stereo payload (CC=1, CA=0), and enable best-effort
+ * transmission.
+ * The NVIDIA DisplayPort branch is written independently for NVIDIA HDA hardware, which
+ * expects the HDMI byte layout and checksum byte together with DisplayPort header values. */
 static void hda_hdmi_program_dip(HdaDev *h, u8 codec, u8 pin, u8 conn_type)
 {
-    /* Stop DIP transmission while writing the Audio InfoFrame. */
-    hda_verb(h, codec, pin, 0x73000u); /* SET_DIP_INDEX = packet 0, byte 0 */
-    hda_verb(h, codec, pin, 0x73200u); /* SET_DIP_XMIT = DISABLE */
+    /* Stop audio infoframe transmission. */
+    hda_verb(h, codec, pin, 0x73000u); /* SET_HDMI_DIP_INDEX = 0x00 */
+    hda_verb(h, codec, pin, 0x73200u); /* SET_HDMI_DIP_XMIT  = 0x00 (disable) */
 
-    /* Clear 32 bytes of DIP buffer first (paranoid, matches patch_hdmi.c). */
+    /* Clear the 32-byte audio infoframe buffer. */
     hda_verb(h, codec, pin, 0x73000u);
-    for (int i = 0; i < 32; i++)
+    for (int k = 0; k < 32; k++)
         hda_verb(h, codec, pin, 0x73100u);
 
-    u8 dip[14];
-    memset(dip, 0, sizeof dip);
-    int len = 14;
+    /* Write HDMI / DisplayPort 2-channel LPCM Audio InfoFrame (totalchn = 2 -> CC = 1, CA = 0). */
+    const u8 cc = 0x01u; /* 2 channels - 1 */
+    const u8 ca = 0x00u; /* FL, FR stereo */
+    int is_dp = (conn_type == 1u);
     int is_nv = ((h->codec_vid >> 16) == 0x10DEu) || (h->pci.vendor == 0x10DEu);
 
-    if (conn_type == 1u && !is_nv) {
-        /* Standard DisplayPort Audio InfoFrame SDP (no checksum byte) */
-        dip[0] = 0x84u;        /* type */
-        dip[1] = 0x1Bu;        /* len */
-        dip[2] = 0x11u << 2;   /* ver (0x44) */
-        dip[3] = 0x01u;        /* CC = 2ch - 1 = 1 */
-        dip[6] = 0x00u;        /* CA = 0 (FL, FR) */
-        len = 8;
-    } else {
-        /* HDMI Audio InfoFrame, or NVIDIA DisplayPort (nv_dp_workaround:
-         * NVIDIA HDA hardware uses HDMI byte layout + checksum with DP header). */
-        dip[0] = 0x84u;
-        if (conn_type == 1u) {
-            dip[1] = 0x1Bu;
-            dip[2] = 0x11u << 2;
-        } else {
-            dip[1] = 0x01u;
-            dip[2] = 0x0Au;
-        }
-        dip[4] = 0x01u; /* CC = 1 (2 channels), CT = 0 (refer to stream header) */
-        dip[7] = 0x00u; /* CA = 0 (FL, FR stereo) */
-
-        u8 sum = 0;
-        for (int i = 0; i < 14; i++)
-            if (i != 3) sum = (u8)(sum + dip[i]);
-        dip[3] = (u8)(0u - sum);
-    }
-
-    hda_verb(h, codec, pin, 0x73000u); /* SET_DIP_INDEX = packet 0, byte 0 */
-    for (int i = 0; i < len; i++)
-        hda_verb(h, codec, pin, 0x73100u | dip[i]);
-
     hda_verb(h, codec, pin, 0x73000u);
-    hda_verb(h, codec, pin, 0x732C0u); /* SET_DIP_XMIT = BEST_EFFORT */
+    if (is_dp && !is_nv) {
+        /* Standard DisplayPort Audio InfoFrame (FreeBSD hdaa.c): 3-byte DP header, no checksum */
+        hda_verb(h, codec, pin, 0x73100u | 0x84u);
+        hda_verb(h, codec, pin, 0x73100u | 0x1Bu);
+        hda_verb(h, codec, pin, 0x73100u | 0x44u);
+    } else if (is_dp && is_nv) {
+        /* NVIDIA DisplayPort: DisplayPort header bytes with HDMI layout and checksum byte */
+        u8 csum = (u8)(0u - (u8)(0x84u + 0x1Bu + 0x44u + cc + ca));
+        hda_verb(h, codec, pin, 0x73100u | 0x84u);
+        hda_verb(h, codec, pin, 0x73100u | 0x1Bu);
+        hda_verb(h, codec, pin, 0x73100u | 0x44u);
+        hda_verb(h, codec, pin, 0x73100u | csum);
+    } else {
+        /* Standard HDMI Audio InfoFrame (FreeBSD hdaa.c): 3-byte HDMI header + checksum */
+        u8 csum = (u8)(0u - (u8)(0x84u + 0x01u + 0x0Au + cc + ca));
+        hda_verb(h, codec, pin, 0x73100u | 0x84u);
+        hda_verb(h, codec, pin, 0x73100u | 0x01u);
+        hda_verb(h, codec, pin, 0x73100u | 0x0Au);
+        hda_verb(h, codec, pin, 0x73100u | csum);
+    }
+    hda_verb(h, codec, pin, 0x73100u | cc);
+    hda_verb(h, codec, pin, 0x73100u | 0x00u);
+    hda_verb(h, codec, pin, 0x73100u | 0x00u);
+    hda_verb(h, codec, pin, 0x73100u | ca);
+
+    /* Start audio infoframe transmission (best effort). */
+    hda_verb(h, codec, pin, 0x73000u);
+    hda_verb(h, codec, pin, 0x732C0u); /* SET_HDMI_DIP_XMIT = 0xC0 */
 }
 
 /* Configure a digital HDMI/DP pin + converter pair for 48 kHz 16-bit stereo on Stream 1. */

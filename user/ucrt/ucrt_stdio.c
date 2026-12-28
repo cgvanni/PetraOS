@@ -1,4 +1,4 @@
-/* ucrt_stdio.c -- Clean-room buffered FILE* streams and complete UCRT
+/* ucrt_stdio.c -- Buffered FILE* streams and complete UCRT
  * __stdio_common_* printf & scanf engines for PetraOS ucrtbase.dll.
  *
  * Shares g_ucrt_iob[UCRT_MAX_FILES] directly with msvcrt.dll without translation.

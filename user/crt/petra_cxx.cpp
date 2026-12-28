@@ -1,4 +1,4 @@
-/* petra_cxx.cpp -- Clean-room C++ runtime (operator new/delete, type_info,
+/* petra_cxx.cpp -- PetraOS C++ runtime (operator new/delete, type_info,
  * eh vector ctor/dtor, std::_X* throw helpers, and minimal MSVC STL locale/iostream
  * support) for PetraOS C++ programs built with /Zl /GS- and linked with /nodefaultlib.
  */

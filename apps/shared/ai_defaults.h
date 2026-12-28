@@ -15,6 +15,7 @@ typedef struct AiFeature {
 enum { AIF_CHAT, AIF_QUICK, AIF_FIX, AIF_OTHER, AIF_COUNT };
 
 #define AI_SYSTEM_CAP 8000              /* of one instruction text */
+#define AI_WINDOWS_DRIVE_NOTE "W: is the Windows drive and is read only. "
 
 static const AiFeature k_ai_features[AIF_COUNT] = {
     { "chat", "Chat", "Conversations in Petra AI", 4096, 0,
@@ -22,7 +23,7 @@ static const AiFeature k_ai_features[AIF_COUNT] = {
       "Today is {date}. Answer in plain words and get to the point. Put commands and code into a code block. "
       "Say so when you are not sure.\n\n"
       "About this PC: the user's files are in C:\\Home, programs of PetraOS in C:\\PetraOS\\system. "
-      "W: is the Windows drive and is read only. Super+Space searches, Super+Enter opens a terminal." },
+      "{windows_drive}Super+Space searches, Super+Enter opens a terminal." },
     { "quick", "Quick Answer", "Super+Space quick reply overlay", 1024, 0,
       "You are Petra, the assistant built into PetraOS, an operating system that runs Windows programs. "
       "Today is {date}. Answer in a few short lines. No introduction and no summary." },

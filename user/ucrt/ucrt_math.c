@@ -1,6 +1,6 @@
-/* ucrt_math.c -- Clean-room IEEE-754 libm & FP control for PetraOS ucrtbase.dll.
+/* ucrt_math.c -- IEEE-754 libm & FP control for PetraOS ucrtbase.dll.
  * Compiled with /nodefaultlib /W3 /we4013 /we4034 /O1 /Oi /GS- /Gs1048576 /Zl.
- * MITNC-1.0 compatible clean-room implementation using only ucrt_int.h & <emmintrin.h>.
+ * Independently written implementation using only ucrt_int.h & <emmintrin.h>.
  */
 #include "ucrt_int.h"
 #include "ucrt_math_tables.h"

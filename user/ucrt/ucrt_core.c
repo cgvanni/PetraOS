@@ -1,4 +1,4 @@
-/* ucrt_core.c -- Clean-room UCRT startup, PTD, errno, atexit/onexit, argv, env,
+/* ucrt_core.c -- PetraOS UCRT startup, PTD, errno, atexit/onexit, argv, env,
  * threads, heap, signals, qsort/bsearch/rand, and DllMain for PetraOS ucrtbase.dll.
  */
 #include "ucrt_int.h"

@@ -272,7 +272,7 @@ enum { LIM_FILES, LIM_FINDS, LIM_MAPS, LIM_VIEWS, LIM_PIPES, LIM_SYNC, LIM_THREA
 /* Explicit per-capability trust bits granted ONLY to allow-listed built-in
    ramdisk executables that cannot load foreign code. Cleared permanently if
    the process loads a non-ramdisk DLL or creates/protects executable memory. */
-#define TRUST_CAP_VMID0    (1u << 0)           /* gpu3dprobe, ggufbench (petrallm uses isolated VMID 1..7) */
+#define TRUST_CAP_VMID0    (1u << 0)           /* test builds only: gpu3dprobe, ggufbench (petrallm uses isolated VMID 1..7) */
 #define TRUST_CAP_DISPLAY  (1u << 1)           /* settings.exe */
 #define TRUST_CAP_RECORDER (1u << 2)           /* recorder.exe (still requires desktop_is_rec_pid) */
 #define TRUST_CAP_AGENT    (1u << 3)           /* chat.exe: reads and drives the windows of other programs */

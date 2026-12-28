@@ -233,7 +233,7 @@ static inline int is_exe_name(const char *n)   { const char *e = file_ext(n); re
 
 static inline int is_image_name(const char *n) { return file_kind(n, 0) == FK_IMG; }
 
-static inline int is_video_name(const char *n) { const char *e = file_ext(n); return e && (sicmp(e, "mp4") == 0 || sicmp(e, "m4v") == 0); }
+static inline int is_video_name(const char *n) { const char *e = file_ext(n); return e && (sicmp(e, "webm") == 0 || sicmp(e, "mkv") == 0); }
 
 static inline COLORREF kind_color(int k)
 {

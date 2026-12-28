@@ -1,4 +1,4 @@
-/* ucrt_math_tables.h -- Clean-room mathematical lookup tables for ucrt_math.c */
+/* ucrt_math_tables.h -- Mathematical lookup tables for ucrt_math.c */
 #pragma once
 #include <stdint.h>
 

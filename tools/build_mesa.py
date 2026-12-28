@@ -156,6 +156,29 @@ def sync_nvk_winsys():
         print("build_mesa: synced %d file(s) into nvkmd/petra/" % changed)
 
 
+def _rust_remap_args(env):
+    """Return rustc --remap-path-prefix flags that strip host user/toolchain paths."""
+    home = os.path.expanduser("~")
+    rustup = env.get("RUSTUP_HOME") or os.path.join(home, ".rustup")
+    cargo = env.get("CARGO_HOME") or os.path.join(home, ".cargo")
+    pairs = [
+        (rustup, "/rustup"),
+        (cargo, "/cargo"),
+        (home, "/user"),
+        (ROOT, "/src"),
+    ]
+    args = []
+    seen = set()
+    for src, dst in pairs:
+        if not src:
+            continue
+        for variant in (os.path.normpath(src), os.path.normpath(src).replace("\\", "/")):
+            if variant and variant not in seen:
+                seen.add(variant)
+                args.append(f"--remap-path-prefix={variant}={dst}")
+    return args
+
+
 def _write_nvk_x86_machine_files(mesa_build, env_x86, env_x64):
     """Write Meson cross/native files so x86 NVK compiles C/Rust for i686 while
     building Rust proc-macros (paste, nak_ir_proc, etc.) natively for x86_64."""
@@ -170,6 +193,9 @@ def _write_nvk_x86_machine_files(mesa_build, env_x86, env_x64):
     def _ini_list(items):
         return "[" + ", ".join("'" + s.replace("\\", "/").replace("'", "''") + "'" for s in items) + "]"
 
+    def _ini_list_lit(items):
+        return "[" + ", ".join("'" + s.replace("'", "''") + "'" for s in items) + "]"
+
     cl_x86 = _find("cl.exe", env_x86)
     lib_x86 = _find("lib.exe", env_x86)
     link_x86 = _find("link.exe", env_x86)
@@ -180,11 +206,12 @@ def _write_nvk_x86_machine_files(mesa_build, env_x86, env_x64):
 
     x64_libpaths = [d for d in env_x64.get("LIB", "").split(os.pathsep) if d and os.path.isdir(d)]
     x64_incpaths = [d for d in env_x64.get("INCLUDE", "").split(os.pathsep) if d and os.path.isdir(d)]
-    rust_x64 = [rustc, "-C", "linker=" + link_x64]
+    remap = _rust_remap_args(env_x64)
+    rust_x64 = [rustc] + remap + ["-C", "linker=" + link_x64]
     for d in x64_libpaths:
         rust_x64 += ["-C", "link-arg=/LIBPATH:" + d.replace("\\", "/")]
 
-    rust_x86 = [rustc, "--target=i686-pc-windows-msvc", "-C", "linker=" + link_x86]
+    rust_x86 = [rustc, "--target=i686-pc-windows-msvc"] + remap + ["-C", "linker=" + link_x86]
 
     cross_path = os.path.join(mesa_build, "x86-cross.ini")
     native_path = os.path.join(mesa_build, "x64-native.ini")
@@ -194,7 +221,7 @@ def _write_nvk_x86_machine_files(mesa_build, env_x86, env_x64):
         f"c = {_ini_list([cl_x86])}\n"
         f"cpp = {_ini_list([cl_x86])}\n"
         f"ar = {_ini_list([lib_x86])}\n"
-        f"rust = {_ini_list(rust_x86)}\n"
+        f"rust = {_ini_list_lit(rust_x86)}\n"
         "\n[properties]\n"
         "needs_exe_wrapper = false\n"
         "\n[host_machine]\n"
@@ -208,7 +235,7 @@ def _write_nvk_x86_machine_files(mesa_build, env_x86, env_x64):
         f"c = {_ini_list([cl_x64])}\n"
         f"cpp = {_ini_list([cl_x64])}\n"
         f"ar = {_ini_list([lib_x64])}\n"
-        f"rust = {_ini_list(rust_x64)}\n"
+        f"rust = {_ini_list_lit(rust_x64)}\n"
         "\n[built-in options]\n"
         f"c_args = {_ini_list(['/I' + d for d in x64_incpaths])}\n"
         f"cpp_args = {_ini_list(['/I' + d for d in x64_incpaths])}\n"
@@ -248,6 +275,11 @@ def build_arch(arch, reconfigure, cur_stamp, driver="radv"):
             shutil.rmtree(mesa_build)
 
     env = build_env(arch)
+    if driver == "nvk":
+        remap = _rust_remap_args(env)
+        opts.append("-Drust_args=" + repr(remap))
+        prev_rf = env.get("RUSTFLAGS", "").strip()
+        env["RUSTFLAGS"] = (prev_rf + " " if prev_rf else "") + " ".join(remap)
     meson_cmd = [sys.executable, "-m", "mesonbuild.mesonmain"]
 
     if reconfigure or not os.path.exists(os.path.join(mesa_build, "build.ninja")):

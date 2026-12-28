@@ -1,8 +1,8 @@
-/* player.cpp -- Built-in PetraOS Media Player for H.264 + AAC-LC .mp4 videos.
+/* player.cpp -- Built-in PetraOS Media Player for royalty-free VP9 + Opus .webm videos.
  *
  * Usage:
- *   player.exe <file.mp4>     open and play the video
- *   player.exe                open the newest .mp4 in C:\Videos\
+ *   player.exe <file.webm>    open and play the video
+ *   player.exe                open the newest .webm in C:\Videos\
  *   player.exe --info <file>  headless verify: demux + decode video & audio, print summary
  *
  * Controls:
@@ -11,7 +11,7 @@
  *   Click/drag bar Scrub to any timestamp
  *   M / Up / Down  Mute / Volume +-10%
  *   F / DblClick   Toggle Fullscreen (Esc exits fullscreen or closes)
- *   O              Open .mp4 file
+ *   O              Open .webm file
  *   PgUp / PgDn    Previous / Next video in folder
  */
 #define WIN32_LEAN_AND_MEAN
@@ -27,9 +27,10 @@
 #include <string>
 #include <vector>
 
-#include "codec_api.h"
-#include "aacdecoder_lib.h"
-#include "mp4_io.h"
+#include "vpx/vpx_decoder.h"
+#include "vpx/vp8dx.h"
+#include "opus.h"
+#include "webm_io.h"
 
 /* ----------------------------------------------------- Fast SSE2 I420 -> BGRA32 */
 
@@ -79,10 +80,10 @@ static void i420_to_bgra_sse2(const uint8_t *y_p, int y_s,
             __m128i d16 = _mm_sub_epi16(_mm_unpacklo_epi8(u8, zero), k128);
             __m128i e16 = _mm_sub_epi16(_mm_unpacklo_epi8(v8, zero), k128);
 
-            __m128i r16 = _mm_srai_epi16(_mm_add_epi16(cy, _mm_mullo_epi16(e16, k_vr)), 6);
-            __m128i g16 = _mm_srai_epi16(_mm_add_epi16(cy, _mm_add_epi16(_mm_mullo_epi16(d16, k_ug),
-                                                                         _mm_mullo_epi16(e16, k_vg))), 6);
-            __m128i b16 = _mm_srai_epi16(_mm_add_epi16(cy, _mm_mullo_epi16(d16, k_ub)), 6);
+            __m128i r16 = _mm_srai_epi16(_mm_adds_epi16(cy, _mm_mullo_epi16(e16, k_vr)), 6);
+            __m128i g16 = _mm_srai_epi16(_mm_adds_epi16(cy, _mm_adds_epi16(_mm_mullo_epi16(d16, k_ug),
+                                                                           _mm_mullo_epi16(e16, k_vg))), 6);
+            __m128i b16 = _mm_srai_epi16(_mm_adds_epi16(cy, _mm_mullo_epi16(d16, k_ub)), 6);
 
             __m128i r8 = _mm_packus_epi16(r16, zero);
             __m128i g8 = _mm_packus_epi16(g16, zero);
@@ -121,55 +122,93 @@ static void i420_to_bgra_scaled(const uint8_t *y_p, int y_s,
         i420_to_bgra_sse2(y_p, y_s, u_p, u_s, v_p, v_s, dst, dw, dh);
         return;
     }
+    /* Store 24.8 fixed-point source-center X coordinates in x_lut. */
     if (lut_sw != sw || lut_dw != dw || (int)x_lut.size() != dw) {
         x_lut.resize((size_t)dw);
+        int max_fx = (sw - 1) << 8;
         for (int dx = 0; dx < dw; dx++) {
-            int sx = (int)(((int64_t)dx * sw + (dw >> 1)) / dw);
-            if (sx >= sw) sx = sw - 1;
-            x_lut[(size_t)dx] = sx;
+            int fx = (int)((((int64_t)dx * 2 + 1) * sw * 128) / dw - 128);
+            if (fx < 0) fx = 0;
+            else if (fx > max_fx) fx = max_fx;
+            x_lut[(size_t)dx] = fx;
         }
         lut_sw = sw;
         lut_dw = dw;
     }
-    bool box2 = (dw * 2 <= sw && dh * 2 <= sh);
+
+    bool area_down = (dw * 2 <= sw && dh * 2 <= sh);
+    if (area_down) {
+        /* Area box filter for >= 2x downscale: prevents aliasing on small desktop text. */
+        for (int dy = 0; dy < dh; dy++) {
+            int sy0 = (int)((int64_t)dy * sh / dh);
+            int sy1 = (int)((int64_t)(dy + 1) * sh / dh);
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            if (sy1 > sh) sy1 = sh;
+            int sym = (sy0 + sy1) >> 1;
+            const uint8_t *ur = u_p + (size_t)(sym >> 1) * u_s;
+            const uint8_t *vr = v_p + (size_t)(sym >> 1) * v_s;
+            uint32_t *out = dst + (size_t)dy * dw;
+            for (int dx = 0; dx < dw; dx++) {
+                int sx0 = (int)((int64_t)dx * sw / dw);
+                int sx1 = (int)((int64_t)(dx + 1) * sw / dw);
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sx1 > sw) sx1 = sw;
+                int ysum = 0, cnt = (sy1 - sy0) * (sx1 - sx0);
+                for (int sy = sy0; sy < sy1; sy++) {
+                    const uint8_t *yr = y_p + (size_t)sy * y_s;
+                    for (int sx = sx0; sx < sx1; sx++)
+                        ysum += yr[sx];
+                }
+                int sxm = (sx0 + sx1) >> 1;
+                int c = (ysum + (cnt >> 1)) / cnt - 16;
+                int d = (int)ur[sxm >> 1] - 128;
+                int e = (int)vr[sxm >> 1] - 128;
+                int r = (298 * c + 409 * e + 128) >> 8;
+                int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+                int b = (298 * c + 516 * d + 128) >> 8;
+                if (r < 0) r = 0; else if (r > 255) r = 255;
+                if (g < 0) g = 0; else if (g > 255) g = 255;
+                if (b < 0) b = 0; else if (b > 255) b = 255;
+                out[dx] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            }
+        }
+        return;
+    }
+
+    /* Fixed-point bilinear luma interpolation for near-native scales (e.g. 3440x1440 -> 3306x1384). */
+    int max_fy = (sh - 1) << 8;
     for (int dy = 0; dy < dh; dy++) {
-        int sy = (int)(((int64_t)dy * sh + (dh >> 1)) / dh);
-        if (sy >= sh) sy = sh - 1;
-        const uint8_t *yr0 = y_p + (size_t)sy * y_s;
-        const uint8_t *yr1 = (box2 && sy + 1 < sh) ? (yr0 + y_s) : yr0;
-        const uint8_t *ur  = u_p + (size_t)(sy >> 1) * u_s;
-        const uint8_t *vr  = v_p + (size_t)(sy >> 1) * v_s;
+        int fy = (int)((((int64_t)dy * 2 + 1) * sh * 128) / dh - 128);
+        if (fy < 0) fy = 0;
+        else if (fy > max_fy) fy = max_fy;
+        int sy0 = fy >> 8;
+        int wy  = fy & 255;
+        int wy0 = 256 - wy;
+        int sy1 = (sy0 + 1 < sh) ? (sy0 + 1) : sy0;
+        const uint8_t *yr0 = y_p + (size_t)sy0 * y_s;
+        const uint8_t *yr1 = y_p + (size_t)sy1 * y_s;
+        const uint8_t *ur  = u_p + (size_t)(sy0 >> 1) * u_s;
+        const uint8_t *vr  = v_p + (size_t)(sy0 >> 1) * v_s;
         uint32_t *out = dst + (size_t)dy * dw;
-        if (box2) {
-            for (int dx = 0; dx < dw; dx++) {
-                int sx = x_lut[(size_t)dx];
-                int sx1 = (sx + 1 < sw) ? sx + 1 : sx;
-                int yv = ((int)yr0[sx] + (int)yr0[sx1] + (int)yr1[sx] + (int)yr1[sx1] + 2) >> 2;
-                int c = yv - 16;
-                int d = (int)ur[sx >> 1] - 128;
-                int e = (int)vr[sx >> 1] - 128;
-                int r = (298 * c + 409 * e + 128) >> 8;
-                int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-                int b = (298 * c + 516 * d + 128) >> 8;
-                if (r < 0) r = 0; else if (r > 255) r = 255;
-                if (g < 0) g = 0; else if (g > 255) g = 255;
-                if (b < 0) b = 0; else if (b > 255) b = 255;
-                out[dx] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-            }
-        } else {
-            for (int dx = 0; dx < dw; dx++) {
-                int sx = x_lut[(size_t)dx];
-                int c = (int)yr0[sx] - 16;
-                int d = (int)ur[sx >> 1] - 128;
-                int e = (int)vr[sx >> 1] - 128;
-                int r = (298 * c + 409 * e + 128) >> 8;
-                int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
-                int b = (298 * c + 516 * d + 128) >> 8;
-                if (r < 0) r = 0; else if (r > 255) r = 255;
-                if (g < 0) g = 0; else if (g > 255) g = 255;
-                if (b < 0) b = 0; else if (b > 255) b = 255;
-                out[dx] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-            }
+        for (int dx = 0; dx < dw; dx++) {
+            int fx  = x_lut[(size_t)dx];
+            int sx0 = fx >> 8;
+            int wx  = fx & 255;
+            int wx0 = 256 - wx;
+            int sx1 = (sx0 + 1 < sw) ? (sx0 + 1) : sx0;
+            int y0  = yr0[sx0] * wx0 + yr0[sx1] * wx;
+            int y1  = yr1[sx0] * wx0 + yr1[sx1] * wx;
+            int yv  = (y0 * wy0 + y1 * wy + 32768) >> 16;
+            int c = yv - 16;
+            int d = (int)ur[sx0 >> 1] - 128;
+            int e = (int)vr[sx0 >> 1] - 128;
+            int r = (298 * c + 409 * e + 128) >> 8;
+            int g = (298 * c - 100 * d - 208 * e + 128) >> 8;
+            int b = (298 * c + 516 * d + 128) >> 8;
+            if (r < 0) r = 0; else if (r > 255) r = 255;
+            if (g < 0) g = 0; else if (g > 255) g = 255;
+            if (b < 0) b = 0; else if (b > 255) b = 255;
+            out[dx] = 0xFF000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
         }
     }
 }
@@ -289,8 +328,10 @@ struct AudioOut {
         }
         hdr[next_slot].dwBufferLength = (DWORD)(ns * sizeof(int16_t));
         hdr[next_slot].dwFlags &= ~WHDR_DONE;
-        if (waveOutWrite(hwo, &hdr[next_slot], sizeof hdr[next_slot]) != MMSYSERR_NOERROR)
+        if (waveOutWrite(hwo, &hdr[next_slot], sizeof hdr[next_slot]) != MMSYSERR_NOERROR) {
+            hdr[next_slot].dwFlags |= WHDR_DONE;
             return false;
+        }
         next_slot = (next_slot + 1) % AUDIO_BUFS;
         return true;
     }
@@ -299,9 +340,10 @@ struct AudioOut {
 /* ----------------------------------------------------- Player State */
 
 struct PlayerState {
-    mp4::Demuxer       demux;
-    ISVCDecoder       *vdec = NULL;
-    HANDLE_AACDECODER  adec = NULL;
+    webm::Demuxer      demux;
+    vpx_codec_ctx_t    vdec = {};
+    bool               vdec_init = false;
+    OpusDecoder       *adec = NULL;
     AudioOut           aout;
 
     char               path[MAX_PATH] = {};
@@ -341,6 +383,9 @@ struct PlayerState {
     std::vector<uint8_t>  v_pkt;
     std::vector<uint8_t>  a_pkt;
     std::vector<int16_t>  a_pcm;
+    std::vector<int16_t>  a_rem;
+    size_t                a_rem_pos = 0;
+    uint32_t              a_skip_frames = 0;
 };
 
 static PlayerState g_pl;
@@ -428,56 +473,124 @@ static bool ensure_disp_dib(int w, int h) {
 
 static void close_video() {
     g_pl.aout.close();
-    if (g_pl.adec) { aacDecoder_Close(g_pl.adec); g_pl.adec = NULL; }
-    if (g_pl.vdec) { g_pl.vdec->Uninitialize(); WelsDestroyDecoder(g_pl.vdec); g_pl.vdec = NULL; }
+    if (g_pl.adec) { opus_decoder_destroy(g_pl.adec); g_pl.adec = NULL; }
+    if (g_pl.vdec_init) { vpx_codec_destroy(&g_pl.vdec); g_pl.vdec_init = false; }
     g_pl.demux.close();
     g_pl.loaded = false;
     g_pl.playing = false;
     g_pl.have_frame = false;
     g_pl.v_idx = 0; g_pl.a_idx = 0; g_pl.cur_pts_us = 0;
+    g_pl.a_rem.clear(); g_pl.a_rem_pos = 0; g_pl.a_skip_frames = 0;
 }
 
 static bool decode_one_video(size_t idx, bool render_dib, bool native_res = false) {
-    if (!g_pl.vdec || idx >= g_pl.demux.video.samples.size()) return false;
-    bool prepend = (idx == 0) || g_pl.demux.video.samples[idx].keyframe;
-    if (!g_pl.demux.read_video_annexb(idx, g_pl.v_pkt, prepend)) return false;
+    if (!g_pl.vdec_init || idx >= g_pl.demux.video.samples.size()) return false;
+    if (!g_pl.demux.read_sample_raw(g_pl.demux.video.samples[idx], g_pl.v_pkt)) return false;
 
-    uint8_t *planes[3] = {};
-    SBufferInfo bi;
-    memset(&bi, 0, sizeof bi);
-    DECODING_STATE st = g_pl.vdec->DecodeFrameNoDelay(g_pl.v_pkt.data(), (int)g_pl.v_pkt.size(), planes, &bi);
-    if (st != dsErrorFree && !bi.iBufferStatus) return false;
-    if (bi.iBufferStatus == 1 && planes[0] && planes[1] && planes[2]) {
-        if (render_dib) {
-            int sw = bi.UsrData.sSystemBuffer.iWidth;
-            int sh = bi.UsrData.sSystemBuffer.iHeight;
-            if (sw > 0 && sh > 0) {
-                g_pl.src_w = sw;
-                g_pl.src_h = sh;
-                int dx = 0, dy = 0, dw = sw, dh = sh;
-                if (!native_res)
-                    compute_video_fit(sw, sh, dx, dy, dw, dh);
-                if (ensure_disp_dib(dw, dh)) {
-                    i420_to_bgra_scaled(planes[0], bi.UsrData.sSystemBuffer.iStride[0],
-                                        planes[1], bi.UsrData.sSystemBuffer.iStride[1],
-                                        planes[2], bi.UsrData.sSystemBuffer.iStride[1],
-                                        sw, sh, g_pl.disp_px, dw, dh,
-                                        g_pl.scale_x_lut, g_pl.scale_lut_sw, g_pl.scale_lut_dw);
-                    g_pl.have_frame = true;
-                }
+    if (vpx_codec_decode(&g_pl.vdec, g_pl.v_pkt.data(), (unsigned int)g_pl.v_pkt.size(), NULL, 0) != VPX_CODEC_OK)
+        return false;
+    vpx_codec_iter_t iter = NULL;
+    vpx_image_t *img = vpx_codec_get_frame(&g_pl.vdec, &iter);
+    if (!img) return false;
+    if (render_dib) {
+        int sw = (int)img->d_w;
+        int sh = (int)img->d_h;
+        if (sw > 0 && sh > 0) {
+            g_pl.src_w = sw;
+            g_pl.src_h = sh;
+            int dx = 0, dy = 0, dw = sw, dh = sh;
+            if (!native_res)
+                compute_video_fit(sw, sh, dx, dy, dw, dh);
+            if (ensure_disp_dib(dw, dh)) {
+                i420_to_bgra_scaled(img->planes[0], img->stride[0],
+                                    img->planes[1], img->stride[1],
+                                    img->planes[2], img->stride[2],
+                                    sw, sh, g_pl.disp_px, dw, dh,
+                                    g_pl.scale_x_lut, g_pl.scale_lut_sw, g_pl.scale_lut_dw);
+                g_pl.have_frame = true;
             }
         }
-        return true;
     }
-    return false;
+    return true;
+}
+
+static void resync_audio_to(uint64_t target_us) {
+    g_pl.aout.flush();
+    g_pl.a_rem.clear();
+    g_pl.a_rem_pos = 0;
+    g_pl.a_skip_frames = 0;
+    if (g_pl.adec)
+        opus_decoder_ctl(g_pl.adec, OPUS_RESET_STATE);
+    if (!g_pl.demux.audio.valid) {
+        g_pl.a_idx = 0;
+        return;
+    }
+    size_t target_idx = g_pl.demux.find_audio_sample(target_us);
+    if (g_pl.adec && target_us > 0) {
+        /* Opus 80 ms seek pre-roll to warm up MDCT overlap without audible glitches */
+        uint64_t pre_us = (target_us > 80000ull) ? (target_us - 80000ull) : 0ull;
+        size_t pre_idx = g_pl.demux.find_audio_sample(pre_us);
+        if (g_pl.a_pcm.size() < 5760u * 2u) g_pl.a_pcm.resize(5760u * 2u);
+        for (size_t i = pre_idx; i < target_idx; i++) {
+            if (g_pl.demux.read_sample_raw(g_pl.demux.audio.samples[i], g_pl.a_pkt))
+                opus_decode(g_pl.adec, g_pl.a_pkt.data(), (opus_int32)g_pl.a_pkt.size(),
+                            g_pl.a_pcm.data(), 5760, 0);
+        }
+    } else if (target_idx == 0) {
+        g_pl.a_skip_frames = g_pl.demux.audio.preskip;
+    }
+    g_pl.a_idx = target_idx;
 }
 
 static void pump_audio(uint64_t target_us) {
     if (!g_pl.playing || !g_pl.adec || !g_pl.demux.audio.valid) return;
-    /* Keep ~180 ms of audio queued ahead of the video clock (well inside
-       the 341 ms kernel audio ring) so waveOutWrite never blocks the UI thread. */
+    uint32_t dec_rate = g_pl.demux.audio.sample_rate;
+    uint32_t dec_ch   = g_pl.demux.audio.channels;
+    uint32_t want_ch  = (dec_ch == 1 || dec_ch == 2) ? dec_ch : 2u;
+
+    /* If playback stalled (e.g., modal dialog), drop stale audio and jump to target_us. */
+    if (g_pl.a_idx < g_pl.demux.audio.samples.size() &&
+        g_pl.demux.audio.samples[g_pl.a_idx].pts_us + 150000ull < target_us) {
+        resync_audio_to(target_us);
+    }
+
     uint64_t horizon_us = target_us + 180000ull;
     int submitted = 0;
+    if (g_pl.a_pcm.size() < 5760u * 2u) g_pl.a_pcm.resize(5760u * 2u);
+
+    auto submit_pcm = [&](const int16_t *pcm, size_t nframes) {
+        if (!g_pl.aout.hwo || g_pl.aout.rate != dec_rate || g_pl.aout.channels != want_ch) {
+            if (!g_pl.aout.open(dec_rate, want_ch))
+                return false;
+        }
+        size_t off = 0;
+        while (off < nframes && g_pl.aout.can_submit()) {
+            size_t chunk = nframes - off;
+            if (chunk > AUDIO_BUF_FRAMES) chunk = AUDIO_BUF_FRAMES;
+            if (!g_pl.aout.submit(pcm + off * dec_ch, chunk, dec_ch, g_pl.vol_pct, g_pl.muted))
+                break;
+            submitted++;
+            off += chunk;
+        }
+        if (off < nframes) {
+            size_t rem_samples = (nframes - off) * dec_ch;
+            g_pl.a_rem.assign(pcm + off * dec_ch, pcm + off * dec_ch + rem_samples);
+            g_pl.a_rem_pos = 0;
+            return false;
+        }
+        return true;
+    };
+
+    /* Drain any leftover samples from a previous long Opus packet first */
+    if (g_pl.a_rem_pos < g_pl.a_rem.size()) {
+        size_t rem_frames = (g_pl.a_rem.size() - g_pl.a_rem_pos) / dec_ch;
+        std::vector<int16_t> tmp(g_pl.a_rem.begin() + g_pl.a_rem_pos, g_pl.a_rem.end());
+        g_pl.a_rem.clear();
+        g_pl.a_rem_pos = 0;
+        if (!submit_pcm(tmp.data(), rem_frames))
+            return;
+    }
+
     while (submitted < 8 &&
            g_pl.a_idx < g_pl.demux.audio.samples.size() &&
            g_pl.demux.audio.samples[g_pl.a_idx].pts_us <= horizon_us &&
@@ -487,26 +600,18 @@ static void pump_audio(uint64_t target_us) {
             continue;
         }
         g_pl.a_idx++;
-        UCHAR *in_p = g_pl.a_pkt.data();
-        UINT in_sz = (UINT)g_pl.a_pkt.size();
-        UINT valid = in_sz;
-        if (aacDecoder_Fill(g_pl.adec, &in_p, &in_sz, &valid) != AAC_DEC_OK)
-            continue;
-        if (g_pl.a_pcm.size() < 4096 * 8) g_pl.a_pcm.resize(4096 * 8);
-        if (aacDecoder_DecodeFrame(g_pl.adec, g_pl.a_pcm.data(), (INT)g_pl.a_pcm.size(), 0) == AAC_DEC_OK) {
-            CStreamInfo *si = aacDecoder_GetStreamInfo(g_pl.adec);
-            if (si && si->frameSize > 0 && si->sampleRate > 0 && si->numChannels > 0) {
-                uint32_t dec_rate = (uint32_t)si->sampleRate;
-                uint32_t dec_ch   = (uint32_t)si->numChannels;
-                uint32_t want_ch  = (dec_ch == 1 || dec_ch == 2) ? dec_ch : 2u;
-                if (!g_pl.aout.hwo || g_pl.aout.rate != dec_rate || g_pl.aout.channels != want_ch) {
-                    if (!g_pl.aout.open(dec_rate, want_ch))
-                        break;
-                }
-                if (g_pl.aout.submit(g_pl.a_pcm.data(), (size_t)si->frameSize, dec_ch, g_pl.vol_pct, g_pl.muted))
-                    submitted++;
-            }
+        int nframes = opus_decode(g_pl.adec, g_pl.a_pkt.data(), (opus_int32)g_pl.a_pkt.size(),
+                                  g_pl.a_pcm.data(), 5760, 0);
+        if (nframes <= 0) continue;
+        size_t skip = 0;
+        if (g_pl.a_skip_frames > 0) {
+            skip = ((size_t)nframes < g_pl.a_skip_frames) ? (size_t)nframes : (size_t)g_pl.a_skip_frames;
+            g_pl.a_skip_frames -= (uint32_t)skip;
         }
+        size_t avail = (size_t)nframes - skip;
+        if (avail == 0) continue;
+        if (!submit_pcm(g_pl.a_pcm.data() + skip * dec_ch, avail))
+            break;
     }
 }
 
@@ -515,14 +620,9 @@ static void seek_to(uint64_t target_us, bool keyframe_only = false) {
     uint64_t dur = g_pl.demux.duration_us();
     if (target_us > dur) target_us = dur;
 
-    g_pl.aout.flush();
-    if (g_pl.adec)
-        aacDecoder_SetParam(g_pl.adec, AAC_TPDEC_CLEAR_BUFFER, 1);
-
     size_t kf = g_pl.demux.find_video_keyframe(target_us);
     size_t cur = kf;
     if (!keyframe_only) {
-        /* Decode silently from keyframe up to target_us, then render target frame. */
         while (cur + 1 < g_pl.demux.video.samples.size() &&
                g_pl.demux.video.samples[cur].pts_us < target_us) {
             decode_one_video(cur, false);
@@ -533,7 +633,7 @@ static void seek_to(uint64_t target_us, bool keyframe_only = false) {
     g_pl.v_idx = cur + 1;
     g_pl.cur_pts_us = keyframe_only ? target_us :
         ((cur < g_pl.demux.video.samples.size()) ? g_pl.demux.video.samples[cur].pts_us : target_us);
-    g_pl.a_idx = g_pl.demux.audio.valid ? g_pl.demux.find_audio_sample(g_pl.cur_pts_us) : 0;
+    resync_audio_to(g_pl.cur_pts_us);
     g_pl.play_base_wall_us = now_us();
     g_pl.play_base_pts_us  = g_pl.cur_pts_us;
 }
@@ -545,7 +645,7 @@ static void scan_folder(const char *file_path) {
     if (target_path.empty()) return;
     size_t sl = target_path.find_last_of("\\/");
     std::string dir = (sl != std::string::npos) ? target_path.substr(0, sl) : ".";
-    std::string pat = dir + "\\*.mp4";
+    std::string pat = dir + "\\*.webm";
     WIN32_FIND_DATAA fd;
     HANDLE hf = FindFirstFileA(pat.c_str(), &fd);
     if (hf == INVALID_HANDLE_VALUE) return;
@@ -570,37 +670,31 @@ static bool open_video(const char *path, bool autoplay) {
     snprintf(g_pl.path, sizeof g_pl.path, "%s", target_path.c_str());
 
     if (!g_pl.demux.open(target_path.c_str())) {
-        snprintf(g_pl.err_msg, sizeof g_pl.err_msg, "Cannot open MP4: %s", target_path.c_str());
-        return false;
-    }
-    if (WelsCreateDecoder(&g_pl.vdec) != 0 || !g_pl.vdec) {
-        snprintf(g_pl.err_msg, sizeof g_pl.err_msg, "OpenH264 decoder init failed");
-        close_video();
-        return false;
-    }
-    int log_lvl = WELS_LOG_QUIET;
-    g_pl.vdec->SetOption(DECODER_OPTION_TRACE_LEVEL, &log_lvl);
-    SDecodingParam dp;
-    memset(&dp, 0, sizeof dp);
-    dp.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
-    if (g_pl.vdec->Initialize(&dp) != 0) {
-        snprintf(g_pl.err_msg, sizeof g_pl.err_msg, "OpenH264 Initialize failed");
-        close_video();
+        snprintf(g_pl.err_msg, sizeof g_pl.err_msg, "Cannot open WebM: %s", target_path.c_str());
         return false;
     }
 
-    if (g_pl.demux.audio.valid && !g_pl.demux.audio.asc.empty()) {
-        g_pl.adec = aacDecoder_Open(TT_MP4_RAW, 1);
-        if (g_pl.adec) {
-            aacDecoder_SetParam(g_pl.adec, AAC_PCM_MAX_OUTPUT_CHANNELS, 2);
-            UCHAR *cfg = g_pl.demux.audio.asc.data();
-            UINT cfg_len = (UINT)g_pl.demux.audio.asc.size();
-            if (aacDecoder_ConfigRaw(g_pl.adec, &cfg, &cfg_len) == AAC_DEC_OK) {
-                g_pl.aout.open(g_pl.demux.audio.sample_rate, g_pl.demux.audio.channels);
-            } else {
-                aacDecoder_Close(g_pl.adec);
-                g_pl.adec = NULL;
-            }
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    unsigned int threads = (si.dwNumberOfProcessors >= 4) ? 4u : si.dwNumberOfProcessors;
+    if (threads < 1u) threads = 1u;
+    vpx_codec_dec_cfg_t dcfg = { threads, 0, 0 };
+    if (vpx_codec_dec_init(&g_pl.vdec, vpx_codec_vp9_dx(), &dcfg, 0) != VPX_CODEC_OK) {
+        snprintf(g_pl.err_msg, sizeof g_pl.err_msg, "VP9 decoder init failed");
+        close_video();
+        return false;
+    }
+    g_pl.vdec_init = true;
+
+    if (g_pl.demux.audio.valid) {
+        int oerr = 0;
+        g_pl.adec = opus_decoder_create((opus_int32)g_pl.demux.audio.sample_rate,
+                                        (int)g_pl.demux.audio.channels, &oerr);
+        if (g_pl.adec && oerr == OPUS_OK) {
+            g_pl.aout.open(g_pl.demux.audio.sample_rate, g_pl.demux.audio.channels);
+        } else if (g_pl.adec) {
+            opus_decoder_destroy(g_pl.adec);
+            g_pl.adec = NULL;
         }
     }
 
@@ -615,7 +709,7 @@ static bool open_video(const char *path, bool autoplay) {
 
 static bool find_newest_video(char *out, size_t cap) {
     WIN32_FIND_DATAA fd;
-    HANDLE hf = FindFirstFileA("C:\\Videos\\*.mp4", &fd);
+    HANDLE hf = FindFirstFileA("C:\\Videos\\*.webm", &fd);
     if (hf == INVALID_HANDLE_VALUE) return false;
     std::string best;
     FILETIME best_ft = {};
@@ -644,20 +738,19 @@ static int run_info_mode(const char *path) {
     for (size_t i = 0; i < g_pl.demux.video.samples.size(); i++) {
         if (decode_one_video(i, i == 0, true)) {
             v_dec++;
-            if (i == 0 && g_pl.have_frame && g_pl.disp_px) {
-                for (int k = 0; k < g_pl.disp_w * g_pl.disp_h; k += 17)
+            if (i == 0 && g_pl.have_frame && g_pl.disp_px && g_pl.disp_w > 0 && g_pl.disp_h > 0) {
+                size_t total_px = (size_t)g_pl.disp_w * (size_t)g_pl.disp_h;
+                for (size_t k = 0; k < total_px; k += 17)
                     cksum = cksum * 33u + g_pl.disp_px[k];
             }
         }
     }
     if (g_pl.adec && g_pl.demux.audio.valid) {
-        g_pl.a_pcm.resize(4096 * 8);
+        g_pl.a_pcm.resize(5760u * 2u);
         for (size_t i = 0; i < g_pl.demux.audio.samples.size(); i++) {
             if (!g_pl.demux.read_sample_raw(g_pl.demux.audio.samples[i], g_pl.a_pkt)) continue;
-            UCHAR *p = g_pl.a_pkt.data();
-            UINT sz = (UINT)g_pl.a_pkt.size(), valid = sz;
-            if (aacDecoder_Fill(g_pl.adec, &p, &sz, &valid) == AAC_DEC_OK &&
-                aacDecoder_DecodeFrame(g_pl.adec, g_pl.a_pcm.data(), (INT)g_pl.a_pcm.size(), 0) == AAC_DEC_OK)
+            if (opus_decode(g_pl.adec, g_pl.a_pkt.data(), (opus_int32)g_pl.a_pkt.size(),
+                            g_pl.a_pcm.data(), 5760, 0) > 0)
                 a_dec++;
         }
     }
@@ -752,7 +845,7 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
             SetTextColor(hdc, RGB(0xA6, 0xAD, 0xC8));
             SelectObject(hdc, g_fnt);
             const char *msg = g_pl.err_msg[0] ? g_pl.err_msg :
-                "No video open. Press O to open an MP4, or Alt+F9 to record the screen.";
+                "No video open. Press O to open a WebM, or Alt+F9 to record the screen.";
             DrawTextA(hdc, msg, -1, &vrc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         DeleteObject(crust);
@@ -855,8 +948,11 @@ static void toggle_play() {
         g_pl.playing = false;
         g_pl.aout.flush();
     } else {
-        if (g_pl.v_idx >= g_pl.demux.video.samples.size())
+        if (g_pl.v_idx >= g_pl.demux.video.samples.size()) {
             seek_to(0);
+        } else {
+            resync_audio_to(g_pl.cur_pts_us);
+        }
         g_pl.playing = true;
         g_pl.play_base_wall_us = now_us();
         g_pl.play_base_pts_us  = g_pl.cur_pts_us;
@@ -868,7 +964,7 @@ static void open_file_dialog() {
     OPENFILENAMEA ofn = {};
     ofn.lStructSize = sizeof ofn;
     ofn.hwndOwner   = g_hwnd;
-    ofn.lpstrFilter = "MP4 Videos (*.mp4)\0*.mp4\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter = "WebM Videos (*.webm)\0*.webm\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile   = file;
     ofn.nMaxFile    = sizeof file;
     ofn.lpstrInitialDir = "C:\\Videos";

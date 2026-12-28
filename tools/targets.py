@@ -22,7 +22,8 @@ def program(name, kind="tiny", **options):
                 link       more linker flags
                 dll        True builds <name>.dll and an import library
                 imports    names of programs with dll=True whose import library it links
-                packages   packages of third_party/ it uses when they are present"""
+                packages   packages of third_party/ it uses when they are present
+                test_only  True excludes the program from release USB images (built for petra test)"""
     return dict(options, name=name, kind=kind)
 
 
@@ -38,10 +39,10 @@ PROGRAMS = [
     window("files", fast=True, sources=["files_fs.c", "files_draw.c"]),
     window("images", fast=True),
     program("recorder", "cpp", window=True, link=["/STACK:4194304"],
-            packages=["openh264", "fdk-aac"],
+            packages=["libvpx", "libopus"],
             libs=["user32.lib", "gdi32.lib"]),
     program("player", "cpp", window=True, link=["/STACK:4194304"],
-            packages=["openh264", "fdk-aac"],
+            packages=["libvpx", "libopus"],
             libs=["user32.lib", "gdi32.lib", "winmm.lib", "comdlg32.lib"]),
     window("monitor"),
     window("paint"),
@@ -80,57 +81,63 @@ PROGRAMS = [
                    if __import__("os").path.exists("third_party/mesa/include/vulkan/vulkan.h") else []),
             libs=["user32.lib", "gdi32.lib"]),
     program("d3d11demo", "cpp", libs=["user32.lib", "gdi32.lib"]),
-    program("msgbox", window=True),
-    program("args"),
-    program("colors"),
+    program("msgbox", window=True, test_only=True),
+    program("args", test_only=True),
+    program("colors", test_only=True),
     program("hello"),
-    program("input"),
+    program("input", test_only=True),
     program("mandel"),
 
     # Test programs, run by the test suite
-    program("apibench"),
-    program("avx"),
-    program("bigmem"),
-    program("crash"),
-    program("disktest"),
-    program("mylib", dll=True),
-    program("dlltest", imports=["mylib"]),
-    program("fixed", link=["/FIXED", "/DYNAMICBASE:NO", "/BASE:0x140000000"]),
-    program("heap"),
-    program("heapstress"),
-    program("keystate", window=True),
-    program("limtest", libs=["gdi32.lib", "user32.lib"]),
-    program("maptest"),
-    program("matmul"),
-    program("readtest"),
-    program("schedtest"),
-    program("spin"),
-    program("syncstress"),
-    program("threads"),
-    program("unimpl"),
-    program("vmtest"),
-    program("crttest", "crt"),
-    program("audiotest", "crt", libs=["ole32.lib", "winmm.lib"]),
-    program("nettest", "crt", libs=["ws2_32.lib"]),
-    program("sockblock", "crt", libs=["ws2_32.lib"]),
-    program("sqlitetest", "crt"),
+    program("apibench", test_only=True),
+    program("avx", test_only=True),
+    program("bigmem", test_only=True),
+    program("crash", test_only=True),
+    program("disktest", test_only=True),
+    program("mylib", dll=True, test_only=True),
+    program("dlltest", imports=["mylib"], test_only=True),
+    program("fixed", link=["/FIXED", "/DYNAMICBASE:NO", "/BASE:0x140000000"], test_only=True),
+    program("heap", test_only=True),
+    program("heapstress", test_only=True),
+    program("keystate", window=True, test_only=True),
+    program("limtest", libs=["gdi32.lib", "user32.lib"], test_only=True),
+    program("maptest", test_only=True),
+    program("matmul", test_only=True),
+    program("readtest", test_only=True),
+    program("schedtest", test_only=True),
+    program("spin", test_only=True),
+    program("syncstress", test_only=True),
+    program("threads", test_only=True),
+    program("unimpl", test_only=True),
+    program("vmtest", test_only=True),
+    program("crttest", "crt", test_only=True),
+    program("audiotest", "crt", libs=["ole32.lib", "winmm.lib"], test_only=True),
+    program("nettest", "crt", libs=["ws2_32.lib"], test_only=True),
+    program("sockblock", "crt", libs=["ws2_32.lib"], test_only=True),
+    program("sqlitetest", "crt", test_only=True),
     program("compattest", "cpp", libs=["kernel32.lib", "user32.lib", "gdi32.lib", "advapi32.lib",
-                                       "ws2_32.lib", "bcrypt.lib"]),
-    program("cpptest", "cpp"),
-    program("exctest", "cpp", replace={"/EHsc": "/EHa"}),
-    program("ggufbench", "cpp"),
-    program("gpu3dprobe", "cpp"),
-    program("infertest", "cpp"),
+                                       "ws2_32.lib", "bcrypt.lib"], test_only=True),
+    program("cpptest", "cpp", test_only=True),
+    program("exctest", "cpp", replace={"/EHsc": "/EHa"}, test_only=True),
+    program("ggufbench", "cpp", test_only=True),
+    program("gpu3dprobe", "cpp", test_only=True),
+    program("infertest", "cpp", test_only=True),
     program("mdtest", "cpp",
-            libs=["kernel32.lib", "shell32.lib", "ole32.lib", "oleaut32.lib", "psapi.lib"]),
+            libs=["kernel32.lib", "shell32.lib", "ole32.lib", "oleaut32.lib", "psapi.lib"], test_only=True),
     program("aitest", "cpp",
-            libs=["kernel32.lib", "user32.lib", "gdi32.lib", "ws2_32.lib"]),
+            libs=["kernel32.lib", "user32.lib", "gdi32.lib", "ws2_32.lib"], test_only=True),
 
     # 32-bit (WoW64) test programs
-    program("wow64dll", arch="x86", dll=True),
-    program("wow64test", "crt", arch="x86", libs=["user32.lib"]),
-    program("wow64gui", "crt", arch="x86", window=True, libs=["user32.lib", "gdi32.lib"]),
+    program("wow64dll", arch="x86", dll=True, test_only=True),
+    program("wow64test", "crt", arch="x86", libs=["user32.lib"], test_only=True),
+    program("wow64gui", "crt", arch="x86", window=True, libs=["user32.lib", "gdi32.lib"], test_only=True),
 ]
+
+
+def test_only_files():
+    """Lowercase filenames of PROGRAMS entries marked test_only=True."""
+    return {p["name"].lower() + (".dll" if p.get("dll") else ".exe")
+            for p in PROGRAMS if p.get("test_only")}
 
 # The DLLs of the system. base: preferred load address; the four must not overlap.
 SYSTEM_DLLS = [
@@ -221,52 +228,29 @@ PACKAGES = {
     "vulkan": dict(
         needs="mesa/include/vulkan/vulkan.h", libs=[],
         use=["/DPETRA_HAVE_VULKAN=1", "/Ithird_party/mesa/include"]),
-    "openh264": dict(
-        needs="openh264/codec/api/wels/codec_api.h", libs=["openh264"],
-        use=["/DPETRA_HAVE_OPENH264=1", "/Ithird_party/openh264/codec/api/wels"]),
-    "fdk-aac": dict(
-        needs="fdk-aac/libAACenc/include/aacenc_lib.h", libs=["fdk-aac"],
-        use=["/DPETRA_HAVE_FDKAAC=1",
-             "/Ithird_party/fdk-aac/libAACenc/include",
-             "/Ithird_party/fdk-aac/libAACdec/include",
-             "/Ithird_party/fdk-aac/libSYS/include"]),
+    "libvpx": dict(
+        needs="libvpx/vpx/vpx_encoder.h", libs=["libvpx"],
+        use=["/DPETRA_HAVE_LIBVPX=1", "/Ithird_party/libvpx", "/Ibuild/vpx_gen"]),
+    "libopus": dict(
+        needs="libopus/include/opus.h", libs=["libopus"],
+        use=["/DPETRA_HAVE_LIBOPUS=1", "/Ithird_party/libopus/include"]),
 }
-OPENH264_VP_DIRS = (
-    "adaptivequantization backgrounddetection common complexityanalysis denoise "
-    "downsample imagerotate scenechangedetection scrolldetection vaacalc"
-).split()
-OPENH264_COMMON_INCS = [
-    "/Ithird_party/openh264/codec/api/wels",
-    "/Ithird_party/openh264/codec/common/inc",
+VPX_BASE_FLAGS = [
+    "/DWIN32", "/D_WIN32", "/D_WIN32_WINNT=0x0601", "/DWIN32_LEAN_AND_MEAN",
+    "/DNOMINMAX", "/DUSE_CREATE_THREAD",
+    "/Ibuild/vpx_gen", "/Ithird_party/libvpx",
 ]
-OPENH264_DEC_INCS = OPENH264_COMMON_INCS + [
-    "/Ithird_party/openh264/codec/decoder/core/inc",
-    "/Ithird_party/openh264/codec/decoder/plus/inc",
+VPX_NASM_FLAGS = [
+    "-Ibuild/vpx_gen/", "-Ithird_party/libvpx/", "-Ithird_party/libvpx/vpx_ports/",
 ]
-OPENH264_ENC_INCS = OPENH264_COMMON_INCS + [
-    "/Ithird_party/openh264/codec/encoder/core/inc",
-    "/Ithird_party/openh264/codec/encoder/plus/inc",
-    "/Ithird_party/openh264/codec/processing/interface",
+OPUS_FLAGS = [
+    "/d2Qvec-mathlib-",
+    "/DOPUS_BUILD", "/DUSE_ALLOCA", "/DFLOATING_POINT",
+    "/DHAVE_LRINTF", "/DHAVE_LRINT", "/DWIN32", "/D_WIN32",
+    "/Ithird_party/libopus", "/Ithird_party/libopus/include",
+    "/Ithird_party/libopus/celt", "/Ithird_party/libopus/silk",
+    "/Ithird_party/libopus/silk/float",
 ]
-OPENH264_VP_INCS = OPENH264_COMMON_INCS + [
-    "/Ithird_party/openh264/codec/processing/interface",
-    "/Ithird_party/openh264/codec/processing/src/common",
-] + ["/Ithird_party/openh264/codec/processing/src/" + d for d in OPENH264_VP_DIRS]
-OPENH264_BASE_FLAGS = ["/EHsc", "/DWIN32", "/D_WIN32", "/DWIN64", "/DWIN32_LEAN_AND_MEAN"]
-OPENH264_NASM_FLAGS = ["-DWIN64", "-DHAVE_AVX2", "-w-number-deprecated-hex", "-Ithird_party/openh264/codec/common/x86/"]
-OPENH264_ASM_CPP_FLAGS = ["/DX86_ASM", "/DHAVE_AVX2"]
-OPENH264_ASM_PATTERNS = [
-    "openh264/codec/common/x86/*.asm",
-    "!openh264/codec/common/x86/asm_inc.asm",
-    "openh264/codec/decoder/core/x86/*.asm",
-    "openh264/codec/encoder/core/x86/*.asm",
-    "openh264/codec/processing/src/x86/*.asm",
-]
-FDKAAC_MODS = (
-    "libSYS libFDK libPCMutils libMpegTPDec libMpegTPEnc libArithCoding "
-    "libDRCdec libSBRdec libSBRenc libSACdec libSACenc libAACdec libAACenc"
-).split()
-FDKAAC_INCS = ["/Ithird_party/fdk-aac/%s/include" % m for m in FDKAAC_MODS]
 LIBRARIES = {
     "quickjs": [
         (["quickjs-ng/%s.c" % n for n in ("cutils", "libregexp", "libunicode", "quickjs", "xsum")],
@@ -292,29 +276,23 @@ LIBRARIES = {
         (["libwebp/src/dec/*.c"] + ["libwebp/src/dsp/%s.c" % n for n in WEBP_DSP]
          + ["libwebp/src/utils/%s.c" % n for n in WEBP_UTILS],
          ["/DWEBP_USE_THREAD", "/Ithird_party/libwebp", "/Ithird_party/libwebp/src"])],
-    "openh264": [
-        (["openh264/codec/common/src/*.cpp"], OPENH264_BASE_FLAGS + OPENH264_COMMON_INCS),
-        (["openh264/codec/decoder/core/src/*.cpp",
-          "openh264/codec/decoder/plus/src/welsDecoderExt.cpp"],
-         OPENH264_BASE_FLAGS + OPENH264_DEC_INCS),
-        (["openh264/codec/encoder/core/src/*.cpp",
-          "openh264/codec/encoder/plus/src/welsEncoderExt.cpp"],
-         OPENH264_BASE_FLAGS + OPENH264_ENC_INCS),
-        (["openh264/codec/processing/src/%s/*.cpp" % d for d in OPENH264_VP_DIRS],
-         OPENH264_BASE_FLAGS + OPENH264_VP_INCS)],
-    "fdk-aac": [
-        (["fdk-aac/%s/src/*.cpp" % m for m in FDKAAC_MODS],
-         ["/EHsc", "/DWIN32", "/D_WIN32", "/DWIN32_LEAN_AND_MEAN"] + FDKAAC_INCS)],
+    "libvpx": [],  # populated dynamically from third_party/libvpx/*.mk via tools/vpx_gen.py
+    "libopus": [
+        (["libopus/src/*.c", "!libopus/src/opus_compare.c", "!libopus/src/opus_demo.c",
+          "!libopus/src/repacketizer_demo.c",
+          "libopus/celt/*.c", "!libopus/celt/opus_custom_demo.c",
+          "libopus/silk/*.c", "libopus/silk/float/*.c"],
+         OPUS_FLAGS)],
 }
-LIBRARIES_NASM = {
-    "openh264": (OPENH264_ASM_PATTERNS, OPENH264_NASM_FLAGS, OPENH264_ASM_CPP_FLAGS),
-}
+LIBRARIES_NASM = {}
 
 # Other files of the boot volume X: (target below build/esp, source). A folder is copied with
 # everything below it, without the names in the third entry. Missing sources are left out.
 BOOT_FILES = [
     ("readme.txt", "assets/boot/readme.txt", ()),
+    ("LICENSE", "LICENSE", ()),
     ("THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md", ()),
+    ("licenses", "licenses", ()),
     ("brave.cmd", "assets/boot/brave.cmd", ()),
     ("vscode.cmd", "assets/boot/vscode.cmd", ()),
     ("certs.pem", "third_party/certs/certs.pem", ()),

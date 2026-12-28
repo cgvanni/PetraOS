@@ -2,6 +2,7 @@
 import datetime, glob, hashlib, json, os, shutil, subprocess, sys
 
 import targets as T
+import vpx_gen
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
@@ -178,7 +179,8 @@ class Writer:
             return obj
         self.objects[obj] = (source, flags, rule)
         if rule == "nasm":
-            self.build([obj], "nasm", [source], flags=flags)
+            extra = ("build/vpx_gen/vpx_config.asm",) if "libvpx/" in source else ()
+            self.build([obj], "nasm", [source], extra=extra, flags=flags)
         elif rule == "asm32":
             self.build([obj], "asm32", [source])
         elif rule == "cc32":
@@ -194,7 +196,7 @@ def have(package):
     p = T.PACKAGES[package]
     if not os.path.exists(os.path.join(ROOT, "third_party", *p["needs"].split("/"))):
         return False
-    return all(library_sources(lib) for lib in p["libs"])
+    return all((os.path.isdir(vpx_gen.VPX_DIR) if lib == "libvpx" else bool(library_sources(lib))) for lib in p["libs"])
 
 
 def _glob_third_party(patterns):
@@ -211,6 +213,20 @@ def _glob_third_party(patterns):
 
 
 def library_sources(lib, nasm=None):
+    if lib == "libvpx":
+        use_simd = bool(nasm)
+        if not use_simd:
+            print("WARNING: NASM not found; building libvpx without SIMD (VP9 encoding will be slow)",
+                  file=sys.stderr)
+        c_base, c_avx, c_avx2, asm_files = vpx_gen.generate(use_simd=use_simd)
+        if not c_base:
+            return []
+        result = [("build/vpx_gen/vpx_config.c", list(T.VPX_BASE_FLAGS), None)]
+        result += [("third_party/" + f, list(T.VPX_BASE_FLAGS), None) for f in c_base]
+        result += [("third_party/" + f, list(T.VPX_BASE_FLAGS) + ["/arch:AVX"], None) for f in c_avx]
+        result += [("third_party/" + f, list(T.VPX_BASE_FLAGS) + ["/arch:AVX2"], None) for f in c_avx2]
+        result += [("third_party/" + f, list(T.VPX_NASM_FLAGS), "nasm") for f in asm_files]
+        return result
     result = []
     extra_cpp = []
     nasm_spec = T.LIBRARIES_NASM.get(lib) if nasm else None
@@ -285,11 +301,28 @@ def add_kernel(w):
     # In the order of the file names, whatever the folder: the order decides the layout of the file.
     names = sorted((n for n in src.files if n.endswith(".c")), key=str.upper) \
         + sorted(n for n in src.files if n.endswith(".asm"))
-    objs = [w.compile(src.files[n], "kernel/" + os.path.splitext(n)[0], T.FLAGS_KERNEL + inc) for n in names]
-    objs.append(w.compile(ver_c, "kernel/version", T.FLAGS_KERNEL + inc))
+    objs = []
+    rel_objs = []
+    for n in names:
+        stem = os.path.splitext(n)[0]
+        if n == "proc.c":
+            o_test = w.compile(src.files[n], "kernel/" + stem, T.FLAGS_KERNEL + inc + ["/DPETRA_TEST_BUILD=1"])
+            o_rel = w.compile(src.files[n], "kernel/" + stem + "_release", T.FLAGS_KERNEL + inc)
+            objs.append(o_test)
+            rel_objs.append(o_rel)
+        else:
+            o = w.compile(src.files[n], "kernel/" + stem, T.FLAGS_KERNEL + inc)
+            objs.append(o)
+            rel_objs.append(o)
+    ver_obj = w.compile(ver_c, "kernel/version", T.FLAGS_KERNEL + inc)
+    objs.append(ver_obj)
+    rel_objs.append(ver_obj)
     out = "build/out/BOOTX64.EFI"
     w.build([out], "link", objs, flags=T.LINK_KERNEL + ["/map:build/kernel.map"], target=out)
     w.boot["EFI/BOOT/BOOTX64.EFI"] = out
+    out_rel = "build/out/BOOTX64-release.EFI"
+    w.build([out_rel], "link", rel_objs, flags=T.LINK_KERNEL + ["/map:build/kernel-release.map"], target=out_rel)
+    return out_rel
 
 
 def add_system_dlls(w):
@@ -347,7 +380,7 @@ def add_system_dlls_32(w):
 
 
 def add_crt0_32(w):
-    """32-bit clean-room /nodefaultlib startup library for WoW64 apps."""
+    """32-bit PetraOS /nodefaultlib startup library for WoW64 apps."""
     if not w.x86:
         return None
     c_flags = T.FLAGS_NTDLL
@@ -385,7 +418,7 @@ def add_libraries(w):
 
 
 def add_crt0(w):
-    """Clean-room /nodefaultlib startup and C++ support library for PetraOS apps."""
+    """PetraOS /nodefaultlib startup and C++ support library for user apps."""
     c_flags = T.FLAGS_NTDLL
     cpp_flags = T.FLAGS_NTDLL + ["/EHsc", "/std:c++17"]
     core_objs = [
@@ -476,7 +509,7 @@ def write(env=None):
         if vs:
             env = compiler_environment(vs)
     w = Writer(nasm=find_nasm(), x86=find_x86_toolchain(env))
-    add_kernel(w)
+    kernel_release = add_kernel(w)
     add_system_dlls(w)
     add_system_dlls_32(w)
     crt0 = add_crt0(w)
@@ -492,7 +525,8 @@ def write(env=None):
         else:
             phony = name
         w.build([phony], "phony", [out])
-    w.build(["all"], "phony", sorted(w.boot.values()))
+    w.build(["kernel-release"], "phony", [kernel_release])
+    w.build(["all"], "phony", sorted(w.boot.values()) + [kernel_release])
     w.lines += ["default all", ""]
     os.makedirs(os.path.join(BUILD, "out"), exist_ok=True)
     os.makedirs(os.path.join(BUILD, "out", "SysWOW64"), exist_ok=True)

@@ -8,7 +8,7 @@ Layout:
                pre-created with PetraOS\\firmware\\*, Apps, Home
 
 Usage:
-    python tools/mkusb_img.py local\\PetraOS-0.5.2-usb.img --zip
+    python tools/mkusb_img.py local\\PetraOS-0.5.3-usb.img --zip
     python tools/mkusb_img.py out.img --esp-size 320M --data-size 3G
     python tools/mkusb_img.py out.img --add-dir local\\fw=\\PetraOS\\firmware
 
@@ -26,9 +26,11 @@ import zipfile
 import zlib
 
 import mkdisk
+import targets
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_ESP = os.path.join(ROOT, "build", "esp")
+DEFAULT_RELEASE_KERNEL = os.path.join(ROOT, "build", "out", "BOOTX64-release.EFI")
 
 SECTOR_SIZE = 512
 ALIGN_LBAS = (1 << 20) // SECTOR_SIZE  # 1 MiB alignment
@@ -165,31 +167,71 @@ class _FatNode:
         self.nclus = 0
 
 
-def _scan_esp_tree(esp_dir):
-    root = _FatNode("", True)
+def _user_path_needles():
+    """Return case-folded byte needles for C:\\Users\\<current account> read from the environment."""
+    user = (os.environ.get("USERNAME") or os.environ.get("USER") or "").strip()
+    if not user:
+        home = os.path.expanduser("~")
+        if home and home != "~":
+            user = os.path.basename(os.path.normpath(home))
+    if not user:
+        return []
+    u = user.lower()
+    raw = (f"c:\\users\\{u}", f"c:/users/{u}")
+    needles = []
+    for s in raw:
+        needles.append(s.encode("ascii", errors="ignore"))
+        needles.append(s.encode("utf-16-le", errors="ignore"))
+    return [n for n in needles if n]
 
-    def walk(host_dir, node, is_root):
+
+def _check_no_user_path_leak(host_path, rel_name, needles):
+    if not needles:
+        return
+    with open(host_path, "rb") as f:
+        data = f.read().lower()
+    for n in needles:
+        if n in data:
+            sys.exit(
+                f"mkusb_img: refusing to package {rel_name} ({host_path}): "
+                "file contains host C:\\Users\\<USERNAME> path"
+            )
+
+
+def _scan_esp_tree(esp_dir, skip_root=None, kernel_override=None, leak_needles=None):
+    root = _FatNode("", True)
+    skip = skip_root or set()
+    skipped = []
+
+    def walk(host_dir, node, is_root, rel_prefix):
         used_shorts = set()
         entries = sorted(os.listdir(host_dir), key=lambda s: (not os.path.isdir(os.path.join(host_dir, s)), s.lower()))
         for name in entries:
             if is_root and name == "NvVars":
                 continue
             full = os.path.join(host_dir, name)
+            rel = name if not rel_prefix else f"{rel_prefix}/{name}"
+            if is_root and os.path.isfile(full) and name.lower() in skip:
+                skipped.append(name)
+                continue
+            if kernel_override and rel.upper() == "EFI/BOOT/BOOTX64.EFI":
+                full = kernel_override
             st = os.stat(full)
             if os.path.isdir(full):
                 ch = _FatNode(name, True, host=full, mtime=st.st_mtime)
                 ch.short11, ch.needs_lfn = _make_short_name(name, used_shorts)
-                walk(full, ch, False)
+                walk(full, ch, False, rel)
                 node.children.append(ch)
             elif os.path.isfile(full):
                 if st.st_size >= (1 << 32):
                     sys.exit(f"mkusb_img: file too large for FAT32: {full}")
+                _check_no_user_path_leak(full, rel, leak_needles)
                 ch = _FatNode(name, False, host=full, size=st.st_size, mtime=st.st_mtime)
                 ch.short11, ch.needs_lfn = _make_short_name(name, used_shorts)
                 node.children.append(ch)
 
-    walk(esp_dir, root, True)
-    return root
+    walk(esp_dir, root, True, "")
+    return root, skipped
 
 
 def _fat_entry_count(node, is_root):
@@ -202,7 +244,8 @@ def _fat_entry_count(node, is_root):
     return n
 
 
-def write_fat32_volume(img, part_start, part_lbas, esp_dir, label="PETRABOOT"):
+def write_fat32_volume(img, part_start, part_lbas, esp_dir, label="PETRABOOT",
+                       skip_root=None, kernel_override=None, leak_needles=None):
     """Format a FAT32 EFI System Partition and copy `esp_dir` into it."""
     S = img.sector
     rsvd = 32
@@ -231,7 +274,8 @@ def write_fat32_volume(img, part_start, part_lbas, esp_dir, label="PETRABOOT"):
 
     C = spc * S
     data_start = part_start + rsvd + num_fats * fat_sz
-    root = _scan_esp_tree(esp_dir)
+    root, skipped = _scan_esp_tree(esp_dir, skip_root=skip_root, kernel_override=kernel_override,
+                                   leak_needles=leak_needles)
 
     nxt = [2]
     fat = [0x0FFFFFF8, 0x0FFFFFFF]
@@ -328,7 +372,7 @@ def write_fat32_volume(img, part_start, part_lbas, esp_dir, label="PETRABOOT"):
                             off += len(chunk)
 
     write_dir(root, 0, True)
-    return dict(files=file_count[0], cluster=C, clusters=cc, used=used, fat_sz=fat_sz)
+    return dict(files=file_count[0], cluster=C, clusters=cc, used=used, fat_sz=fat_sz, skipped=skipped)
 
 
 def write_gpt_multi(img, partitions):
@@ -396,12 +440,30 @@ def collect_dir_adds(specs):
     return out
 
 
+def _verify_release_kernel(kernel_path):
+    if not os.path.isfile(kernel_path):
+        sys.exit(f"mkusb_img: missing release kernel {kernel_path} (run build.cmd first)")
+    with open(kernel_path, "rb") as f:
+        data = f.read().lower()
+    for bad in (b"gpu3dprobe.exe", b"ggufbench.exe"):
+        if bad in data:
+            sys.exit(f"mkusb_img: release kernel {kernel_path} still references {bad.decode()}")
+
+
 def build_usb_image(args):
     mkdisk.check_safe_output_path(args.out)
     esp_dir = os.path.abspath(args.esp)
     efi_boot = os.path.join(esp_dir, "EFI", "BOOT", "BOOTX64.EFI")
     if not os.path.exists(efi_boot):
         sys.exit(f"mkusb_img: missing {efi_boot} (run build.cmd first)")
+
+    if args.include_tests:
+        skip_root = set()
+        kernel_override = None
+    else:
+        skip_root = targets.test_only_files()
+        kernel_override = os.path.abspath(args.kernel) if args.kernel else DEFAULT_RELEASE_KERNEL
+        _verify_release_kernel(kernel_override)
 
     S = SECTOR_SIZE
     esp_bytes = mkdisk.parse_size(args.esp_size)
@@ -439,16 +501,34 @@ def build_usb_image(args):
         ],
     )
 
-    fat_info = write_fat32_volume(img, esp_start, esp_lbas, esp_dir, label="PETRABOOT")
+    leak_needles = _user_path_needles()
+    fat_info = write_fat32_volume(img, esp_start, esp_lbas, esp_dir, label="PETRABOOT",
+                                  skip_root=skip_root, kernel_override=kernel_override,
+                                  leak_needles=leak_needles)
 
     adds = list(args.add) + collect_dir_adds(args.add_dir)
+    for fn in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        p = os.path.join(ROOT, fn)
+        if not os.path.isfile(p):
+            sys.exit(f"error: required license file missing: {p}")
+        adds.append(f"{p}=\\{fn}")
+    lic_dir = os.path.join(ROOT, "licenses")
+    if not os.path.isdir(lic_dir) or not os.listdir(lic_dir):
+        sys.exit(f"error: required licenses directory missing or empty: {lic_dir}")
+    adds += collect_dir_adds([f"{lic_dir}=\\licenses"])
+    for spec in adds:
+        host_p, _, dest_p = spec.partition("=")
+        if os.path.isfile(host_p):
+            _check_no_user_path_leak(host_p, dest_p or host_p, leak_needles)
     mkdirs = list(DEFAULT_DATA_DIRS) + list(args.mkdir)
     exfat_info = mkdisk.write_exfat_volume(
         img, data_start, data_lbas, label=args.label, add=adds, mkdir=mkdirs
     )
     img.f.close()
 
-    print(f"{args.out}: {total_bytes >> 20} MiB GPT raw image")
+    mode = "test/dev (includes test programs)" if args.include_tests else (
+        f"release (release kernel, excluded {len(fat_info['skipped'])} test-only files)")
+    print(f"{args.out}: {total_bytes >> 20} MiB GPT raw image [{mode}]")
     print(f"  Partition 1: FAT32 ESP \"PETRABOOT\" {esp_bytes >> 20} MiB "
           f"({fat_info['files']} files, {fat_info['cluster'] // 1024} KB clusters, "
           f"{fat_info['used']}/{fat_info['clusters']} clusters used)")
@@ -462,6 +542,18 @@ def build_usb_image(args):
         print(f"Compressing {zip_path} ...")
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             zf.write(args.out, arcname=os.path.basename(args.out))
+            for fn in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+                p = os.path.join(ROOT, fn)
+                if not os.path.isfile(p):
+                    sys.exit(f"error: required license file missing: {p}")
+                zf.write(p, arcname=fn)
+            lic_dir = os.path.join(ROOT, "licenses")
+            if not os.path.isdir(lic_dir) or not os.listdir(lic_dir):
+                sys.exit(f"error: required licenses directory missing or empty: {lic_dir}")
+            for fn in sorted(os.listdir(lic_dir)):
+                p = os.path.join(lic_dir, fn)
+                if os.path.isfile(p):
+                    zf.write(p, arcname=f"licenses/{fn}")
         h = hashlib.sha256()
         with open(zip_path, "rb") as f:
             while True:
@@ -477,7 +569,7 @@ def build_usb_image(args):
 
 def main():
     ap = argparse.ArgumentParser(description="Build a flashable dual-partition GPT USB image for PetraOS.")
-    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.5.2-usb.img)")
+    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.5.3-usb.img)")
     ap.add_argument("--esp", default=DEFAULT_ESP, help="source ESP folder (default: build\\esp)")
     ap.add_argument("--esp-size", default="320M", help="FAT32 boot partition size (default: 320M)")
     ap.add_argument("--data-size", default="3G", help="exFAT PETRAOS data partition size (default: 3G)")
@@ -490,6 +582,10 @@ def main():
                     help="create an extra directory on the PETRAOS exFAT partition")
     ap.add_argument("--zip", nargs="?", const="", default=None, metavar="OUT.zip",
                     help="also write a compressed .zip release archive (default: <out>.zip)")
+    ap.add_argument("--include-tests", action="store_true",
+                    help="include test-only programs and test kernel (default: release packaging)")
+    ap.add_argument("--kernel", default=None, metavar="EFI",
+                    help="override release BOOTX64.EFI path (default: build\\out\\BOOTX64-release.EFI)")
     ap.add_argument("--keep-img", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
     build_usb_image(args)

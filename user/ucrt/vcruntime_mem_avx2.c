@@ -1,4 +1,4 @@
-/* vcruntime_mem_avx2.c -- Clean-room AVX2 256-bit memory copy & fill routines
+/* vcruntime_mem_avx2.c -- AVX2 256-bit memory copy & fill routines
  * for vcruntime140.dll. Compiled separately with /arch:AVX2 and dispatched only
  * after CPUID(AVX2 + OSXSAVE) + XGETBV(XCR0[2:1]==3) succeeds at runtime.
  */

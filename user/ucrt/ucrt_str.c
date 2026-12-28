@@ -1,4 +1,4 @@
-/* ucrt_str.c -- Clean-room strings, wide strings, ctype/wctype/MBCS,
+/* ucrt_str.c -- Strings, wide strings, ctype/wctype/MBCS,
  * numeric parsing (strtol..strtoull, strtod/strtof/wcstod/wcstof),
  * integer formatting (_itoa.._ui64tow_s), and strerror/_wcserror_s
  * for PetraOS ucrtbase.dll.

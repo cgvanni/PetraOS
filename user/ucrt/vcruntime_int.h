@@ -1,4 +1,4 @@
-/* vcruntime_int.h -- Clean-room internal definitions for PetraOS vcruntime140.dll.
+/* vcruntime_int.h -- Internal definitions for PetraOS vcruntime140.dll.
  * Compiled with /nodefaultlib, linking ONLY kernel32.lib.
  */
 #pragma once

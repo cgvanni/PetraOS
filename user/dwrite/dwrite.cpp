@@ -1,4 +1,4 @@
-/* dwrite.cpp -- Clean-room DirectWrite implementation for PetraOS backed by
+/* dwrite.cpp -- Independently written DirectWrite implementation for PetraOS backed by
  * stb_truetype and the system TrueType fonts on X:\fonts\.
  * Built with /nodefaultlib (imports only KERNEL32.dll, zero MSVC CRT). */
 #define WIN32_LEAN_AND_MEAN
@@ -174,7 +174,7 @@ static void build_font_path(WCHAR *out, size_t cap, const WCHAR *dir, const WCHA
     out[pos] = 0;
 }
 
-/* Clean-room math helpers for stb_truetype (non-CRT names avoid /Oi C2169). */
+/* Math helpers for stb_truetype (non-CRT names avoid /Oi C2169). */
 static double dw_fabs(double x)
 {
     union { double d; uint64_t u; } v = { x };

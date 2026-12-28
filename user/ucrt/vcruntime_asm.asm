@@ -1,4 +1,4 @@
-; vcruntime_asm.asm -- MASM64 assembly helpers for clean-room vcruntime140.dll:
+; vcruntime_asm.asm -- MASM64 assembly helpers for PetraOS vcruntime140.dll:
 ;   __chkstk, __intrinsic_setjmp, __intrinsic_setjmpex, vcr_longjmp_direct,
 ;   and C++ EH funclet/destructor/copy-ctor call thunks.
 

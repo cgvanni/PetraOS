@@ -1,4 +1,4 @@
-/* petra_crt0_main.c -- Clean-room console entry point calling main(argc, argv, envp). */
+/* petra_crt0_main.c -- Console entry point calling main(argc, argv, envp). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 

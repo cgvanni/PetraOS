@@ -1,4 +1,4 @@
-/* vcruntime32.c -- Clean-room 32-bit SysWOW64 vcruntime140.dll support.
+/* vcruntime32.c -- Independently written 32-bit SysWOW64 vcruntime140.dll support.
  *
  * Paired with user/ucrt/vcruntime_mem.c and user/wow64/crt32_helpers.c.
  * Provides DllMain, 32-bit setjmp/longjmp, purecall, and minimal SEH/C++ EH

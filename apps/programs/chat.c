@@ -407,16 +407,25 @@ static void load_status(void)
     ai_cfg_get_text(&t, key, ft->system, text, sizeof text);
     EnterCriticalSection(&g_cs);
     {
-        const char *date_tag = strstr(text, "{date}");
-        if (!date_tag) {
-            o = snprintf(g_sys, sizeof g_sys, "%s", text);
-        } else {
-            SYSTEMTIME st;
-            GetLocalTime(&st);
-            o = snprintf(g_sys, sizeof g_sys, "%.*s%04d-%02d-%02d%s",
-                         (int)(date_tag - text), text,
-                         st.wYear, st.wMonth, st.wDay, date_tag + 6);
+        SYSTEMTIME st;
+        int has_w = (GetLogicalDrives() & (1u << ('W' - 'A'))) != 0;
+        const char *p = text;
+        GetLocalTime(&st);
+        o = 0;
+        while (*p && o + 64 < (int)sizeof g_sys) {
+            if (strncmp(p, "{date}", 6) == 0) {
+                o += snprintf(g_sys + o, sizeof g_sys - (size_t)o,
+                              "%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay);
+                p += 6;
+            } else if (strncmp(p, "{windows_drive}", 15) == 0) {
+                if (has_w)
+                    o += snprintf(g_sys + o, sizeof g_sys - (size_t)o, "%s", AI_WINDOWS_DRIVE_NOTE);
+                p += 15;
+            } else {
+                g_sys[o++] = *p++;
+            }
         }
+        g_sys[o] = 0;
     }
     if (any_tool_enabled && !g_quick) {
         ai_cfg_get_text(&t, "tools.system", k_ai_tools_system, text, sizeof text);

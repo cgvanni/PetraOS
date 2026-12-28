@@ -1,4 +1,4 @@
-/* vcruntime_rtti.c -- Clean-room PTD, RTTI, std::exception, type_info,
+/* vcruntime_rtti.c -- PTD, RTTI, std::exception, type_info,
  * longjmp, purecall, and terminate for PetraOS vcruntime140.dll.
  */
 #include "vcruntime_int.h"

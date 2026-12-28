@@ -122,20 +122,20 @@
     "sha256": "18798917339c189a6b310f7f72a52fb85bbffc3b2c947b7934b5d271e522405c"
   },
   {
-    "name": "openh264",
-    "version": "v2.6.0",
-    "licence": "BSD-2-Clause",
-    "url": "https://github.com/cisco/openh264/archive/refs/tags/v2.6.0.zip",
-    "file": "openh264-2.6.0.zip",
-    "sha256": "b1ca643eadbbf16f74c86a66ab487f38691d8dbdda435683b149b2ce2c8077ec"
+    "name": "libvpx",
+    "version": "v1.17.0",
+    "licence": "BSD-3-Clause (with WebM royalty-free patent grant)",
+    "url": "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz",
+    "file": "libvpx-1.17.0.tar.gz",
+    "sha256": "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a"
   },
   {
-    "name": "fdk-aac",
-    "version": "v2.0.3",
-    "licence": "Fraunhofer FDK AAC",
-    "url": "https://github.com/mstorsjo/fdk-aac/archive/refs/tags/v2.0.3.zip",
-    "file": "fdk-aac-2.0.3.zip",
-    "sha256": "8b73e924bd9f12ea0dd1d809e5acd6805e82dc184bc55e99f7964f6850e378ef"
+    "name": "libopus",
+    "version": "v1.5.2",
+    "licence": "BSD-3-Clause",
+    "url": "https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz",
+    "file": "opus-1.5.2.tar.gz",
+    "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
   },
   {
     "name": "certs",

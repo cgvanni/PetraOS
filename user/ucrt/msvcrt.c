@@ -1,7 +1,7 @@
-/* msvcrt.c -- Clean-room PetraOS legacy MSVCRT.dll compatibility layer.
+/* msvcrt.c -- PetraOS legacy MSVCRT.dll compatibility layer.
  * Compiled with /nodefaultlib, linking ONLY kernel32.lib + ucrtbase.lib + vcruntime140.lib.
  *
- * Because PetraOS's clean-room ucrtbase.dll natively uses the classic 48-byte
+ * Because PetraOS's ucrtbase.dll natively uses the classic 48-byte
  * FILE layout (g_ucrt_iob), ALL FILE* streams and DATA globals are shared
  * directly with ucrtbase.dll via PE export forwarders (zero msv_fix translation!).
  *
@@ -15,7 +15,7 @@
  */
 #include "ucrt_int.h"
 
-/* Imports from clean-room ucrtbase.dll */
+/* Imports from PetraOS ucrtbase.dll */
 extern UCRT_FILE *__cdecl __acrt_iob_func(unsigned int idx);
 extern int       __cdecl _configure_narrow_argv(int mode);
 extern int       __cdecl _configure_wide_argv(int mode);

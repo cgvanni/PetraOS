@@ -1,4 +1,4 @@
-/* vcruntime_eh.c -- Clean-room Windows x64 SEH + MSVC C++ EH (FH3 & FH4)
+/* vcruntime_eh.c -- Windows x64 SEH + MSVC C++ EH (FH3 & FH4)
  * for PetraOS vcruntime140.dll.
  *
  * Supports:

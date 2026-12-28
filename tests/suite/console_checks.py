@@ -33,7 +33,7 @@ def base_tests(esp):
         ("cat missing.txt", [], ["cat: cannot open missing.txt (error 2)", "exited with code 1 "], []),
         ("dir.exe", [], [f"{'readme.txt':<12s} {readme_size:10d}", "file(s)", "exited with code 0 "], []),
         ("colors", [], ["15 white", "colors: original attribute restored", "exited with code 0 "], []),
-        ("input", [("What is your name? ", b"Sarah\r")], ["Hello, Sarah!", "exited with code 0 "], []),
+        ("input", [("What is your name? ", b"Mike\r")], ["Hello, Mike!", "exited with code 0 "], []),
         ("echo hist_alpha", [], ["hist_alpha"], []),
         ("echo " + "w" * 90, [], ["w" * 90], []),
         ("draft_xyz\x1b[A\x1b[A", [], ["\nhist_alpha\n"], ["not a command"]),
@@ -248,6 +248,13 @@ def image_tests(disk):
                   [f"images: C:\\img\\{n}: {files[n][1]}" for n in group] + ["exited with code 0 "], bad + ["error"], 60))
     t.append(("images --info C:\\img\\bad.png C:\\img\\a.png",
               ["images: C:\\img\\bad.png: error: the PNG header is missing", "images: C:\\img\\a.png: PNG 40x30", "exited with code 1 "], bad, 30))
+    t += [
+        ("recorder --selftest C:\\rec_test.webm",
+         ["recorder: OK C:\\rec_test.webm (320x180, 12 VP9 + 12 Opus,", "exited with code 0 "], bad + ["FAIL"], 60),
+        ("player --info C:\\rec_test.webm",
+         ["player: OK 320x180", "video=12/12 audio=12/12", "exited with code 0 "], bad + ["FAIL"], 60),
+        ("del C:\\rec_test.webm", [], ["del:"], 30),
+    ]
     return t
 
 

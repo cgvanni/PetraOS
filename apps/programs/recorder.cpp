@@ -1,12 +1,13 @@
-/* recorder.cpp -- Built-in OS-level High-Def Screen Recorder for PetraOS.
+/* recorder.cpp -- Built-in OS-level HD Screen Recorder for PetraOS.
  *
  * Captures the composited screen via PetraCaptureFrame (non-blocking MEC0
  * BGRA->I420 + SDMA0 on AMD GPU, or CPU fallback in QEMU) + system audio via
- * PetraCaptureAudio (48 kHz stereo post-mix kernel loopback), encodes H.264
- * (OpenH264 multi-threaded) + AAC-LC (FDK-AAC) into standard .mp4 files in
- * C:\Videos\.
+ * PetraCaptureAudio (48 kHz stereo post-mix kernel loopback), encodes royalty-free
+ * VP9 (libvpx screen-content realtime + row-MT) + Opus (libopus 48 kHz stereo)
+ * into standard .webm files in C:\Videos\.
  *
  * Hotkeys: Alt+F9 or Win+Shift+R (global OS toggle), or click taskbar REC icon.
+ * Headless test: recorder.exe --selftest <out.webm>
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -18,9 +19,12 @@
 #include <utility>
 #include <vector>
 
-#include "codec_api.h"
-#include "aacenc_lib.h"
-#include "mp4_io.h"
+#include "vpx/vpx_encoder.h"
+#include "vpx/vp8cx.h"
+#include "vpx/vpx_decoder.h"
+#include "vpx/vp8dx.h"
+#include "opus.h"
+#include "webm_io.h"
 
 /* ----------------------------------------------------- Kernel Capture ABI */
 
@@ -68,10 +72,58 @@ static uint64_t now_us() {
     return (c / f) * 1000000ull + ((c % f) * 1000000ull) / f;
 }
 
+/* ----------------------------------------------------- VP9 Encoder Setup */
+
+static bool init_vp9_encoder(vpx_codec_ctx_t &enc, uint32_t w, uint32_t h, uint32_t fps, int threads) {
+    vpx_codec_enc_cfg_t cfg;
+    if (vpx_codec_enc_config_default(vpx_codec_vp9_cx(), &cfg, 0) != VPX_CODEC_OK)
+        return false;
+
+    cfg.g_w = w;
+    cfg.g_h = h;
+    cfg.g_timebase.num = 1;
+    cfg.g_timebase.den = 1000;
+    cfg.g_threads = (unsigned int)threads;
+    cfg.g_pass = VPX_RC_ONE_PASS;
+    cfg.g_lag_in_frames = 0;
+    cfg.g_error_resilient = 0;
+    cfg.rc_end_usage = VPX_CBR;
+    cfg.rc_min_quantizer = 8;
+    cfg.rc_max_quantizer = 32;
+    cfg.rc_target_bitrate = (w >= 2560u) ? 20000u : 8000u;
+    cfg.rc_undershoot_pct = 50;
+    cfg.rc_overshoot_pct = 50;
+    cfg.rc_buf_sz = 1000;
+    cfg.rc_buf_initial_sz = 500;
+    cfg.rc_buf_optimal_sz = 600;
+    cfg.kf_mode = VPX_KF_AUTO;
+    cfg.kf_min_dist = 0;
+    cfg.kf_max_dist = fps * 5u;
+
+    if (vpx_codec_enc_init(&enc, vpx_codec_vp9_cx(), &cfg, 0) != VPX_CODEC_OK)
+        return false;
+
+    int cpu_used = (fps >= 60u && w >= 2560u) ? 8 : 7;
+    int tile_cols = (w >= 2560u) ? 3 : ((w >= 1024u) ? 2 : 1);
+    if (vpx_codec_control(&enc, VP8E_SET_CPUUSED, cpu_used) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP8E_SET_MAX_INTRA_BITRATE_PCT, 2000) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_COLOR_SPACE, VPX_CS_BT_601) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_TUNE_CONTENT, VP9E_CONTENT_SCREEN) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_TILE_COLUMNS, tile_cols) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_ROW_MT, 1) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_FRAME_PARALLEL_DECODING, 1) != VPX_CODEC_OK ||
+        vpx_codec_control(&enc, VP9E_SET_AQ_MODE, 3) != VPX_CODEC_OK) {
+        vpx_codec_destroy(&enc);
+        return false;
+    }
+    return true;
+}
+
 /* ----------------------------------------------------- Recording Engine */
 
 static constexpr int RING_SLOTS = 6;
 static constexpr size_t WRITE_Q_MAX_BYTES = 64u * 1024u * 1024u;
+static constexpr uint32_t OPUS_FRAME_SAMPLES = 960u; /* 20 ms @ 48 kHz */
 
 struct RawFrameSlot {
     std::vector<uint8_t> yuv;
@@ -82,8 +134,7 @@ struct RawFrameSlot {
 
 struct WritePkt {
     std::vector<uint8_t> data;
-    uint32_t dur = 0;
-    uint32_t prev_dur = 0;
+    uint64_t ts_ms = 0;
     bool     is_video = false;
     bool     is_key = false;
 };
@@ -109,7 +160,7 @@ struct RecSession {
     uint64_t      enc_us_sum = 0, enc_cnt = 0;
     uint64_t      aud_frames_got = 0, aud_pkts_out = 0;
 
-    DWORD         scale_shift = 0; /* 0 = Native (3440x1440), 1 = HD half-res (1720x720) */
+    DWORD         scale_shift = 0; /* 0 = Native, 1 = HD half-res */
     DWORD         target_fps  = 30;
     bool          want_audio  = true;
     bool          auto_path   = true;
@@ -129,7 +180,7 @@ struct RecSession {
     std::deque<WritePkt> write_q;
     size_t        write_q_bytes = 0;
     bool          write_eof = false;
-    mp4::Muxer    mux;
+    webm::Muxer   mux;
 
     SessionCtrl  *cur_ctrl = NULL;
     HANDLE        th_cap = NULL;
@@ -149,13 +200,6 @@ static void set_err_msg(const char *msg) {
     LeaveCriticalSection(&g_rec.cs);
 }
 
-static bool has_err_msg() {
-    EnterCriticalSection(&g_rec.cs);
-    bool has = g_rec.err_msg[0] != 0;
-    LeaveCriticalSection(&g_rec.cs);
-    return has;
-}
-
 static void on_enc_auto_stop(SessionCtrl *ctrl) {
     InterlockedExchange(&ctrl->stop_req, 1);
     SetEvent(g_rec.ev_frame);
@@ -171,15 +215,16 @@ static void make_output_path(char *out, size_t cap) {
     CreateDirectoryA("C:\\Videos", NULL);
     SYSTEMTIME st;
     GetLocalTime(&st);
-    snprintf(out, cap, "C:\\Videos\\petra-%04u%02u%02u-%02u%02u%02u.mp4",
+    snprintf(out, cap, "C:\\Videos\\petra-%04u%02u%02u-%02u%02u%02u.webm",
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
 }
 
-static bool open_mux_file(mp4::Muxer &mux, char *path_buf, size_t cap, bool create_new,
-                          uint32_t w, uint32_t h, uint32_t rate, uint32_t ch) {
+static bool open_mux_file(webm::Muxer &mux, char *path_buf, size_t cap, bool create_new,
+                          uint32_t w, uint32_t h, uint32_t rate, uint32_t ch,
+                          uint16_t preskip, bool audio_en) {
     if (!create_new)
-        return mux.open(path_buf, w, h, rate, ch, false);
-    if (mux.open(path_buf, w, h, rate, ch, true))
+        return mux.open(path_buf, w, h, rate, ch, preskip, audio_en, false);
+    if (mux.open(path_buf, w, h, rate, ch, preskip, audio_en, true))
         return true;
     if (mux.last_err_ != ERROR_FILE_EXISTS)
         return false;
@@ -187,13 +232,13 @@ static bool open_mux_file(mp4::Muxer &mux, char *path_buf, size_t cap, bool crea
     char base[MAX_PATH];
     snprintf(base, sizeof base, "%s", path_buf);
     size_t blen = strlen(base);
-    if (blen >= 4 && _stricmp(base + blen - 4, ".mp4") == 0)
-        base[blen - 4] = '\0';
+    if (blen >= 5 && _stricmp(base + blen - 5, ".webm") == 0)
+        base[blen - 5] = '\0';
 
     for (int idx = 1; idx <= 99; idx++) {
         char cand[MAX_PATH];
-        snprintf(cand, sizeof cand, "%s_%d.mp4", base, idx);
-        if (mux.open(cand, w, h, rate, ch, true)) {
+        snprintf(cand, sizeof cand, "%s_%d.webm", base, idx);
+        if (mux.open(cand, w, h, rate, ch, preskip, audio_en, true)) {
             snprintf(path_buf, cap, "%s", cand);
             return true;
         }
@@ -306,8 +351,8 @@ static DWORD WINAPI writer_thread_fn(LPVOID arg) {
 
         if (!write_failed) {
             bool ok = pkt.is_video
-                ? g_rec.mux.write_video_annexb(pkt.data.data(), pkt.data.size(), pkt.dur, pkt.is_key, pkt.prev_dur)
-                : g_rec.mux.write_audio_aac(pkt.data.data(), pkt.data.size(), pkt.dur);
+                ? g_rec.mux.write_video_vp9(pkt.data.data(), pkt.data.size(), pkt.ts_ms, pkt.is_key)
+                : g_rec.mux.write_audio_opus(pkt.data.data(), pkt.data.size(), pkt.ts_ms);
             g_rec.bytes_out = g_rec.mux.bytes_written();
             if (!ok) {
                 write_failed = true;
@@ -338,7 +383,6 @@ static DWORD WINAPI writer_thread_fn(LPVOID arg) {
         snprintf(tmp, sizeof tmp, "Disk full - saved partial recording to %s", local_out_path);
         set_err_msg(tmp);
     } else {
-        /* MEDIA-14: remove unplayable file if salvage failed so it does not stay on a full disk. */
         if (local_out_path[0])
             DeleteFileA(local_out_path);
         char tmp[160];
@@ -352,99 +396,46 @@ static DWORD WINAPI writer_thread_fn(LPVOID arg) {
 
 static DWORD WINAPI encode_thread_fn(LPVOID arg) {
     SessionCtrl *ctrl = (SessionCtrl *)arg;
-    ISVCEncoder *enc = NULL;
-    HANDLE_AACENCODER aac = NULL;
     uint32_t w = g_rec.info.width;
     uint32_t h = g_rec.info.height;
     uint32_t fps = g_rec.target_fps ? g_rec.target_fps : 30u;
-    uint32_t y_sz = w * h;
-    uint32_t uv_sz = (w >> 1) * (h >> 1);
+    uint32_t aud_rate = g_rec.info.audio_rate ? g_rec.info.audio_rate : 48000u;
+    uint32_t aud_ch   = g_rec.info.audio_channels ? g_rec.info.audio_channels : 2u;
 
-    if (WelsCreateSVCEncoder(&enc) != 0 || !enc) {
-        set_err_msg("Failed to initialize OpenH264 encoder");
-        on_enc_auto_stop(ctrl);
-        release_ctrl(ctrl);
-        return 1;
-    }
-
-    int log_lvl = WELS_LOG_QUIET;
-    enc->SetOption(ENCODER_OPTION_TRACE_LEVEL, &log_lvl);
-
-    SEncParamExt param;
-    memset(&param, 0, sizeof param);
-    enc->GetDefaultParams(&param);
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     int ncpu = (int)si.dwNumberOfProcessors;
     int threads = (ncpu >= 6) ? (ncpu - 2) : ncpu;
-    if (threads > 10) threads = 10;
+    if (threads > 8) threads = 8;
     if (threads < 1) threads = 1;
 
-    param.iUsageType              = CAMERA_VIDEO_REAL_TIME;
-    param.iPicWidth               = (int)w;
-    param.iPicHeight              = (int)h;
-    param.fMaxFrameRate           = (float)fps;
-    param.iRCMode                 = RC_OFF_MODE; /* constant QP: crisp UI text, zero RC starvation */
-    param.iMultipleThreadIdc      = (unsigned short)threads;
-    param.uiIntraPeriod           = fps * 2u; /* keyframe every 2s: fast scrubbing, half the IDR spikes */
-    param.eSpsPpsIdStrategy       = CONSTANT_ID;
-    param.iEntropyCodingModeFlag  = 1; /* CABAC (High Profile) */
-    param.iLoopFilterDisableIdc   = 2; /* deblock within slices; light offsets keep 1px text crisp */
-    param.iLoopFilterAlphaC0Offset = -1;
-    param.iLoopFilterBetaOffset    = -1;
-    param.bEnableFrameSkip        = false;
-    param.bEnableDenoise          = false;
-    param.bEnableSceneChangeDetect = false;
-    param.bEnableBackgroundDetection = false;
-    param.bEnableAdaptiveQuant    = false;
-    param.iComplexityMode         = (fps >= 60u && w >= 2560u) ? LOW_COMPLEXITY : MEDIUM_COMPLEXITY;
-    param.iSpatialLayerNum        = 1;
-    param.sSpatialLayers[0].iVideoWidth        = (int)w;
-    param.sSpatialLayers[0].iVideoHeight       = (int)h;
-    param.sSpatialLayers[0].fFrameRate         = (float)fps;
-    param.sSpatialLayers[0].uiProfileIdc       = PRO_HIGH;
-    param.sSpatialLayers[0].iDLayerQp          = 18;
-    param.sSpatialLayers[0].sSliceArgument.uiSliceMode = SM_FIXEDSLCNUM_SLICE;
-    param.sSpatialLayers[0].sSliceArgument.uiSliceNum  = (unsigned int)threads;
-
-    if (enc->InitializeExt(&param) != cmResultSuccess) {
+    vpx_codec_ctx_t vpx_enc;
+    memset(&vpx_enc, 0, sizeof vpx_enc);
+    if (!init_vp9_encoder(vpx_enc, w, h, fps, threads)) {
         char tmp[160];
-        snprintf(tmp, sizeof tmp, "OpenH264 InitializeExt failed (%ux%u)", w, h);
+        snprintf(tmp, sizeof tmp, "VP9 encoder init failed (%ux%u)", w, h);
         set_err_msg(tmp);
-        WelsDestroySVCEncoder(enc);
         on_enc_auto_stop(ctrl);
         release_ctrl(ctrl);
         return 1;
     }
 
-    int video_fmt = videoFormatI420;
-    enc->SetOption(ENCODER_OPTION_DATAFORMAT, &video_fmt);
-
+    OpusEncoder *opus = NULL;
+    uint16_t opus_preskip = 312;
     bool audio_ready = false;
-    uint32_t aac_frame_len = 1024;
-    uint8_t aac_asc[16] = {};
-    uint32_t aac_asc_len = 0;
-    if (g_rec.want_audio && g_rec.info.audio_ok) {
-        if (aacEncOpen(&aac, 0, 2) == AACENC_OK) {
-            bool ok = true;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_AOT, AOT_AAC_LC) == AACENC_OK;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_SAMPLERATE, g_rec.info.audio_rate) == AACENC_OK;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_CHANNELMODE, MODE_2) == AACENC_OK;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_CHANNELORDER, 1) == AACENC_OK;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_BITRATE, 192000) == AACENC_OK;
-            ok = ok && aacEncoder_SetParam(aac, AACENC_TRANSMUX, TT_MP4_RAW) == AACENC_OK;
-            ok = ok && aacEncEncode(aac, NULL, NULL, NULL, NULL) == AACENC_OK;
-            if (ok) {
-                AACENC_InfoStruct ainfo;
-                memset(&ainfo, 0, sizeof ainfo);
-                if (aacEncInfo(aac, &ainfo) == AACENC_OK && ainfo.confSize > 0 && ainfo.confSize <= sizeof aac_asc) {
-                    aac_frame_len = ainfo.frameLength ? ainfo.frameLength : 1024u;
-                    memcpy(aac_asc, ainfo.confBuf, ainfo.confSize);
-                    aac_asc_len = ainfo.confSize;
-                    audio_ready = true;
-                }
-            }
-            if (!audio_ready) { aacEncClose(&aac); aac = NULL; }
+    if (g_rec.want_audio && g_rec.info.audio_ok && aud_rate == 48000u && (aud_ch == 1u || aud_ch == 2u)) {
+        int oerr = 0;
+        opus = opus_encoder_create((opus_int32)aud_rate, (int)aud_ch, OPUS_APPLICATION_AUDIO, &oerr);
+        if (opus && oerr == OPUS_OK) {
+            opus_encoder_ctl(opus, OPUS_SET_BITRATE(128000));
+            opus_encoder_ctl(opus, OPUS_SET_COMPLEXITY(5));
+            opus_int32 la = 312;
+            if (opus_encoder_ctl(opus, OPUS_GET_LOOKAHEAD(&la)) == OPUS_OK && la >= 0 && la <= 65535)
+                opus_preskip = (uint16_t)la;
+            audio_ready = true;
+        } else if (opus) {
+            opus_encoder_destroy(opus);
+            opus = NULL;
         }
     }
 
@@ -456,13 +447,12 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
     LeaveCriticalSection(&g_rec.cs);
 
     if (!open_mux_file(g_rec.mux, local_out_path, sizeof local_out_path, use_create_new,
-                       w, h, g_rec.info.audio_rate, g_rec.info.audio_channels)) {
+                       w, h, aud_rate, aud_ch, opus_preskip, audio_ready)) {
         char tmp[160];
         snprintf(tmp, sizeof tmp, "Cannot create %s", local_out_path);
         set_err_msg(tmp);
-        if (aac) aacEncClose(&aac);
-        enc->Uninitialize();
-        WelsDestroySVCEncoder(enc);
+        if (opus) opus_encoder_destroy(opus);
+        vpx_codec_destroy(&vpx_enc);
         on_enc_auto_stop(ctrl);
         release_ctrl(ctrl);
         return 1;
@@ -470,9 +460,6 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
     EnterCriticalSection(&g_rec.cs);
     snprintf(g_rec.out_path, sizeof g_rec.out_path, "%s", local_out_path);
     LeaveCriticalSection(&g_rec.cs);
-
-    if (audio_ready && aac_asc_len > 0)
-        g_rec.mux.set_audio_config(aac_asc, aac_asc_len);
 
     EnterCriticalSection(&g_rec.w_cs);
     g_rec.write_q.clear();
@@ -488,9 +475,8 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
         release_ctrl(ctrl);
         g_rec.mux.finalize();
         set_err_msg("Failed to start disk writer thread");
-        if (aac) aacEncClose(&aac);
-        enc->Uninitialize();
-        WelsDestroySVCEncoder(enc);
+        if (opus) opus_encoder_destroy(opus);
+        vpx_codec_destroy(&vpx_enc);
         on_enc_auto_stop(ctrl);
         release_ctrl(ctrl);
         return 1;
@@ -501,12 +487,11 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
     std::vector<int16_t> pcm_fifo;
     pcm_fifo.reserve(16384 * 2);
     std::vector<int16_t> pcm_tmp(4096 * 2);
-    uint8_t aac_out[8192];
+    uint8_t opus_out[4096];
 
     uint64_t start_us = 0;
-    uint64_t prev_ts_us = 0;
-    uint32_t default_dur_90k = 90000u / fps;
     uint64_t total_audio_frames = 0;
+    uint32_t frame_dur_ms = 1000u / fps;
     bool write_failed = false;
 
     auto drain_audio = [&](uint64_t cur_elapsed_us) -> bool {
@@ -514,50 +499,34 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
         DWORD got = 0;
         while (g_pCapAudio(pcm_tmp.data(), 4096, &got) && got > 0) {
             g_rec.aud_frames_got += got;
-            pcm_fifo.insert(pcm_fifo.end(), pcm_tmp.begin(), pcm_tmp.begin() + (size_t)got * 2u);
+            pcm_fifo.insert(pcm_fifo.end(), pcm_tmp.begin(), pcm_tmp.begin() + (size_t)got * aud_ch);
             if (got < 4096) break;
         }
-        /* If no audio hardware mixed frames (e.g., QEMU without HDA/USB audio), keep timeline silent-synced. */
-        uint64_t expected_frames = (cur_elapsed_us * (uint64_t)g_rec.info.audio_rate) / 1000000ull;
-        uint64_t queued_frames = pcm_fifo.size() / 2u;
-        if (total_audio_frames + queued_frames + aac_frame_len * 4ull < expected_frames) {
+        uint64_t expected_frames = (cur_elapsed_us * (uint64_t)aud_rate) / 1000000ull;
+        uint64_t queued_frames = pcm_fifo.size() / aud_ch;
+        if (total_audio_frames + queued_frames + OPUS_FRAME_SAMPLES * 4ull < expected_frames) {
             uint64_t pad = expected_frames - (total_audio_frames + queued_frames);
-            if (pad > 48000ull) pad = 48000ull;
-            pcm_fifo.insert(pcm_fifo.end(), (size_t)pad * 2u, 0);
+            if (pad > aud_rate) pad = aud_rate;
+            pcm_fifo.insert(pcm_fifo.end(), (size_t)pad * aud_ch, 0);
         }
-        size_t need_samples = (size_t)aac_frame_len * 2u;
+        size_t need_samples = (size_t)OPUS_FRAME_SAMPLES * aud_ch;
         size_t rd_off = 0;
         while (pcm_fifo.size() - rd_off >= need_samples) {
-            AACENC_BufDesc in_b = {}, out_b = {};
-            AACENC_InArgs in_a = {};
-            AACENC_OutArgs out_a = {};
-            void *in_ptr = pcm_fifo.data() + rd_off;
-            int in_id = IN_AUDIO_DATA;
-            int in_sz = (int)(need_samples * sizeof(int16_t));
-            int in_el = (int)sizeof(int16_t);
-            in_b.numBufs = 1; in_b.bufs = &in_ptr; in_b.bufferIdentifiers = &in_id;
-            in_b.bufSizes = &in_sz; in_b.bufElSizes = &in_el;
-
-            void *out_ptr = aac_out;
-            int out_id = OUT_BITSTREAM_DATA;
-            int out_sz = (int)sizeof(aac_out);
-            int out_el = 1;
-            out_b.numBufs = 1; out_b.bufs = &out_ptr; out_b.bufferIdentifiers = &out_id;
-            out_b.bufSizes = &out_sz; out_b.bufElSizes = &out_el;
-
-            in_a.numInSamples = (INT)need_samples;
-            if (aacEncEncode(aac, &in_b, &out_b, &in_a, &out_a) == AACENC_OK && out_a.numOutBytes > 0) {
+            opus_int32 nbytes = opus_encode(opus, pcm_fifo.data() + rd_off,
+                                            (int)OPUS_FRAME_SAMPLES, opus_out, (opus_int32)sizeof opus_out);
+            if (nbytes > 0) {
                 WritePkt pkt;
-                pkt.data.assign(aac_out, aac_out + (size_t)out_a.numOutBytes);
-                pkt.dur = aac_frame_len;
+                pkt.data.assign(opus_out, opus_out + (size_t)nbytes);
+                pkt.ts_ms = (total_audio_frames * 1000ull) / aud_rate;
                 pkt.is_video = false;
+                pkt.is_key = true;
                 if (!enqueue_write_pkt(ctrl, std::move(pkt))) {
                     write_failed = true;
                     break;
                 }
-                total_audio_frames += aac_frame_len;
                 g_rec.aud_pkts_out++;
             }
+            total_audio_frames += OPUS_FRAME_SAMPLES;
             rd_off += need_samples;
         }
         if (rd_off > 0)
@@ -565,6 +534,28 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
         return !write_failed;
     };
 
+    auto drain_vpx_packets = [&]() -> bool {
+        vpx_codec_iter_t iter = NULL;
+        const vpx_codec_cx_pkt_t *cp;
+        while ((cp = vpx_codec_get_cx_data(&vpx_enc, &iter)) != NULL) {
+            if (cp->kind != VPX_CODEC_CX_FRAME_PKT || !cp->data.frame.buf || cp->data.frame.sz == 0)
+                continue;
+            WritePkt pkt;
+            const uint8_t *b = (const uint8_t *)cp->data.frame.buf;
+            pkt.data.assign(b, b + cp->data.frame.sz);
+            pkt.ts_ms = (cp->data.frame.pts >= 0) ? (uint64_t)cp->data.frame.pts : 0;
+            pkt.is_video = true;
+            pkt.is_key = (cp->data.frame.flags & VPX_FRAME_IS_KEY) != 0;
+            if (!enqueue_write_pkt(ctrl, std::move(pkt))) {
+                write_failed = true;
+                return false;
+            }
+            InterlockedIncrement(&g_rec.frames_enc);
+        }
+        return true;
+    };
+
+    int enc_err_streak = 0;
     for (;;) {
         bool have = false;
         uint64_t ts_us = 0;
@@ -587,67 +578,26 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
             continue;
         }
 
-        if (start_us == 0) { start_us = ts_us; }
+        if (start_us == 0) start_us = ts_us;
         uint64_t elapsed_us = (ts_us >= start_us) ? (ts_us - start_us) : 0;
-        /* MEDIA-16: ts_us - prev_ts_us is the duration of the PREVIOUS emitted frame,
-           not the newly arriving frame (which gets default_dur_90k until the next frame). */
-        uint32_t prev_dur_90k = 0;
-        if (prev_ts_us != 0 && ts_us > prev_ts_us) {
-            uint64_t dt_us = ts_us - prev_ts_us;
-            if (dt_us >= 5000ull && dt_us <= 10000000ull)
-                prev_dur_90k = (uint32_t)((dt_us * 90000ull) / 1000000ull);
-            else
-                prev_dur_90k = default_dur_90k;
-        }
+        uint64_t pts_ms = elapsed_us / 1000ull;
 
-        SSourcePicture pic;
-        memset(&pic, 0, sizeof pic);
-        pic.iPicWidth    = (int)w;
-        pic.iPicHeight   = (int)h;
-        pic.iColorFormat = videoFormatI420;
-        pic.iStride[0]   = (int)w;
-        pic.iStride[1]   = (int)(w >> 1);
-        pic.iStride[2]   = (int)(w >> 1);
-        pic.pData[0]     = cur_yuv.data();
-        pic.pData[1]     = cur_yuv.data() + y_sz;
-        pic.pData[2]     = cur_yuv.data() + y_sz + uv_sz;
-        pic.uiTimeStamp  = (long long)(elapsed_us / 1000ull);
-
-        SFrameBSInfo bsi;
-        memset(&bsi, 0, sizeof bsi);
+        vpx_image_t vimg;
+        vpx_img_wrap(&vimg, VPX_IMG_FMT_I420, w, h, 1, cur_yuv.data());
         uint64_t et0 = now_us();
-        int erc = enc->EncodeFrame(&pic, &bsi);
+        vpx_codec_err_t rc = vpx_codec_encode(&vpx_enc, &vimg, (vpx_codec_pts_t)pts_ms,
+                                              frame_dur_ms, 0, VPX_DL_REALTIME);
         g_rec.enc_us_sum += now_us() - et0;
         g_rec.enc_cnt++;
-        if (erc == cmResultSuccess && bsi.eFrameType != videoFrameTypeSkip) {
-            size_t total_au = 0;
-            for (int l = 0; l < bsi.iLayerNum; l++) {
-                const SLayerBSInfo &ly = bsi.sLayerInfo[l];
-                for (int n = 0; n < ly.iNalCount; n++)
-                    total_au += (size_t)ly.pNalLengthInByte[n];
-            }
-            if (total_au > 0) {
-                WritePkt pkt;
-                pkt.data.reserve(total_au);
-                for (int l = 0; l < bsi.iLayerNum; l++) {
-                    const SLayerBSInfo &ly = bsi.sLayerInfo[l];
-                    size_t lbytes = 0;
-                    for (int n = 0; n < ly.iNalCount; n++)
-                        lbytes += (size_t)ly.pNalLengthInByte[n];
-                    if (lbytes > 0)
-                        pkt.data.insert(pkt.data.end(), ly.pBsBuf, ly.pBsBuf + lbytes);
-                }
-                pkt.dur = default_dur_90k;
-                pkt.prev_dur = prev_dur_90k;
-                pkt.is_video = true;
-                pkt.is_key = (bsi.eFrameType == videoFrameTypeIDR || bsi.eFrameType == videoFrameTypeI);
-                prev_ts_us = ts_us;
-                if (!enqueue_write_pkt(ctrl, std::move(pkt))) {
-                    write_failed = true;
-                    break;
-                }
-                InterlockedIncrement(&g_rec.frames_enc);
-            }
+
+        if (rc == VPX_CODEC_OK) {
+            enc_err_streak = 0;
+            if (!drain_vpx_packets())
+                break;
+        } else if (++enc_err_streak >= 5) {
+            set_err_msg("VP9 encoder failed repeatedly - stopping recording");
+            on_enc_auto_stop(ctrl);
+            break;
         }
 
         if (!drain_audio(elapsed_us))
@@ -655,8 +605,12 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
         InterlockedExchange(&g_rec.elapsed_sec, (LONG)(elapsed_us / 1000000ull));
     }
 
-    if (start_us && !write_failed)
-        drain_audio(now_us() - start_us);
+    if (!write_failed) {
+        if (vpx_codec_encode(&vpx_enc, NULL, -1, 0, 0, VPX_DL_REALTIME) == VPX_CODEC_OK)
+            drain_vpx_packets();
+        if (start_us)
+            drain_audio(now_us() - start_us);
+    }
 
     EnterCriticalSection(&g_rec.w_cs);
     g_rec.write_eof = true;
@@ -667,9 +621,8 @@ static DWORD WINAPI encode_thread_fn(LPVOID arg) {
     CloseHandle(th_wr);
     g_rec.th_wr = NULL;
 
-    if (aac) aacEncClose(&aac);
-    enc->Uninitialize();
-    WelsDestroySVCEncoder(enc);
+    if (opus) opus_encoder_destroy(opus);
+    vpx_codec_destroy(&vpx_enc);
     if (write_failed || InterlockedCompareExchange(&ctrl->write_err, 0, 0))
         on_enc_auto_stop(ctrl);
     release_ctrl(ctrl);
@@ -788,6 +741,137 @@ static void launch_player(const char *path) {
     }
 }
 
+/* ----------------------------------------------------- Headless Selftest */
+
+static int run_selftest(const char *out_path) {
+    const uint32_t w = 320, h = 180;
+    const uint32_t y_sz = w * h;
+    const uint32_t uv_sz = (w / 2) * (h / 2);
+    const int nframes = 12;
+
+    vpx_codec_ctx_t enc, dec;
+    memset(&enc, 0, sizeof enc);
+    memset(&dec, 0, sizeof dec);
+    if (!init_vp9_encoder(enc, w, h, 30, 4)) {
+        fprintf(stderr, "recorder: FAIL init VP9 encoder\n");
+        return 1;
+    }
+    vpx_codec_dec_cfg_t dcfg = { 2, 0, 0 };
+    if (vpx_codec_dec_init(&dec, vpx_codec_vp9_dx(), &dcfg, 0) != VPX_CODEC_OK) {
+        vpx_codec_destroy(&enc);
+        fprintf(stderr, "recorder: FAIL init VP9 decoder\n");
+        return 1;
+    }
+
+    int oerr = 0;
+    OpusEncoder *oenc = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, &oerr);
+    if (!oenc || oerr != OPUS_OK) {
+        vpx_codec_destroy(&dec); vpx_codec_destroy(&enc);
+        fprintf(stderr, "recorder: FAIL init Opus encoder (%d)\n", oerr);
+        return 1;
+    }
+    opus_encoder_ctl(oenc, OPUS_SET_BITRATE(128000));
+    opus_int32 la = 312;
+    opus_encoder_ctl(oenc, OPUS_GET_LOOKAHEAD(&la));
+
+    webm::Muxer mux;
+    if (!mux.open(out_path, w, h, 48000u, 2u, (uint16_t)la, true, false)) {
+        opus_encoder_destroy(oenc);
+        vpx_codec_destroy(&dec); vpx_codec_destroy(&enc);
+        fprintf(stderr, "recorder: FAIL cannot create %s\n", out_path);
+        return 1;
+    }
+
+    std::vector<uint8_t> yuv(y_sz + 2u * uv_sz);
+    std::vector<int16_t> pcm(OPUS_FRAME_SAMPLES * 2);
+    uint8_t opus_pkt[4096];
+    uint64_t total_abs_err = 0, total_px = 0;
+    int v_out = 0, a_out = 0;
+
+    for (int f = 0; f < nframes; f++) {
+        uint8_t *yp = yuv.data();
+        uint8_t *up = yuv.data() + y_sz;
+        uint8_t *vp = yuv.data() + y_sz + uv_sz;
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++)
+                yp[y * w + x] = (uint8_t)(24 + (((x + (uint32_t)f * 11u) % w) * 200u) / w);
+        for (uint32_t y = 0; y < h / 2; y++)
+            for (uint32_t x = 0; x < w / 2; x++) {
+                up[y * (w / 2) + x] = (uint8_t)(64 + (y * 128u) / (h / 2));
+                vp[y * (w / 2) + x] = (uint8_t)(192 - (x * 128u) / (w / 2));
+            }
+
+        vpx_image_t vimg;
+        vpx_img_wrap(&vimg, VPX_IMG_FMT_I420, w, h, 1, yuv.data());
+        if (vpx_codec_encode(&enc, &vimg, (vpx_codec_pts_t)(f * 33), 33, 0, VPX_DL_REALTIME) != VPX_CODEC_OK) {
+            fprintf(stderr, "recorder: FAIL VP9 encode frame %d\n", f);
+            mux.finalize(); opus_encoder_destroy(oenc);
+            vpx_codec_destroy(&dec); vpx_codec_destroy(&enc);
+            return 1;
+        }
+        vpx_codec_iter_t iter = NULL;
+        const vpx_codec_cx_pkt_t *cp;
+        while ((cp = vpx_codec_get_cx_data(&enc, &iter)) != NULL) {
+            if (cp->kind != VPX_CODEC_CX_FRAME_PKT) continue;
+            bool is_key = (cp->data.frame.flags & VPX_FRAME_IS_KEY) != 0;
+            if (!mux.write_video_vp9((const uint8_t *)cp->data.frame.buf, cp->data.frame.sz,
+                                     (uint64_t)cp->data.frame.pts, is_key)) {
+                fprintf(stderr, "recorder: FAIL mux VP9 frame %d\n", f);
+                mux.finalize(); opus_encoder_destroy(oenc);
+                vpx_codec_destroy(&dec); vpx_codec_destroy(&enc);
+                return 1;
+            }
+            v_out++;
+            if (vpx_codec_decode(&dec, (const uint8_t *)cp->data.frame.buf,
+                                 (unsigned int)cp->data.frame.sz, NULL, 0) == VPX_CODEC_OK) {
+                vpx_codec_iter_t diter = NULL;
+                vpx_image_t *di = vpx_codec_get_frame(&dec, &diter);
+                if (di && di->d_w == w && di->d_h == h) {
+                    for (uint32_t y = 0; y < h; y++)
+                        for (uint32_t x = 0; x < w; x++) {
+                            int d = (int)di->planes[0][y * (uint32_t)di->stride[0] + x] - (int)yp[y * w + x];
+                            total_abs_err += (uint64_t)(d < 0 ? -d : d);
+                            total_px++;
+                        }
+                }
+            }
+        }
+
+        for (uint32_t s = 0; s < OPUS_FRAME_SAMPLES; s++) {
+            int16_t val = (int16_t)((((uint32_t)f * OPUS_FRAME_SAMPLES + s) & 63u) * 256 - 8192);
+            pcm[s * 2] = val;
+            pcm[s * 2 + 1] = (int16_t)-val;
+        }
+        opus_int32 nb = opus_encode(oenc, pcm.data(), (int)OPUS_FRAME_SAMPLES, opus_pkt, (opus_int32)sizeof opus_pkt);
+        if (nb <= 0 || !mux.write_audio_opus(opus_pkt, (size_t)nb, (uint64_t)f * 20ull)) {
+            fprintf(stderr, "recorder: FAIL Opus encode/mux %d (nb=%d)\n", f, (int)nb);
+            mux.finalize(); opus_encoder_destroy(oenc);
+            vpx_codec_destroy(&dec); vpx_codec_destroy(&enc);
+            return 1;
+        }
+        a_out++;
+    }
+
+    bool fin_ok = mux.finalize();
+    opus_encoder_destroy(oenc);
+    vpx_codec_destroy(&dec);
+    vpx_codec_destroy(&enc);
+    if (!fin_ok || v_out != nframes || a_out != nframes) {
+        fprintf(stderr, "recorder: FAIL finalize=%d v=%d a=%d\n", fin_ok ? 1 : 0, v_out, a_out);
+        return 1;
+    }
+
+    double mae = total_px ? ((double)total_abs_err / (double)total_px) : 999.0;
+    if (mae > 8.0) {
+        fprintf(stderr, "recorder: FAIL VP9 round-trip Y MAE=%.2f (> 8.0)\n", mae);
+        return 1;
+    }
+    printf("recorder: OK %s (%ux%u, %d VP9 + %d Opus, %llu bytes, Y MAE=%.2f)\n",
+           out_path, (unsigned)w, (unsigned)h, v_out, a_out,
+           (unsigned long long)mux.bytes_written(), mae);
+    return 0;
+}
+
 /* ----------------------------------------------------- Catppuccin UI */
 
 enum {
@@ -859,7 +943,6 @@ static void paint_ui(HDC hdc) {
     FillRect(mem, &rc, bg);
     DeleteObject(bg);
 
-    /* Top status strip */
     RECT top = { 0, 0, g_w, 44 };
     HBRUSH mb = CreateSolidBrush(c_mantle);
     FillRect(mem, &top, mb);
@@ -870,7 +953,6 @@ static void paint_ui(HDC hdc) {
     LONG fenc = InterlockedCompareExchange(&g_rec.frames_enc, 0, 0);
     LONG fdrp = InterlockedCompareExchange(&g_rec.frames_drop, 0, 0);
 
-    /* Status dot */
     RECT dot = { 16, 16, 28, 28 };
     fill_rrect(mem, dot, 12, rec ? c_red : c_green, rec ? c_red : c_green);
 
@@ -885,7 +967,6 @@ static void paint_ui(HDC hdc) {
     RECT tr = { 36, 0, 260, 44 };
     DrawTextA(mem, hdr, -1, &tr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-    /* Right telemetry */
     SelectObject(mem, g_fnt_sm);
     SetTextColor(mem, c_sub);
     char stat[96];
@@ -899,12 +980,11 @@ static void paint_ui(HDC hdc) {
         int sh = GetSystemMetrics(SM_CYSCREEN);
         int ow = (sw >> g_rec.scale_shift) & ~7;
         int oh = (sh >> g_rec.scale_shift) & ~1;
-        snprintf(stat, sizeof stat, "%dx%d  @ %lu fps  H.264+AAC", ow, oh, g_rec.target_fps);
+        snprintf(stat, sizeof stat, "%dx%d  @ %lu fps  VP9+Opus", ow, oh, g_rec.target_fps);
     }
     RECT sr = { 210, 0, g_w - 16, 44 };
     DrawTextA(mem, stat, -1, &sr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
-    /* Settings pills */
     char lbl_res[32], lbl_fps[24], lbl_aud[24];
     snprintf(lbl_res, sizeof lbl_res, "Res: %s", g_rec.scale_shift ? "HD (Half)" : "Native");
     snprintf(lbl_fps, sizeof lbl_fps, "FPS: %lu", g_rec.target_fps);
@@ -915,7 +995,6 @@ static void paint_ui(HDC hdc) {
     draw_btn(mem, BTN_FPS,   lbl_fps, (!rec && g_hover == BTN_FPS)   ? c_surf1 : c_surf0, (!rec && g_hover == BTN_FPS)   ? c_blue : c_surf1, rec ? dis_txt : c_text, false);
     draw_btn(mem, BTN_AUDIO, lbl_aud, (!rec && g_hover == BTN_AUDIO) ? c_surf1 : c_surf0, (!rec && g_hover == BTN_AUDIO) ? c_blue : c_surf1, rec ? dis_txt : (g_rec.want_audio ? c_green : c_sub), false);
 
-    /* Record / Stop primary button */
     if (rec) {
         draw_btn(mem, BTN_RECORD, "Stop Recording  (Alt+F9)",
                  g_hover == BTN_RECORD ? RGB(0x64, 0x24, 0x34) : c_red_bg, c_red, c_text, true);
@@ -933,14 +1012,12 @@ static void paint_ui(HDC hdc) {
     snprintf(last_copy, sizeof last_copy, "%s", g_last_file);
     LeaveCriticalSection(&g_rec.cs);
 
-    /* Play Last button */
     bool can_play = !rec && last_copy[0] != 0;
     draw_btn(mem, BTN_PLAY, "Play Last",
              (can_play && g_hover == BTN_PLAY) ? c_surf1 : c_surf0,
              (can_play && g_hover == BTN_PLAY) ? c_green : c_surf1,
              can_play ? c_green : dis_txt, true);
 
-    /* Footer */
     SelectObject(mem, g_fnt_sm);
     SetTextColor(mem, err_copy[0] ? c_red : c_sub);
     char foot[320];
@@ -951,7 +1028,7 @@ static void paint_ui(HDC hdc) {
     else if (last_copy[0])
         snprintf(foot, sizeof foot, "Saved: %s", last_copy);
     else
-        snprintf(foot, sizeof foot, "Saves H.264+AAC MP4 to C:\\Videos\\  (Alt+F9 or Win+Shift+R)");
+        snprintf(foot, sizeof foot, "Saves VP9+Opus WebM to C:\\Videos\\  (Alt+F9 or Win+Shift+R)");
     RECT fr = { 16, 152, g_w - 16, g_h - 6 };
     DrawTextA(mem, foot, -1, &fr, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
@@ -1043,6 +1120,29 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 /* ----------------------------------------------------- Entry Point */
 
 int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int) {
+    /* Headless selftest: recorder.exe --selftest <out.webm> */
+    if (cmdline && cmdline[0]) {
+        const char *p = cmdline;
+        while (*p == ' ' || *p == '\t') p++;
+        if (_strnicmp(p, "--selftest", 10) == 0 && (p[10] == ' ' || p[10] == '\t' || p[10] == '\0')) {
+            p += 10;
+            while (*p == ' ' || *p == '\t') p++;
+            char path[MAX_PATH] = {};
+            if (*p == '"') {
+                p++;
+                size_t i = 0;
+                while (*p && *p != '"' && i + 1 < sizeof path) path[i++] = *p++;
+            } else if (*p) {
+                snprintf(path, sizeof path, "%s", p);
+                size_t n = strlen(path);
+                while (n > 0 && (path[n - 1] == ' ' || path[n - 1] == '\t')) path[--n] = 0;
+            } else {
+                snprintf(path, sizeof path, "C:\\rec_selftest.webm");
+            }
+            return run_selftest(path);
+        }
+    }
+
     if (!init_capture_api()) {
         MessageBoxA(NULL, "PetraCapture kernel API unavailable.", "Screen Recorder", MB_OK);
         return 1;
@@ -1054,7 +1154,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE, LPSTR cmdline, int) {
     g_rec.ev_write_space = CreateEventA(NULL, FALSE, TRUE, NULL);
     g_last_toggle_seq = g_pCapSetState(0, 0);
 
-    /* Parse optional CLI arguments: --autostart, --native, --fps 60, --no-audio */
     bool autostart = false;
     if (cmdline && cmdline[0]) {
         char copy[512];

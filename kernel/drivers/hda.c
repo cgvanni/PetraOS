@@ -306,14 +306,14 @@ static int hda_probe_controller(const PciDev *pdev, int is_hdmi)
     if (pdev->vendor == 0x8086)
         pci_write16(pdev, 0x44, (u16)(pci_read16(pdev, 0x44) & ~0x0007u));
 
-    /* NVIDIA GPU HDA: enable coherent DMA snooping on output/input streams
-     * (Linux hda_intel.c: reg 0x4C OSTRM_COH |= 0x01, 0x4D ISTRM_COH |= 0x01,
-     * 0x4E TRANSREG |= 0x0F). */
+    /* NVIDIA GPU HDA: enable PCIe DMA snooping (reg 0x4E low nibble = 0xF, per
+     * FreeBSD sys/dev/sound/pci/hda/hdac.c) and output/input stream coherency
+     * (regs 0x4C/0x4D bit 0, per OpenBSD/NetBSD sys/dev/pci/azalia.c). */
     if (pdev->vendor == 0x10DE) {
         u16 coh = pci_read16(pdev, 0x4C);
         pci_write16(pdev, 0x4C, (u16)(coh | 0x0101u));
-        u16 trans = pci_read16(pdev, 0x4E);
-        pci_write16(pdev, 0x4E, (u16)(trans | 0x000Fu));
+        u16 snoop = pci_read16(pdev, 0x4E);
+        pci_write16(pdev, 0x4E, (u16)(snoop | 0x000Fu));
     }
 
     volatile u8 *mmio = (volatile u8 *)mmio_map(bar0, 0x4000);

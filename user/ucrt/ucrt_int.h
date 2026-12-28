@@ -1,4 +1,4 @@
-/* ucrt_int.h -- Clean-room internal ABI contract for PetraOS ucrtbase.dll.
+/* ucrt_int.h -- Internal ABI contract for PetraOS ucrtbase.dll.
  * Compiled with /nodefaultlib, linking ONLY kernel32.lib + vcruntime140.lib.
  *
  * All struct layouts match the documented Windows x64 UCRT / MSVCRT ABI.

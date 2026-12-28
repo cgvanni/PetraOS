@@ -1,5 +1,12 @@
 # Changelog
 
+## PetraOS 0.5.3
+
+- Remove OpenH264 and FDK-AAC from `tools/packages.json`, `tools/targets.py`, and release builds; switch `recorder.exe` and `player.exe` to royalty-free **VP9 (`libvpx`, BSD-3-Clause) + Opus (`libopus`, BSD-3-Clause)** in WebM (`.webm`, `webm_io.h`) with VP9 screen-content tuning and row multi-threading
+- Rewrite Intel PCH (`I217`/`I218`) sequences in `e1000.c` from FreeBSD `em(4)` (`e1000_ich8lan.c`, BSD-3-Clause), rewrite HDA HDMI/DP InfoFrame and NVIDIA PCIe coherency setup in `hda_codec.c`/`hda.c` from FreeBSD `hda(4)` and OpenBSD/NetBSD `azalia(4)` (BSD-2-Clause), and update `xhci.c` comments to cite the Intel PCH datasheet / FreeBSD `xhci_pci.c`
+- Complete `THIRD_PARTY_NOTICES.md` for all bundled libraries, drivers, fonts (including Inter and JetBrains Mono), certificates, and hardware definitions, add full texts in `licenses/` (`Apache-2.0`, `LGPL-2.1`, `MPL-2.0`, `OFL-1.1`) plus the TinyCC LGPL-2.1 source notice, and ship `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses/` in `build/esp`, the USB image partitions, and the release `.zip`
+- Add headless VP9 + Opus WebM round-trip regression tests (`recorder --selftest` and `player --info`) in the QEMU test suite
+
 ## PetraOS 0.5.2
 
 - Disable NTFS (`W:`) mounting by default; add hardware-input-only user opt-in (`Just this time` / `Always` / `Cancel`) in Files and **Settings > Security**, backed by kernel-only `C:\PetraOS\config\ntfs.cfg`, while preserving the `W:` outbound-network block
@@ -26,7 +33,7 @@ First public release of PetraOS, an experimental bare-metal 64-bit x86-64 UEFI o
 - Bare-metal x86-64 UEFI bootloader (`BOOTX64.EFI`) with a graphical boot progress screen (`Esc` toggles live file-load log).
 - Multiprocessor support (ACPI MADT, up to 64 logical CPUs) with AVX, AVX2, and AVX-512 state saving (`XSAVEOPT`), 4-level paging, and a 1000 Hz preemptive scheduler with fair FIFO mutexes and priority inheritance.
 - Native PE32+ (64-bit) and PE32 (32-bit WoW64) executable/DLL loader with W^X protections, relocations, TLS, and ring-3 exception delivery.
-- Clean-room user-mode system DLLs: `ntdll.dll` (x64 stack unwinding, SEH/VEH, heap), `ucrtbase.dll`, `vcruntime140.dll`, `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH & RTTI), `dwrite.dll` (DirectWrite + Unicode font fallback), `vulkan-1.dll`, `glu32.dll` (OpenGL Utility polygon tessellator), plus 32-bit `SysWOW64` counterparts.
+- Independently written user-mode system DLLs: `ntdll.dll` (x64 stack unwinding, SEH/VEH, heap), `ucrtbase.dll`, `vcruntime140.dll`, `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH & RTTI), `dwrite.dll` (DirectWrite + Unicode font fallback), `vulkan-1.dll`, `glu32.dll` (OpenGL Utility polygon tessellator), plus 32-bit `SysWOW64` counterparts.
 - Broad Win32 API implementation covering files, coherent memory-mapped sections, IOCP, overlapped named pipes, fibers, registry, ConPTY (`CreatePseudoConsole`), `ReadDirectoryChangesW`, custom title bars (`WM_NCCALCSIZE`/`WM_NCHITTEST`), raw mouse/keyboard input, DirectInput 8 (`dinput8` keyboard & mouse state), and native Open/Save/Pick-Folder dialogs (`comdlg32` & COM `IFileDialog`).
 - Live compatibility diagnostics and user-mode shim generator (`shimfix.exe` + **Settings > Compatibility**).
 - Kernel ChaCha20 CSPRNG (`RDSEED`/`RDRAND` seeded with fast key erasure and RFC 8439 self-test) backing `ProcessPrng`, `BCryptGenRandom`, `CryptGenRandom`, `RtlGenRandom`, TCP ISNs, Dev Mode nonces, and WPA2-PSK SNonces.

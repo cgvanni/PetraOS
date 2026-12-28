@@ -183,7 +183,7 @@ int main(int argc, char **argv)
     if (lj_r == 0) { lj_step = 1; do_md_longjmp(); }
     check(lj_r == 55 && lj_step == 1, "setjmp/longjmp (/MD)");
 
-    /* 2b. Clean-room dwrite.dll + unified msvcrt.dll/_iob verification */
+    /* 2b. Built-in dwrite.dll + unified msvcrt.dll/_iob verification */
     HMODULE hDw = LoadLibraryA("dwrite.dll");
     check(hDw != nullptr, "LoadLibrary(dwrite.dll)");
     if (hDw) {

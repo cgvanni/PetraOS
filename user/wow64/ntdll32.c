@@ -1,4 +1,4 @@
-/* ntdll32.c -- Clean-room 32-bit SysWOW64 ntdll.dll for PetraOS WoW64.
+/* ntdll32.c -- Independently written 32-bit SysWOW64 ntdll.dll for PetraOS WoW64.
  *
  * Compiled for x86 (/nodefaultlib) linking only x86 kernel32.lib.
  * Provides Ring-3 TEB32/PEB32 accessors, TLS/FLS, QPC/Tick/FileTime,

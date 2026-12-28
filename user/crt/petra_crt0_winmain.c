@@ -1,4 +1,4 @@
-/* petra_crt0_winmain.c -- Clean-room GUI entry point calling WinMain(). */
+/* petra_crt0_winmain.c -- GUI entry point calling WinMain(). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 

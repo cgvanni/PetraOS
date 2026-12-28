@@ -34,7 +34,7 @@ MAX_FILES, MAX_DIRS, MAX_SUBFILES, MAX_SUB_BYTES = 128, 64, 448, 256 << 20
 
 # What build and tests put below build/. "petra clean" deletes these and nothing else.
 GENERATED = ("esp", "out", "obj", "appobj", "build.ninja", ".ninja_log", ".ninja_deps", "env.json",
-             "esp-files.json", "kernel.map", "vars.fd", "vars-test.fd", "testimg", "test-disk.img",
+             "esp-files.json", "kernel.map", "kernel-release.map", "vars.fd", "vars-test.fd", "testimg", "test-disk.img",
              "test-ntfs.img", "test-grab.ppm", "test-shot.png", "browser-check.ppm")
 
 HELP_RUN = """petra run [QEMU options]
@@ -335,7 +335,7 @@ def cmd_usb(args):
 
 def cmd_usb_img(args):
     if not args or args[0].startswith("-"):
-        args = [os.path.join("local", "PetraOS-0.5.2-usb.img")] + list(args)
+        args = [os.path.join("local", "PetraOS-0.5.3-usb.img")] + list(args)
     return run_script("tools/mkusb_img.py", args)
 
 

@@ -1,4 +1,4 @@
-/* glu32.c -- Clean-room OpenGL Utility Library polygon tessellator (glu32.dll)
+/* glu32.c -- Independently written OpenGL Utility Library polygon tessellator (glu32.dll)
  * for PetraOS (supports both x64 and WoW64 x86).
  *
  * Implements gluNewTess / gluDeleteTess / gluTessBeginPolygon / gluTessEndPolygon /

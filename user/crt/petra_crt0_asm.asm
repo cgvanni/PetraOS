@@ -1,4 +1,4 @@
-; petra_crt0_asm.asm -- Clean-room stack probe (__chkstk) for PetraOS user programs.
+; petra_crt0_asm.asm -- Stack probe (__chkstk) for PetraOS user programs.
 
 OPTION CASEMAP:NONE
 

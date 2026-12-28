@@ -2142,7 +2142,7 @@ static int pal_file_kind(const char *path)
 {
     static const char *const k_script[] = { "cmd", "bat", "sh" };
     static const char *const k_img[] = { "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "gif", "ppm", "pgm" };
-    static const char *const k_vid[] = { "mp4", "m4v", "mov" };
+    static const char *const k_vid[] = { "webm", "mkv" };
     static const char *const k_txt[] = {
         "txt", "md", "log", "cfg", "ini", "conf", "json", "xml", "yaml", "yml",
         "toml", "csv", "tsv", "c", "h", "cpp", "hpp", "cc", "cxx", "inl",

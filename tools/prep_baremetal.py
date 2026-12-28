@@ -21,8 +21,11 @@ import tempfile
 import urllib.request
 import zipfile
 
+import targets
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ESP = os.path.join(ROOT, "build", "esp")
+RELEASE_KERNEL = os.path.join(ROOT, "build", "out", "BOOTX64-release.EFI")
 BRAVE_CMD_ASSET = os.path.join(ROOT, "assets", "boot", "brave.cmd")
 VSCODE_CMD_ASSET = os.path.join(ROOT, "assets", "boot", "vscode.cmd")
 
@@ -487,21 +490,32 @@ def setup_data_drive(data_drive, gpu=None, wifi=False, brave=False, vscode=False
     return ok
 
 
-def copy_to_usb(dest, petra_dir=False):
+def copy_to_usb(dest, petra_dir=False, include_tests=False):
     dest = normalize_drive(dest)
     if not os.path.isdir(dest):
         sys.exit(f"Destination does not exist or is not a directory: {dest}")
+    skip = set() if include_tests else targets.test_only_files()
+    kernel_src = os.path.join(ESP, "EFI", "BOOT", "BOOTX64.EFI") if include_tests else RELEASE_KERNEL
+    if not os.path.isfile(kernel_src):
+        sys.exit(f"Missing kernel {kernel_src} (run build.cmd first)")
     efi_dst = os.path.join(dest, "EFI", "BOOT")
     os.makedirs(efi_dst, exist_ok=True)
-    shutil.copy2(os.path.join(ESP, "EFI", "BOOT", "BOOTX64.EFI"), os.path.join(efi_dst, "BOOTX64.EFI"))
+    shutil.copy2(kernel_src, os.path.join(efi_dst, "BOOTX64.EFI"))
     files_dst = os.path.join(dest, "PETRAOS") if petra_dir else dest
     os.makedirs(files_dst, exist_ok=True)
     n = 1
+    skipped = 0
     for f in sorted(os.listdir(ESP)):
         if f == "NvVars":
             continue
         src = os.path.join(ESP, f)
         if os.path.isfile(src):
+            if f.lower() in skip:
+                skipped += 1
+                stale = os.path.join(files_dst, f)
+                if os.path.isfile(stale):
+                    os.remove(stale)
+                continue
             shutil.copy2(src, os.path.join(files_dst, f))
             n += 1
         elif f.upper() != "EFI":
@@ -511,7 +525,8 @@ def copy_to_usb(dest, petra_dir=False):
             shutil.copytree(src, dst)
             n += sum(len(files) for _, _, files in os.walk(dst))
     loc = f"{dest} (boot files in \\PETRAOS\\)" if petra_dir else dest
-    print(f"\nCopied {n} files to {loc} (ready for UEFI boot with Secure Boot & IOMMU disabled).")
+    tag = "dev/test build" if include_tests else f"release build, skipped {skipped} test-only files"
+    print(f"\nCopied {n} files to {loc} ({tag}; ready for UEFI boot with Secure Boot & IOMMU disabled).")
 
 
 def main():
@@ -532,7 +547,9 @@ def main():
                     help="mounted PETRAOS exFAT data partition root (e.g. E:\\) for --gpu, --wifi, --brave, --vscode")
     ap.add_argument("--fw-dir", metavar="DIR", help="validate GPU firmware blobs in DIR")
     ap.add_argument("--fetch-fw", metavar="DIR", help="download & validate GPU firmware blobs into DIR")
-    ap.add_argument("--copy-usb", metavar="DEST", help="copy build\\esp\\* to mounted FAT32 boot partition root")
+    ap.add_argument("--copy-usb", metavar="DEST", help="copy release boot files to mounted FAT32 boot partition root")
+    ap.add_argument("--include-tests", action="store_true",
+                    help="with --copy-usb, include test-only programs and test kernel")
     ap.add_argument("--petra-dir", action="store_true", help="with --copy-usb, place boot files in \\PETRAOS\\ subfolder")
     args = ap.parse_args()
 
@@ -561,7 +578,7 @@ def main():
     if args.copy_usb:
         if not ok:
             sys.exit("Refusing to copy because checks failed.")
-        copy_to_usb(args.copy_usb, petra_dir=args.petra_dir)
+        copy_to_usb(args.copy_usb, petra_dir=args.petra_dir, include_tests=args.include_tests)
     return 0 if ok else 1
 
 

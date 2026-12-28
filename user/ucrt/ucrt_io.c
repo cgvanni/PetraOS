@@ -1,4 +1,4 @@
-/* ucrt_io.c -- Clean-room POSIX-over-Win32 FD table, filesystem, stat,
+/* ucrt_io.c -- POSIX-over-Win32 FD table, filesystem, stat,
  * findfirst/findnext, path helpers, utime, and console I/O for PetraOS ucrtbase.dll.
  */
 #include "ucrt_int.h"

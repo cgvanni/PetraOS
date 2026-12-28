@@ -5,17 +5,17 @@
  *   FAM_8254X  82540EM (PCI). QEMU "e1000".
  *   FAM_82574  82574L (PCIe). QEMU "e1000e".
  *   FAM_PCH    I217 and I218 MACs inside the Intel platform controller hub
- *              (PCH), with the PHY (physical-layer chip) outside it. Written
- *              from the Linux e1000e driver's sequences; not verified on
- *              hardware.
+ *              (PCH), with the external PHY. Sequences rewritten from FreeBSD's
+ *              BSD-3-Clause em(4) driver (sys/dev/e1000/e1000_ich8lan.c); not
+ *              verified on hardware.
  *   FAM_IGB    82576 (QEMU "igb") and I210 (not verified on hardware): queue
  *              registers at 0xC000/0xE000 and their own interrupt mapping.
  *
  * Descriptors are 16 bytes: legacy format for transmit (all families) and
  * receive (all but igb); igb receives into "advanced one-buffer"
- * descriptors (SRRCTL.DESCTYPE = 1), the format the Linux igb driver uses;
- * QEMU 11's igb model writes this format back even when SRRCTL selects the
- * legacy one. One receive queue and one transmit queue, 2048-byte buffers,
+ * descriptors (SRRCTL.DESCTYPE = 1, Intel 82576/I210 datasheet and FreeBSD
+ * igb(4)); QEMU 11's igb model writes this format back even when SRRCTL selects
+ * the legacy one. One receive queue and one transmit queue, 2048-byte buffers,
  * receive filter = own unicast address + broadcast + all multicast, Ethernet
  * CRC stripped by the controller (RCTL.SECRC), no flow control.
  *
@@ -44,11 +44,12 @@
 /* ---------------------------------------------------------------- registers */
 #define REG_CTRL        0x00000
 #define REG_STATUS      0x00008
+#define REG_STRAP       0x0000C     /* RO strap register (PCH reset delay fence) */
 #define REG_EECD        0x00010     /* NVM (EEPROM/flash) control */
 #define REG_EERD        0x00014     /* NVM read */
 #define REG_CTRL_EXT    0x00018
 #define REG_MDIC        0x00020     /* PHY register access (MDI control) */
-#define REG_FEXTNVM3    0x0003C     /* PCH */
+#define REG_FEXTNVM3    0x0003C     /* PCH: PHY config counter */
 #define REG_ICR         0x000C0     /* interrupt cause read */
 #define REG_ITR         0x000C4     /* interrupt throttling, 256 ns units */
 #define REG_IMS         0x000D0     /* interrupt mask set */
@@ -125,8 +126,8 @@
 
 #define EXTCNF_SWFLAG   (1u << 5)
 
-#define FWSM_RSPCIPHY   (1u << 6)   /* PCH: 0 = the management engine blocks PHY resets */
-#define FWSM_FW_VALID   (1u << 15)  /* PCH: management engine firmware present */
+#define FWSM_RSPCIPHY   (1u << 6)   /* PCH: 0 = ME blocks PHY reset */
+#define FWSM_FW_VALID   (1u << 15)  /* PCH: ME firmware valid */
 
 #define FEXTNVM3_PHY_CFG_MASK  0x0C000000u
 #define FEXTNVM3_PHY_CFG_50MS  0x08000000u
@@ -175,12 +176,11 @@
 #define BMCR_ISOLATE    (1u << 10)
 #define BMCR_PDOWN      (1u << 11)
 #define BMCR_ANENABLE   (1u << 12)
-/* PCH PHY: registers 16..31 of page p are reached at PHY address 1 for
-   p >= 768 after writing p << 5 to register 31 (page select). */
+/* PCH PHY page select (FreeBSD e1000_ich8lan.c: page >= 768 via PHY addr 1, reg 31). */
 #define HV_PAGE_SELECT  31
 #define CV_SMB_PAGE     769
 #define CV_SMB_REG      23
-#define CV_SMB_FORCE    0x0001u     /* PHY forced to SMBus mode */
+#define CV_SMB_FORCE    0x0001u
 
 /* ---------------------------------------------------------------- descriptors */
 /* Receive descriptor: two 64-bit words.
@@ -314,20 +314,20 @@ static int wait_reg(const Nic *n, u32 off, u32 mask, u32 want, u32 ms)
 }
 
 /* ---------------------------------------------------------------- semaphore, PHY */
-/* Take the semaphore that the 82574 and the PCH share with their firmware
-   for the PHY and the reset (EXTCNF_CTRL.SWFLAG). PCH: first wait up to
-   100 ms for a holder to let go. 1 = taken. */
+/* Take the semaphore that 82574 and PCH share with firmware for PHY and reset
+   access (EXTCNF_CTRL.SWFLAG). For PCH, wait up to 100 ms for any prior holder
+   to release before attempting acquisition (up to 1000 ms). 1 = taken. */
 static int swflag_get(const Nic *n)
 {
     if (n->m->fam == FAM_PCH && !wait_reg(n, REG_EXTCNF_CTRL, EXTCNF_SWFLAG, 0, 100))
         return 0;
-    u32 limit_ms = n->m->fam == FAM_PCH ? 1000 : 20;
+    u32 limit_ms = n->m->fam == FAM_PCH ? 1000u : 20u;
     u64 t0 = time_us();
     for (;;) {
         wr(n, REG_EXTCNF_CTRL, rd(n, REG_EXTCNF_CTRL) | EXTCNF_SWFLAG);
         u32 v = rd(n, REG_EXTCNF_CTRL);
         if (v != 0xFFFFFFFFu && (v & EXTCNF_SWFLAG)) return 1;
-        if (v == 0xFFFFFFFFu || time_us() - t0 > (u64)limit_ms * 1000) return 0;
+        if (v == 0xFFFFFFFFu || time_us() - t0 > (u64)limit_ms * 1000ull) return 0;
         sleep_ms(2);
     }
 }
@@ -359,14 +359,18 @@ static int phy_rw(const Nic *n, u32 phy, u32 reg, u32 op, u16 *data)
     return ok;
 }
 
-/* The PHY answers on MDIO with a plausible ID. */
-static int phy_accessible(const Nic *n)
+/* Check whether the external PHY responds with a valid ID over MDIO
+   (caller already holds SWFLAG on PCH). */
+static int pch_phy_accessible_locked(const Nic *n)
 {
     u16 id1 = 0, id2 = 0;
-    for (int i = 0; i < 2; i++)
-        if (phy_rw(n, (u32)n->phy_addr, MII_PHYID1, MDIC_OP_READ, &id1) && id1 != 0xFFFF && id1 != 0 &&
-            phy_rw(n, (u32)n->phy_addr, MII_PHYID2, MDIC_OP_READ, &id2) && id2 != 0xFFFF)
+    for (int i = 0; i < 2; i++) {
+        if (mdic(n, (u32)n->phy_addr, MII_PHYID1, MDIC_OP_READ, &id1) &&
+            id1 != 0xFFFFu && id1 != 0u &&
+            mdic(n, (u32)n->phy_addr, MII_PHYID2, MDIC_OP_READ, &id2) &&
+            id2 != 0xFFFFu)
             return 1;
+    }
     return 0;
 }
 
@@ -385,85 +389,122 @@ static int phy_power_up(const Nic *n)
 }
 
 /* ---------------------------------------------------------------- PCH (I217, I218) */
-/* Power-cycle the PHY through the LANPHYPC pin; this also moves the link
-   between MAC and PHY from SMBus to PCIe mode. Sequence of the Linux
-   e1000e driver (e1000_toggle_lanphypc_pch_lpt). */
+/* Toggle LANPHYPC to power-cycle the external PHY and return the MAC-PHY link
+   to PCIe mode. Rewritten from FreeBSD sys/dev/e1000/e1000_ich8lan.c
+   (e1000_toggle_lanphypc_pch_lpt, BSD-3-Clause). */
 static void pch_toggle_lanphypc(const Nic *n)
 {
-    u32 v = rd(n, REG_FEXTNVM3);
-    wr(n, REG_FEXTNVM3, (v & ~FEXTNVM3_PHY_CFG_MASK) | FEXTNVM3_PHY_CFG_50MS);
-    v = rd(n, REG_CTRL);
-    v = (v | CTRL_LANPHYPC_OVERRIDE) & ~CTRL_LANPHYPC_VALUE;
-    wr(n, REG_CTRL, v);
+    u32 mac_reg = rd(n, REG_FEXTNVM3);
+    mac_reg = (mac_reg & ~FEXTNVM3_PHY_CFG_MASK) | FEXTNVM3_PHY_CFG_50MS;
+    wr(n, REG_FEXTNVM3, mac_reg);
+
+    mac_reg = rd(n, REG_CTRL);
+    mac_reg |= CTRL_LANPHYPC_OVERRIDE;
+    mac_reg &= ~CTRL_LANPHYPC_VALUE;
+    wr(n, REG_CTRL, mac_reg);
     (void)rd(n, REG_STATUS);
-    udelay(20);
-    wr(n, REG_CTRL, v & ~CTRL_LANPHYPC_OVERRIDE);
+    sleep_ms(1);
+
+    mac_reg &= ~CTRL_LANPHYPC_OVERRIDE;
+    wr(n, REG_CTRL, mac_reg);
     (void)rd(n, REG_STATUS);
-    wait_reg(n, REG_CTRL_EXT, CTRL_EXT_LPCD, CTRL_EXT_LPCD, 100);
+
+    for (u16 count = 20; count > 0; count--) {
+        sleep_ms(5);
+        if (rd(n, REG_CTRL_EXT) & CTRL_EXT_LPCD)
+            break;
+    }
     sleep_ms(30);
 }
 
-/* Make the PHY reachable over MDIO and leave both sides in PCIe mode. The
-   PHY can be unreachable when a previous operating system left it in
-   SMBus mode (for wake-on-LAN). 1 = reachable. *why gets the reason. */
+/* Ensure the PCH external PHY is reachable over MDIO and exit SMBus mode.
+   Rewritten from FreeBSD sys/dev/e1000/e1000_ich8lan.c
+   (e1000_init_phy_workarounds_pchlan for pch_lpt, BSD-3-Clause). */
 static int pch_phy_init(const Nic *n, const char **why)
 {
     u32 fwsm = rd(n, REG_FWSM);
-    if (!phy_accessible(n)) {
+    if (!swflag_get(n)) {
+        *why = "PCH firmware semaphore (SWFLAG) busy";
+        return 0;
+    }
+
+    int ok = pch_phy_accessible_locked(n);
+    if (!ok) {
+        /* Force MAC to SMBus mode and wait 50 ms for pending retries before toggling LANPHYPC. */
         wr(n, REG_CTRL_EXT, rd(n, REG_CTRL_EXT) | CTRL_EXT_FORCE_SMBUS);
         sleep_ms(50);
-        if (!phy_accessible(n)) {
-            if (!(rd(n, REG_FWSM) & FWSM_RSPCIPHY)) {
-                *why = "PHY does not answer, and the management engine blocks the LANPHYPC power cycle";
-                return 0;
-            }
-            pch_toggle_lanphypc(n);
-            if (!phy_accessible(n)) {
-                wr(n, REG_CTRL_EXT, rd(n, REG_CTRL_EXT) & ~CTRL_EXT_FORCE_SMBUS);
-                if (!phy_accessible(n)) {
-                    *why = "PHY does not answer on MDIO after the LANPHYPC power cycle";
-                    return 0;
-                }
-            }
+        ok = pch_phy_accessible_locked(n);
+    }
+    if (!ok) {
+        if (!(rd(n, REG_FWSM) & FWSM_RSPCIPHY)) {
+            swflag_put(n);
+            *why = "PCH PHY unreachable and LANPHYPC toggle blocked by ME";
+            return 0;
+        }
+        pch_toggle_lanphypc(n);
+        ok = pch_phy_accessible_locked(n);
+        if (!ok) {
+            /* LANPHYPC toggle brings PHY out of SMBus mode; bring MAC out too. */
+            wr(n, REG_CTRL_EXT, rd(n, REG_CTRL_EXT) & ~CTRL_EXT_FORCE_SMBUS);
+            ok = pch_phy_accessible_locked(n);
         }
     }
-    /* Without management engine firmware nothing else uses SMBus: unforce
-       SMBus mode in the PHY (page 769 register 23) and in the MAC. */
-    if (!(fwsm & FWSM_FW_VALID)) {
+
+    if (ok && !(fwsm & FWSM_FW_VALID)) {
+        /* Unmanaged PCH: clear forced SMBus mode in PHY (page 769 reg 23) and MAC. */
         u16 page = CV_SMB_PAGE << 5, v = 0;
-        if (swflag_get(n)) {
-            if (mdic(n, 1, HV_PAGE_SELECT, MDIC_OP_WRITE, &page) &&
-                mdic(n, 1, CV_SMB_REG, MDIC_OP_READ, &v) && (v & CV_SMB_FORCE)) {
-                v &= (u16)~CV_SMB_FORCE;
-                mdic(n, 1, CV_SMB_REG, MDIC_OP_WRITE, &v);
-            }
-            swflag_put(n);
+        if (mdic(n, 1, HV_PAGE_SELECT, MDIC_OP_WRITE, &page) &&
+            mdic(n, 1, CV_SMB_REG, MDIC_OP_READ, &v) && (v & CV_SMB_FORCE)) {
+            v &= (u16)~CV_SMB_FORCE;
+            mdic(n, 1, CV_SMB_REG, MDIC_OP_WRITE, &v);
         }
         wr(n, REG_CTRL_EXT, rd(n, REG_CTRL_EXT) & ~CTRL_EXT_FORCE_SMBUS);
+    }
+
+    swflag_put(n);
+    if (!ok) {
+        *why = "PCH PHY does not respond on MDIO after LANPHYPC toggle";
+        return 0;
     }
     return 1;
 }
 
 /* ---------------------------------------------------------------- reset, MAC address */
-/* Reset the MAC without resetting the PHY. 0 + *why on failure. */
+/* Reset the MAC without resetting the PHY. PCH reset sequence follows FreeBSD
+   sys/dev/e1000/e1000_ich8lan.c (e1000_reset_hw_ich8lan, BSD-3-Clause).
+   0 + *why on failure. */
 static int nic_reset(Nic *n, const char **why)
 {
     int fam = n->m->fam;
+    if (fam == FAM_PCH) {
+        /* Disable PCIe master before masking interrupts and stopping RX/TX (FreeBSD ich8lan). */
+        wr(n, REG_CTRL, rd(n, REG_CTRL) | CTRL_GIO_MASTER_DIS);
+        wait_reg(n, REG_STATUS, STATUS_GIO_MASTER_EN, 0, 80);
+    }
     wr(n, REG_IMC, 0xFFFFFFFFu);
     wr(n, REG_RCTL, 0);
     wr(n, REG_TCTL, TCTL_PSP);
     (void)rd(n, REG_STATUS);
-    if (fam != FAM_8254X) {                     /* PCIe: let outstanding DMA finish (up to 80 ms) */
+    if (fam != FAM_8254X && fam != FAM_PCH) {   /* PCIe: let outstanding DMA finish (up to 80 ms) */
         wr(n, REG_CTRL, rd(n, REG_CTRL) | CTRL_GIO_MASTER_DIS);
         wait_reg(n, REG_STATUS, STATUS_GIO_MASTER_EN, 0, 80);
     }
     sleep_ms(10);
     int sem = has_swflag(n) && swflag_get(n);
-    wr(n, REG_CTRL, (rd(n, REG_CTRL) & ~CTRL_PHY_RST) | CTRL_RST);
-    /* No register access for 20 ms after the reset of a PCH MAC (Linux
-       e1000e: a read at this point hangs the hardware). The reset clears
-       the semaphore of the PCH; the 82574 needs it given back. */
-    sleep_ms(fam == FAM_PCH ? 20 : 5);
+    if (fam == FAM_PCH) {
+        /* FreeBSD e1000_reset_hw_ich8lan: PCI config read + RO STRAP write fence
+           ensures EXTCNF_CTRL read completes before global reset; do not flush
+           MMIO after CTRL_RST, wait 20 ms, then repeat config/STRAP fence. */
+        u16 vid = pci_read16(&n->pci, 0x00);
+        wr(n, REG_STRAP, (u32)vid);
+        wr(n, REG_CTRL, (rd(n, REG_CTRL) & ~CTRL_PHY_RST) | CTRL_RST);
+        sleep_ms(20);
+        vid = pci_read16(&n->pci, 0x00);
+        wr(n, REG_STRAP, (u32)vid);
+    } else {
+        wr(n, REG_CTRL, (rd(n, REG_CTRL) & ~CTRL_PHY_RST) | CTRL_RST);
+        sleep_ms(5);
+    }
     if (fam == FAM_82574 && sem) swflag_put(n);
     if (!wait_reg(n, REG_CTRL, CTRL_RST, 0, 100)) {
         *why = "CTRL.RST did not clear within 100 ms";
@@ -810,7 +851,7 @@ static int nic_start(Nic *n, const char **why)
         return 0;
     }
     n->phy_addr = fam == FAM_PCH ? 2 : 1;
-    if (fam == FAM_PCH && !pch_phy_init(n, why)) return 0;     /* before the MAC reset, as Linux e1000e */
+    if (fam == FAM_PCH && !pch_phy_init(n, why)) return 0;     /* before MAC reset, per FreeBSD em(4) */
     if (!nic_reset(n, why)) return 0;
     pci_enable(d);
     wr(n, REG_CTRL_EXT, (rd(n, REG_CTRL_EXT) | (fam != FAM_8254X ? CTRL_EXT_DRV_LOAD : 0)) & ~CTRL_EXT_IAME);

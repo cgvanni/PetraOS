@@ -37,7 +37,7 @@ flowchart TB
 | `kernel/win32` | Kernel-side Win32 APIs (files, mappings, transactional sandboxes, sync, IOCP, ConPTY, Winsock, registry, audio incl. XAudio 2.7, DirectInput 8, capture, file dialogs, syscall table) and 32-bit WoW64 thunking (`wow64.c`) |
 | `kernel/gui` | Kernel compositing window manager (`wm.c`, `wm_gpu.inl`), desktop/taskbar/Applications menu/`Super+Space` palette, `user32`, `gdi32`, native file dialogs |
 | `user/ntdll` | Ring-3 `ntdll.dll`: x64 `.pdata`/`.xdata` unwinding, SEH/VEH exception dispatch, user-mode heap, shared-page fast paths |
-| `user/ucrt` | Clean-room `ucrtbase.dll`, `vcruntime140.dll`, and `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH & RTTI) |
+| `user/ucrt` | Independently written `ucrtbase.dll`, `vcruntime140.dll`, and `msvcrt.dll` (SSE2/AVX2 memory ops, table-driven math, C++ EH & RTTI) |
 | `user/dwrite` | Ring-3 `dwrite.dll` (DirectWrite text shaping and Unicode font fallback over `stb_truetype`) |
 | `user/vulkan` | Minimal Ring-3 `vulkan-1.dll` ICD loader (64-bit and 32-bit `SysWOW64` builds) |
 | `user/glu32` | Ring-3 `glu32.dll`: OpenGL Utility polygon tessellator (`gluTess*`; 64-bit and 32-bit `SysWOW64` builds) |

@@ -1,4 +1,4 @@
-/* vcruntime_mem.c -- Clean-room SSE2-accelerated memory & string intrinsics
+/* vcruntime_mem.c -- SSE2-accelerated memory & string intrinsics
  * for vcruntime140.dll.
  * Compiled as pure C without CRT headers to avoid C++ const-overload conflicts.
  * Uses #pragma function + SSE2 intrinsics so MSVC never turns loops into self-calls.

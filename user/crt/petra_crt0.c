@@ -1,7 +1,7 @@
-/* petra_crt0.c -- Clean-room C/C++ runtime startup, initterm, atexit,
+/* petra_crt0.c -- Independently written C/C++ runtime startup, initterm, atexit,
  * magic-static thread-safe init, PE static/dynamic TLS, Win32 C++11 thread/mutex/cv
  * primitives, vectorized STL algorithm helpers, and C locale helpers for PetraOS
- * programs linking our clean-room ucrtbase.dll + vcruntime140.dll.
+ * programs linking PetraOS's ucrtbase.dll + vcruntime140.dll.
  *
  * Built with /O1 /GS- /Gs1048576 /Zl and linked with /nodefaultlib (ZERO Microsoft CRT!).
  */
@@ -16,7 +16,7 @@
 
 int _fltused = 1;
 
-/* Imports from clean-room ucrtbase.dll */
+/* Imports from PetraOS ucrtbase.dll */
 typedef void (__cdecl *pvfv_t)(void);
 typedef int  (__cdecl *pifv_t)(void);
 typedef int  (__cdecl *onexit_t)(void);
@@ -317,7 +317,7 @@ VOID WINAPI WakeByAddressAll(PVOID Address)
     if (s_w) s_w(Address);
 }
 
-/* --------------------------------------------------- Clean-room MSVC STL C++11 thread/mutex/cv/chrono ABI */
+/* --------------------------------------------------- MSVC STL C++11 thread/mutex/cv/chrono ABI */
 
 typedef struct {
     void        *_Hnd;

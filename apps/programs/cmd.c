@@ -1,4 +1,4 @@
-/* cmd.c -- Clean-room interactive & /c Win32 command interpreter for PetraOS (X:\cmd.exe).
+/* cmd.c -- Independently written interactive & /c Win32 command interpreter for PetraOS (X:\cmd.exe).
  * Works seamlessly inside VS Code's ConPTY integrated terminal, Node.js child_process.exec(),
  * and the PetraOS Terminal window.
  */

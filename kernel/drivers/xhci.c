@@ -1733,8 +1733,9 @@ static int xhci_init_one(const PciDev *d, int ctrl_idx)
 
     xhci_bios_handoff(c, hcc1, maplen);
 
-    /* Intel 7/8/9-series & X99 PCH (e.g. 8086:8d31): switch shared USB 2.0/3.0
-       ports from legacy EHCI over to xHCI (Linux usb_enable_intel_xhci_ports). */
+    /* Intel 7/8/9-series & C610/X99 PCH (e.g. 8086:8d31): route shared USB 2.0/3.0
+       ports from EHCI to xHCI via PCI config XUSB2PR (0xD0)/XUSB2PRM (0xD4) and
+       USB3_PSSEN (0xD8)/USB3PRM (0xDC) (Intel PCH datasheet; FreeBSD xhci_pci.c). */
     if (d->vendor == 0x8086u) {
         u32 u3mask = pci_read32(d, 0xDC);
         u32 u2mask = pci_read32(d, 0xD4);

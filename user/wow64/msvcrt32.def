@@ -1,6 +1,6 @@
 LIBRARY msvcrt.dll
 EXPORTS
-    ; Legacy MSVCRT stdio table (shared directly with clean-room ucrtbase.dll!)
+    ; Legacy MSVCRT stdio table (shared directly with PetraOS ucrtbase.dll)
     __iob_func=ucrtbase.__petra_iob_func
     _iob=ucrtbase._petra_ucrt_iob DATA
 

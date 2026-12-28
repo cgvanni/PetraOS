@@ -528,8 +528,12 @@ typedef struct ProcLaunch {
 int proc_is_privileged_exe(const char *name)
 {
     if (!name || !*name) return 0;
-    return !kstricmp(name, "gpu3dprobe.exe") ||
-           !kstricmp(name, "ggufbench.exe") || !kstricmp(name, "settings.exe") ||
+    return
+#ifdef PETRA_TEST_BUILD
+           !kstricmp(name, "gpu3dprobe.exe") ||
+           !kstricmp(name, "ggufbench.exe") ||
+#endif
+           !kstricmp(name, "settings.exe") ||
            !kstricmp(name, "recorder.exe") || !kstricmp(name, "chat.exe") || !kstricmp(name, "ai.exe");
 }
 
@@ -586,9 +590,11 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
     if (!p->is_wow64 && from_ramdisk && !p->tainted_code) {
         p->trusted_ramdisk = 1;
         u8 caps = 0;
+#ifdef PETRA_TEST_BUILD
         if (!kstricmp(exe->name, "gpu3dprobe.exe") ||
             !kstricmp(exe->name, "ggufbench.exe"))
             caps |= TRUST_CAP_VMID0;
+#endif
         if (!kstricmp(exe->name, "settings.exe"))
             caps |= TRUST_CAP_DISPLAY;
         if (!kstricmp(exe->name, "recorder.exe"))

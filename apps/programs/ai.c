@@ -1325,12 +1325,13 @@ static void mock_reply(HANDLE hPipe, const char *tag, const char *prompt)
     pipe_write_all(hPipe, done, strlen(done));
 }
 
-/* The instructions with {date} filled in. */
+/* The instructions with {date} and {windows_drive} filled in. */
 static char *system_text(const char *s)
 {
     SYSTEMTIME t;
     size_t cap = strlen(s) + 256, o = 0;
     char *out = (char *)malloc(cap);
+    int has_w = (GetLogicalDrives() & (1u << ('W' - 'A'))) != 0;
     static const char *const day[] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
     if (!out) return NULL;
     GetLocalTime(&t);
@@ -1338,6 +1339,10 @@ static char *system_text(const char *s)
         if (strncmp(s, "{date}", 6) == 0) {
             o += (size_t)snprintf(out + o, cap - o, "%s, %04d-%02d-%02d", day[t.wDayOfWeek % 7], t.wYear, t.wMonth, t.wDay);
             s += 6;
+        } else if (strncmp(s, "{windows_drive}", 15) == 0) {
+            if (has_w)
+                o += (size_t)snprintf(out + o, cap - o, "%s", AI_WINDOWS_DRIVE_NOTE);
+            s += 15;
         } else out[o++] = *s++;
     }
     out[o] = 0;

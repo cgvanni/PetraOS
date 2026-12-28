@@ -1,4 +1,4 @@
-/* ucrt_time.c -- Clean-room UCRT time & locale functions for PetraOS ucrtbase.dll. */
+/* ucrt_time.c -- UCRT time & locale functions for PetraOS ucrtbase.dll. */
 #include "ucrt_int.h"
 
 long  g_ucrt_timezone = 0;
