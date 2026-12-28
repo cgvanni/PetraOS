@@ -218,6 +218,7 @@ int  fs_remove(const char *path);           /* a file, or an empty directory; FS
 int  fs_rename(const char *from, const char *to);   /* also moves between directories; FS_EEXIST if `to` exists */
 int  fs_sync(void);                         /* flush metadata cache and device write cache */
 int  fs_sync_freeze(void);                  /* the same, and no thread can change C: afterwards (kexec) */
+int  fs_sync_freeze_timeout(u32 timeout_ms);/* bounded-wait fs_sync_freeze (FS_EBUSY on lock timeout) */
 
 /* ------------------------------------------------------------------ */
 /* ntfs.c -- strictly read-only NTFS volume (mounted as W:)            */

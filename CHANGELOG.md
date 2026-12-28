@@ -2,10 +2,12 @@
 
 ## PetraOS 0.5.3
 
-- Remove OpenH264 and FDK-AAC from `tools/packages.json`, `tools/targets.py`, and release builds; switch `recorder.exe` and `player.exe` to royalty-free **VP9 (`libvpx`, BSD-3-Clause) + Opus (`libopus`, BSD-3-Clause)** in WebM (`.webm`, `webm_io.h`) with VP9 screen-content tuning and row multi-threading
+- Remove OpenH264 and FDK-AAC from `tools/packages.json`, `tools/targets.py`, and release builds; switch `recorder.exe` and `player.exe` to royalty-free **VP9 (`libvpx` v1.17.0, BSD-3-Clause) + Opus (`libopus` v1.5.2, BSD-3-Clause)** in WebM (`.webm`, `webm_io.h`) with BT.601 color space, tuned realtime CBR screen-content encoding, row multi-threading, area-box/bilinear playback scaling, and Opus audio resync
 - Rewrite Intel PCH (`I217`/`I218`) sequences in `e1000.c` from FreeBSD `em(4)` (`e1000_ich8lan.c`, BSD-3-Clause), rewrite HDA HDMI/DP InfoFrame and NVIDIA PCIe coherency setup in `hda_codec.c`/`hda.c` from FreeBSD `hda(4)` and OpenBSD/NetBSD `azalia(4)` (BSD-2-Clause), and update `xhci.c` comments to cite the Intel PCH datasheet / FreeBSD `xhci_pci.c`
-- Complete `THIRD_PARTY_NOTICES.md` for all bundled libraries, drivers, fonts (including Inter and JetBrains Mono), certificates, and hardware definitions, add full texts in `licenses/` (`Apache-2.0`, `LGPL-2.1`, `MPL-2.0`, `OFL-1.1`) plus the TinyCC LGPL-2.1 source notice, and ship `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses/` in `build/esp`, the USB image partitions, and the release `.zip`
-- Add headless VP9 + Opus WebM round-trip regression tests (`recorder --selftest` and `player --info`) in the QEMU test suite
+- Complete `THIRD_PARTY_NOTICES.md` with verbatim notices for all bundled libraries, drivers, fonts (including Inter and JetBrains Mono), certificates, and hardware definitions, add full texts in `licenses/` (`Apache-2.0`, `LGPL-2.1`, `MPL-2.0`, `OFL-1.1`) plus the TinyCC LGPL-2.1 source notice, and ship `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `licenses/` in `build/esp`, the USB image partitions, and the release `.zip`
+- Exclude test-only binaries from release USB images (`test_only=True` in `tools/targets.py`), build a separate release kernel (`BOOTX64-release.EFI`) without `TRUST_CAP_VMID0` for `gpu3dprobe.exe`/`ggufbench.exe`, remap Rust toolchain paths in Mesa NVK builds (`tools/build_mesa.py`), and fail `tools/mkusb_img.py` if any packaged file contains a host user path
+- Harden `kexec` hot-reload and GPU quiesce: refuse reload while any AMD VMID/pin or NVIDIA context is quarantined or draining, halt GFX10 MEC via `CP_MEC_CNTL` and confirm idle, point failed-drain VMIDs at an empty page directory instead of disabling translation, bound lock waits with an `acpi_reboot()` fallback, log each commit step to screen and COM1, and warn in `petra push-os` on stale `C:\PetraOS\kexec` overlays
+- Only mention `W:` in `ai_defaults.h` when NTFS is mounted, document Brave `--no-sandbox` and lack of ASLR/SMAP under Known Limits in `README.md`, and add headless VP9 + Opus WebM round-trip tests (`recorder --selftest` and `player --info`) in the QEMU suite
 
 ## PetraOS 0.5.2
 

@@ -2693,6 +2693,21 @@ int fs_sync(void)
 /* fs_sync for a caller that will not come back (the hot kernel reload, kexec.c): the lock
    of the volume stays taken. A program that is still running waits in its next file call
    and cannot change C: after this flush, so the volume on the disk is the closed one. */
+int fs_sync_freeze_timeout(u32 timeout_ms)
+{
+    if (!kmutex_lock_timeout(&g_fs, timeout_ms))
+        return FS_EBUSY;
+    if (!g_mounted || !g_disk.present) {
+        kmutex_unlock(&g_fs);
+        return FS_ENODEV;
+    }
+    int ok = !V.ro_fault && !V.poisoned_meta_or_data &&
+             dcache_flush() && flush_dirty_nodes_to_cache(1) && cache_flush() && blk_flush() &&
+             !V.ro_fault && !V.poisoned_meta_or_data;
+    if (ok && V.dirty && !V.dirty_at_mount) ok = vol_set_dirty(0);
+    return ok ? FS_OK : FS_EIO;
+}
+
 int fs_sync_freeze(void)
 {
     if (!fs_begin()) return FS_ENODEV;

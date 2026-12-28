@@ -115,8 +115,12 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     memset(plan, 0, sizeof *plan);
     if (!path || !*path) path = "C:\\BOOTX64.EFI";
 
+    if (gpudev_has_quarantined_ctx()) {
+        set_err(err, err_cap, "cannot reload while a GPU VMID/context is quarantined (reboot required)");
+        return 0;
+    }
     if (gpudev_any_active_ctx()) {
-        set_err(err, err_cap, "cannot reload while a GPU compute context is active");
+        set_err(err, err_cap, "cannot reload while a GPU compute context is active or draining");
         return 0;
     }
 
@@ -491,39 +495,86 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     }
 
     /* Re-check after sleeping on disk I/O reading/flushing C:. */
+    if (gpudev_has_quarantined_ctx()) {
+        kexec_abort(plan);
+        set_err(err, err_cap, "cannot reload while a GPU VMID/context is quarantined (reboot required)");
+        return 0;
+    }
     if (gpudev_any_active_ctx()) {
         kexec_abort(plan);
-        set_err(err, err_cap, "cannot reload while a GPU compute context is active");
+        set_err(err, err_cap, "cannot reload while a GPU compute context is active or draining");
         return 0;
     }
     return 1;
 }
 
+static void kexec_step(const char *msg)
+{
+    kprintf("kexec: %s\n", msg);
+}
+
+static NORETURN void kexec_fallback_reboot(const char *reason, int try_fs_flush)
+{
+    kprintf("kexec: ABORT (%s) -- falling back to full ACPI reboot\n", reason);
+    if (try_fs_flush) {
+        int fr = fs_sync_freeze_timeout(3000u);
+        kprintf("kexec: fallback C: flush result=%d\n", fr);
+    }
+    udelay(500000);
+    acpi_reboot();
+}
+
 NORETURN void kexec_commit(KexecPlan *plan)
 {
     /* Migrate to CPU 0 (BSP) so only APs receive INIT IPIs and kmain starts on the BSP. */
+    kexec_step("1/10 migrate to BSP");
     sched_set_affinity(g_thread, 1ull);
     while (this_cpu()->index != 0)
         sched_yield();
 
+    /* Revert modified display timing and restore UEFI GOP scanout FIRST, then switch
+       console output to direct GOP + COM1 so every subsequent step is visible on screen
+       and serial if hardware stalls. */
+    kexec_step("2/10 revert display timing and restore GOP");
+    int disp_ok = gpudev_kexec_restore_gop(3000u);
+    con_panic();
+    con_set_attr(0x0E);
+    kexec_step("2/10 GOP restored; direct screen + COM1 logging active");
+    if (!disp_ok)
+        kexec_fallback_reboot("display timing revert timed out", 1);
+
     /* Quiesce GPU rings/VMIDs BEFORE freezing C: so any thread holding a GPU mutex
        while loading firmware from C: can finish without deadlocking. Once quiesced,
        no new GPU context can start. */
+    if (gpudev_has_quarantined_ctx())
+        kexec_fallback_reboot("GPU VMID/context quarantined at commit", 1);
     if (gpudev_any_active_ctx())
-        kprintf("reload: active GPU context detected at commit; quiescing GPU rings and VMIDs\n");
-    gpudev_kexec_quiesce();
+        kprintf("kexec: active/draining GPU context detected at commit; quiescing engines\n");
+    kexec_step("3/10 quiesce GPU engines and VMIDs");
+    if (!gpudev_kexec_quiesce(3000u))
+        kexec_fallback_reboot("GPU engine quiesce failed or timed out", 1);
 
     /* Programs still run on the other CPUs until cpu_kexec_quiesce(). The flush keeps the
        lock of C:, so none of them can write between it and the end of disk access. */
-    int fr = fs_sync_freeze();
+    kexec_step("4/10 flush and freeze C:");
+    int fr = fs_sync_freeze_timeout(5000u);
+    if (fr == FS_EBUSY)
+        kexec_fallback_reboot("C: flush timed out waiting for filesystem lock", 0);
     if (fr != FS_OK && fr != FS_ENODEV)
-        kprintf("reload: flushing C: failed (error %d); the reload goes on\n", fr);
+        kprintf("kexec: flushing C: failed (error %d); continuing reload\n", fr);
+
+    kexec_step("5/10 quiesce audio");
     audio_kexec_quiesce();
+    kexec_step("6/10 quiesce xHCI");
     xhci_kexec_quiesce();
+    kexec_step("7/10 quiesce Wi-Fi");
     wifi_kexec_quiesce();
+    kexec_step("8/10 quiesce Ethernet (alc)");
     alc_kexec_quiesce();
+    kexec_step("9/10 quiesce PCI DMA and SMP APs");
     pci_quiesce_dma();
     cpu_kexec_quiesce();
+    kexec_step("10/10 switch CR3 and jump to new kernel");
     /* Switch to the reserved 0..4 GB identity-map CR3 (clearing PGE to flush old global TLBs)
        so the new kernel's mm_init() cannot overwrite the active page tables. */
     __writecr4(__readcr4() & ~(1ull << 7));
@@ -550,9 +601,14 @@ void kexec_cmd(const char *args)
         kprintf("reload: failed: %s\n", err);
         return;
     }
+    if (gpudev_has_quarantined_ctx()) {
+        kexec_abort(&plan);
+        kprintf("reload: failed: cannot reload while a GPU VMID/context is quarantined (reboot required)\n");
+        return;
+    }
     if (gpudev_any_active_ctx()) {
         kexec_abort(&plan);
-        kprintf("reload: failed: cannot reload while a GPU compute context is active\n");
+        kprintf("reload: failed: cannot reload while a GPU compute context is active or draining\n");
         return;
     }
     kprintf("reload: jumping to new kernel at %p (%llu KB, %u boot overlay file(s))...\n",

@@ -817,6 +817,7 @@ typedef struct KMutex {
     u32     waiters;
 } KMutex;
 void    kmutex_lock(KMutex *m);
+int     kmutex_lock_timeout(KMutex *m, u32 timeout_ms);
 void    kmutex_unlock(KMutex *m);
 
 /* ------------------------------------------------------------------ */

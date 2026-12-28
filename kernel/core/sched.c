@@ -620,6 +620,39 @@ void kmutex_lock(KMutex *m)
     }
 }
 
+int kmutex_lock_timeout(KMutex *m, u32 timeout_ms)
+{
+    if (m->owner == g_thread)
+        return 1;
+    u64 wait_ticks = ((u64)timeout_ms * (u64)HZ + 999ull) / 1000ull;
+    if (timeout_ms && !wait_ticks) wait_ticks = 1;
+    u64 deadline = g_ticks + wait_ticks;
+    while (m->owner && m->owner != g_thread) {
+        if (g_ticks >= deadline)
+            return 0;
+        Thread *own = m->owner;
+        if (own->prio < g_thread->prio && g_thread->prio < PRIO_LEVELS) {
+            if (is_ready(own)) {
+                ready_del(own);
+                own->prio = g_thread->prio;
+                ready_add(own, 0);
+                kick_cpu(own, 1);
+            } else {
+                own->prio = g_thread->prio;
+            }
+        }
+        u64 rem = deadline - g_ticks;
+        m->waiters++;
+        sched_sleep(m, rem);
+        m->waiters--;
+    }
+    if (m->owner != g_thread) {
+        m->owner = g_thread;
+        g_thread->nlocks++;
+    }
+    return 1;
+}
+
 void kmutex_unlock(KMutex *m)
 {
     Thread *cur = g_thread;

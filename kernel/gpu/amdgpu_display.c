@@ -2847,6 +2847,25 @@ static int dcn3_revert_timing_locked(int force)
     return 0;
 }
 
+int amdgpu_disp_revert_timing_timeout(u32 timeout_ms)
+{
+    if (!s_orig_regs.valid || !s_timing_modified) return 1;
+    /* DISP-3: global lock order is always smu_enter() BEFORE s_disp_mtx. */
+    if (!smu_enter_timeout(timeout_ms)) {
+        kprintf("amdgpu: kexec display timing revert timed out waiting for SMU lock\n");
+        return 0;
+    }
+    if (!kmutex_lock_timeout(&s_disp_mtx, timeout_ms)) {
+        smu_leave();
+        kprintf("amdgpu: kexec display timing revert timed out waiting for display lock\n");
+        return 0;
+    }
+    int ok = dcn3_revert_timing_locked(0);
+    kmutex_unlock(&s_disp_mtx);
+    smu_leave();
+    return ok;
+}
+
 int amdgpu_disp_revert_timing(void)
 {
     if (!s_orig_regs.valid) return 0;

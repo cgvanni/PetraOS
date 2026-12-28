@@ -551,6 +551,19 @@ static inline void smu_enter(void)
         sched_sleep(&s_smu_owner, 1);
 }
 
+static inline int smu_enter_timeout(u32 timeout_ms)
+{
+    u64 wait_ticks = ((u64)timeout_ms * (u64)HZ + 999ull) / 1000ull;
+    if (timeout_ms && !wait_ticks) wait_ticks = 1;
+    u64 deadline = g_ticks + wait_ticks;
+    while (!smu_try_enter()) {
+        if (g_ticks >= deadline)
+            return 0;
+        sched_sleep(&s_smu_owner, 1);
+    }
+    return 1;
+}
+
 static inline void smu_leave(void)
 {
     if (--s_smu_depth > 0) return;

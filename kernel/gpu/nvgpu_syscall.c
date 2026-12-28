@@ -51,8 +51,11 @@ static u64 nv_proc_pinned_pages(const Process *p)
             n += g_nv_ctxs[i]->pinned_pages;
     return n;
 }
+static u32 s_nv_quarantined_procs;
+
 static void nv_quarantine_proc(Process *p)
 {
+    s_nv_quarantined_procs++;
     if (!p) return;
     if (!p->gpu_quarantined) {
         p->gpu_quarantined = 1;
@@ -64,9 +67,14 @@ static void nv_quarantine_proc(Process *p)
 int nvgpu_has_active_ctx(void)
 {
     for (int i = 0; i < NV_MAX_CTXS; i++)
-        if (g_nv_ctxs[i] && g_nv_ctxs[i]->used)
+        if (g_nv_ctxs[i])
             return 1;
     return 0;
+}
+
+int nvgpu_has_quarantined_ctx(void)
+{
+    return s_nv_quarantined_procs != 0u;
 }
 
 int nvgpu_proc_is_quarantined(Process *p)
@@ -219,6 +227,21 @@ void nvgpu_proc_exit(Process *p)
             nv_ctx_destroy_locked(i, 0);
     }
     kmutex_unlock(&g_nv_mtx);
+}
+
+int nvgpu_destroy_all_ctxs_timeout(u32 timeout_ms)
+{
+    if (!kmutex_lock_timeout(&g_nv_mtx, timeout_ms)) {
+        kprintf("nvgpu: kexec quiesce timed out waiting for g_nv_mtx (%u ms)\n", timeout_ms);
+        return 0;
+    }
+    for (int i = 0; i < NV_MAX_CTXS; i++) {
+        if (g_nv_ctxs[i] && g_nv_ctxs[i]->used)
+            nv_ctx_destroy_locked(i, 0);
+    }
+    nvgpu_vram_scrub_shutdown();
+    kmutex_unlock(&g_nv_mtx);
+    return !nvgpu_has_quarantined_ctx();
 }
 
 void nvgpu_destroy_all_ctxs(void)

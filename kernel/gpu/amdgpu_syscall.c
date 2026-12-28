@@ -177,8 +177,11 @@ static int gpu_vmid_quarantine_active(u32 v)
 
 int amdgpu_has_quarantined_vmid(void)
 {
+    gpu_reap_quarantined_pins();
     for (u32 v = 0; v < 8u; v++)
         if (gpu_vmid_quarantine_active(v)) return 1;
+    for (int i = 0; i < MAX_GPU_PIN_QUARANTINE; i++)
+        if (s_pin_quarantine[i].used) return 1;
     return 0;
 }
 

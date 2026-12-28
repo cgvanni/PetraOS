@@ -1724,24 +1724,39 @@ static int gfx0_kiq_unmap(u32 action)
     return mec0_wait_fence_ex(kf, 2000, 1, 0);
 }
 
-void amdgpu_kexec_quiesce(void)
+int amdgpu_kexec_quiesce(u32 timeout_ms)
 {
-    kmutex_lock(&s_gpu_mtx);
+    if (!kmutex_lock_timeout(&s_gpu_mtx, timeout_ms)) {
+        kprintf("amdgpu: kexec quiesce timed out waiting for s_gpu_mtx (%u ms)\n", timeout_ms);
+        return 0;
+    }
     s_gpu_quiesced = 1;
+    int all_ok = !amdgpu_has_quarantined_vmid();
+    if (!all_ok)
+        kprintf("amdgpu: kexec quiesce sees quarantined VMID/pin\n");
+
     u32 halt_mask = s_regs.is_gfx11 ? CP_ME_CNTL_GFX11_HALT : CP_ME_CNTL_ALL_HALT;
     if (s_gfx_ready) {
         grbm_select(0, 0, 0, 0);
         if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u) {
             if (!gfx0_kiq_unmap(0u) || (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u))
                 gfx0_kiq_unmap(1u);
+            if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u) {
+                kprintf("amdgpu: kexec quiesce GFX0 HQD still active after unmap\n");
+                all_ok = 0;
+            }
         }
         u32 me = ip_r32(HWID_GC, s_regs.cp_me_cntl_base, s_regs.cp_me_cntl);
         ip_w32(HWID_GC, s_regs.cp_me_cntl_base, s_regs.cp_me_cntl, me | halt_mask);
         s_gfx_ready = 0;
     }
     if (s_mec_ready) {
-        if (!s_mec_failed && s_mec_fence_seq)
-            mec0_wait_fence_ex(s_mec_fence_seq, 500, 1, 0);
+        if (s_mec_failed) {
+            all_ok = 0;
+        } else if (s_mec_fence_seq && !mec0_wait_fence_ex(s_mec_fence_seq, 500, 1, 0)) {
+            kprintf("amdgpu: kexec quiesce MEC0 fence drain timed out\n");
+            all_ok = 0;
+        }
         grbm_select(1, 0, 0, 0);
         if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
             ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 1u);
@@ -1756,18 +1771,46 @@ void amdgpu_kexec_quiesce(void)
                     udelay(50);
                 }
             }
+            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+                kprintf("amdgpu: kexec quiesce MEC0 HQD still active after dequeue\n");
+                all_ok = 0;
+            }
         }
         grbm_select(0, 0, 0, 0);
         if (s_regs.use_rs64) {
             u32 rs = ip_r32(HWID_GC, 1, GC11_CP_MEC_RS64_CNTL);
             rs = (rs & ~CP_MEC_RS64_PIPES_ACTIVE) | CP_MEC_RS64_HALT;
             ip_w32(HWID_GC, 1, GC11_CP_MEC_RS64_CNTL, rs);
+        } else {
+            u32 mc = ip_r32(HWID_GC, s_regs.cp_mec_cntl_base, s_regs.cp_mec_cntl);
+            ip_w32(HWID_GC, s_regs.cp_mec_cntl_base, s_regs.cp_mec_cntl, mc | CP_MEC_CNTL_ALL_HALT);
+        }
+        /* Confirm MEC/CP actually went idle after halting. */
+        int mec_idle = 0;
+        for (int t = 0; t < 1000; t++) {
+            u32 st2 = ip_r32(HWID_GC, 0, GC_GRBM_STATUS2);
+            u32 cps = s_regs.is_gfx11 ? 0u : ip_r32(HWID_GC, 0, GC_CP_STAT);
+            if (!(st2 & GRBM_STATUS2_CPC_BUSY) && !(cps & 0xFFFFFFFFu)) {
+                mec_idle = 1;
+                break;
+            }
+            udelay(50);
+        }
+        if (!mec_idle) {
+            kprintf("amdgpu: kexec quiesce MEC not idle after halt (GRBM_STAT2=0x%08x CP_STAT=0x%08x)\n",
+                    ip_r32(HWID_GC, 0, GC_GRBM_STATUS2),
+                    s_regs.is_gfx11 ? 0u : ip_r32(HWID_GC, 0, GC_CP_STAT));
+            all_ok = 0;
         }
         s_mec_ready = 0;
     }
     if (s_sdma_ready) {
-        if (!s_sdma_failed && s_sdma_fence_seq)
-            sdma0_wait_host_fence_ex(s_sdma_fence_seq, 500, 1, 0);
+        if (s_sdma_failed) {
+            all_ok = 0;
+        } else if (s_sdma_fence_seq && !sdma0_wait_host_fence_ex(s_sdma_fence_seq, 500, 1, 0)) {
+            kprintf("amdgpu: kexec quiesce SDMA0 fence drain timed out\n");
+            all_ok = 0;
+        }
         ip_w32(HWID_GC, 0, SDMA0_GFX_DOORBELL,
                ip_r32(HWID_GC, 0, SDMA0_GFX_DOORBELL) & ~SDMA0_DB_ENABLE);
         ip_w32(HWID_GC, 0, SDMA0_GFX_RB_CNTL,
@@ -1776,13 +1819,40 @@ void amdgpu_kexec_quiesce(void)
                ip_r32(HWID_GC, 0, SDMA0_GFX_IB_CNTL) & ~SDMA0_IB_ENABLE);
         ip_w32(HWID_GC, s_regs.sdma0_f32_cntl_base, s_regs.sdma0_f32_cntl,
                ip_r32(HWID_GC, s_regs.sdma0_f32_cntl_base, s_regs.sdma0_f32_cntl) | SDMA0_F32_HALT);
+        int sdma_idle = 0;
+        for (int t = 0; t < 1000; t++) {
+            if (!(ip_r32(HWID_GC, 0, GC_GRBM_STATUS2) & GRBM_STATUS2_SDMA_BUSY)) {
+                sdma_idle = 1;
+                break;
+            }
+            udelay(50);
+        }
+        if (!sdma_idle) {
+            kprintf("amdgpu: kexec quiesce SDMA0 not idle after halt (GRBM_STAT2=0x%08x)\n",
+                    ip_r32(HWID_GC, 0, GC_GRBM_STATUS2));
+            all_ok = 0;
+        }
         s_sdma_ready = 0;
     }
+
+    int safe_disable = all_ok && !amdgpu_has_quarantined_vmid();
     for (u32 v = 1u; v < 8u; v++) {
-        if (s_vmid_pdb2_pa[v])
-            (void)amdgpu_vmid_disable(v);
+        if (!s_vmid_pdb2_pa[v]) continue;
+        if (safe_disable) {
+            if (!amdgpu_vmid_disable(v)) {
+                kprintf("amdgpu: kexec quiesce VMID %u disable TLB flush failed\n", v);
+                all_ok = 0;
+            }
+        } else {
+            /* Keep translation enabled on an empty zeroed 4 KB PD so any stale
+               wave faults cleanly instead of issuing untranslated physical DMA. */
+            if (!amdgpu_vmid_set_empty_pd(v))
+                kprintf("amdgpu: kexec quiesce VMID %u empty-PD TLB flush failed\n", v);
+        }
     }
+    int final_ok = all_ok && !amdgpu_has_quarantined_vmid();
     kmutex_unlock(&s_gpu_mtx);
+    return final_ok;
 }
 
 static u64 s_gfx_retry_after_us = 0;

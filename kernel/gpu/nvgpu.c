@@ -596,12 +596,13 @@ int nvgpu_has_nvk_icd(void)
     return vfs_stat("C:\\PetraOS\\system\\vulkan_nouveau.dll", &st) == FS_OK && !(st.attr & FS_ATTR_DIR);
 }
 
-void nvgpu_kexec_quiesce(void)
+int nvgpu_kexec_quiesce(u32 timeout_ms)
 {
     g_nv_quiesced = 1;
     nvgpu_comp_shutdown();
-    nvgpu_destroy_all_ctxs();
+    int ok = nvgpu_destroy_all_ctxs_timeout(timeout_ms);
     nvgpu_disp_restore_gop();
     if (g_nv_gsp.running)
         nvgpu_gsp_shutdown();
+    return ok && !nvgpu_has_quarantined_ctx();
 }

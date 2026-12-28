@@ -704,6 +704,60 @@ def cli_reload(args):
     return 0
 
 
+def _warn_stale_kexec_overlays(c, esp_dir, pushed_names):
+    """Warn if C:\\PetraOS\\kexec contains files missing from or mismatched with build\\esp."""
+    pushed_lc = {n.lower() for n in pushed_names}
+    esp_sizes = {}
+    if os.path.isdir(esp_dir):
+        for fn in os.listdir(esp_dir):
+            p = os.path.join(esp_dir, fn)
+            if os.path.isfile(p):
+                esp_sizes[fn.lower()] = (fn, os.path.getsize(p))
+
+    try:
+        rc, raw = c.exec_cmd("dir C:\\PetraOS\\kexec", timeout=15.0)
+    except DevError:
+        return
+    if rc != 0:
+        return
+    out = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+    mismatched = []
+    missing_local = []
+    unpushed = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 3 or parts[-1] != "bytes":
+            continue
+        name = parts[0]
+        try:
+            rsz = int(parts[1])
+        except ValueError:
+            continue
+        nl = name.lower()
+        if nl == "bootx64.efi":
+            continue
+        if nl not in esp_sizes:
+            missing_local.append(name)
+        else:
+            _, lsz = esp_sizes[nl]
+            if rsz != lsz:
+                mismatched.append("%s (remote %d B != local %d B)" % (name, rsz, lsz))
+            elif nl not in pushed_lc:
+                unpushed.append(name)
+
+    if mismatched:
+        print("WARNING: C:\\PetraOS\\kexec has %d file(s) with sizes not matching build\\esp: %s" % (
+            len(mismatched), ", ".join(mismatched[:10]) + (" ..." if len(mismatched) > 10 else "")),
+            file=sys.stderr)
+    if missing_local:
+        print("WARNING: C:\\PetraOS\\kexec has %d file(s) not present in build\\esp: %s" % (
+            len(missing_local), ", ".join(missing_local[:10]) + (" ..." if len(missing_local) > 10 else "")),
+            file=sys.stderr)
+    if unpushed and not mismatched:
+        print("note: C:\\PetraOS\\kexec still holds %d earlier overlay file(s) not pushed in this run "
+              "(use --all to refresh them)" % len(unpushed), file=sys.stderr)
+
+
 def cli_push_os(args, esp_dir, build_fn=None):
     no_build = "--no-build" in args
     push_all = "--all" in args
@@ -739,6 +793,7 @@ def cli_push_os(args, esp_dir, build_fn=None):
             sz, sha = c.put(local, "C:\\PetraOS\\kexec\\" + name)
             total_bytes += sz
             print("pushed %-18s -> C:\\PetraOS\\kexec\\%s (%d bytes)" % (name, name, sz))
+        _warn_stale_kexec_overlays(c, esp_dir, overlay_files)
         kb, nov = c.reload("C:\\BOOTX64.EFI", keep_dev=not no_wait, overlay_boot=True)
     push_dt = time.monotonic() - t0
     print("reloading %d KB kernel + %d overlay file(s) (uploaded %.2f MB in %.2f s)..." % (

@@ -106,6 +106,11 @@ int gpudev_any_active_ctx(void)
     return (amdgpu_has_active_ctx() || nvgpu_has_active_ctx()) ? 1 : 0;
 }
 
+int gpudev_has_quarantined_ctx(void)
+{
+    return (amdgpu_has_quarantined_vmid() || nvgpu_has_quarantined_ctx()) ? 1 : 0;
+}
+
 void gpudev_proc_exit(struct Process *p)
 {
     gpu_proc_exit(p);
@@ -117,15 +122,23 @@ int gpudev_proc_is_quarantined(struct Process *p)
     return (amdgpu_proc_is_quarantined(p) || nvgpu_proc_is_quarantined(p)) ? 1 : 0;
 }
 
-void gpudev_kexec_quiesce(void)
+int gpudev_kexec_restore_gop(u32 timeout_ms)
 {
-    amdgpu_disp_revert_timing();
+    int ok = 1;
+    if (!amdgpu_disp_revert_timing_timeout(timeout_ms))
+        ok = 0;
     amdgpu_disp_restore_gop();
-    amdgpu_kexec_quiesce();
 
     nvgpu_disp_revert_timing();
     nvgpu_disp_restore_gop();
-    nvgpu_kexec_quiesce();
+    return ok;
+}
+
+int gpudev_kexec_quiesce(u32 timeout_ms)
+{
+    int amd_ok = amdgpu_kexec_quiesce(timeout_ms);
+    int nv_ok  = nvgpu_kexec_quiesce(timeout_ms);
+    return (amd_ok && nv_ok) ? 1 : 0;
 }
 
 void gpudev_panic_restore_gop(void)

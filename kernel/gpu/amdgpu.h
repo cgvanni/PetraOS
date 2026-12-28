@@ -191,6 +191,9 @@
 /* GC 10.3.0 / GFXHUB 2.1 offsets (base[0] = 0x1260, base[1] = 0xa000) */
 #define GC_GRBM_CNTL                0x0DA0u     /* base[0] */
 #define GC_GRBM_STATUS2             0x0DA2u     /* base[0] */
+#define GRBM_STATUS2_SDMA_BUSY      (1u << 21)
+#define GRBM_STATUS2_CPC_BUSY       (1u << 29)  /* MEC compute command processor busy */
+#define GRBM_STATUS2_CPG_BUSY       (1u << 30)  /* GFX graphics command processor busy */
 #define GC_GRBM_STATUS              0x0DA4u     /* base[0] */
 #define GC_GRBM_SOFT_RESET          0x0DA8u     /* base[0], bit 23 = SOFT_RESET_SDMA0 */
 #define GRBM_SOFT_RESET_SDMA0       (1u << 23)
@@ -207,6 +210,9 @@
 #define GC_CP_ME_UCODE_PC           0x0F46u     /* base[0] */
 #define GC_CP_CE_UCODE_PC           0x0F47u     /* base[0] */
 #define GC_CP_MEC_CNTL              0x0F55u     /* base[0] (Sienna Cichlid) */
+#define CP_MEC_CNTL_ME1_HALT        (1u << 28)
+#define CP_MEC_CNTL_ME2_HALT        (1u << 30)
+#define CP_MEC_CNTL_ALL_HALT        (CP_MEC_CNTL_ME1_HALT | CP_MEC_CNTL_ME2_HALT)
 #define GC_CP_ME_CNTL               0x0F56u     /* base[0] (PFP/ME/CE halt) */
 #define CP_ME_CNTL_CE_HALT          (1u << 24)
 #define CP_ME_CNTL_PFP_HALT         (1u << 26)
@@ -976,7 +982,8 @@ typedef struct AmdVramAlloc {
 /* Read-only PCIe/MMIO probe & shell commands */
 int  amdgpu_probe(AmdGpuInfo *out);
 int  gpu_has_radv_icd(void);                /* 1 if Navi 21 present and X:\vulkan_radeon.dll exists */
-int  amdgpu_has_active_ctx(void);           /* 1 if any ring-3 GPU context is currently open */
+int  amdgpu_has_active_ctx(void);           /* 1 if any ring-3 GPU context is open or draining */
+int  amdgpu_has_quarantined_vmid(void);     /* 1 if any VMID or DMA pin is still quarantined */
 int  amdgpu_hw_probe(void);                 /* map BAR5, read VRAM size & IP Disc  */
 const AmdDiscIp *amdgpu_find_ip(u16 hw_id, u8 instance);
 int  amdgpu_vram_read(u64 vram_off, void *dst, u32 bytes);
@@ -999,6 +1006,7 @@ u32  amdgpu_disp_hz(void);
 int  amdgpu_disp_get_rates(u32 *out_rates, int max_rates);
 int  amdgpu_disp_set_refresh(u32 target_hz);
 int  amdgpu_disp_revert_timing(void);
+int  amdgpu_disp_revert_timing_timeout(u32 timeout_ms);
 int  amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch);
 void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize link_cap,
                           u32 *native_w, u32 *native_h, u32 *native_hz);
@@ -1022,7 +1030,7 @@ int  amdgpu_disp_flip_pending(void);
 int  amdgpu_disp_wait_flip(u32 timeout_ms);
 void amdgpu_disp_restore_gop(void);
 void amdgpu_disp_restore_gop_sync(void);
-void amdgpu_kexec_quiesce(void);
+int  amdgpu_kexec_quiesce(u32 timeout_ms);
 void amdgpu_disp_status(char *out, usize cap);
 void amdgpu_disp_cmd_info(void);
 void amdgpu_disp_cmd_edid(void);

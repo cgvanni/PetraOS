@@ -82,8 +82,10 @@ int                  gpudev_has_nvk_icd(void);
 /* Cross-vendor GPU lifecycle hooks (called by kmain.c, kexec.c, proc.c). */
 void gpudev_boot_init(void);
 int  gpudev_any_active_ctx(void);
+int  gpudev_has_quarantined_ctx(void);
 void gpudev_proc_exit(struct Process *p);
 int  gpudev_proc_is_quarantined(struct Process *p);
-void gpudev_kexec_quiesce(void);
+int  gpudev_kexec_restore_gop(u32 timeout_ms);
+int  gpudev_kexec_quiesce(u32 timeout_ms);
 void gpudev_panic_restore_gop(void);
 int  gpudev_query_nv_mem_stat(void *out_abi);

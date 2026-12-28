@@ -691,6 +691,7 @@ int  nvgpu_gsp_boot(void);
 void nvgpu_gsp_shutdown(void);
 void nvgpu_gsp_poll_events(void);
 void nvgpu_destroy_all_ctxs(void);
+int  nvgpu_destroy_all_ctxs_timeout(u32 timeout_ms);
 int  nvgpu_gsp_build_radix3(const NvDmaBuf *src, NvDmaBuf *lvl0, NvDmaBuf *lvl1, NvDmaBuf *lvl2);
 void nvgpu_gsp_calc_fb_layout(NvGspState *g, u64 fb_size, u64 vga_ws_off);
 u32  nvgpu_gsp_msg_checksum(const void *buf, u32 bytes);
