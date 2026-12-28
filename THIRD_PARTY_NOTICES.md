@@ -8,11 +8,11 @@ This file lists every third-party hardware definition, statically linked library
 
 ## 1. Kernel Hardware Definitions (Source Repository)
 
-### AMD GPU Clear-State & Golden Register Tables (MIT License)
+### AMD GPU Hardware Definitions, Clear-State & Golden Register Tables (MIT License)
 
-Files: `kernel/gpu/amdgpu_cs10.h`, `kernel/gpu/amdgpu_cs11.h`, golden register tables in `kernel/gpu/amdgpu_compute.c`
+Files: `kernel/gpu/amdgpu_cs10.h`, `kernel/gpu/amdgpu_cs11.h`, golden register tables and Phoenix/GFX11 hardware register definitions in `kernel/gpu/amdgpu.{h,c}`, `kernel/gpu/amdgpu_int.h`, `kernel/gpu/amdgpu_psp.c`, `kernel/gpu/amdgpu_smu.c`, `kernel/gpu/amdgpu_compute.c`, `kernel/gpu/amdgpu_display.c`, and GFX11 ISA opcodes in `tools/rdna2/{asm,sim}.py`
 
-Derived from Linux `drivers/gpu/drm/amd/amdgpu/` (`clearstate_gfx10.h`, `clearstate_gfx11.h`, `gfx_v10_0.c`, `gfx_v11_0.c`):
+Derived from or cross-checked against MIT-licensed Linux `drivers/gpu/drm/amd/` (`clearstate_gfx10.h`, `clearstate_gfx11.h`, `gfx_v10_0.c`, `gfx_v11_0.c`, `gmc_v11_0.c`, `gfxhub_v3_0.c`, `mmhub_v3_0_1.c`, `amdgpu_ucode.c`, `amdgpu_psp.c`, `amdgpu_vm.h`, `amdgpu_vm_pt.c`, `v11_structs.h`, `gc_11_0_0_{offset,sh_mask,default}.h`, `mmhub_3_0_1_{offset,sh_mask}.h`, `nbio_7_7_0_{offset,sh_mask}.h`, `mp_13_0_4_offset.h`, `smu_v13_0_4_ppsmc.h`) and Mesa 26.3.1 ACO (`src/amd/compiler/aco_opcodes.py`, `aco_assembler.cpp`):
 
 ```text
 Copyright 2019 Advanced Micro Devices, Inc.

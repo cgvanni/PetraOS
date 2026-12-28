@@ -24,6 +24,8 @@ static void *s_empty_pd_va;
 static u64   s_empty_pd_pa;
 static AmdVmFault s_vmid_fault[8];
 static u32   s_last_fault_vmid;
+static u64   s_psp_tmr_vram_off;
+static u64   s_psp_tmr_size;
 u64          s_rs64_pfp_start;
 u64          s_rs64_me_start;
 u64          s_rs64_mec_start;
@@ -158,20 +160,33 @@ static int psp_ring_create_km(void)
     amdgpu_hdp_flush();
 
     u64 rmc = stage_mc_addr(STAGE_PSP_RING_OFF);
-    ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_69, (u32)rmc);
-    ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_70, (u32)(rmc >> 32));
-    ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_71, 4096u);
-    ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64, PSP_RING_TYPE_KM << 16);
-    amdgpu_sleep_ms(20u, &s_psp_fence);
-    if (!psp_wait_reg(MP0_C2PMSG_64, PSP_C2PMSG_READY | 0xFFFFu, PSP_C2PMSG_READY, 1500)) {
-        kprintf("    PSP KM ring create failed (C2P64=0x%08x)\n",
-                ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64));
-        psp_mark_failed("KM ring create failed");
-        return 0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_69, (u32)rmc);
+        ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_70, (u32)(rmc >> 32));
+        ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_71, 4096u);
+        ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64, PSP_RING_TYPE_KM << 16);
+        amdgpu_sleep_ms(20u, &s_psp_fence);
+        if (psp_wait_reg(MP0_C2PMSG_64, PSP_C2PMSG_READY | 0xFFFFu, PSP_C2PMSG_READY, 1500)) {
+            s_psp_ring_ready = 1;
+            s_psp_fence = 0;
+            return 1;
+        }
+        u32 st = ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64);
+        /* If a prior kernel/run left a KM ring open, destroy it and retry once. */
+        if (attempt == 0 && (st & PSP_C2PMSG_READY) && (st & 0xFFFFu) != 0u) {
+            kprintf("    PSP KM ring create returned C2P64=0x%08x; destroying stale ring and retrying...\n", st);
+            ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64, PSP_CTRL_DESTROY_RINGS);
+            amdgpu_sleep_ms(20u, &s_psp_fence);
+            if (!psp_wait_reg(MP0_C2PMSG_64, PSP_C2PMSG_READY, PSP_C2PMSG_READY, 1500))
+                break;
+            continue;
+        }
+        break;
     }
-    s_psp_ring_ready = 1;
-    s_psp_fence = 0;
-    return 1;
+    kprintf("    PSP KM ring create failed (C2P64=0x%08x)\n",
+            ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64));
+    psp_mark_failed("KM ring create failed");
+    return 0;
 }
 
 static int psp_submit_cmd(const char *tag, AmdPspCmdResp *cmd)
@@ -286,13 +301,13 @@ static int psp_load_rs64_gfx(const char *tag, const AmdFwImage *img,
         return 0;
     }
     if (!h.ucode_size_bytes ||
-        !fw_file_sub_ok(h.hdr.header_size_bytes, h.ucode_offset_bytes, h.ucode_size_bytes, img->file_size) ||
+        !fw_file_sub_ok(h.hdr.header_size_bytes, h.hdr.ucode_array_offset_bytes, h.ucode_size_bytes, img->file_size) ||
         (h.data_size_bytes &&
          !fw_file_sub_ok(h.hdr.header_size_bytes, h.data_offset_bytes, h.data_size_bytes, img->file_size))) {
         kprintf("  pspboot: %s RS64 sub-image out of bounds (file=%llu)\n", tag, img->file_size);
         return 0;
     }
-    if (!psp_load_ip_bounce(tag, ucode_type, raw + h.ucode_offset_bytes, h.ucode_size_bytes))
+    if (!psp_load_ip_bounce(tag, ucode_type, raw + h.hdr.ucode_array_offset_bytes, h.ucode_size_bytes))
         return 0;
     if (h.data_size_bytes) {
         for (u32 i = 0; i < nstacks; i++) {
@@ -374,16 +389,35 @@ static int amdgpu_pspboot_phoenix_locked(void)
                 s_psp_cmd_tmp.resp.status, tmr_sz >> 10);
     }
     tmr_sz = (tmr_sz + 0xFFFFFu) & ~0xFFFFFu;
-    if (!tmr_sz || tmr_sz > STAGE_PSP_TMR_MAX) {
-        kprintf("  pspboot(phoenix): requested TMR size %u KB exceeds %llu KB staging limit\n",
-                tmr_sz >> 10, STAGE_PSP_TMR_MAX >> 10);
+    u64 tmr_vram_off = 0;
+    if (!tmr_sz || tmr_sz > (64u << 20)) {
+        kprintf("  pspboot(phoenix): invalid requested TMR size %u KB (max 64 MB)\n", tmr_sz >> 10);
         return 0;
     }
+    if (tmr_sz <= STAGE_PSP_TMR_MAX) {
+        tmr_vram_off = VRAM_STAGE_OFF + STAGE_PSP_TMR_OFF;
+    } else {
+        /* Phoenix TOC requests a 64 MB TMR; place it at top of high VRAM below
+         * LIVE_VRAM_TOP_RSV (CPU never accesses TMR; excluded from s_live_vram_hi). */
+        if (s_vram_total_bytes <= LIVE_VRAM_TOP_RSV + tmr_sz) {
+            kprintf("  pspboot(phoenix): VRAM (%llu MB) too small for %u MB TMR\n",
+                    s_vram_total_bytes >> 20, tmr_sz >> 20);
+            return 0;
+        }
+        tmr_vram_off = (s_vram_total_bytes - LIVE_VRAM_TOP_RSV - (u64)tmr_sz) & ~0xFFFFFull;
+        if (tmr_vram_off < LIVE_VRAM_MIN_OFF + (64ull << 20)) {
+            kprintf("  pspboot(phoenix): high-VRAM TMR offset 0x%llx overlaps staging/visible VRAM\n",
+                    tmr_vram_off);
+            return 0;
+        }
+    }
+    s_psp_tmr_vram_off = tmr_vram_off;
+    s_psp_tmr_size = tmr_sz;
 
     /* 3. Setup PSP Trusted Memory Region (TMR). */
     {
-        u64 tmr_mc = stage_mc_addr(STAGE_PSP_TMR_OFF);
-        u64 tmr_pa = stage_vram_pa(STAGE_PSP_TMR_OFF);
+        u64 tmr_mc = s_fb_start + tmr_vram_off;
+        u64 tmr_pa = s_vram_base_off + tmr_vram_off;
         memset(&s_psp_cmd_tmp, 0, sizeof s_psp_cmd_tmp);
         s_psp_cmd_tmp.cmd_id = PSP_CMD_SETUP_TMR;
         s_psp_cmd_tmp.cmd.setup_tmr.buf_phy_addr_lo    = (u32)tmr_mc;
@@ -393,11 +427,12 @@ static int amdgpu_pspboot_phoenix_locked(void)
         s_psp_cmd_tmp.cmd.setup_tmr.system_phy_addr_lo = (u32)tmr_pa;
         s_psp_cmd_tmp.cmd.setup_tmr.system_phy_addr_hi = (u32)(tmr_pa >> 32);
         if (!psp_submit_cmd("SETUP_TMR", &s_psp_cmd_tmp)) return 0;
-        kprintf("    PSP SETUP_TMR: MC=0x%llx PA=0x%llx sz=%u KB status=0x%x\n",
-                tmr_mc, tmr_pa, tmr_sz >> 10, s_psp_cmd_tmp.resp.status);
+        kprintf("    PSP SETUP_TMR: MC=0x%llx PA=0x%llx off=0x%llx sz=%u KB status=0x%x\n",
+                tmr_mc, tmr_pa, tmr_vram_off, tmr_sz >> 10, s_psp_cmd_tmp.resp.status);
     }
 
-    /* 4. Load IMU (IRAM + DRAM) if present. */
+    /* 4. Load IMU (IRAM + DRAM) if present (Linux amdgpu_ucode_init_single_fw:
+     *    IMU_I sits at ucode_array_offset_bytes; IMU_D immediately follows IMU_I). */
     if (imu_img) {
         if (imu_img->file_size < sizeof(AmdImuFwHdrV1)) {
             kprintf("  pspboot(phoenix): IMU image too short (%llu B)\n", imu_img->file_size);
@@ -411,18 +446,26 @@ static int amdgpu_pspboot_phoenix_locked(void)
                     ih.hdr.header_version_major, ih.hdr.header_version_minor, ih.hdr.header_size_bytes);
             return 0;
         }
-        if (ih.imu_iram_ucode_size_bytes) {
-            if (!fw_file_sub_ok(ih.hdr.header_size_bytes, ih.imu_iram_ucode_offset_bytes,
-                                ih.imu_iram_ucode_size_bytes, imu_img->file_size) ||
-                !psp_load_ip_bounce("IMU_I", PSP_FW_IMU_I,
-                                    ib + ih.imu_iram_ucode_offset_bytes, ih.imu_iram_ucode_size_bytes))
+        u64 iram_off = ih.hdr.ucode_array_offset_bytes;
+        u64 iram_sz  = ih.imu_iram_ucode_size_bytes;
+        u64 dram_off = iram_off + iram_sz;
+        u64 dram_sz  = ih.imu_dram_ucode_size_bytes;
+        if (iram_sz) {
+            if (!fw_file_sub_ok(ih.hdr.header_size_bytes, iram_off, iram_sz, imu_img->file_size)) {
+                kprintf("  pspboot(phoenix): IMU_I out of bounds (off=%llu sz=%llu file=%llu)\n",
+                        iram_off, iram_sz, imu_img->file_size);
+                return 0;
+            }
+            if (!psp_load_ip_bounce("IMU_I", PSP_FW_IMU_I, ib + iram_off, (u32)iram_sz))
                 return 0;
         }
-        if (ih.imu_dram_ucode_size_bytes) {
-            if (!fw_file_sub_ok(ih.hdr.header_size_bytes, ih.imu_dram_ucode_offset_bytes,
-                                ih.imu_dram_ucode_size_bytes, imu_img->file_size) ||
-                !psp_load_ip_bounce("IMU_D", PSP_FW_IMU_D,
-                                    ib + ih.imu_dram_ucode_offset_bytes, ih.imu_dram_ucode_size_bytes))
+        if (dram_sz) {
+            if (!fw_file_sub_ok(ih.hdr.header_size_bytes, dram_off, dram_sz, imu_img->file_size)) {
+                kprintf("  pspboot(phoenix): IMU_D out of bounds (off=%llu sz=%llu file=%llu)\n",
+                        dram_off, dram_sz, imu_img->file_size);
+                return 0;
+            }
+            if (!psp_load_ip_bounce("IMU_D", PSP_FW_IMU_D, ib + dram_off, (u32)dram_sz))
                 return 0;
         }
     }
@@ -454,16 +497,62 @@ static int amdgpu_pspboot_phoenix_locked(void)
             return 0;
     }
 
-    /* 6. Load RS64 PFP, ME, and MEC microcode + per-pipe stack/data images. */
-    static const u32 k_pfp_stacks[2] = { PSP_FW_RS64_PFP_P0_STACK, PSP_FW_RS64_PFP_P1_STACK };
-    static const u32 k_me_stacks[2]  = { PSP_FW_RS64_ME_P0_STACK,  PSP_FW_RS64_ME_P1_STACK };
-    static const u32 k_mec_stacks[4] = {
-        PSP_FW_RS64_MEC_P0_STACK, PSP_FW_RS64_MEC_P1_STACK,
-        PSP_FW_RS64_MEC_P2_STACK, PSP_FW_RS64_MEC_P3_STACK,
-    };
-    if (!psp_load_rs64_gfx("RS64_PFP", pfp_img, PSP_FW_RS64_PFP, k_pfp_stacks, 2u, &s_rs64_pfp_start)) return 0;
-    if (!psp_load_rs64_gfx("RS64_ME",  me_img,  PSP_FW_RS64_ME,  k_me_stacks,  2u, &s_rs64_me_start))  return 0;
-    if (!psp_load_rs64_gfx("RS64_MEC", mec_img, PSP_FW_RS64_MEC, k_mec_stacks, 4u, &s_rs64_mec_start)) return 0;
+    /* 6. Load PFP, ME, and MEC microcode: Linux gfx_v11_0_init_microcode selects
+     *    RS64 when pfp header_version_major == 2 and F32 when == 1 (gc_11_0_1). */
+    if (pfp_img->hdr.header_version_major == 2u) {
+        static const u32 k_pfp_stacks[2] = { PSP_FW_RS64_PFP_P0_STACK, PSP_FW_RS64_PFP_P1_STACK };
+        static const u32 k_me_stacks[2]  = { PSP_FW_RS64_ME_P0_STACK,  PSP_FW_RS64_ME_P1_STACK };
+        static const u32 k_mec_stacks[4] = {
+            PSP_FW_RS64_MEC_P0_STACK, PSP_FW_RS64_MEC_P1_STACK,
+            PSP_FW_RS64_MEC_P2_STACK, PSP_FW_RS64_MEC_P3_STACK,
+        };
+        s_regs.use_rs64 = 1;
+        if (!psp_load_rs64_gfx("RS64_PFP", pfp_img, PSP_FW_RS64_PFP, k_pfp_stacks, 2u, &s_rs64_pfp_start)) return 0;
+        if (!psp_load_rs64_gfx("RS64_ME",  me_img,  PSP_FW_RS64_ME,  k_me_stacks,  2u, &s_rs64_me_start))  return 0;
+        if (!psp_load_rs64_gfx("RS64_MEC", mec_img, PSP_FW_RS64_MEC, k_mec_stacks, 4u, &s_rs64_mec_start)) return 0;
+    } else if (pfp_img->hdr.header_version_major == 1u) {
+        if (me_img->hdr.header_version_major != 1u || mec_img->hdr.header_version_major != 1u) {
+            kprintf("  pspboot(phoenix): mismatched F32 headers (ME v%u.%u, MEC v%u.%u)\n",
+                    me_img->hdr.header_version_major, me_img->hdr.header_version_minor,
+                    mec_img->hdr.header_version_major, mec_img->hdr.header_version_minor);
+            return 0;
+        }
+        if (!fw_file_sub_ok(pfp_img->hdr.header_size_bytes, pfp_img->hdr.ucode_array_offset_bytes,
+                            pfp_img->hdr.ucode_size_bytes, pfp_img->file_size) ||
+            !fw_file_sub_ok(me_img->hdr.header_size_bytes, me_img->hdr.ucode_array_offset_bytes,
+                            me_img->hdr.ucode_size_bytes, me_img->file_size)) {
+            kprintf("  pspboot(phoenix): F32 PFP/ME payload out of bounds\n");
+            return 0;
+        }
+        s_regs.use_rs64 = 0;
+        const u8 *pfp_p = (const u8 *)pfp_img->va + pfp_img->hdr.ucode_array_offset_bytes;
+        const u8 *me_p  = (const u8 *)me_img->va  + me_img->hdr.ucode_array_offset_bytes;
+        if (!psp_load_ip_bounce("CP_PFP", PSP_FW_CP_PFP, pfp_p, pfp_img->hdr.ucode_size_bytes)) return 0;
+        if (!psp_load_ip_bounce("CP_ME",  PSP_FW_CP_ME,  me_p,  me_img->hdr.ucode_size_bytes))  return 0;
+
+        /* F32 MEC1: strip trailing jump table (jt_size * 4 B) per amdgpu_ucode_init_single_fw. */
+        if (mec_img->file_size < sizeof(AmdGfxFwHdrV1)) {
+            kprintf("  pspboot(phoenix): MEC v1 image too short\n");
+            return 0;
+        }
+        AmdGfxFwHdrV1 mh;
+        memcpy(&mh, mec_img->va, sizeof mh);
+        if (mh.hdr.header_size_bytes < sizeof(AmdGfxFwHdrV1) ||
+            !fw_file_sub_ok(mh.hdr.header_size_bytes, mh.hdr.ucode_array_offset_bytes,
+                            mh.hdr.ucode_size_bytes, mec_img->file_size)) {
+            kprintf("  pspboot(phoenix): F32 MEC v1 payload out of bounds\n");
+            return 0;
+        }
+        u32 mec_sz = mh.hdr.ucode_size_bytes;
+        u64 jt_bytes = (u64)mh.jt_size * 4ull;
+        if (jt_bytes < (u64)mec_sz) mec_sz -= (u32)jt_bytes;
+        const u8 *mec_p = (const u8 *)mec_img->va + mh.hdr.ucode_array_offset_bytes;
+        if (!psp_load_ip_bounce("CP_MEC", PSP_FW_CP_MEC, mec_p, mec_sz)) return 0;
+    } else {
+        kprintf("  pspboot(phoenix): unsupported PFP header v%u.%u\n",
+                pfp_img->hdr.header_version_major, pfp_img->hdr.header_version_minor);
+        return 0;
+    }
 
     /* 7. Load RLC v2.2 / v2.3 / v2.4 sub-blobs and RLC_G. */
     {
@@ -512,13 +601,43 @@ static int amdgpu_pspboot_phoenix_locked(void)
         kprintf("    PSP AUTOLOAD_RLC FAILED: status=0x%x\n", s_psp_cmd_tmp.resp.status);
         return 0;
     }
-    amdgpu_sleep_ms(20u, &s_psp_fence);
-    s_psp_booted = 1;
-    kprintf("    PSP(phoenix) AUTOLOAD_RLC: status=0x%x | SDMA0_CRC=0x%08x  RLC_STAT=0x%08x  BOOT=0x%08x\n",
-            s_psp_cmd_tmp.resp.status,
+
+    /* 9. Power up GFX via SMU 13.0.4 EnableGfxImu (matching Linux smu_hw_init ->
+     *    smu_set_gfx_imu_enable), disallow GFXOFF for direct MMIO, and wait for
+     *    RLC autoload completion before touching GFXHUB 3.0.3 or GC 11.0.1. */
+    if (!smu13_enable_gfx_imu()) {
+        psp_mark_failed("SMU13 EnableGfxImu failed");
+        return 0;
+    }
+    if (!smu13_disallow_gfxoff()) {
+        psp_mark_failed("SMU13 DisallowGfxOff failed");
+        return 0;
+    }
+
+    int rlc_ok = 0;
+    u32 boot_st = 0;
+    u64 t0 = time_us();
+    for (;;) {
+        boot_st = ip_r32(HWID_GC, 1, s_regs.rlc_bootload_status);
+        if (boot_st != 0xFFFFFFFFu && (boot_st & RLC_BOOTLOAD_COMPLETE)) {
+            rlc_ok = 1;
+            break;
+        }
+        if (time_us() - t0 >= 500000ull)
+            break;
+        amdgpu_poll_pause(t0, 100u, &s_psp_fence);
+    }
+    u32 gfx_fb = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_base);
+    kprintf("    PSP(phoenix) AUTOLOAD_RLC + IMU: rlc=%s FB=0x%08x SDMA0_CRC=0x%08x RLC_STAT=0x%08x BOOT=0x%08x\n",
+            rlc_ok ? "OK" : "TIMEOUT", gfx_fb,
             ip_r32(HWID_GC, 0, SDMA0_UCODE_CHECKSUM),
-            ip_r32(HWID_GC, 1, GC_RLC_STAT),
-            ip_r32(HWID_GC, 1, s_regs.rlc_bootload_status));
+            ip_r32(HWID_GC, 1, GC_RLC_STAT), boot_st);
+    if (!rlc_ok) {
+        psp_mark_failed("Phoenix RLC autoload timeout");
+        return 0;
+    }
+
+    s_psp_booted = 1;
     return 1;
 }
 
@@ -537,17 +656,43 @@ int amdgpu_pspboot_locked(void)
     }
     /* After kexec reload, GPU firmware is already running; skip PSP reload. */
     u32 sdma_crc = ip_r32(HWID_GC, 0, SDMA0_UCODE_CHECKSUM);
-    if (sdma_crc != 0u && sdma_crc != 0xFFFFFFFFu) {
+    int warm_ok = (sdma_crc != 0u && sdma_crc != 0xFFFFFFFFu);
+    if (warm_ok && s_hw_info.is_phoenix) {
+        u32 boot_st = ip_r32(HWID_GC, 1, s_regs.rlc_bootload_status);
+        warm_ok = (boot_st != 0xFFFFFFFFu && (boot_st & RLC_BOOTLOAD_COMPLETE) != 0u);
+    }
+    if (warm_ok) {
+        if (s_hw_info.is_phoenix) {
+            if (!smu13_disallow_gfxoff()) {
+                kprintf("  pspboot: warm-reload failed to disallow GFXOFF\n");
+                return 0;
+            }
+            u32 isa = ip_r32(HWID_GC, 1, GC11_CP_MEC_ISA_CNTL);
+            s_regs.use_rs64 = (isa != 0xFFFFFFFFu && (isa & 1u)) ? 1 : 0;
+        }
+        if (!amdgpu_setup_gart()) {
+            kprintf("  pspboot: warm-reload failed to initialize GCVM/GART\n");
+            return 0;
+        }
         s_psp_booted = 1;
         return 1;
     }
-    /* Always program GCVM/GART + fault redirect pages BEFORE PSP RLC autoload. */
+    /* Phoenix APUs power up GFX/GFXHUB only after PSP RLC autoload + SMU EnableGfxImu
+     * (Linux amdgpu_discovery IP order: GMC(MMHUB) -> PSP -> SMU -> GC(GFXHUB)). */
+    if (s_hw_info.is_phoenix) {
+        if (!amdgpu_pspboot_phoenix_locked())
+            return 0;
+        if (!amdgpu_setup_gart()) {
+            kprintf("  pspboot(phoenix): failed to initialize GFXHUB 3.0.3 GART\n");
+            return 0;
+        }
+        return 1;
+    }
+    /* Navi 21: program GCVM/GART + fault redirect pages BEFORE PSP RLC autoload. */
     if (!amdgpu_setup_gart()) {
         kprintf("  pspboot: failed to initialize GCVM/GART\n");
         return 0;
     }
-    if (s_hw_info.is_phoenix)
-        return amdgpu_pspboot_phoenix_locked();
     if (!find_loaded_fw("sienna_cichlid_sos.bin"))
         amdgpu_fwload_locked();
 
@@ -834,17 +979,24 @@ int amdgpu_flush_gcvm_tlb(u32 vmid)
 static void amdgpu_capture_hw_fault(void)
 {
     if (!s_mmio) return;
+    /* GFX11 fast GRBM interface requires a dummy read before FAULT_STATUS (gmc_v11_0.c). */
+    if (s_regs.is_gfx11)
+        (void)ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS);
     u32 st = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS);
     if (!st || st == 0xFFFFFFFFu) return;
     u32 lo = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
     u32 hi = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
+    u64 faddr = (((u64)hi << 32) | (u64)lo) << 12;
     u32 vmid = (st >> 20) & 0xFu;
     if (vmid < 8u && !s_vmid_fault[vmid].valid) {
         s_vmid_fault[vmid].valid = 1;
         s_vmid_fault[vmid].status = st;
         s_vmid_fault[vmid].vmid = vmid;
-        s_vmid_fault[vmid].fault_addr = (((u64)hi << 32) | (u64)lo) << 12;
+        s_vmid_fault[vmid].fault_addr = faddr;
         s_last_fault_vmid = vmid;
+        kprintf("amdgpu: GCVM L2 fault vmid=%u addr=0x%012llx status=0x%08x (cid=0x%x walker=%u perm=0x%x map=%u rw=%u)\n",
+                vmid, faddr, st, (st >> 9) & 0x1FFu, (st >> 1) & 7u,
+                (st >> 4) & 0xFu, (st >> 8) & 1u, (st >> 18) & 1u);
     }
     u32 fc = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL);
     ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL, fc | GCVM_FAULT_CNTL_CLEAR);
@@ -855,17 +1007,21 @@ int amdgpu_vmid_set_pd(u32 vmid, u64 pdb2_pa)
     if (!s_gart_ready || !pdb2_pa || vmid < 1u || vmid >= 8u) return 0;
     amdgpu_capture_hw_fault();
     memset(&s_vmid_fault[vmid], 0, sizeof s_vmid_fault[vmid]);
-    /* 4-level GFX10.3 GPUVM (PDB2->PDB1->PDB0->PTB) rooted in snooped host DMA RAM.
+    /* 4-level GFX10.3/GFX11 GPUVM (PDB2->PDB1->PDB0->PTB) rooted in snooped host DMA RAM.
        GCVM_CONTEXT{vmid}_CNTL: ENABLE=1, DEPTH=3 (4 levels), BLOCK_SIZE=0 (4 KB PTB),
-       RETRY=0 (report faults immediately), all 7 protection fault defaults enabled. */
+       RETRY=0 (report faults immediately), all 7 protection fault defaults enabled;
+       RMW preserves upper reset bits (0x01800000 on GFXHUB 3.0 per gfxhub_v3_0_setup_vmid_config). */
     u64 ptb = (pdb2_pa & GPU_PTE_ADDR_MASK) | GPU_PTE_VALID | GPU_PTE_SYSTEM | GPU_PTE_SNOOPED;
+    u32 cur_cntl = ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_lo + 2u * vmid, (u32)ptb);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_hi + 2u * vmid, (u32)(ptb >> 32));
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_lo + 2u * vmid, 0u);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_hi + 2u * vmid, 0u);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_lo + 2u * vmid, 0xFFFFFFFFu);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * vmid, 0x0000000Fu);
-    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid, GCVM_CTX_CNTL_4LEVEL);
+    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid,
+           (cur_cntl & ~GCVM_CTX_CNTL_LOW_MASK) | GCVM_CTX_CNTL_4LEVEL);
+
     s_vmid_pdb2_pa[vmid] = pdb2_pa;
     s_vmid_dirty[vmid] = 1;
     return amdgpu_flush_gcvm_tlb(vmid);
@@ -877,6 +1033,7 @@ int amdgpu_vmid_set_empty_pd(u32 vmid)
     if (!s_empty_pd_va) {
         s_empty_pd_va = dma_alloc(1, 1, DMA_HIGH | DMA_ZERO, &s_empty_pd_pa);
         if (!s_empty_pd_va) return 0;
+        amdgpu_clflush_pt_range(s_empty_pd_va, GPU_PAGE_SIZE);
     }
     return amdgpu_vmid_set_pd(vmid, s_empty_pd_pa);
 }
@@ -886,7 +1043,8 @@ int amdgpu_vmid_disable(u32 vmid)
     if (!s_gart_ready || vmid < 1u || vmid >= 8u) return 1;
     amdgpu_capture_hw_fault();
     memset(&s_vmid_fault[vmid], 0, sizeof s_vmid_fault[vmid]);
-    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid, 0u);
+    u32 cur_cntl = ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid);
+    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid, cur_cntl & ~GCVM_CTX_CNTL_LOW_MASK);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_lo + 2u * vmid, 0u);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_hi + 2u * vmid, 0u);
     s_vmid_pdb2_pa[vmid] = 0;
@@ -946,7 +1104,14 @@ int amdgpu_setup_gart(void)
         stage_zero_vram(STAGE_ZERO_OFF, (usize)STAGE_ZERO_SIZE);
         amdgpu_hdp_flush();
 
-        /* Keep VBIOS FB_LOCATION_BASE/TOP untouched so UEFI GOP scanout stays active! */
+        /* Keep VBIOS FB_LOCATION_BASE/TOP untouched on Navi 21 so UEFI GOP scanout stays active.
+         * On Phoenix APUs, DCN scans out via MMHUB; if GFXHUB woke up with FB_LOCATION=0,
+         * mirror MMHUB's FB_LOCATION/FB_OFFSET into GFXHUB 3.0.3. */
+        if (s_regs.is_gfx11 && ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top) == 0u) {
+            ip_w32(HWID_GC, 0, s_regs.mc_vm_fb_loc_base, (u32)(s_fb_start >> 24));
+            ip_w32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top,  (u32)(s_fb_end >> 24));
+            ip_w32(HWID_GC, 0, s_regs.mc_vm_fb_offset,   (u32)(s_vram_base_off >> 24));
+        }
         ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_base, 0u);
         ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_bot,  0x00FFFFFFu);
         ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_top,  0u);
@@ -967,13 +1132,19 @@ int amdgpu_setup_gart(void)
         if (!s_empty_pd_va) {
             s_empty_pd_va = dma_alloc(1, 1, DMA_HIGH | DMA_ZERO, &s_empty_pd_pa);
             if (!s_empty_pd_va) return 0;
+            amdgpu_clflush_pt_range(s_empty_pd_va, GPU_PAGE_SIZE);
         }
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_DEF_LO32, (u32)(s_dummy_fault_pa >> 12));
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_DEF_HI32, (u32)(s_dummy_fault_pa >> 44));
         u32 fc2 = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL2);
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL2, fc2 | (1u << 18));
         /* Enable default-page redirect on VM faults so shader/memory client faults log
-           FAULT_STATUS and land on s_dummy_fault_pa. */
+           FAULT_STATUS and land on s_dummy_fault_pa. On GFX11, also disable CPG halt
+           on UTCL1 error (gfxhub_v3_0_set_fault_enable_default). */
+        if (s_regs.is_gfx11) {
+            u32 cpd = ip_r32(HWID_GC, 0, GC_CP_DEBUG);
+            ip_w32(HWID_GC, 0, GC_CP_DEBUG, cpd | CP_DEBUG_UTCL1_HALT_DIS);
+        }
         u32 fc1 = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL);
         fc1 &= ~(3u << 30);
         fc1 |= GCVM_FAULT_CNTL_DEFAULT_EN;
@@ -987,9 +1158,9 @@ int amdgpu_setup_gart(void)
         ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_lo,   (u32)(gart_end >> 12));
         ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi,   (u32)(gart_end >> 44));
 
-        /* L1 TLB & L2 Cache control (Linux gfxhub_v2_1.c / gfxhub_v3_0_3.c: MTYPE_UC). */
+        /* L1 TLB & L2 Cache control (Linux gfxhub_v2_1.c / gfxhub_v3_0.c: MTYPE_UC, ECO_BITS=0). */
         u32 l1 = ip_r32(HWID_GC, 0, s_regs.mc_vm_l1_tlb_cntl);
-        l1 &= ~(L1_TLB_SYS_UNMAPPED_MASK | L1_TLB_MTYPE_MASK);
+        l1 &= ~(L1_TLB_SYS_UNMAPPED_MASK | L1_TLB_ECO_BITS_MASK | L1_TLB_MTYPE_MASK);
         l1 |= L1_TLB_ENABLE | L1_TLB_SYS_ACCESS_NOT_IN_SYS | L1_TLB_ENABLE_ADV_DRV |
               (GPU_MTYPE_UC << L1_TLB_MTYPE_SHIFT);
         ip_w32(HWID_GC, 0, s_regs.mc_vm_l1_tlb_cntl, l1);
@@ -1024,6 +1195,28 @@ int amdgpu_setup_gart(void)
         c0 &= ~((3u << 1) | (1u << 7));
         c0 |= 1u;                               /* ENABLE_CONTEXT=1, DEPTH=0 (1-level) */
         ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl, c0);
+
+        /* Pre-program VMID 1..7 context config and all 18 invalidation engine ranges
+           (matches Linux gfxhub_v3_0_setup_vmid_config / gfxhub_v3_0_program_invalidation). */
+        if (s_regs.is_gfx11) {
+            u64 empty_ptb = (s_empty_pd_pa & GPU_PTE_ADDR_MASK) |
+                            GPU_PTE_VALID | GPU_PTE_SYSTEM | GPU_PTE_SNOOPED;
+            for (u32 v = 1u; v < 8u; v++) {
+                u32 cv = ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl + v);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_lo + 2u * v, (u32)empty_ptb);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_ptb_hi + 2u * v, (u32)(empty_ptb >> 32));
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_lo + 2u * v, 0u);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_hi + 2u * v, 0u);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_lo + 2u * v, 0xFFFFFFFFu);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * v, 0x0000000Fu);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + v,
+                       (cv & ~GCVM_CTX_CNTL_LOW_MASK) | GCVM_CTX_CNTL_4LEVEL);
+            }
+            for (u32 eng = 0; eng < 18u; eng++) {
+                ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_lo + 2u * eng, 0xFFFFFFFFu);
+                ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi + 2u * eng, 0x0000001Fu);
+            }
+        }
 
         /* Allocate persistent 4 KB Host RAM SDMA fence page at top of GART (strict PCIe ordering). */
         if (!s_host_fence_va) {
@@ -1424,7 +1617,16 @@ int amdgpu_live_allocators_init(void)
         return 0;
     }
     u64 vtot = s_vram_total_bytes;
-    u64 vmax = (vtot > LIVE_VRAM_TOP_RSV) ? (vtot - LIVE_VRAM_TOP_RSV) : 0;
+    /* Reserve top 16 MB for IP Discovery/VBIOS TMR, plus 64 MB on Phoenix for the
+     * high-VRAM PSP 13.0.4 TMR (kept reserved across kexec warm reloads too). */
+    u64 top_rsv = LIVE_VRAM_TOP_RSV;
+    if (s_hw_info.is_phoenix) {
+        u64 phx_tmr = s_psp_tmr_size > (64ull << 20) ? s_psp_tmr_size : (64ull << 20);
+        top_rsv += phx_tmr;
+    }
+    u64 vmax = (vtot > top_rsv) ? ((vtot - top_rsv) & ~0xFFFFFull) : 0;
+    if (s_psp_tmr_size && s_psp_tmr_vram_off >= LIVE_VRAM_MIN_OFF && s_psp_tmr_vram_off < vmax)
+        vmax = s_psp_tmr_vram_off;
     u64 vis_end = s_hw_info.vram_size;
     if (vis_end > vmax) vis_end = vmax;
     u64 vis_sz = (vis_end > LIVE_VRAM_MIN_OFF) ? (vis_end - LIVE_VRAM_MIN_OFF) : 0;
@@ -1442,13 +1644,16 @@ int amdgpu_live_allocators_init(void)
 int amdgpu_live_ensure(int need_gfx)
 {
     if (!amdgpu_stage_init() || !amdgpu_doorbell_init()) return 0;
-    /* Program GFXHUB GART & VM apertures BEFORE PSP RLC autoload so CP/RLC boot
-       against valid L1/L2 TLB, default fault pages, and identity aperture state. */
-    if (!amdgpu_setup_gart()) return 0;
-    if (!s_psp_booted) {
-        if (!amdgpu_pspboot_locked()) return 0;
+    if (s_hw_info.is_phoenix) {
+        /* Phoenix: PSP + SMU EnableGfxImu powers up GFXHUB before GART setup. */
+        if (!s_psp_booted && !amdgpu_pspboot_locked()) return 0;
+        if (!amdgpu_setup_gart()) return 0;
+    } else {
+        /* Navi 21: program GFXHUB GART & VM apertures BEFORE PSP RLC autoload. */
+        if (!amdgpu_setup_gart()) return 0;
+        if (!s_psp_booted && !amdgpu_pspboot_locked()) return 0;
     }
-    /* Shared GC 10.3.0 golden regs, GRBM CAM, SH_MEM, GDS clear run ONCE before MEC0/GFX0. */
+    /* Shared GC golden regs, GRBM CAM (GC 10.3), SH_MEM, GDS clear run ONCE before MEC0/GFX0. */
     if (!amdgpu_gc_common_init()) return 0;
     if (!amdgpu_sdma0_init() || !amdgpu_mec0_init())
         return 0;

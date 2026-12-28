@@ -2103,7 +2103,7 @@ int gfx0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
     gfx0_push(0u);
     gfx0_push(PM4_TYPE3(PM4_OP_CONTEXT_CONTROL, 2u));
     gfx0_push(0x80000000u);
-    gfx0_push(0x80000000u);
+    gfx0_push(s_regs.is_gfx11 ? 0u : 0x80000000u);
 
     for (u32 i = 0; i < count; i++) {
         u32 op = (ibs[i].flags & PETRAGPU_IB_CE)
@@ -2211,30 +2211,11 @@ void amdgpu_cmd_gfxtest(void)
                 s_gpu_owner_proc ? s_gpu_owner_proc->name : "unknown");
         return;
     }
-    if (!amdgpu_stage_init() || !amdgpu_doorbell_init()) {
-        kprintf("  gfxtest: no live AMD GPU BAR5/BAR0/BAR2 available\n");
-        return;
-    }
-    /* Match Linux amdgpu order: setup GCVM/GART BEFORE PSP RLC autoload! */
     kmutex_lock(&s_gpu_mtx);
-    int gart_ok = amdgpu_setup_gart();
-    kmutex_unlock(&s_gpu_mtx);
-    if (!gart_ok) {
-        kprintf("  gfxtest: failed to initialize GCVM/GART\n");
-        return;
-    }
-    if (!s_psp_booted && ip_r32(HWID_GC, 0, SDMA0_UCODE_CHECKSUM) == 0) {
-        kprintf("  gfxtest: PSP not booted yet -> running pspboot first...\n");
-        if (!amdgpu_cmd_pspboot()) {
-            kprintf("  gfxtest: aborted (pspboot failed)\n");
-            return;
-        }
-    }
-    kmutex_lock(&s_gpu_mtx);
-    int gfx_ok = amdgpu_gfx0_init();
+    int gfx_ok = amdgpu_live_ensure(1);
     kmutex_unlock(&s_gpu_mtx);
     if (!gfx_ok) {
-        kprintf("  gfxtest: failed to initialize GFX0 graphics ring\n");
+        kprintf("  gfxtest: failed to initialize live GPU / GFX0 graphics ring\n");
         return;
     }
     kprintf("  GFX10.3 GFX0 Graphics Ring (PFP/ME/CE) live test (ring MC=0x%llx, DB_IDX=0x%x):\n",

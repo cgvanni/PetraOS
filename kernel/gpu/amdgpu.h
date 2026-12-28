@@ -105,11 +105,12 @@
 #define GCR_CNTL_GL2_INV        (1u << 14)  /* bit 14: GL2 cache invalidate      */
 #define GCR_CNTL_GL2_WB         (1u << 15)  /* bit 15: GL2 cache writeback       */
 
-/* GFXHUB 2.1 GCMC_VM_MX_L1_TLB_CNTL bit fields (gfxhub_v2_1.c / gc_10_3_0_sh_mask.h) */
+/* GFXHUB 2.1 / 3.0 GCMC_VM_MX_L1_TLB_CNTL bit fields (gfxhub_v2_1.c / gfxhub_v3_0.c) */
 #define L1_TLB_ENABLE                  (1u << 0)  /* ENABLE_L1_TLB                   */
 #define L1_TLB_SYS_ACCESS_NOT_IN_SYS   (3u << 3)  /* SYSTEM_ACCESS_MODE = 3          */
 #define L1_TLB_SYS_UNMAPPED_MASK       (1u << 5)  /* SYSTEM_APERTURE_UNMAPPED_ACCESS */
 #define L1_TLB_ENABLE_ADV_DRV          (1u << 6)  /* ENABLE_ADVANCED_DRIVER_MODEL    */
+#define L1_TLB_ECO_BITS_MASK           (0xFu << 7)/* ECO_BITS (bits 10:7)            */
 #define L1_TLB_MTYPE_SHIFT             11u        /* MTYPE field shift (bits 13:11)  */
 #define L1_TLB_MTYPE_MASK              (7u << 11) /* MTYPE field mask                */
 
@@ -188,6 +189,14 @@
 #define MP1_C2PMSG_82               0x0292u     /* SMU arg                          */
 #define MP1_C2PMSG_90               0x029Au     /* SMU resp (non-zero = alive)      */
 
+/* SMU 13.0.4 (Phoenix / Hawk Point) MP1 mailbox messages (smu_v13_0_4_ppsmc.h) */
+#define SMU13_MSG_TEST              0x01u
+#define SMU13_MSG_GET_VERSION       0x02u
+#define SMU13_MSG_ENABLE_GFX_IMU    0x16u       /* arg: 1 = ENABLE_IMU_ARG_GFXOFF_ENABLE */
+#define SMU13_MSG_ALLOW_GFXOFF      0x19u
+#define SMU13_MSG_DISALLOW_GFXOFF   0x1Au
+#define SMU13_ENABLE_IMU_GFXOFF_EN  1u
+
 /* GC 10.3.0 / GFXHUB 2.1 offsets (base[0] = 0x1260, base[1] = 0xa000) */
 #define GC_GRBM_CNTL                0x0DA0u     /* base[0] */
 #define GC_GRBM_STATUS2             0x0DA2u     /* base[0] */
@@ -238,6 +247,7 @@
 #define GC11_CP_PFP_PRGRM_START_HI  0x1E59u     /* base[0] */
 #define GC11_CP_ME_PRGRM_START_HI   0x1E79u     /* base[0] */
 #define GC11_CP_MEC_RS64_START      0x2900u     /* base[1] */
+#define GC11_CP_MEC_ISA_CNTL        0x2903u     /* base[1] (bit 0 = ISA_MODE: 1=RS64, 0=F32) */
 #define GC11_CP_MEC_RS64_CNTL       0x2904u     /* base[1] */
 #define GC11_CP_MEC_RS64_START_HI   0x2938u     /* base[1] */
 #define GC11_RLC_BOOTLOAD_11_0_1    0x4E7Eu     /* base[1] (GC 11.0.1 / 11.0.4) */
@@ -321,6 +331,8 @@
 #define GC_CP_MEC_DB_RANGE_LO       0x1DFCu     /* base[0] */
 #define GC_CP_MEC_DB_RANGE_HI       0x1DFDu     /* base[0] */
 #define GC_CPG_UTCL1_ERROR          0x1DFEu     /* base[0] */
+#define GC_CP_DEBUG                 0x1E1Fu     /* base[0] */
+#define CP_DEBUG_UTCL1_HALT_DIS     (1u << 15)  /* CPG_UTCL1_ERROR_HALT_DISABLE */
 #define GC_CP_PQ_WPTR_POLL_CNTL     0x1E23u     /* base[0] */
 #define GC_CP_MAX_CONTEXT           0x1E4Eu     /* base[0] */
 #define GC_CP_RB0_BASE_HI           0x1E51u     /* base[0] */
@@ -405,6 +417,7 @@
 #define GC_VM_CONTEXT0_CNTL         0x15FCu     /* base[0] */
 #define GC_VM_CONTEXT1_CNTL         0x15FDu     /* base[0] */
 #define GCVM_CTX_CNTL_4LEVEL        0x00555407u /* ENABLE|DEPTH=3|RETRY=0|7 fault defaults */
+#define GCVM_CTX_CNTL_LOW_MASK      0x007FFFFFu /* bits 22:0 modified; preserve reset bits 24:23 */
 #define GC_VM_INV_ENG0_REQ          0x161Fu     /* base[0] */
 #define GC_VM_INV_ENG0_ACK          0x1631u     /* base[0] */
 #define GC_VM_INV_ENG0_RANGE_LO32   0x1643u     /* base[0] */
@@ -437,6 +450,13 @@
 #define MMHUB_MC_VM_FB_OFFSET       0x0857u
 #define MMHUB_MC_VM_FB_LOC_BASE     0x086Cu
 #define MMHUB_MC_VM_FB_LOC_TOP      0x086Du
+
+/* MMHUB 3.0.1 (Phoenix / Hawk Point) offsets (HWID_MMHUB base[1] = 0x1a000; mmhub_3_0_1_offset.h) */
+#define MMHUB3_VM_L2_CNTL           0x0700u
+#define MMHUB3_VM_CONTEXT0_CNTL     0x0740u
+#define MMHUB3_MC_VM_FB_OFFSET      0x08D7u
+#define MMHUB3_MC_VM_FB_LOC_BASE    0x08ECu
+#define MMHUB3_MC_VM_FB_LOC_TOP     0x08EDu
 
 /* SDMA0 5.2.0 offsets (relative to HWID_GC base[0] = 0x1260; ucode on base[1]) */
 #define SDMA0_CNTL                  0x001Cu
@@ -487,6 +507,7 @@
 #define PSP_BL_LOAD_SPL             0x10000000u
 
 #define PSP_RING_TYPE_KM            2u
+#define PSP_CTRL_DESTROY_RINGS      0x00030000u /* GFX_CTRL_CMD_ID_DESTROY_RINGS */
 #define PSP_GFX_CMD_BUF_VERSION     1u
 #define PSP_CMD_SETUP_TMR           0x00000005u
 #define PSP_CMD_LOAD_IP_FW          0x00000006u

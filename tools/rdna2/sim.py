@@ -4,19 +4,19 @@ import math, random, struct
 from .asm import Scoreboard, _src_keys, bits_f32, f16_to_f32, f32_bits, f32_to_f16
 
 
-def sim_wave32(words, mem, user_sgprs, tgid_x=None, tgid_y=None, tgid_z=None, max_steps=500000):
-    """Bit-exact functional simulator for one gfx1030 Wave32 workgroup of one wave.
+def sim_wave32(words, mem, user_sgprs, tgid_x=None, tgid_y=None, tgid_z=None, max_steps=500000, arch="gfx10"):
+    """Bit-exact functional simulator for one gfx1030 or gfx1103 Wave32 workgroup of one wave.
     Raises WaitcntError when the shader uses a load result that no s_waitcnt covers."""
-    for _ in _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, bytearray(65536), 0):
+    for _ in _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, bytearray(65536), 0, arch=arch):
         pass
 
 def sim_workgroup(words, mem, user_sgprs, n_waves, tgid_x=None, tgid_y=None, tgid_z=None, lds_bytes=512,
-                  order_seed=0, max_steps=500000):
+                  order_seed=0, max_steps=500000, arch="gfx10"):
     """Simulate one workgroup of n_waves Wave32 waves (local_x = 32 * n_waves) sharing lds_bytes of LDS.
     Each wave runs until its next s_barrier; the waves run in a random order (order_seed) in every
     phase, so a result that depends on the order of waves between two barriers is exposed."""
     lds = bytearray(lds_bytes)
-    gens = [_wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, w * 32) for w in range(n_waves)]
+    gens = [_wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, w * 32, arch=arch) for w in range(n_waves)]
     rng = random.Random(order_seed)
     alive = list(range(n_waves))
     while alive:
@@ -32,8 +32,9 @@ def sim_workgroup(words, mem, user_sgprs, n_waves, tgid_x=None, tgid_y=None, tgi
         assert not at_barrier or len(at_barrier) == len(alive), "s_barrier: not every wave reached the barrier"
         alive = sorted(at_barrier)
 
-def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, local_base):
+def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, local_base, arch="gfx10"):
     """Generator: executes one wave and yields at every s_barrier. VGPR0 = local thread id x."""
+    is_g11 = (arch == "gfx11")
     board = Scoreboard()
     sgpr = [0] * 106
     for i, v in enumerate(user_sgprs):
@@ -101,26 +102,26 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
         if (w >> 23) == 0x17F:
             op = (w >> 16) & 0x7F
             simm = w & 0xFFFF
-            if op == 0x0C:                 # s_waitcnt
-                board.waitcnt(simm)
+            if op == (0x09 if is_g11 else 0x0C):   # s_waitcnt
+                board.waitcnt(simm, arch=arch)
                 continue
-            if op == 0x0A:                 # s_barrier
+            if not is_g11 and op == 0x0A:          # s_barrier
                 board.barrier(ipc)
                 yield
                 continue
             if simm >= 0x8000: simm -= 0x10000
-            if op == 0x01: return          # s_endpgm
-            if op == 0x02: pc += simm; continue
-            if op == 0x04:
+            if op == (0x30 if is_g11 else 0x01): return          # s_endpgm
+            if op == (0x20 if is_g11 else 0x02): pc += simm; continue
+            if op == (0x21 if is_g11 else 0x04):
                 if scc == 0: pc += simm
                 continue
-            if op == 0x05:
+            if op == (0x22 if is_g11 else 0x05):
                 if scc == 1: pc += simm
                 continue
-            if op == 0x08:                 # s_cbranch_execz
+            if op == (0x25 if is_g11 else 0x08):                 # s_cbranch_execz
                 if exec_lo == 0: pc += simm
                 continue
-            raise ValueError(f"SOPP op 0x{op:x}")
+            raise ValueError(f"SOPP op 0x{op:x} ({arch})")
 
         # SOPC
         if (w >> 23) == 0x17E:
@@ -147,8 +148,8 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
             if a == 255: pc += 1
             board.read(ipc, _src_keys(a))
             if sdst < 106: board.write(ipc, (sdst,))
-            if op == 0x03: wr_sdst(sdst, rd_ssrc(a, lit))
-            else: raise ValueError(f"SOP1 op 0x{op:x}")
+            if op == (0x00 if is_g11 else 0x03): wr_sdst(sdst, rd_ssrc(a, lit))
+            else: raise ValueError(f"SOP1 op 0x{op:x} ({arch})")
             continue
 
         # SOP2
@@ -174,22 +175,22 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
                 r = va + vb + scc
                 wr_sdst(sdst, r)
                 scc = 1 if r >= (1 << 32) else 0
-            elif op == 0x0E:
+            elif op == (0x16 if is_g11 else 0x0E):
                 r = va & vb
                 wr_sdst(sdst, r)
                 scc = 1 if r != 0 else 0
-            elif op == 0x1E:
+            elif op == (0x08 if is_g11 else 0x1E):
                 r = (va << (vb & 31)) & 0xFFFFFFFF
                 wr_sdst(sdst, r)
                 scc = 1 if r != 0 else 0
-            elif op == 0x20:
+            elif op == (0x0A if is_g11 else 0x20):
                 r = (va >> (vb & 31)) & 0xFFFFFFFF
                 wr_sdst(sdst, r)
                 scc = 1 if r != 0 else 0
-            elif op == 0x26:
+            elif op == (0x2C if is_g11 else 0x26):
                 wr_sdst(sdst, va * vb)
             else:
-                raise ValueError(f"SOP2 op 0x{op:x}")
+                raise ValueError(f"SOP2 op 0x{op:x} ({arch})")
             continue
 
         # DS
@@ -243,15 +244,27 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
         if (w >> 26) == 0x37:
             w1 = words[pc]; pc += 1
             op = (w >> 18) & 0x7F
-            off = w & 0xFFF
-            if off >= 0x800: off -= 0x1000
+            if is_g11:
+                seg = (w >> 16) & 3
+                assert seg == 2, f"expected GLOBAL seg=2 at pc={ipc}, got {seg}"
+                off = w & 0x1FFF
+                if off >= 0x1000: off -= 0x2000
+                op_map = {0x14: ("ld", 1), 0x15: ("ld", 2), 0x17: ("ld", 4),
+                          0x1A: ("st", 1), 0x1B: ("st", 2), 0x1D: ("st", 4)}
+            else:
+                off = w & 0xFFF
+                if off >= 0x800: off -= 0x1000
+                op_map = {0x0C: ("ld", 1), 0x0D: ("ld", 2), 0x0E: ("ld", 4),
+                          0x1C: ("st", 1), 0x1D: ("st", 2), 0x1E: ("st", 4)}
+            if op not in op_map:
+                raise ValueError(f"GLOBAL op 0x{op:x} ({arch})")
+            kind, ndw = op_map[op]
             vaddr = w1 & 0xFF
             vdata = (w1 >> 8) & 0xFF
             saddr = (w1 >> 16) & 0x7F
             vdst  = (w1 >> 24) & 0xFF
-            ndw = {0x0C: 1, 0x0D: 2, 0x0E: 4, 0x1C: 1, 0x1D: 2, 0x1E: 4}.get(op, 1)
             board.read(ipc, (256 + vaddr, saddr, saddr + 1))
-            if op >= 0x1C:
+            if kind == "st":
                 board.read(ipc, tuple(256 + vdata + k for k in range(ndw)))
             else:
                 board.load(ipc, "vmcnt", tuple(256 + vdst + k for k in range(ndw)))
@@ -260,20 +273,10 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
                 if not ((exec_lo >> lane) & 1):
                     continue
                 a = base + vgpr[vaddr][lane] + off
-                if op == 0x0C:
-                    vgpr[vdst][lane] = rd_mem_u32(a)
-                elif op == 0x0D:
-                    for k in range(2): vgpr[vdst + k][lane] = rd_mem_u32(a + k * 4)
-                elif op == 0x0E:
-                    for k in range(4): vgpr[vdst + k][lane] = rd_mem_u32(a + k * 4)
-                elif op == 0x1C:
-                    wr_mem_u32(a, vgpr[vdata][lane])
-                elif op == 0x1D:
-                    for k in range(2): wr_mem_u32(a + k * 4, vgpr[vdata + k][lane])
-                elif op == 0x1E:
-                    for k in range(4): wr_mem_u32(a + k * 4, vgpr[vdata + k][lane])
+                if kind == "ld":
+                    for k in range(ndw): vgpr[vdst + k][lane] = rd_mem_u32(a + k * 4)
                 else:
-                    raise ValueError(f"GLOBAL op 0x{op:x}")
+                    for k in range(ndw): wr_mem_u32(a + k * 4, vgpr[vdata + k][lane])
             continue
 
         # SMEM
@@ -356,14 +359,14 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
                     continue
                 a = rd_src9(src0, lane, lit)
                 b = vgpr[vsrc1][lane]
-                if op == 0x04:
+                if op == (0x14 if is_g11 else 0x04):
                     cond = bits_f32(a) > bits_f32(b)
-                elif op == 0xC1:
+                elif op == (0x49 if is_g11 else 0xC1):
                     cond = a < b
-                elif op == 0xC2:
+                elif op == (0x4A if is_g11 else 0xC2):
                     cond = a == b
                 else:
-                    raise ValueError(f"VOPC op 0x{op:x}")
+                    raise ValueError(f"VOPC op 0x{op:x} ({arch})")
                 if cond: vcc |= (1 << lane)
             continue
 
@@ -449,12 +452,12 @@ def _wave_run(words, mem, user_sgprs, tgid_x, tgid_y, tgid_z, max_steps, lds, lo
                     vgpr[vdst][lane] = a if a < b else b
                 elif op == 0x14:
                     vgpr[vdst][lane] = a if a > b else b
-                elif op == 0x16:
+                elif op == (0x19 if is_g11 else 0x16):
                     vgpr[vdst][lane] = (b >> (a & 31)) & 0xFFFFFFFF
-                elif op == 0x18:
+                elif op == (0x1A if is_g11 else 0x18):
                     sb = b - (1 << 32) if b >= (1 << 31) else b
                     vgpr[vdst][lane] = (sb >> (a & 31)) & 0xFFFFFFFF
-                elif op == 0x1A:
+                elif op == (0x18 if is_g11 else 0x1A):
                     vgpr[vdst][lane] = (b << (a & 31)) & 0xFFFFFFFF
                 elif op == 0x1B:
                     vgpr[vdst][lane] = a & b

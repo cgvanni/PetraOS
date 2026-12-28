@@ -25,8 +25,8 @@ from .shaders_batch import (
     build_flash_gqa_batch_f32, build_iq4_xs_moe_gemv_x4, build_moe_reduce_f32, build_moe_topk_route_f32,
     build_q4_k32_moe_gemv_x4, build_rmsnorm_batch_f32, build_rope_neox_batch_f32)
 from .shaders_comp import (
-    build_wm_alpha_rect, build_wm_blit_rect, build_wm_cursor_blend,
-    build_wm_rounded_edge, build_wm_scale_blit, build_wm_shadow_rect)
+    build_wm_alpha_rect, build_wm_blit_rect, build_wm_capture_uv, build_wm_capture_y,
+    build_wm_cursor_blend, build_wm_rounded_edge, build_wm_scale_blit, build_wm_shadow_rect)
 from .shaders_qwen4_batch import (
     build_gdn_conv_silu_batch_f32, build_gdn_norm_gate_batch_f32, build_gdn_step_batch_f32,
     build_hc_collapse_batch_f32, build_hc_combine_batch_f32, build_hc_rmsnorm_batch_f32,
@@ -1921,6 +1921,53 @@ def test_batched_prefill_shaders(rng):
 
     print(f"wm compositor (6 shaders: blit={len(sh_blit)}, shadow={len(sh_shad)}, rounded={len(sh_rnd)}, "
           f"alpha={len(sh_alp)}, cursor={len(sh_cur)}, scale={len(sh_scl)} dw, guards + 4GB carry): PASS")
+
+    # 13g. GFX11 (RDNA 3 / gfx1103) bit-exact equivalence across all 8 compositor shaders
+    def cmp_g10_g11(name, builder, args, gx, gy):
+        s10 = builder("gfx10")
+        s11 = builder("gfx11")
+        assert len(s11) == len(s10), f"{name}: gfx11 len mismatch"
+        m10 = bytearray(cmem)
+        m11 = bytearray(cmem)
+        for yy in range(gy):
+            for xx in range(gx):
+                sim_wave32(s10, m10, args, tgid_x=xx, tgid_y=yy, arch="gfx10")
+                sim_wave32(s11, m11, args, tgid_x=xx, tgid_y=yy, arch="gfx11")
+        assert m11 == m10, f"{name}: gfx11 output differs from gfx10"
+
+    # Seed random pixels/LUTs into cmem once for GFX10 vs GFX11 lockstep checks
+    for off in range(DST_VA, DST_VA + 0x10000, 4):
+        struct.pack_into('<I', cmem, off, rng.getrandbits(32))
+    for off in range(SRC_VA, SRC_VA + 0x10000, 4):
+        struct.pack_into('<I', cmem, off, rng.getrandbits(32))
+    struct.pack_into(f'<{len(shadow_lut)}I', cmem, LUT_VA, *shadow_lut)
+    for sw in (0, 1):
+        cmp_g10_g11(f"wm_blit_rect(swap={sw})", build_wm_blit_rect,
+                    [DST_VA, 0, SRC_VA, 0, DP * 4, SP * 4, W, sw], (W + 31) // 32, 6)
+    cmp_g10_g11("wm_shadow_rect", build_wm_shadow_rect,
+                [DST_VA, 0, LUT_VA, 0, DP * 4, W, 4096, 4096, 4108, 4130, 4102, 4114, 4100, 4118],
+                (W + 31) // 32, 8)
+    struct.pack_into('<121I', cmem, LUT_VA, *corner_lut)
+    struct.pack_into('<121I', cmem, LUT_VA + 512, *ring_lut)
+    for ga, sw in ((255, 0), (216, 1)):
+        cmp_g10_g11(f"wm_rounded_edge(ga={ga},sw={sw})", build_wm_rounded_edge,
+                    [DST_VA, 0, SRC_VA, 0, LUT_VA, 0, DP * 4, (SP * 4) | (sw << 31),
+                     WIN_W, 0, 0, WIN_W, WIN_H, border_rgb | (ga << 24)],
+                    (WIN_W + 31) // 32, 11)
+    for mode, wa, ck in ((0, 216, 0), (1, 180, 0), (2, 160, 0x112233)):
+        cmp_g10_g11(f"wm_alpha_rect(m={mode})", build_wm_alpha_rect,
+                    [DST_VA, 0, SRC_VA, 0, DP * 4, SP * 4, W, mode, wa, ck], (W + 31) // 32, 4)
+    cmp_g10_g11("wm_cursor_blend", build_wm_cursor_blend,
+                [DST_VA, 0, SRC_VA, 0, DP * 4, 24 * 4, 24, 0], 1, 8)
+    for sh_step in (4, 8):
+        cmp_g10_g11(f"wm_capture_y(step={sh_step})", build_wm_capture_y,
+                    [DST_VA, 0, SRC_VA, 0, 32, (64 * 4) << (1 if sh_step == 8 else 0), 8, sh_step], 1, 4)
+    for sc in (0, 1):
+        cmp_g10_g11(f"wm_capture_uv(sc={sc})", build_wm_capture_uv,
+                    [DST_VA, 0, DST_VA + 0x4000, 0, SRC_VA, 0, 16, (64 * 4) << (1 + sc), 4, 8 << sc], 1, 4)
+    cmp_g10_g11("wm_scale_blit", build_wm_scale_blit,
+                [DST_VA, 0, SRC_VA, 0, DP * 4, SP * 4, 45, 31, 19, 0, 0, 45000, 45000], 2, 6)
+    print("wm compositor GFX11 (all 8 RDNA 3 shaders bit-exact with GFX10.3): PASS")
 
 
 def test_qwen4_batch_shaders():

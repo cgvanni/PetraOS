@@ -73,6 +73,19 @@ static const uint32_t k_vecadd_gfx1030[] = {
     0xBF810000u,
 };
 
+/* Mesa ACO-verified RDNA 3 (gfx1103) wave32 FP32 Vector Add: C[i] = A[i] + B[i]. */
+static const uint32_t k_vecadd_gfx1103[] = {
+    0x84078706u,
+    0x30020082u,
+    0x4A020207u,
+    0xDC520000u, 0x02000001u,
+    0xDC520000u, 0x03020001u,
+    0xBF890000u,
+    0x06040702u,
+    0xDC6A4000u, 0x00040201u,
+    0xBFB00000u,
+};
+
 static void fail(const char *msg)
 {
     printf("gpu3dprobe: FAIL %s\n", msg);
@@ -321,8 +334,11 @@ int main(int argc, char **argv)
     {
         const uint64_t shader_off = 4096;
         const uint64_t shader_gva = vram_gva + shader_off;
-        for (size_t i = 0; i < sizeof(k_vecadd_gfx1030) / 4; i++)
-            vram_cpu[shader_off / 4 + i] = k_vecadd_gfx1030[i];
+        const bool is_gfx11 = hw.gc_ip_ver >= PETRAGPU_IP_VER(11, 0, 0);
+        const uint32_t *vecadd_code = is_gfx11 ? k_vecadd_gfx1103 : k_vecadd_gfx1030;
+        const size_t vecadd_dw = is_gfx11 ? (sizeof(k_vecadd_gfx1103) / 4) : (sizeof(k_vecadd_gfx1030) / 4);
+        for (size_t i = 0; i < vecadd_dw; i++)
+            vram_cpu[shader_off / 4 + i] = vecadd_code[i];
 
         float *A = (float *)(dst_cpu + 0);      /* offset 0    */
         float *B = (float *)(dst_cpu + 64);     /* offset 256  */

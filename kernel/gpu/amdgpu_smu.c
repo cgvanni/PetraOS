@@ -48,34 +48,65 @@
 
 int smu_send_msg(u32 msg, u32 param, u32 *out_arg)
 {
+    u8 b = s_regs.mp1_base_idx;
     u32 resp = 0;
     u64 t0 = time_us();
     for (;;) {
-        resp = ip_r32(HWID_MP1, 0, MP1_C2PMSG_90);
+        resp = ip_r32(HWID_MP1, b, MP1_C2PMSG_90);
         if (resp != 0) break;
         if (time_us() - t0 >= 500000ull) break;
         amdgpu_poll_pause(t0, 50u, &s_fw_imgs[0]);
     }
     if (resp == 0) return 0;
 
-    ip_w32(HWID_MP1, 0, MP1_C2PMSG_90, 0u);
-    ip_w32(HWID_MP1, 0, MP1_C2PMSG_82, param);
-    ip_w32(HWID_MP1, 0, MP1_C2PMSG_66, msg);
+    ip_w32(HWID_MP1, b, MP1_C2PMSG_90, 0u);
+    ip_w32(HWID_MP1, b, MP1_C2PMSG_82, param);
+    ip_w32(HWID_MP1, b, MP1_C2PMSG_66, msg);
 
     resp = 0;
     t0 = time_us();
     for (;;) {
-        resp = ip_r32(HWID_MP1, 0, MP1_C2PMSG_90);
+        resp = ip_r32(HWID_MP1, b, MP1_C2PMSG_90);
         if (resp != 0) break;
         if (time_us() - t0 >= 1000000ull) break;
         amdgpu_poll_pause(t0, 50u, &s_fw_imgs[0]);
     }
-    if (out_arg) *out_arg = ip_r32(HWID_MP1, 0, MP1_C2PMSG_82);
+    if (out_arg) *out_arg = ip_r32(HWID_MP1, b, MP1_C2PMSG_82);
     return resp == 1u;
+}
+
+/* SMU 13.0.4 (Phoenix / Hawk Point): power up GFX via IMU after PSP RLC autoload
+ * (matching Linux smu_v13_0_set_gfx_power_up_by_imu). */
+int smu13_enable_gfx_imu(void)
+{
+    if (!s_hw_info.is_phoenix) return 0;
+    u32 arg = 0;
+    int ok = smu_send_msg(SMU13_MSG_ENABLE_GFX_IMU, SMU13_ENABLE_IMU_GFXOFF_EN, &arg);
+    if (!ok) {
+        kprintf("    SMU13 EnableGfxImu FAILED (RESP90=0x%08x ARG82=0x%08x)\n",
+                ip_r32(HWID_MP1, s_regs.mp1_base_idx, MP1_C2PMSG_90), arg);
+        return 0;
+    }
+    return 1;
+}
+
+/* Keep Phoenix GFX awake so direct MMIO accesses to GC/GFXHUB/SDMA never hit GFXOFF. */
+int smu13_disallow_gfxoff(void)
+{
+    if (!s_hw_info.is_phoenix) return 0;
+    u32 arg = 0;
+    int ok = smu_send_msg(SMU13_MSG_DISALLOW_GFXOFF, 0u, &arg);
+    if (!ok) {
+        kprintf("    SMU13 DisallowGfxOff failed (RESP90=0x%08x ARG82=0x%08x)\n",
+                ip_r32(HWID_MP1, s_regs.mp1_base_idx, MP1_C2PMSG_90), arg);
+        return 0;
+    }
+    return 1;
 }
 
 int smu_get_dpm_minmax(u32 clk_id, u32 *min_mhz, u32 *max_mhz, u32 *nlevels)
 {
+    if (!s_hw_info.is_navi21) return 0;
     u32 cnt = 0, lo = 0, hi = 0;
     if (!smu_send_msg(SMU_MSG_GET_DPM_FREQ_BY_IDX, (clk_id << 16) | 0xFFu, &cnt))
         return 0;
@@ -663,6 +694,7 @@ static void gpu_guard_thread(void *arg)
 
 void gpu_guard_start(void)
 {
+    if (!s_hw_info.is_navi21) return;
     u16 pwr = 0, edge = 0, hot = 0;
     u32 lo = 0, hi = 0, n = 0;
     smu_enter();
@@ -686,6 +718,7 @@ void gpu_guard_start(void)
 
 void gpu_guard_stop(void)
 {
+    if (!s_hw_info.is_navi21) return;
     smu_enter();
     if (s_guard_on) {
         s_guard_on = 0;

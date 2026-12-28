@@ -532,6 +532,10 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
          dev_info.enabled_rb_pipes_mask = enabled ? enabled : 0xFu;
       }
       dev_info.num_tcc_blocks = 4u;
+      dev_info.tcp_cache_size = 32u;
+      dev_info.gl1c_cache_size = 256u;
+      dev_info.gl2c_cache_size = hw.l2_cache_size ? (hw.l2_cache_size >> 10) : 2048u;
+      dev_info.mall_size = (uint64_t)hw.l3_cache_size_mb << 20;
       dev_info.vram_type = AMDGPU_VRAM_TYPE_DDR5;
       dev_info.vram_bit_width = 128u;
       dev_info.num_shader_visible_vgprs = 1024u; /* gfx1103: 512 Wave64 VGPRs/SIMD = 1024 Wave32 */
@@ -569,6 +573,10 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
          dev_info.enabled_rb_pipes_mask = enabled;
       }
       dev_info.num_tcc_blocks = 16u;
+      dev_info.tcp_cache_size = 16u;
+      dev_info.gl1c_cache_size = 128u;
+      dev_info.gl2c_cache_size = hw.l2_cache_size ? (hw.l2_cache_size >> 10) : 4096u;
+      dev_info.mall_size = (uint64_t)(hw.l3_cache_size_mb ? hw.l3_cache_size_mb : 128u) << 20;
       dev_info.vram_type = AMDGPU_VRAM_TYPE_GDDR6;
       dev_info.vram_bit_width = 256u;
       dev_info.num_shader_visible_vgprs = 1024u; /* Wave32 VGPRs per SIMD (512 Wave64) */
@@ -678,6 +686,20 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
    info->has_taskmesh_indirect0_bug = true;
    ac_fill_tess_info(info);
    ac_fill_compiler_info(info, &dev_info, false);
+
+   if (info->gfx_level >= GFX11) {
+      if (info->l3_cache_size_mb) {
+         info->attribute_ring_size_per_se = 1400u * 1024u;
+      } else if (info->l2_cache_size >= 2u * 1024u * 1024u) {
+         info->attribute_ring_size_per_se = 768u * 1024u;
+      } else {
+         info->attribute_ring_size_per_se = info->l2_cache_size / 2u;
+      }
+      info->attribute_ring_size_per_se = align(info->attribute_ring_size_per_se, 64u * 1024u);
+      info->pos_ring_offset = info->attribute_ring_size_per_se * info->max_se;
+      info->prim_ring_offset = info->pos_ring_offset;
+      info->total_attribute_pos_prim_ring_size = info->prim_ring_offset;
+   }
 
    info->discardable_allows_big_page = true;
    info->scratch_wavesize_granularity_shift = 10;

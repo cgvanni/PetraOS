@@ -30,14 +30,19 @@ def f32_to_f16(f):
 def f16_to_f32(h):
     return float(struct.unpack('<e', struct.pack('<H', h & 0xFFFF))[0])
 
-def waitcnt_imm(vmcnt=63, lgkmcnt=63, expcnt=7):
-    """GFX10.3 SOPP S_WAITCNT simm16: vmcnt[3:0]|expcnt[2:0]|0|lgkmcnt[5:0]|vmcnt[5:4]."""
+def waitcnt_imm(vmcnt=63, lgkmcnt=63, expcnt=7, arch="gfx10"):
+    """SOPP S_WAITCNT simm16 for GFX10.3 or GFX11 (verified against Mesa ACO)."""
+    if arch == "gfx11":
+        return ((vmcnt & 0x3F) << 10) | ((lgkmcnt & 0x3F) << 4) | (expcnt & 7)
     return (((vmcnt >> 4) & 3) << 14) | ((lgkmcnt & 0x3F) << 8) | ((expcnt & 7) << 4) | (vmcnt & 0xF)
 
 # ----------------------------------------------------------------- Assembler
 
 class Asm:
-    def __init__(self):
+    def __init__(self, arch="gfx10"):
+        if arch not in ("gfx10", "gfx11"):
+            raise ValueError(f"unsupported arch: {arch}")
+        self.arch = arch
         self.words = []
         self.labels = {}
         self.fixups = []               # (word_idx, label)
@@ -58,13 +63,18 @@ class Asm:
         return list(self.words)
 
     # --- SOPP (1011_1111_1 [op:7] [simm16:16]) ---
-    def s_endpgm(self):          self.emit(0xBF810000)
-    def s_barrier(self):         self.emit(0xBF8A0000)  # SOPP op 0x0A (LLVM SOPInstructions.td)
-    def s_waitcnt(self, v=0):    self.emit(0xBF8C0000 | (v & 0xFFFF))
-    def s_branch(self, lbl):     self.fixups.append((len(self.words), lbl)); self.emit(0xBF820000)
-    def s_cbranch_scc0(self, lbl): self.fixups.append((len(self.words), lbl)); self.emit(0xBF840000)
-    def s_cbranch_scc1(self, lbl): self.fixups.append((len(self.words), lbl)); self.emit(0xBF850000)
-    def s_cbranch_execz(self, lbl): self.fixups.append((len(self.words), lbl)); self.emit(0xBF880000)
+    def _sopp(self, op10, op11, simm=0):
+        op = op11 if self.arch == "gfx11" else op10
+        self.emit(0xBF800000 | (op << 16) | (simm & 0xFFFF))
+    def s_endpgm(self):            self._sopp(0x01, 0x30)
+    def s_barrier(self):
+        assert self.arch == "gfx10", "s_barrier not encoded for gfx11"
+        self.emit(0xBF8A0000)  # SOPP op 0x0A (LLVM SOPInstructions.td)
+    def s_waitcnt(self, v=0):      self._sopp(0x0C, 0x09, v)
+    def s_branch(self, lbl):       self.fixups.append((len(self.words), lbl)); self._sopp(0x02, 0x20)
+    def s_cbranch_scc0(self, lbl): self.fixups.append((len(self.words), lbl)); self._sopp(0x04, 0x21)
+    def s_cbranch_scc1(self, lbl): self.fixups.append((len(self.words), lbl)); self._sopp(0x05, 0x22)
+    def s_cbranch_execz(self, lbl): self.fixups.append((len(self.words), lbl)); self._sopp(0x08, 0x25)
 
     # --- SOPC (1011_1111_0 [op:7] [ssrc1:8] [ssrc0:8]) ---
     def _sopc(self, op, a, b, lit=None):
@@ -77,7 +87,8 @@ class Asm:
 
     # --- SOP1 (1011_1110_1 [sdst:7] [op:8] [ssrc0:8]) ---
     def s_mov_b32(self, d, a, lit=None):
-        self.emit(0xBE800300 | ((d & 0x7F) << 16) | (a & 0xFF))
+        op = 0x00 if self.arch == "gfx11" else 0x03
+        self.emit(0xBE800000 | ((d & 0x7F) << 16) | (op << 8) | (a & 0xFF))
         if lit is not None: self.emit(lit)
 
     # --- SOP2 (10 [op:7] [sdst:7] [ssrc1:8] [ssrc0:8]) ---
@@ -87,10 +98,10 @@ class Asm:
     def s_add_u32(self, d, a, b, lit=None):  self._sop2(0x00, d, a, b, lit)
     def s_sub_u32(self, d, a, b, lit=None):  self._sop2(0x01, d, a, b, lit)
     def s_addc_u32(self, d, a, b, lit=None): self._sop2(0x04, d, a, b, lit)
-    def s_and_b32(self, d, a, b, lit=None):  self._sop2(0x0E, d, a, b, lit)
-    def s_lshl_b32(self, d, a, b, lit=None): self._sop2(0x1E, d, a, b, lit)
-    def s_lshr_b32(self, d, a, b, lit=None): self._sop2(0x20, d, a, b, lit)
-    def s_mul_i32(self, d, a, b, lit=None):  self._sop2(0x26, d, a, b, lit)
+    def s_and_b32(self, d, a, b, lit=None):  self._sop2(0x16 if self.arch == "gfx11" else 0x0E, d, a, b, lit)
+    def s_lshl_b32(self, d, a, b, lit=None): self._sop2(0x08 if self.arch == "gfx11" else 0x1E, d, a, b, lit)
+    def s_lshr_b32(self, d, a, b, lit=None): self._sop2(0x0A if self.arch == "gfx11" else 0x20, d, a, b, lit)
+    def s_mul_i32(self, d, a, b, lit=None):  self._sop2(0x2C if self.arch == "gfx11" else 0x26, d, a, b, lit)
 
     # --- VOP1 (0111_111 [vdst:8] [op:8] [src0:9]) ---
     def _vop1(self, op, d, a, lit=None):
@@ -123,9 +134,9 @@ class Asm:
     def v_max_f32(self, d, src0, vsrc1, lit=None):     self._vop2(0x10, d, src0, vsrc1, lit)
     def v_min_u32(self, d, src0, vsrc1, lit=None):     self._vop2(0x13, d, src0, vsrc1, lit)
     def v_max_u32(self, d, src0, vsrc1, lit=None):     self._vop2(0x14, d, src0, vsrc1, lit)
-    def v_lshrrev_b32(self, d, src0, vsrc1, lit=None): self._vop2(0x16, d, src0, vsrc1, lit)
-    def v_ashrrev_i32(self, d, src0, vsrc1, lit=None): self._vop2(0x18, d, src0, vsrc1, lit)
-    def v_lshlrev_b32(self, d, src0, vsrc1, lit=None): self._vop2(0x1A, d, src0, vsrc1, lit)
+    def v_lshrrev_b32(self, d, src0, vsrc1, lit=None): self._vop2(0x19 if self.arch == "gfx11" else 0x16, d, src0, vsrc1, lit)
+    def v_ashrrev_i32(self, d, src0, vsrc1, lit=None): self._vop2(0x1A if self.arch == "gfx11" else 0x18, d, src0, vsrc1, lit)
+    def v_lshlrev_b32(self, d, src0, vsrc1, lit=None): self._vop2(0x18 if self.arch == "gfx11" else 0x1A, d, src0, vsrc1, lit)
     def v_and_b32(self, d, src0, vsrc1, lit=None):     self._vop2(0x1B, d, src0, vsrc1, lit)
     def v_or_b32(self, d, src0, vsrc1, lit=None):      self._vop2(0x1C, d, src0, vsrc1, lit)
     def v_add_nc_u32(self, d, src0, vsrc1, lit=None):  self._vop2(0x25, d, src0, vsrc1, lit)
@@ -146,9 +157,9 @@ class Asm:
     def _vopc(self, op, src0, vsrc1, lit=None):
         self.emit(0x7C000000 | ((op & 0xFF) << 17) | ((vsrc1 & 0xFF) << 9) | (src0 & 0x1FF))
         if lit is not None: self.emit(lit)
-    def v_cmp_gt_f32(self, src0, vsrc1, lit=None): self._vopc(0x04, src0, vsrc1, lit)
-    def v_cmp_lt_u32(self, src0, vsrc1, lit=None): self._vopc(0xC1, src0, vsrc1, lit)
-    def v_cmp_eq_u32(self, src0, vsrc1, lit=None): self._vopc(0xC2, src0, vsrc1, lit)
+    def v_cmp_gt_f32(self, src0, vsrc1, lit=None): self._vopc(0x14 if self.arch == "gfx11" else 0x04, src0, vsrc1, lit)
+    def v_cmp_lt_u32(self, src0, vsrc1, lit=None): self._vopc(0x49 if self.arch == "gfx11" else 0xC1, src0, vsrc1, lit)
+    def v_cmp_eq_u32(self, src0, vsrc1, lit=None): self._vopc(0x4A if self.arch == "gfx11" else 0xC2, src0, vsrc1, lit)
 
     # --- DS (1101_10 [op:8] 0 [gds=0] [off1:8] [off0:8], [vdst:8][d1:8][d0:8][addr:8]) ---
     def ds_swizzle_b32_xor(self, vdst, vsrc, xor_mask):
@@ -164,23 +175,26 @@ class Asm:
         # GFX10 DS_READ_B32: op=0x36 (LLVM DSInstructions.td), vdst = LDS[vaddr + off]
         self.emit(0xD8000000 | (0x36 << 18) | (off & 0xFFFF), ((vdst & 0xFF) << 24) | (vaddr & 0xFF))
 
-    # --- FLAT/GLOBAL (1101_11 [op:7] [seg=2:2] [glc:1] [slc:1] [off:12]) ---
-    def _global(self, op, vdst, vaddr, vdata, saddr, off=0, glc=0):
-        dw0 = 0xDC008000 | ((op & 0x7F) << 18) | ((glc & 1) << 16) | (off & 0xFFF)
+    # --- FLAT/GLOBAL (GFX10: seg=2@14, glc@16, off:12; GFX11: seg=2@16, glc@14, off:13) ---
+    def _global(self, op10, op11, vdst, vaddr, vdata, saddr, off=0, glc=0):
+        if self.arch == "gfx11":
+            dw0 = 0xDC020000 | ((op11 & 0x7F) << 18) | ((glc & 1) << 14) | (off & 0x1FFF)
+        else:
+            dw0 = 0xDC008000 | ((op10 & 0x7F) << 18) | ((glc & 1) << 16) | (off & 0xFFF)
         dw1 = ((vdst & 0xFF) << 24) | ((saddr & 0x7F) << 16) | ((vdata & 0xFF) << 8) | (vaddr & 0xFF)
         self.emit(dw0, dw1)
     def global_load_dword(self, vdst, vaddr, saddr, off=0):
-        self._global(0x0C, vdst, vaddr, 0, saddr, off, 0)
+        self._global(0x0C, 0x14, vdst, vaddr, 0, saddr, off, 0)
     def global_load_dwordx2(self, vdst, vaddr, saddr, off=0):
-        self._global(0x0D, vdst, vaddr, 0, saddr, off, 0)
+        self._global(0x0D, 0x15, vdst, vaddr, 0, saddr, off, 0)
     def global_load_dwordx4(self, vdst, vaddr, saddr, off=0):
-        self._global(0x0E, vdst, vaddr, 0, saddr, off, 0)
+        self._global(0x0E, 0x17, vdst, vaddr, 0, saddr, off, 0)
     def global_store_dword(self, vaddr, vdata, saddr, off=0, glc=1):
-        self._global(0x1C, 0, vaddr, vdata, saddr, off, glc)
+        self._global(0x1C, 0x1A, 0, vaddr, vdata, saddr, off, glc)
     def global_store_dwordx2(self, vaddr, vdata, saddr, off=0, glc=1):
-        self._global(0x1D, 0, vaddr, vdata, saddr, off, glc)
+        self._global(0x1D, 0x1B, 0, vaddr, vdata, saddr, off, glc)
     def global_store_dwordx4(self, vaddr, vdata, saddr, off=0, glc=1):
-        self._global(0x1E, 0, vaddr, vdata, saddr, off, glc)
+        self._global(0x1E, 0x1D, 0, vaddr, vdata, saddr, off, glc)
 
     # --- SMEM ---
     def s_load_dword(self, sdst, sbase, soff, off=0):
@@ -274,9 +288,13 @@ class Scoreboard:
                 if self.busy.get(k, (None,))[0] == lpc:
                     del self.busy[k]
 
-    def waitcnt(self, simm):
-        vmcnt = (simm & 0xF) | (((simm >> 14) & 3) << 4)
-        lgkmcnt = (simm >> 8) & 0x3F
+    def waitcnt(self, simm, arch="gfx10"):
+        if arch == "gfx11":
+            vmcnt = (simm >> 10) & 0x3F
+            lgkmcnt = (simm >> 4) & 0x3F
+        else:
+            vmcnt = (simm & 0xF) | (((simm >> 14) & 3) << 4)
+            lgkmcnt = (simm >> 8) & 0x3F
         if len(self.vm) > vmcnt:
             n = len(self.vm) - vmcnt
             self._retire(self.vm[:n])

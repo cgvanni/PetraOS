@@ -79,6 +79,8 @@ static u64 s_disp_row_bytes;
 static u64 s_disp_fb_bytes;
 static u64 s_native_fb_bytes;
 static u64 s_disp_buf_mc[2];        /* GPU MC addresses for double-buffered native scanout */
+static u64 s_disp_buf1_alloc_mc;    /* High-VRAM buf1 alloc when fb exceeds 60 MB GOP zone */
+static u64 s_disp_buf1_alloc_bytes;
 static u64 s_disp_log_mc;           /* VRAM MC address of logical compositor surface (scaled modes) */
 static u64 s_disp_log_bytes;
 static u64 s_disp_wp_mc;            /* VRAM MC address of resident wallpaper */
@@ -351,14 +353,25 @@ static void comp_upload_u8_lut_as_u32(u64 stage_off, const u8 *src, usize count)
 static void comp_upload_shaders_and_luts(const GpuDispLuts *luts)
 {
     stage_zero_vram(STAGE_COMP_CODE_OFF, COMP_SHADER_TOTAL_BYTES);
-    stage_memcpy_to_vram(COMP_SH_BLIT_OFF,    k_gfx1030_wm_blit_rect,    sizeof k_gfx1030_wm_blit_rect);
-    stage_memcpy_to_vram(COMP_SH_SHADOW_OFF,  k_gfx1030_wm_shadow_rect,  sizeof k_gfx1030_wm_shadow_rect);
-    stage_memcpy_to_vram(COMP_SH_ROUNDED_OFF, k_gfx1030_wm_rounded_edge, sizeof k_gfx1030_wm_rounded_edge);
-    stage_memcpy_to_vram(COMP_SH_ALPHA_OFF,   k_gfx1030_wm_alpha_rect,   sizeof k_gfx1030_wm_alpha_rect);
-    stage_memcpy_to_vram(COMP_SH_CURSOR_OFF,  k_gfx1030_wm_cursor_blend, sizeof k_gfx1030_wm_cursor_blend);
-    stage_memcpy_to_vram(COMP_SH_CAP_Y_OFF,   k_gfx1030_wm_capture_y,    sizeof k_gfx1030_wm_capture_y);
-    stage_memcpy_to_vram(COMP_SH_CAP_UV_OFF,  k_gfx1030_wm_capture_uv,   sizeof k_gfx1030_wm_capture_uv);
-    stage_memcpy_to_vram(COMP_SH_SCALE_OFF,   k_gfx1030_wm_scale_blit,   sizeof k_gfx1030_wm_scale_blit);
+    if (s_regs.is_gfx11) {
+        stage_memcpy_to_vram(COMP_SH_BLIT_OFF,    k_gfx1103_wm_blit_rect,    sizeof k_gfx1103_wm_blit_rect);
+        stage_memcpy_to_vram(COMP_SH_SHADOW_OFF,  k_gfx1103_wm_shadow_rect,  sizeof k_gfx1103_wm_shadow_rect);
+        stage_memcpy_to_vram(COMP_SH_ROUNDED_OFF, k_gfx1103_wm_rounded_edge, sizeof k_gfx1103_wm_rounded_edge);
+        stage_memcpy_to_vram(COMP_SH_ALPHA_OFF,   k_gfx1103_wm_alpha_rect,   sizeof k_gfx1103_wm_alpha_rect);
+        stage_memcpy_to_vram(COMP_SH_CURSOR_OFF,  k_gfx1103_wm_cursor_blend, sizeof k_gfx1103_wm_cursor_blend);
+        stage_memcpy_to_vram(COMP_SH_CAP_Y_OFF,   k_gfx1103_wm_capture_y,    sizeof k_gfx1103_wm_capture_y);
+        stage_memcpy_to_vram(COMP_SH_CAP_UV_OFF,  k_gfx1103_wm_capture_uv,   sizeof k_gfx1103_wm_capture_uv);
+        stage_memcpy_to_vram(COMP_SH_SCALE_OFF,   k_gfx1103_wm_scale_blit,   sizeof k_gfx1103_wm_scale_blit);
+    } else {
+        stage_memcpy_to_vram(COMP_SH_BLIT_OFF,    k_gfx1030_wm_blit_rect,    sizeof k_gfx1030_wm_blit_rect);
+        stage_memcpy_to_vram(COMP_SH_SHADOW_OFF,  k_gfx1030_wm_shadow_rect,  sizeof k_gfx1030_wm_shadow_rect);
+        stage_memcpy_to_vram(COMP_SH_ROUNDED_OFF, k_gfx1030_wm_rounded_edge, sizeof k_gfx1030_wm_rounded_edge);
+        stage_memcpy_to_vram(COMP_SH_ALPHA_OFF,   k_gfx1030_wm_alpha_rect,   sizeof k_gfx1030_wm_alpha_rect);
+        stage_memcpy_to_vram(COMP_SH_CURSOR_OFF,  k_gfx1030_wm_cursor_blend, sizeof k_gfx1030_wm_cursor_blend);
+        stage_memcpy_to_vram(COMP_SH_CAP_Y_OFF,   k_gfx1030_wm_capture_y,    sizeof k_gfx1030_wm_capture_y);
+        stage_memcpy_to_vram(COMP_SH_CAP_UV_OFF,  k_gfx1030_wm_capture_uv,   sizeof k_gfx1030_wm_capture_uv);
+        stage_memcpy_to_vram(COMP_SH_SCALE_OFF,   k_gfx1030_wm_scale_blit,   sizeof k_gfx1030_wm_scale_blit);
+    }
 
     stage_zero_vram(STAGE_COMP_LUT_OFF, 0x6400);
     if (luts) {
@@ -858,14 +871,13 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
     if (!back_px || !width || !height || pitch < width) return 0;
     if (!g_boot.fb_bgr) return 0;
     if (!amdgpu_hw_probe()) return 0;
-    if (!s_hw_info.is_navi21) return 0;
+    if (!s_hw_info.is_supported) return 0;
     if (g_boot.fb_base != s_hw_info.vram_bar) return 0;
 
     u64 row_bytes = (u64)pitch * 4ull;
     u64 fb_bytes  = row_bytes * (u64)height;
     u64 buf1_off  = (fb_bytes + 0xFFFFFull) & ~0xFFFFFull; /* 1 MB aligned */
-    if (fb_bytes == 0 || fb_bytes > WM_GART_MAX_BYTES) return 0;
-    if (buf1_off + fb_bytes > DISP_VRAM_LIMIT) return 0;
+    if (fb_bytes == 0 || fb_bytes > (128ull << 20)) return 0;
 
     kmutex_lock(&s_gpu_mtx);
     if (s_disp_active) {
@@ -884,23 +896,14 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
-    if (buf0_mc < s_fb_start || (buf0_mc - s_fb_start) + buf1_off + fb_bytes > DISP_VRAM_LIMIT) {
+    if (buf0_mc < s_fb_start || (buf0_mc - s_fb_start) + fb_bytes > DISP_VRAM_LIMIT) {
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
 
-    /* Bring up GART -> PSP -> SDMA0 -> MEC0 + live VRAM allocators under s_gpu_mtx. */
-    if (!amdgpu_setup_gart()) {
-        kmutex_unlock(&s_gpu_mtx);
-        return 0;
-    }
-    if (!s_psp_booted && ip_r32(HWID_GC, 0, SDMA0_UCODE_CHECKSUM) == 0) {
-        if (!amdgpu_cmd_pspboot()) {
-            kmutex_unlock(&s_gpu_mtx);
-            return 0;
-        }
-    }
-    if (!amdgpu_sdma0_init() || !amdgpu_mec0_init() || !amdgpu_live_allocators_init()) {
+    /* Bring up PSP + GART + GC common + SDMA0 + MEC0 + live VRAM allocators (handles
+       both Navi 21 GART-first and Phoenix PSP+SMU-first bring-up order). */
+    if (!amdgpu_live_ensure(0)) {
         kmutex_unlock(&s_gpu_mtx);
         return 0;
     }
@@ -932,7 +935,40 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
         }
     }
     u64 wp_mc = s_disp_wp_mc;
-    u64 buf1_mc = buf0_mc + buf1_off;
+
+    /* Place backbuffer buf1 in the 0..60 MB GOP zone when it fits (1440p/UWQHD);
+       for 4K+ framebuffers, allocate a 1 MB-aligned scanout buffer in high VRAM
+       while keeping buf0 untouched at UEFI GOP so restore_gop stays instant. */
+    int buf1_fresh = 0;
+    u64 buf1_mc = 0;
+    if ((buf0_mc - s_fb_start) + buf1_off + fb_bytes <= DISP_VRAM_LIMIT) {
+        buf1_mc = buf0_mc + buf1_off;
+    } else {
+        if (s_disp_buf1_alloc_mc && s_disp_buf1_alloc_bytes < buf1_off) {
+            disp_vram_free_locked(s_disp_buf1_alloc_mc, s_disp_buf1_alloc_bytes);
+            s_disp_buf1_alloc_mc = 0;
+            s_disp_buf1_alloc_bytes = 0;
+        }
+        if (!s_disp_buf1_alloc_mc) {
+            u64 b1_off = 0;
+            if ((s_live_vram_hi && vram_alloc(s_live_vram_hi, buf1_off, 1ull << 20, &b1_off)) ||
+                (s_live_vram_vis && vram_alloc(s_live_vram_vis, buf1_off, 1ull << 20, &b1_off))) {
+                s_disp_buf1_alloc_mc = s_fb_start + b1_off;
+                s_disp_buf1_alloc_bytes = buf1_off;
+                buf1_fresh = 1;
+            } else {
+                if (wp_fresh) {
+                    disp_vram_free_locked(s_disp_wp_mc, s_disp_wp_bytes);
+                    s_disp_wp_mc = 0;
+                    s_disp_wp_bytes = 0;
+                }
+                kmutex_unlock(&s_gpu_mtx);
+                kprintf("amdgpu: disp_init: buf1 VRAM alloc failed (%llu B); staying on CPU framebuffer\n", buf1_off);
+                return 0;
+            }
+        }
+        buf1_mc = s_disp_buf1_alloc_mc;
+    }
     kmutex_unlock(&s_gpu_mtx);
 
     /* Upload wallpaper once to VRAM and prime buf1 from back_px via SDMA0. */
@@ -942,45 +978,29 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
         ok = disp_sdma_h2d_locked_gart(buf1_mc, back_px, fb_bytes);
     kmutex_unlock(&s_disp_gart_mtx);
 
+    int free_buf1_on_fail = buf1_fresh;
     if (!ok) {
-        if (wp_fresh && !s_disp_sdma_pending) {
-            kmutex_lock(&s_gpu_mtx);
-            disp_vram_free_locked(s_disp_wp_mc, s_disp_wp_bytes);
-            s_disp_wp_mc = 0;
-            s_disp_wp_bytes = 0;
-            kmutex_unlock(&s_gpu_mtx);
-        }
-        return 0;
+        if (s_disp_sdma_pending)
+            return 0;
+        goto fail_cleanup;
     }
 
     u32 hz = dcn3_measure_hz(otg);
 
     /* Verify one real VSync flip (buf0 -> buf1 -> buf0) before committing to GPU mode. */
     dcn3_program_flip(pipe, buf1_mc, 0);
-    if (!dcn3_wait_flip_target(pipe, otg, vtot, hz, buf1_mc, 100)) {
+    if (!dcn3_wait_flip_target(pipe, otg, vtot, hz, buf1_mc, 150)) {
         dcn3_program_flip(pipe, buf0_mc, 1);
-        if (wp_fresh) {
-            kmutex_lock(&s_gpu_mtx);
-            disp_vram_free_locked(s_disp_wp_mc, s_disp_wp_bytes);
-            s_disp_wp_mc = 0;
-            s_disp_wp_bytes = 0;
-            kmutex_unlock(&s_gpu_mtx);
-        }
+        free_buf1_on_fail = buf1_fresh && dcn3_wait_flip_target(pipe, otg, vtot, hz, buf0_mc, 50);
         kprintf("amdgpu: DCN3 test flip to buf1 timed out; staying on CPU framebuffer\n");
-        return 0;
+        goto fail_cleanup;
     }
     dcn3_program_flip(pipe, buf0_mc, 0);
-    if (!dcn3_wait_flip_target(pipe, otg, vtot, hz, buf0_mc, 100)) {
+    if (!dcn3_wait_flip_target(pipe, otg, vtot, hz, buf0_mc, 150)) {
         dcn3_program_flip(pipe, buf0_mc, 1);
-        if (wp_fresh) {
-            kmutex_lock(&s_gpu_mtx);
-            disp_vram_free_locked(s_disp_wp_mc, s_disp_wp_bytes);
-            s_disp_wp_mc = 0;
-            s_disp_wp_bytes = 0;
-            kmutex_unlock(&s_gpu_mtx);
-        }
+        free_buf1_on_fail = buf1_fresh && dcn3_wait_flip_target(pipe, otg, vtot, hz, buf0_mc, 50);
         kprintf("amdgpu: DCN3 test flip back to buf0 timed out; staying on CPU framebuffer\n");
-        return 0;
+        goto fail_cleanup;
     }
 
     s_disp_pipe         = pipe;
@@ -1017,6 +1037,23 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
             pipe, otg, width, height, pitch, hz, buf0_mc, buf1_mc);
     dcn3_discover_modes();
     return 1;
+
+fail_cleanup:
+    if (wp_fresh || free_buf1_on_fail) {
+        kmutex_lock(&s_gpu_mtx);
+        if (wp_fresh) {
+            disp_vram_free_locked(s_disp_wp_mc, s_disp_wp_bytes);
+            s_disp_wp_mc = 0;
+            s_disp_wp_bytes = 0;
+        }
+        if (free_buf1_on_fail) {
+            disp_vram_free_locked(s_disp_buf1_alloc_mc, s_disp_buf1_alloc_bytes);
+            s_disp_buf1_alloc_mc = 0;
+            s_disp_buf1_alloc_bytes = 0;
+        }
+        kmutex_unlock(&s_gpu_mtx);
+    }
+    return 0;
 }
 
 int amdgpu_disp_is_active(void)
@@ -2096,6 +2133,12 @@ static void dcn3_save_orig_regs(u32 otg, u32 fe)
 static void dcn3_discover_modes(void)
 {
     if (s_modes_probed || !s_disp_active) return;
+    /* DCN 3.0 DP AUX/DIG/DCCG refresh-rate switching is Navi 21 only; keep DCN 3.1.4
+       strictly HUBPREQ surface-flip only on the active UEFI mode. */
+    if (!s_hw_info.is_navi21) {
+        s_modes_probed = 1;
+        return;
+    }
     kmutex_lock(&s_aux_mtx);
     if (s_modes_probed || !s_disp_active) {
         kmutex_unlock(&s_aux_mtx);
@@ -2902,7 +2945,7 @@ int amdgpu_disp_get_rates(u32 *out_rates, int max_rates)
 
 int amdgpu_disp_set_refresh(u32 target_hz)
 {
-    if (!s_disp_active || target_hz < 24u || target_hz > 360u) return 0;
+    if (!s_disp_active || !s_hw_info.is_navi21 || target_hz < 24u || target_hz > 360u) return 0;
     /* DISP-3: global lock order is always smu_enter() BEFORE s_disp_mtx. */
     smu_enter();
     kmutex_lock(&s_disp_mtx);
@@ -3061,7 +3104,7 @@ void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize li
     if (s_disp_active)
         dcn3_discover_modes();
     if (mon_out && mon_cap)
-        kstrlcpy(mon_out, s_mon_name[0] ? s_mon_name : (s_disp_active ? "DisplayPort Monitor" : "UEFI GOP Display"), mon_cap);
+        kstrlcpy(mon_out, s_mon_name[0] ? s_mon_name : (s_disp_active ? (s_hw_info.is_phoenix ? "AMD Radeon Display" : "DisplayPort Monitor") : "UEFI GOP Display"), mon_cap);
     if (link_out && link_cap) {
         if (s_disp_active && s_dp_link_rate_khz && s_dp_lanes) {
             const char *rn = "DP";
@@ -3070,13 +3113,15 @@ void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize li
             else if (s_dp_link_rate_khz == 540000u) rn = "HBR2";
             else if (s_dp_link_rate_khz == 810000u) rn = "HBR3";
             ksnprintf(link_out, link_cap, "DisplayPort %s x%u (DCN 3.0)", rn, s_dp_lanes);
+        } else if (s_disp_active && s_hw_info.is_phoenix) {
+            kstrlcpy(link_out, "DCN 3.1.4 (UEFI Mode)", link_cap);
         } else {
             kstrlcpy(link_out, "UEFI GOP Framebuffer", link_cap);
         }
     }
     if (native_w)  *native_w  = s_native_w ? s_native_w : (u32)g_boot.fb_width;
     if (native_h)  *native_h  = s_native_h ? s_native_h : (u32)g_boot.fb_height;
-    if (native_hz) *native_hz = s_orig_regs.valid ? s_orig_regs.hz : 60u;
+    if (native_hz) *native_hz = s_orig_regs.valid ? s_orig_regs.hz : amdgpu_disp_hz();
 }
 
 int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)

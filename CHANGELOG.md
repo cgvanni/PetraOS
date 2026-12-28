@@ -2,6 +2,8 @@
 
 ## PetraOS 0.5.4-dev
 
+- Completed AMD Radeon 780M graphics support, including the GPU desktop
+  compositor, Vulkan, and Direct3D games.
 - Added Wi-Fi support for MediaTek MT7922 / AMD RZ616 wireless cards (2.4 GHz
   and 5 GHz). Firmware is downloaded by `prep_baremetal.py --wifi`.
 - Fixed Vulkan games slowing down and showing torn or leftover images when

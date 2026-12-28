@@ -45,6 +45,8 @@ void amdgpu_fill_regmap(AmdRegMap *m, int is_gfx11, u8 gc_rev)
         m->has_hdp_rdcache_inv     = 1;
         m->has_vm_id_aper          = 1;
         m->mp0_base_idx            = 0;
+        m->mp1_base_idx            = 0;
+        m->mmhub_base_idx          = 0;
         m->dcn_num_pipes           = 6;
         m->grbm_gfx_cntl_base      = 0; m->grbm_gfx_cntl      = GC_GRBM_GFX_CNTL;
         m->cp_mec_cntl_base        = 0; m->cp_mec_cntl        = GC_CP_MEC_CNTL;
@@ -86,13 +88,21 @@ void amdgpu_fill_regmap(AmdRegMap *m, int is_gfx11, u8 gc_rev)
         m->mc_vm_sys_aper_lo       = GC_MC_VM_SYS_APER_LO;
         m->mc_vm_sys_aper_hi       = GC_MC_VM_SYS_APER_HI;
         m->mc_vm_l1_tlb_cntl       = GC_MC_VM_L1_TLB_CNTL;
+        m->mmhub_fb_loc_base       = MMHUB_MC_VM_FB_LOC_BASE;
+        m->mmhub_fb_loc_top        = MMHUB_MC_VM_FB_LOC_TOP;
+        m->mmhub_fb_offset         = MMHUB_MC_VM_FB_OFFSET;
+        m->mmhub_vm_l2_cntl        = MMHUB_VM_L2_CNTL;
+        m->mmhub_vm_ctx0_cntl      = MMHUB_VM_CONTEXT0_CNTL;
+        m->nbio_bif_fb_en          = NBIO_BIF_FB_EN;
     } else {
-        /* Phoenix / Hawk Point (GC 11.0.1 & 11.0.4 / GFXHUB 3.0.3 / PSP 13.0.4/11 / DCN 3.1.4) */
+        /* Phoenix / Hawk Point (GC 11.0.1 & 11.0.4 / GFXHUB 3.0.3 / MMHUB 3.0.1 / PSP 13.0.4/11 / DCN 3.1.4) */
         m->is_gfx11                = 1;
-        m->use_rs64                = 1;
+        m->use_rs64                = 0; /* enabled dynamically when PFP fw is v2.0 RS64 */
         m->has_hdp_rdcache_inv     = 0;
-        m->has_vm_id_aper          = 0;
+        m->has_vm_id_aper          = 1;
         m->mp0_base_idx            = 1;
+        m->mp1_base_idx            = 1;
+        m->mmhub_base_idx          = 1;
         m->dcn_num_pipes           = 4;
         m->grbm_gfx_cntl_base      = 1; m->grbm_gfx_cntl      = GC11_GRBM_GFX_CNTL;
         m->cp_mec_cntl_base        = 1; m->cp_mec_cntl        = GC11_CP_MEC_CNTL;
@@ -136,6 +146,12 @@ void amdgpu_fill_regmap(AmdRegMap *m, int is_gfx11, u8 gc_rev)
         m->mc_vm_sys_aper_lo       = GC11_MC_VM_SYS_APER_LO;
         m->mc_vm_sys_aper_hi       = GC11_MC_VM_SYS_APER_HI;
         m->mc_vm_l1_tlb_cntl       = GC11_MC_VM_L1_TLB_CNTL;
+        m->mmhub_fb_loc_base       = MMHUB3_MC_VM_FB_LOC_BASE;
+        m->mmhub_fb_loc_top        = MMHUB3_MC_VM_FB_LOC_TOP;
+        m->mmhub_fb_offset         = MMHUB3_MC_VM_FB_OFFSET;
+        m->mmhub_vm_l2_cntl        = MMHUB3_VM_L2_CNTL;
+        m->mmhub_vm_ctx0_cntl      = MMHUB3_VM_CONTEXT0_CNTL;
+        m->nbio_bif_fb_en          = NBIO77_BIF_FB_EN;
     }
 }
 
@@ -498,11 +514,28 @@ int vram_free(AmdVramAlloc *a, u64 addr, u64 size)
 
 /* ------------------------------------------- 4-level GFX10.3 GPUVM */
 
+/* Flush CPU WB cache lines for host-RAM GPU page tables on Phoenix APUs, where
+ * GFXHUB 3.0 UTCL2 page-table walks do not snoop dirty WB CPU cache lines. */
+void amdgpu_clflush_pt_range(const void *va, usize bytes)
+{
+    if (!s_hw_info.is_phoenix || !va || !bytes) return;
+    const u8 *p = (const u8 *)((u64)va & ~63ull);
+    const u8 *end = (const u8 *)va + bytes;
+    while (p < end) {
+        _mm_clflush(p);
+        p += 64;
+    }
+    _mm_mfence();
+}
+
 /* Allocate one zeroed 4 KB page-table page (preferring RAM >= 4 GB). */
 static u64 *gpuvm_alloc_pt(AmdGpuVm *vm, u64 *pa_out)
 {
     u64 *va = (u64 *)dma_alloc(1, 1, DMA_HIGH | DMA_ZERO, pa_out);
-    if (va) vm->tables_alloc++;
+    if (va) {
+        amdgpu_clflush_pt_range(va, GPU_PAGE_SIZE);
+        vm->tables_alloc++;
+    }
     return va;
 }
 
@@ -550,6 +583,7 @@ static u64 *gpuvm_walk(AmdGpuVm *vm, u64 gpu_va, int create)
             if (!cva) return NULL;
             /* PDE lives in host system RAM (SYSTEM | SNOOPED | VALID). */
             t[idx] = (cpa & GPU_PTE_ADDR_MASK) | GPU_PTE_VALID | GPU_PTE_SYSTEM | GPU_PTE_SNOOPED;
+            amdgpu_clflush_pt_range(&t[idx], sizeof(u64));
         }
         t = (u64 *)mm_phys_to_va(t[idx] & GPU_PTE_ADDR_MASK);
     }
@@ -592,6 +626,7 @@ int gpuvm_map_vram(AmdGpuVm *vm, u64 gpu_va, u64 vram_pa, u64 npages, u64 flags)
         u64 pte_bits = pte_base | GPU_PTE_FRAG(frag);
         for (u64 j = 0; j < blk; j++)
             ptb_slot[j] = ((pa + j * GPU_PAGE_SIZE) & GPU_PTE_ADDR_MASK) | pte_bits;
+        amdgpu_clflush_pt_range(ptb_slot, (usize)(blk * sizeof(u64)));
         i += blk;
     }
     _mm_sfence();
@@ -602,13 +637,21 @@ int gpuvm_map_host(AmdGpuVm *vm, u64 gpu_va, u64 host_pa, u64 npages, u64 flags)
 {
     if ((gpu_va & 0xFFF) || (host_pa & 0xFFF) || !npages) return 0;
     u64 pte_bits = (flags & ~GPU_PTE_ADDR_MASK) | GPU_PTE_VALID | GPU_PTE_SYSTEM | GPU_PTE_SNOOPED;
-    for (u64 i = 0; i < npages; i++) {
-        u64 *e = gpuvm_walk(vm, gpu_va + i * GPU_PAGE_SIZE, 1);
+    u64 i = 0;
+    while (i < npages) {
+        u64 va = gpu_va + i * GPU_PAGE_SIZE;
+        u64 slot = (va >> 12) & 511ull;
+        u64 chunk = 512ull - slot;
+        if (chunk > npages - i) chunk = npages - i;
+        u64 *e = gpuvm_walk(vm, va, 1);
         if (!e) {
             gpuvm_unmap(vm, gpu_va, i);
             return 0;
         }
-        *e = ((host_pa + i * GPU_PAGE_SIZE) & GPU_PTE_ADDR_MASK) | pte_bits;
+        for (u64 j = 0; j < chunk; j++)
+            e[j] = ((host_pa + (i + j) * GPU_PAGE_SIZE) & GPU_PTE_ADDR_MASK) | pte_bits;
+        amdgpu_clflush_pt_range(e, (usize)(chunk * sizeof(u64)));
+        i += chunk;
     }
     _mm_sfence();
     return 1;
@@ -618,18 +661,28 @@ int gpuvm_map_user(AmdGpuVm *vm, u64 gpu_va, u64 *as, u64 user_va, u64 npages, u
 {
     if ((gpu_va & 0xFFF) || (user_va & 0xFFF) || !npages) return 0;
     u64 pte_bits = (flags & ~GPU_PTE_ADDR_MASK) | GPU_PTE_VALID | GPU_PTE_SYSTEM | GPU_PTE_SNOOPED;
-    for (u64 i = 0; i < npages; i++) {
-        u64 hpa = vm_virt_to_phys(as, user_va + i * GPU_PAGE_SIZE);
-        if (!hpa) {
-            gpuvm_unmap(vm, gpu_va, i);
-            return 0;
-        }
-        u64 *e = gpuvm_walk(vm, gpu_va + i * GPU_PAGE_SIZE, 1);
+    u64 i = 0;
+    while (i < npages) {
+        u64 va = gpu_va + i * GPU_PAGE_SIZE;
+        u64 slot = (va >> 12) & 511ull;
+        u64 chunk = 512ull - slot;
+        if (chunk > npages - i) chunk = npages - i;
+        u64 *e = gpuvm_walk(vm, va, 1);
         if (!e) {
             gpuvm_unmap(vm, gpu_va, i);
             return 0;
         }
-        *e = (hpa & GPU_PTE_ADDR_MASK) | pte_bits;
+        for (u64 j = 0; j < chunk; j++) {
+            u64 hpa = vm_virt_to_phys(as, user_va + (i + j) * GPU_PAGE_SIZE);
+            if (!hpa) {
+                if (j) amdgpu_clflush_pt_range(e, (usize)(j * sizeof(u64)));
+                gpuvm_unmap(vm, gpu_va, i + j);
+                return 0;
+            }
+            e[j] = (hpa & GPU_PTE_ADDR_MASK) | pte_bits;
+        }
+        amdgpu_clflush_pt_range(e, (usize)(chunk * sizeof(u64)));
+        i += chunk;
     }
     _mm_sfence();
     return 1;
@@ -647,6 +700,7 @@ void gpuvm_unmap(AmdGpuVm *vm, u64 gpu_va, u64 npages)
         u64 *e = gpuvm_walk(vm, va, 0);
         if (e) {
             for (u64 j = 0; j < chunk; j++) e[j] = 0;
+            amdgpu_clflush_pt_range(e, (usize)(chunk * sizeof(u64)));
         }
         i += chunk;
     }
@@ -910,9 +964,35 @@ int amdgpu_stage_init(void)
     if (!amdgpu_hw_probe() || !s_ip_valid || !s_hw_info.vram_bar ||
         s_hw_info.vram_size < VRAM_STAGE_OFF + VRAM_STAGE_SIZE)
         return 0;
-    u32 fb_lo = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_base) & 0x00FFFFFFu;
-    u32 fb_hi = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top)  & 0x00FFFFFFu;
-    u32 fb_off = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_offset)  & 0x00FFFFFFu;
+    u32 fb_lo = 0, fb_hi = 0, fb_off = 0;
+    if (s_regs.is_gfx11) {
+        /* On Phoenix APUs, GFX/GFXHUB is powered off until PSP + SMU EnableGfxImu
+         * brings it up; read VRAM MC base/top/offset from always-on MMHUB 3.0.1
+         * (matching Linux gmc_v11_0_mc_init / mmhub_v3_0_1_get_fb_location). */
+        u32 r_lo  = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_base);
+        u32 r_hi  = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_top);
+        u32 r_off = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_offset);
+        if (r_lo != 0xFFFFFFFFu && r_hi != 0xFFFFFFFFu && r_off != 0xFFFFFFFFu) {
+            fb_lo  = r_lo  & 0x00FFFFFFu;
+            fb_hi  = r_hi  & 0x00FFFFFFu;
+            fb_off = r_off & 0x00FFFFFFu;
+        }
+    }
+    if (fb_hi <= fb_lo) {
+        u32 r_lo  = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_base);
+        u32 r_hi  = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top);
+        u32 r_off = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_offset);
+        if (r_lo != 0xFFFFFFFFu && r_hi != 0xFFFFFFFFu && r_off != 0xFFFFFFFFu) {
+            fb_lo  = r_lo  & 0x00FFFFFFu;
+            fb_hi  = r_hi  & 0x00FFFFFFu;
+            fb_off = r_off & 0x00FFFFFFu;
+        }
+    }
+    if (fb_hi <= fb_lo) {
+        kprintf("amdgpu: stage_init failed: invalid FB_LOCATION (lo=0x%x hi=0x%x off=0x%x)\n",
+                fb_lo, fb_hi, fb_off);
+        return 0;
+    }
     s_fb_start = (u64)fb_lo << 24;
     s_fb_end   = (((u64)fb_hi + 1ull) << 24) - 1ull;
     s_vram_base_off = (u64)fb_off << 24;
@@ -1063,6 +1143,12 @@ int amdgpu_hw_probe(void)
         const AmdDiscIp *mp0 = amdgpu_find_ip(HWID_MP0, 0);
         if (mp0)
             s_regs.mp0_base_idx = (mp0->major >= 13u && mp0->num_bases > 1u) ? 1 : 0;
+        const AmdDiscIp *mp1 = amdgpu_find_ip(HWID_MP1, 0);
+        if (mp1)
+            s_regs.mp1_base_idx = (mp1->major >= 13u && mp1->num_bases > 1u) ? 1 : 0;
+        const AmdDiscIp *mmhub = amdgpu_find_ip(HWID_MMHUB, 0);
+        if (mmhub)
+            s_regs.mmhub_base_idx = (mmhub->major >= 3u && mmhub->num_bases > 1u) ? 1 : 0;
     }
     s_hw_ok = 1;
     return 1;
@@ -1189,10 +1275,10 @@ void amdgpu_cmd_regdump(void)
         return;
     }
 
-    /* NBIO v3.3 (base[2]) */
+    /* NBIO (base[2]) */
     kprintf("    NBIO(b2): DB_APER_EN=0x%08x  FB_EN=0x%08x  HDP_FLUSH=0x%08x  SDMA0_DB_RANGE=0x%08x\n",
             ip_r32(HWID_NBIF, 2, NBIO_RCC_DOORBELL_APER_EN),
-            ip_r32(HWID_NBIF, 2, NBIO_BIF_FB_EN),
+            ip_r32(HWID_NBIF, 2, s_regs.nbio_bif_fb_en),
             ip_r32(HWID_NBIF, 2, NBIO_HDP_FLUSH_CNTL),
             ip_r32(HWID_NBIF, 2, NBIO_SDMA0_DOORBELL_RANGE));
 
@@ -1205,8 +1291,8 @@ void amdgpu_cmd_regdump(void)
     kprintf("    MP0(KM):  WPTR(67)=0x%08x  RPTR(68)=0x%08x  MP1(SMU): MSG66=0x%08x  RESP90=0x%08x\n",
             ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_67),
             ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_68),
-            ip_r32(HWID_MP1, 0, MP1_C2PMSG_66),
-            ip_r32(HWID_MP1, 0, MP1_C2PMSG_90));
+            ip_r32(HWID_MP1, s_regs.mp1_base_idx, MP1_C2PMSG_66),
+            ip_r32(HWID_MP1, s_regs.mp1_base_idx, MP1_C2PMSG_90));
 
     /* GFXHUB / GCVM */
     u32 fb_lo = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_base);
@@ -1226,13 +1312,22 @@ void amdgpu_cmd_regdump(void)
             ip_r32(HWID_GC, 0, GC_VM_L2_CNTL),
             ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl),
             vf.status, vf.vmid, vf.fault_addr);
+    kprintf("    GCVM2:    L2_C3=0x%08x  L2_C4=0x%08x  L2_C5=0x%08x  CTX1_CNTL=0x%08x  CTX1_PTB=0x%08x_%08x\n",
+            ip_r32(HWID_GC, 0, GC_VM_L2_CNTL3),
+            ip_r32(HWID_GC, 0, GC_VM_L2_CNTL4),
+            ip_r32(HWID_GC, 0, s_regs.vm_l2_cntl5),
+            ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl + 1u),
+            ip_r32(HWID_GC, 0, s_regs.vm_ctx0_ptb_hi + 2u),
+            ip_r32(HWID_GC, 0, s_regs.vm_ctx0_ptb_lo + 2u));
 
     /* MMHUB */
-    kprintf("    MMHUB:    FB_BASE=0x%08x  FB_TOP=0x%08x  L2_CNTL=0x%08x  CTX0_CNTL=0x%08x\n",
-            ip_r32(HWID_MMHUB, 0, MMHUB_MC_VM_FB_LOC_BASE),
-            ip_r32(HWID_MMHUB, 0, MMHUB_MC_VM_FB_LOC_TOP),
-            ip_r32(HWID_MMHUB, 0, MMHUB_VM_L2_CNTL),
-            ip_r32(HWID_MMHUB, 0, MMHUB_VM_CONTEXT0_CNTL));
+    u32 mm_lo = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_base);
+    u32 mm_hi = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_top);
+    u32 mm_off = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_offset);
+    kprintf("    MMHUB:    FB_BASE=0x%08x (0x%llx)  FB_TOP=0x%08x  FB_OFF=0x%08x  L2=0x%08x  CTX0=0x%08x\n",
+            mm_lo, (u64)(mm_lo & 0xFFFFFFu) << 24, mm_hi, mm_off,
+            ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_vm_l2_cntl),
+            ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_vm_ctx0_cntl));
 
     /* GC / RLC / SDMA0 */
     kprintf("    GC/RLC:   GRBM_STAT=0x%08x  GRBM_STAT2=0x%08x  RLC_CNTL=0x%08x  RLC_STAT=0x%08x\n",

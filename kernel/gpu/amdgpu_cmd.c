@@ -457,10 +457,13 @@ int amdgpu_selftest(void)
         amdgpu_fill_regmap(&rm10, 0, 0);
         amdgpu_fill_regmap(&rm11_1, 1, 1);
         amdgpu_fill_regmap(&rm11_4, 1, 4);
-        if (rm10.is_gfx11 != 0 || rm10.mp0_base_idx != 0 || rm10.dcn_num_pipes != 6 ||
+        if (rm10.is_gfx11 != 0 || rm10.mp0_base_idx != 0 || rm10.mp1_base_idx != 0 ||
+            rm10.mmhub_base_idx != 0 || rm10.dcn_num_pipes != 6 ||
             rm10.vm_ctx0_cntl != GC_VM_CONTEXT0_CNTL || rm10.rlc_bootload_status != GC_RLC_BOOTLOAD_STATUS ||
-            rm11_1.is_gfx11 != 1 || rm11_1.use_rs64 != 1 || rm11_1.mp0_base_idx != 1 ||
-            rm11_1.dcn_num_pipes != 4 || rm11_1.has_hdp_rdcache_inv != 0 || rm11_1.has_vm_id_aper != 0 ||
+            rm10.mmhub_fb_loc_base != MMHUB_MC_VM_FB_LOC_BASE || rm10.nbio_bif_fb_en != NBIO_BIF_FB_EN ||
+            rm11_1.is_gfx11 != 1 || rm11_1.use_rs64 != 0 || rm11_1.mp0_base_idx != 1 ||
+            rm11_1.mp1_base_idx != 1 || rm11_1.mmhub_base_idx != 1 ||
+            rm11_1.dcn_num_pipes != 4 || rm11_1.has_hdp_rdcache_inv != 0 || rm11_1.has_vm_id_aper != 1 ||
             rm11_1.grbm_gfx_cntl_base != 1 || rm11_1.grbm_gfx_cntl != GC11_GRBM_GFX_CNTL ||
             rm11_1.cp_me_cntl_base != 1 || rm11_1.cp_me_cntl != GC11_CP_ME_CNTL ||
             rm11_1.sdma0_f32_cntl_base != 1 || rm11_1.sdma0_f32_cntl != GC11_SDMA0_F32_CNTL ||
@@ -468,6 +471,8 @@ int amdgpu_selftest(void)
             rm11_1.vm_ctx0_cntl != GC11_VM_CONTEXT0_CNTL ||
             rm11_1.vm_inv_eng0_req != GC11_VM_INV_ENG0_REQ ||
             rm11_1.mc_vm_fb_loc_base != GC11_MC_VM_FB_LOC_BASE ||
+            rm11_1.mmhub_fb_loc_base != MMHUB3_MC_VM_FB_LOC_BASE ||
+            rm11_1.nbio_bif_fb_en != NBIO77_BIF_FB_EN ||
             rm11_1.rlc_bootload_status != GC11_RLC_BOOTLOAD_11_0_1 ||
             rm11_4.rlc_bootload_status != GC11_RLC_BOOTLOAD_11_0_1 ||
             !amdgpu_is_phoenix_id(PCI_DEV_PHOENIX_1) ||

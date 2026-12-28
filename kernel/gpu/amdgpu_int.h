@@ -175,6 +175,8 @@ typedef struct AmdRegMap {
     int has_hdp_rdcache_inv;
     int has_vm_id_aper;
     u8  mp0_base_idx;
+    u8  mp1_base_idx;
+    u8  mmhub_base_idx;
     u8  dcn_num_pipes;
     u8  grbm_gfx_cntl_base;
     u8  cp_mec_cntl_base;
@@ -224,6 +226,12 @@ typedef struct AmdRegMap {
     u32 mc_vm_sys_aper_lo;
     u32 mc_vm_sys_aper_hi;
     u32 mc_vm_l1_tlb_cntl;
+    u32 mmhub_fb_loc_base;
+    u32 mmhub_fb_loc_top;
+    u32 mmhub_fb_offset;
+    u32 mmhub_vm_l2_cntl;
+    u32 mmhub_vm_ctx0_cntl;
+    u32 nbio_bif_fb_en;
 } AmdRegMap;
 
 /* amdgpu.c */
@@ -367,6 +375,8 @@ extern u64 s_guard_last_poll;
 extern u32 s_guard_trips;
 extern u16 s_guard_edge_seen, s_guard_hot_seen;
 int smu_send_msg(u32 msg, u32 param, u32 *out_arg);
+int smu13_enable_gfx_imu(void);
+int smu13_disallow_gfxoff(void);
 int smu_get_dpm_minmax(u32 clk_id, u32 *min_mhz, u32 *max_mhz, u32 *nlevels);
 void amdgpu_cmd_clocks_ex(int dump_raw);
 void amdgpu_cmd_vbios(int save_file);
@@ -515,6 +525,8 @@ static inline u64 stage_vram_pa(u64 stage_off)
 
 /* Yield the BKL when a device wait exceeds 1 ms so interrupts and other CPUs keep
    running (RULES 5.2). Falls back to udelay only if called from an idle context. */
+void amdgpu_clflush_pt_range(const void *va, usize bytes);
+
 static inline void amdgpu_poll_pause(u64 t0_us, u32 spin_us, void *chan)
 {
     if (time_us() - t0_us < 1000ull || sched_is_idle())

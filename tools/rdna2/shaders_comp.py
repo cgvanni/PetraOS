@@ -62,7 +62,7 @@ def _emit_div255_round(a, v_ch, s_wa):
     a.v_lshrrev_b32(v_ch, IMM(16), v_ch)
 
 
-def build_wm_blit_rect():
+def build_wm_blit_rect(arch="gfx10"):
     """Opaque 2D rect blit with optional R/B swap.
     grid = (ceil(w/32), h, 1), local = (32, 1, 1).
     USER_SGPR = 8, TGID_X_EN = 1, TGID_Y_EN = 1:
@@ -75,7 +75,7 @@ def build_wm_blit_rect():
       s8     = tgid_x
       s9     = tgid_y
     VGPRS=1 (v0..v5), SGPRS=1 (s0..s11)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 6, 8, 1, 2, 10, "done")
     a.s_mul_i32(10, 9, 4)
     a.s_add_u32(0, 0, 10); a.s_addc_u32(1, 1, IMM(0))
@@ -101,7 +101,7 @@ def build_wm_blit_rect():
     return a.resolve()
 
 
-def build_wm_shadow_rect():
+def build_wm_shadow_rect(arch="gfx10"):
     """Drop shadow darken over clipped rect using u32[SH_K*SH_K] LUT (SH_K = 38).
     Matches wm.c:draw_shadow() bit-for-bit. Coordinates passed biased by +4096.
     grid = (ceil(w/32), h, 1), local = (32, 1, 1).
@@ -121,7 +121,7 @@ def build_wm_shadow_rect():
       s14    = tgid_x
       s15    = tgid_y
     VGPRS=2 (v0..v11), SGPRS=3 (s0..s21)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 5, 14, 1, 2, 16, "done")
     a.s_mul_i32(16, 15, 4)
     a.s_add_u32(0, 0, 16); a.s_addc_u32(1, 1, IMM(0))
@@ -223,7 +223,7 @@ def build_wm_shadow_rect():
     return a.resolve()
 
 
-def build_wm_rounded_edge():
+def build_wm_rounded_edge(arch="gfx10"):
     """Top or bottom RADIUS=11 corner rows of a shaped window (+ border + optional glass + swap_rb).
     Matches wm.c:draw_body() lines 435-473 bit-for-bit.
     grid = (ceil(w/32), h, 1), local = (32, 1, 1).
@@ -242,7 +242,7 @@ def build_wm_rounded_edge():
       s14    = tgid_x
       s15    = tgid_y
     VGPRS=2 (v0..v17), SGPRS=3 (s0..s22)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 8, 14, 1, 2, 16, "done")
     a.s_mul_i32(16, 15, 6)
     a.s_add_u32(0, 0, 16); a.s_addc_u32(1, 1, IMM(0))
@@ -345,7 +345,7 @@ def build_wm_rounded_edge():
     return a.resolve()
 
 
-def build_wm_alpha_rect():
+def build_wm_alpha_rect(arch="gfx10"):
     """Translucent / glass / premultiplied ARGB (WF_ALPHA) / colorkey window body.
     Matches wm.c:draw_body() lines 368-433 bit-for-bit.
     grid = (ceil(w/32), h, 1), local = (32, 1, 1).
@@ -361,7 +361,7 @@ def build_wm_alpha_rect():
       s10    = tgid_x
       s11    = tgid_y
     VGPRS=3 (v0..v17), SGPRS=2 (s0..s13)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 6, 10, 1, 2, 12, "done")
     a.s_mul_i32(12, 11, 4)
     a.s_add_u32(0, 0, 12); a.s_addc_u32(1, 1, IMM(0))
@@ -460,7 +460,7 @@ def build_wm_alpha_rect():
     return a.resolve()
 
 
-def build_wm_cursor_blend():
+def build_wm_cursor_blend(arch="gfx10"):
     """Straight-alpha 0xAARRGGBB cursor overlay (<= 24x24).
     Matches wm.c:cur_overlay_back() bit-for-bit.
     grid = (1, cr_h, 1), local = (32, 1, 1).
@@ -474,7 +474,7 @@ def build_wm_cursor_blend():
       s8     = tgid_x (0)
       s9     = tgid_y
     VGPRS=2 (v0..v10), SGPRS=2 (s0..s11)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 6, 8, 1, 2, 10, "done")
     a.s_mul_i32(10, 9, 4)
     a.s_add_u32(0, 0, 10); a.s_addc_u32(1, 1, IMM(0))
@@ -497,8 +497,8 @@ def build_wm_cursor_blend():
 COMP_SHADER_SLOT_BYTES = 0x0400  # 1 KB per shader slot inside STAGE_COMP_CODE_OFF (16 KB)
 
 
-def comp_shader_reg_usage(words, user_sgprs, tgid_x=True, tgid_y=True):
-    """Scan assembled GFX10.3 Wave32 words and return (vgprs_field, sgprs_field, max_v, max_s).
+def comp_shader_reg_usage(words, user_sgprs, tgid_x=True, tgid_y=True, arch="gfx10"):
+    """Scan assembled GFX10.3/GFX11 Wave32 words and return (vgprs_field, sgprs_field, max_v, max_s).
     Wave32 VGPR granule = 8 ((vgprs + 1) * 8); SGPR granule = 8 (+2 VCC margin)."""
     max_v = 0
     max_s = user_sgprs + (1 if tgid_x else 0) + (1 if tgid_y else 0) - 1
@@ -553,13 +553,18 @@ def comp_shader_reg_usage(words, user_sgprs, tgid_x=True, tgid_y=True):
             w1 = words[pc]
             pc += 1
             op = (w >> 18) & 0x7F
-            ndw = {0x0C: 1, 0x0D: 2, 0x0E: 4, 0x1C: 1, 0x1D: 2, 0x1E: 4}.get(op, 1)
+            if arch == "gfx11":
+                ndw = {0x14: 1, 0x15: 2, 0x17: 4, 0x1A: 1, 0x1B: 2, 0x1D: 4}.get(op, 1)
+                is_store = op in (0x1A, 0x1B, 0x1D)
+            else:
+                ndw = {0x0C: 1, 0x0D: 2, 0x0E: 4, 0x1C: 1, 0x1D: 2, 0x1E: 4}.get(op, 1)
+                is_store = op >= 0x1C
             vaddr = w1 & 0xFF
             vdata = (w1 >> 8) & 0xFF
             saddr = (w1 >> 16) & 0x7F
             vdst = (w1 >> 24) & 0xFF
             note_v(vaddr)
-            if op >= 0x1C:
+            if is_store:
                 note_v(vdata + ndw - 1)
             else:
                 note_v(vdst + ndw - 1)
@@ -645,7 +650,7 @@ def _emit_bgra_to_y(a, v_pix, v_out_y, vt0, vt1):
     a.v_add_nc_u32(v_out_y, IMM(16), v_out_y)
 
 
-def build_wm_capture_y():
+def build_wm_capture_y(arch="gfx10"):
     """BGRA8888 -> planar I420 Y plane (4 pixels per lane, dword store).
     Native (s7==4): 1:1 pixel conversion. Half-res (s7==8): 2x2 box-filtered downscale.
     grid = (ceil((out_w/4)/32), out_h, 1), local = (32, 1, 1).
@@ -658,7 +663,7 @@ def build_wm_capture_y():
       s7     = src_px_step_bytes (4 << scale_shift)
       s8     = tgid_x
       s9     = tgid_y."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 6, 8, 1, 2, 10, "done")
     a.s_mul_i32(10, 9, 4)
     a.s_add_u32(0, 0, 10); a.s_addc_u32(1, 1, IMM(0))
@@ -744,7 +749,7 @@ def _emit_rgb_to_uv(a, vb, vg, vr, v_u, v_v, vt):
     a.v_lshrrev_b32(v_v, IMM(8), v_v)
 
 
-def build_wm_capture_uv():
+def build_wm_capture_uv(arch="gfx10"):
     """BGRA8888 -> planar I420 U & V planes (4 box-filtered chroma samples per lane, dword stores).
     grid = (ceil((out_w/8)/32), out_h/2, 1), local = (32, 1, 1).
     USER_SGPR = 10, TGID_X_EN = 1, TGID_Y_EN = 1:
@@ -757,7 +762,7 @@ def build_wm_capture_uv():
       s9     = src_px_step_2x (8 << scale_shift)
       s10    = tgid_x
       s11    = tgid_y."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 8, 10, 1, 2, 12, "done")
     a.s_mul_i32(12, 11, 6)
     a.s_add_u32(0, 0, 12); a.s_addc_u32(1, 1, IMM(0))
@@ -844,7 +849,7 @@ def _emit_bilerp_chan(a, v_out, shift, vp00, vp01, vp10, vp11,
         a.v_or_b32(v_out, V(v_out), vt0)
 
 
-def build_wm_scale_blit():
+def build_wm_scale_blit(arch="gfx10"):
     """Bilinear 2D upscale/blit from logical BGRA8888 surface to native scanout rect.
     grid = (ceil(rect_w/32), rect_h, 1), local = (32, 1, 1).
     USER_SGPR = 13, TGID_X_EN = 1, TGID_Y_EN = 1:
@@ -862,7 +867,7 @@ def build_wm_scale_blit():
       s13    = tgid_x
       s14    = tgid_y
     VGPRS=1 (v0..v13), SGPRS=2 (s0..s21)."""
-    a = Asm()
+    a = Asm(arch)
     _emit_mask_x(a, 6, 13, 1, 2, 15, "done")
 
     # dst_row = dst_base + tgid_y * dst_stride
