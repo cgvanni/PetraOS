@@ -7,6 +7,7 @@
  */
 #include "amdgpu_int.h"
 #include "amdgpu_comp_shader.h"
+#include "audio.h"
 
 #define WM_GART_OFF         (8ull << 20)    /* 8..32 MB reserved in VMID0 GART */
 #define WM_GART_MAX_BYTES   (24ull << 20)
@@ -95,6 +96,7 @@ static int s_disp_readback_busy;    /* 1 while front-buffer screenshot readback 
 static int s_disp_modeset_busy;     /* 1 while DCN 3.0 timing/refresh switch is in progress */
 static u32 s_disp_vtotal;
 static u32 s_disp_hz;               /* measured refresh rate (Hz), 0 if unknown */
+static u64 s_disp_frame_us;         /* measured exact frame period in microseconds (0 if unknown) */
 
 /* DCN 3.0 display mode table & saved UEFI baseline for instant rollback */
 #define DCN3_MAX_MODES 16
@@ -138,6 +140,7 @@ static char          s_mon_name[16];
 static u32           s_mon_vmin, s_mon_vmax, s_mon_hmax_khz, s_mon_max_pclk_mhz;
 static int           s_timing_modified; /* 1 once DCN3 OTG/DTO/DENTIST deviated from UEFI baseline */
 static void          dcn3_discover_modes(void);
+static int           dcn3_hdmi_audio_init(void);
 static int           dcn3_revert_timing_locked(int force);
 static int           s_disp_atomic_ctx; /* 1 during panic/reboot GOP restore: never drop BKL or enable IRQs */
 static u64 s_disp_flips;
@@ -239,8 +242,15 @@ static int dcn3_probe_active_pipe(u32 expect_w, u32 expect_h, u32 *out_pipe, u32
     return 1;
 }
 
-static u32 dcn3_measure_hz(u32 otg)
+static u32 dcn3_dig_shift(void)
 {
+    const AmdDiscIp *dmu = amdgpu_find_ip(HWID_DMU, 0);
+    return (dmu && dmu->major == 3u && dmu->minor >= 1u) ? 1u : 0u;
+}
+
+static u32 dcn3_measure_hz_ex(u32 otg, u64 *frame_us_out)
+{
+    if (frame_us_out) *frame_us_out = 0;
     u32 f0 = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
     u64 t0 = time_us();
     while (ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg)) == f0) {
@@ -265,7 +275,13 @@ static u32 dcn3_measure_hz(u32 otg)
     }
     u64 dt = time_us() - t_start;
     if (dt < 2000ull || dt > 180000ull || frames == 0u) return 0;
+    if (frame_us_out) *frame_us_out = (dt + frames / 2u) / frames;
     return (u32)(((u64)frames * 1000000ull + dt / 2ull) / dt);
+}
+
+static u32 dcn3_measure_hz(u32 otg)
+{
+    return dcn3_measure_hz_ex(otg, NULL);
 }
 
 static void dcn3_program_flip(u32 pipe, u64 mc, int immediate)
@@ -985,7 +1001,8 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
         goto fail_cleanup;
     }
 
-    u32 hz = dcn3_measure_hz(otg);
+    u64 frame_us = 0;
+    u32 hz = dcn3_measure_hz_ex(otg, &frame_us);
 
     /* Verify one real VSync flip (buf0 -> buf1 -> buf0) before committing to GPU mode. */
     dcn3_program_flip(pipe, buf1_mc, 0);
@@ -1025,6 +1042,7 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
     s_disp_readback_busy = 0;
     s_disp_vtotal       = vtot;
     s_disp_hz           = hz;
+    s_disp_frame_us     = frame_us;
     s_disp_flips        = 0;
     s_disp_dma_us_total = 0;
     s_disp_dma_us_max   = 0;
@@ -1036,6 +1054,8 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
     kprintf("amdgpu: GPU compositor active (DCN3 pipe=%u otg=%u %ux%u pitch=%u %u Hz, MEC0 shaders, buf0=0x%llx buf1=0x%llx)\n",
             pipe, otg, width, height, pitch, hz, buf0_mc, buf1_mc);
     dcn3_discover_modes();
+    if (dcn3_hdmi_audio_init())
+        audio_notify_hdmi_ready();
     return 1;
 
 fail_cleanup:
@@ -1828,30 +1848,58 @@ void amdgpu_disp_cmd_edid(void)
                 mpcsz & 0x3FFFu, (mpcsz >> 16) & 0x3FFFu);
     }
 
-    /* 2. Dump active DIG / DP encoders & PHY SYMCLK */
-    for (u32 i = 0; i < DCN3_NUM_PIPES; i++) {
-        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i));
-        u32 be    = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i));
+    /* 2. Dump active DIG / DP / HDMI encoders, AFMT & Azalia audio state */
+    u32 sh = dcn3_dig_shift();
+    u32 ndigs = sh ? 5u : DCN3_NUM_PIPES;
+    for (u32 i = 0; i < ndigs; i++) {
+        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
+        u32 be    = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
         u32 fe    = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(i));
         u32 vs    = ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(i));
         u32 psym  = ip_r32(HWID_DMU, 2, DCN3_PHYSYMCLK_CNTL(i));
         if ((be_en & 1u) || (vs & 1u) || (psym & 1u)) {
-            u32 vid_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(i)) & 0xFFFFFFu;
-            u32 vid_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(i)) & 0xFFFFFFu;
-            u32 pfmt  = ip_r32(HWID_DMU, 2, DCN3_DP_PIXEL_FORMAT(i));
-            u32 msa1  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING1(i));
-            u32 msa2  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING2(i));
-            u32 msa3  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING3(i));
-            u32 msa4  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING4(i));
-            kprintf("  DIG%u: be_en=0x%x be=0x%08x (mode=%u fe_sel=%u hpd=%u) fe=0x%x physym=0x%x\n",
-                    i, be_en, be, (be >> 16) & 7u, (be >> 8) & 0x7Fu, (be >> 28) & 7u, fe, psym);
-            kprintf("        DP%u: vid_en=0x%x steer=0x%x pfmt=0x%x link=0x%x vtim=0x%x M=%u N=%u MSA=[%08x %08x %08x %08x]\n",
-                    i, vs, ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(i)), pfmt,
-                    ip_r32(HWID_DMU, 2, DCN3_DP_LINK_CNTL(i)),
-                    ip_r32(HWID_DMU, 2, DCN3_DP_VID_TIMING(i)),
-                    vid_m, vid_n, msa1, msa2, msa3, msa4);
+            u32 mode = (be >> 16) & 7u;
+            kprintf("  DIG%u: be_en=0x%x be=0x%08x (mode=%u fe_sel=0x%x hpd=%u) fe=0x%08x physym=0x%x\n",
+                    i, be_en, be, mode, (be >> 8) & 0x7Fu, (be >> 28) & 7u, fe, psym);
+            if (mode == 2u || mode == 3u) {
+                kprintf("        HDMI%u: ctl=0x%08x vbi=0x%08x apkt=0x%08x acr=0x%08x acr48=%u/%u if0=0x%08x gc=0x%08x\n",
+                        i,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_CONTROL(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_0(i, sh)) >> 12,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_1(i, sh)) & 0xFFFFFu,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_GC(i, sh)));
+                kprintf("        AFMT%u: ctl=0x%x pwr=0x%x src=0x%x pkt=0x%08x pkt2=0x%08x if0=0x%x\n",
+                        i,
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_CNTL(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_MEM_PWR(i)),
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_SRC_CTL(i)),
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(i)),
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(i)),
+                        ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(i)));
+            } else {
+                u32 vid_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(i)) & 0xFFFFFFu;
+                u32 vid_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(i)) & 0xFFFFFFu;
+                u32 pfmt  = ip_r32(HWID_DMU, 2, DCN3_DP_PIXEL_FORMAT(i));
+                u32 msa1  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING1(i));
+                u32 msa2  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING2(i));
+                u32 msa3  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING3(i));
+                u32 msa4  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING4(i));
+                kprintf("        DP%u: vid_en=0x%x steer=0x%x pfmt=0x%x link=0x%x vtim=0x%x M=%u N=%u MSA=[%08x %08x %08x %08x]\n",
+                        i, vs, ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(i)), pfmt,
+                        ip_r32(HWID_DMU, 2, DCN3_DP_LINK_CNTL(i)),
+                        ip_r32(HWID_DMU, 2, DCN3_DP_VID_TIMING(i)),
+                        vid_m, vid_n, msa1, msa2, msa3, msa4);
+            }
         }
     }
+    kprintf("  AUDIO_DTO: src=0x%08x phase=%u mod=%u\n",
+            ip_r32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO_SOURCE),
+            ip_r32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_PHASE),
+            ip_r32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_MODULE));
 
     /* 3. Probe DP AUX0..5 for live DPCD & EDID */
     kmutex_lock(&s_aux_mtx);
@@ -2162,9 +2210,10 @@ static void dcn3_discover_modes(void)
 
     /* Find matching DIG_BE and HPD/AUX channel. */
     u32 hpd_hint = 0xFFu;
+    u32 sh = dcn3_dig_shift();
     for (u32 i = 0; i < DCN3_NUM_PIPES; i++) {
-        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i));
-        u32 be    = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i));
+        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
+        u32 be    = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
         if ((be_en & 1u) && (((be >> 16) & 7u) == 0u) && (((be >> 8) & 0x7Fu) & (1u << s_dp_fe))) {
             hpd_hint = (be >> 28) & 7u;
             break;
@@ -2294,6 +2343,203 @@ static void dcn3_discover_modes(void)
 out_done:
     s_modes_probed = 1;
     kmutex_unlock(&s_aux_mtx);
+}
+
+/* ------------------------------------------- DCN 3.0 / 3.1.4 HDMI Audio
+ * Derived from MIT-licensed Linux drivers/gpu/drm/amd/display/dc/
+ * (dce_audio.c, dcn30_afmt.c, dcn31_afmt.c, dcn10_stream_encoder.c,
+ * dcn10_link_encoder.c, dcn30_dio_stream_encoder.c, dcn314_dio_stream_encoder.c,
+ * dcn_3_0_0_offset.h, dcn_3_1_4_{offset,sh_mask}.h).
+ * Configures HDMI Data Islands / ACR / AFMT / Azalia / DCCG audio DTO and
+ * switches UEFI TMDS-DVI mode (2) to TMDS-HDMI mode (3) when active; never
+ * modifies video timing, OTG, PLLs, or link training. */
+
+static u32 dcn3_az_read(u32 az, u32 idx)
+{
+    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az), idx & 0x3FFFu);
+    return ip_r32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_DATA(az));
+}
+
+static void dcn3_az_write(u32 az, u32 idx, u32 val)
+{
+    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az), idx & 0x3FFFu);
+    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_DATA(az), val);
+}
+
+static int dcn3_hdmi_audio_init(void)
+{
+    const AmdDiscIp *dmu = amdgpu_find_ip(HWID_DMU, 0);
+    if (!s_disp_active || !dmu || dmu->major != 3u || (dmu->minor != 0u && dmu->minor != 1u))
+        return 0;
+
+    u32 sh = (dmu->minor >= 1u) ? 1u : 0u;
+    u32 ndigs = sh ? 5u : DCN3_NUM_PIPES;
+    u32 otg = s_disp_otg;
+    int be_found = -1, fe_found = -1;
+    u32 be_mode = 0;
+
+    for (u32 i = 0; i < ndigs; i++) {
+        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
+        if (!(be_en & 1u)) continue;
+        u32 be = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
+        u32 mode = (be >> 16) & 7u;
+        if (mode != 2u && mode != 3u) continue; /* TMDS-DVI (2) or TMDS-HDMI (3) */
+        u32 fe_mask = (be >> 8) & 0x7Fu;
+        if (!fe_mask) continue;
+        for (u32 f = 0; f < ndigs; f++) {
+            if (!(fe_mask & (1u << f))) continue;
+            u32 fe_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(f));
+            if ((fe_ctl & 7u) == otg) {
+                be_found = (int)i;
+                fe_found = (int)f;
+                be_mode  = mode;
+                break;
+            }
+        }
+        if (be_found >= 0) break;
+    }
+    if (be_found < 0 || fe_found < 0)
+        return 0;
+
+    u32 be = (u32)be_found;
+    u32 fe = (u32)fe_found;
+    u32 az = fe; /* AZF0ENDPOINT{fe} maps to HDA codec pin 0x03 + 2*fe */
+
+    u32 htot = (ip_r32(HWID_DMU, 2, DCN3_OTG_H_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
+    u32 vtot = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
+    u64 pixels = (u64)htot * (u64)vtot;
+    u32 pclk_100hz;
+    if (s_disp_frame_us >= 2000ull && s_disp_frame_us <= 100000ull) {
+        pclk_100hz = (u32)((pixels * 10000ull + s_disp_frame_us / 2ull) / s_disp_frame_us);
+    } else {
+        u32 hz = s_disp_hz ? s_disp_hz : 60u;
+        pclk_100hz = (u32)((pixels * (u64)hz + 50ull) / 100ull);
+    }
+    u32 pclk_khz = (pclk_100hz + 5u) / 10u;
+    if (pclk_khz < 20000u || pclk_khz > 600000u)
+        return 0;
+
+    u32 pre_hdmi = ip_r32(HWID_DMU, 2, DCN3_HDMI_CONTROL(fe, sh));
+    u32 pre_afmt = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe));
+    u32 pre_azhp = dcn3_az_read(az, DCN3_AZ_IX_HOT_PLUG_CONTROL);
+
+    /* 1. Program DCCG Azalia wall-clock DTO0 (source select MUST precede module/phase). */
+    u32 dto_src = ip_r32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO_SOURCE);
+    dto_src = (dto_src & ~0x77u) | (otg & 7u); /* DTO0_SOURCE_SEL = otg, DTO_SEL = 0 */
+    ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO_SOURCE, dto_src);
+    ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_MODULE, pclk_100hz);
+    ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_PHASE,  240000u); /* 24 MHz in 100 Hz units */
+
+    /* 2. Power on AFMT memory (DCN 3.1.4) and enable AFMT audio clock. */
+    u32 pwr = ip_r32(HWID_DMU, 2, DCN3_AFMT_MEM_PWR(fe));
+    pwr = (pwr & ~(3u << 4)) | 1u; /* AFMT_MEM_PWR_DIS = 1, AFMT_MEM_PWR_FORCE = 0 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_MEM_PWR(fe), pwr);
+
+    u32 actl = ip_r32(HWID_DMU, 2, DCN3_AFMT_CNTL(fe, sh));
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_CNTL(fe, sh), actl | 1u); /* AFMT_AUDIO_CLOCK_EN = 1 */
+
+    /* 3. Configure HDMI packet engine, VBI/GC, ACR (32/44.1/48 kHz), and Audio InfoFrame
+     *    before enabling HDMI framing on DIG_BE_CNTL. */
+    u32 hctl = pre_hdmi;
+    /* Keep existing scramble / clock-rate / deep-color bits from UEFI GOP intact. */
+    hctl |= (1u << 0) | (1u << 3) | (1u << 4); /* KEEPOUT_MODE | NO_EXTRA_NULL | PKT_GEN_VER=1 */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_CONTROL(fe, sh), hctl);
+
+    u32 vbi = ip_r32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(fe, sh));
+    vbi = (vbi & ~(1u << 12)) | (1u << 0) | (1u << 4) | (1u << 5); /* NULL|GC_SEND|GC_CONT, !ACP */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(fe, sh), vbi);
+
+    u32 gc = ip_r32(HWID_DMU, 2, DCN3_HDMI_GC(fe, sh));
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_GC(fe, sh), gc & ~1u); /* HDMI_GC_AVMUTE = 0 */
+
+    u32 hap = ip_r32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(fe, sh));
+    hap = (hap & ~(3u << 4)) | (1u << 4); /* HDMI_AUDIO_DELAY_EN = 1 */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(fe, sh), hap);
+
+    u32 acr = ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(fe, sh));
+    acr = (acr & ~((1u << 8) | (1u << 31))) | (1u << 12); /* AUTO_SEND=1, SOURCE=0(HW), PRIO=0 */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(fe, sh), acr);
+
+    u32 cts48 = (pclk_khz & 0xFFFFFu) << 12;
+    u32 cts44 = ((u32)(((u64)pclk_khz * 10ull + 4ull) / 9ull) & 0xFFFFFu) << 12;
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_32_0(fe, sh), cts48);
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_32_1(fe, sh), 4096u);
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_44_0(fe, sh), cts44);
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_44_1(fe, sh), 6272u);
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_48_0(fe, sh), cts48);
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_48_1(fe, sh), 6144u);
+
+    u32 if0 = ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(fe, sh));
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(fe, sh), if0 | (1u << 4) | (1u << 5)); /* SEND|CONT */
+    u32 if1 = ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL1(fe, sh));
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL1(fe, sh), (if1 & ~(0x3Fu << 8)) | (2u << 8)); /* LINE=2 */
+
+    /* 4. Wire AFMT{fe} to Azalia endpoint `az` and set stereo IEC60958 channel status. */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_SRC_CTL(fe), az & 7u);
+
+    u32 ap2 = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(fe));
+    ap2 &= ~((1u << 0) | (1u << 28) | (0xFFu << 8)); /* LAYOUT_OVRD=0, OSF_OVRD=0 */
+    ap2 |= (0x03u << 8); /* AFMT_AUDIO_CHANNEL_ENABLE = FL | FR */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(fe), ap2);
+
+    u32 cs0 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_0(fe));
+    cs0 = (cs0 & ~((0xFu << 20) | (3u << 28))) | (1u << 20); /* CH_L=1, CLK_ACC=0 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_0(fe), cs0);
+
+    u32 cs1 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_1(fe));
+    cs1 = (cs1 & ~(0xFu << 20)) | (2u << 20); /* CH_R=2 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_1(fe), cs1);
+
+    u32 cs2 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_2(fe));
+    cs2 = (cs2 & ~0x00FFFFFFu) | 3u | (4u << 4) | (5u << 8) | (6u << 12) | (7u << 16) | (8u << 20);
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_2(fe), cs2);
+
+    u32 aif = ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe));
+    aif = (aif & ~(1u << 6)) | (1u << 7); /* AUDIO_INFO_SOURCE=0(AZ), AUDIO_INFO_UPDATE=1 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe), aif);
+
+    /* 5. Switch TMDS-DVI (2) to TMDS-HDMI (3) now that packets are configured, then unmute AFMT. */
+    if (be_mode == 2u) {
+        u32 be_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(be, sh));
+        be_ctl = (be_ctl & ~(7u << 16)) | (3u << 16);
+        ip_w32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(be, sh), be_ctl);
+    }
+
+    u32 ap1 = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe));
+    ap1 |= (1u << 26) | (1u << 0); /* 60958_CS_UPDATE=1, AUDIO_SAMPLE_SEND=1 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe), ap1);
+
+    /* 6. Configure Azalia endpoint (stereo 48 kHz 16-bit LPCM, HDMI) and assert AUDIO_ENABLED. */
+    u32 hp = dcn3_az_read(az, DCN3_AZ_IX_HOT_PLUG_CONTROL);
+    hp |= 1u; /* CLOCK_GATING_DISABLE = 1 */
+    dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
+
+    u32 spk = dcn3_az_read(az, DCN3_AZ_IX_CHANNEL_SPEAKER);
+    spk = (spk & ~(0x7Fu | (1u << 16) | (1u << 17) | (1u << 18))) | 0x01u | (1u << 16); /* FL/FR + HDMI */
+    dcn3_az_write(az, DCN3_AZ_IX_CHANNEL_SPEAKER, spk);
+
+    /* LPCM descriptor: max_ch=1 (2ch), freqs=0x04 (48 kHz), 16-bit=0x01, stereo_freqs=0x04 */
+    u32 desc0 = 1u | (0x04u << 8) | (0x01u << 16) | (0x04u << 24);
+    dcn3_az_write(az, DCN3_AZ_IX_AUDIO_DESC0, desc0);
+    for (u32 d = 1u; d < 14u; d++)
+        dcn3_az_write(az, DCN3_AZ_IX_AUDIO_DESC0 + d, 0u);
+    dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO0, 0x00010001u);
+    dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO1, 4u);
+    dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO4, (u32)'H' | ((u32)'D' << 8) | ((u32)'M' << 16) | ((u32)'I' << 24));
+
+    hp |= (1u << 31); /* AUDIO_ENABLED = 1 */
+    dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
+    hp &= ~1u;        /* CLOCK_GATING_DISABLE = 0 */
+    dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
+
+    kprintf("amdgpu: DCN3.%u HDMI audio enabled (be=%u fe=%u az=%u otg=%u mode=%u->3 pclk=%u.%u kHz, "
+            "pre hdmi=0x%08x afmt=0x%08x azhp=0x%08x)\n",
+            dmu->minor, be, fe, az, otg, be_mode, pclk_100hz / 10u, pclk_100hz % 10u,
+            pre_hdmi, pre_afmt, pre_azhp);
+
+    /* Yield BKL briefly so HDA codec 1002:aa01 latches PD/ELD before refreshing audio routing. */
+    amdgpu_sleep_ms(5u, &s_disp_wait_chan);
+    return 1;
 }
 
 /* DCN 3.0 DAL SMU mailbox (display clocks ONLY: DCEFCLK/DISPCLK/PIXCLK — never touches GFXCLK). */

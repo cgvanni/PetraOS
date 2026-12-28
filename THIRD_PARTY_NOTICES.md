@@ -12,7 +12,7 @@ This file lists every third-party hardware definition, statically linked library
 
 Files: `kernel/gpu/amdgpu_cs10.h`, `kernel/gpu/amdgpu_cs11.h`, golden register tables and Phoenix/GFX11 hardware register definitions in `kernel/gpu/amdgpu.{h,c}`, `kernel/gpu/amdgpu_int.h`, `kernel/gpu/amdgpu_psp.c`, `kernel/gpu/amdgpu_smu.c`, `kernel/gpu/amdgpu_compute.c`, `kernel/gpu/amdgpu_display.c`, and GFX11 ISA opcodes in `tools/rdna2/{asm,sim}.py`
 
-Derived from or cross-checked against MIT-licensed Linux `drivers/gpu/drm/amd/` (`clearstate_gfx10.h`, `clearstate_gfx11.h`, `gfx_v10_0.c`, `gfx_v11_0.c`, `gmc_v11_0.c`, `gfxhub_v3_0.c`, `mmhub_v3_0_1.c`, `amdgpu_ucode.c`, `amdgpu_psp.c`, `amdgpu_vm.h`, `amdgpu_vm_pt.c`, `v11_structs.h`, `gc_11_0_0_{offset,sh_mask,default}.h`, `mmhub_3_0_1_{offset,sh_mask}.h`, `nbio_7_7_0_{offset,sh_mask}.h`, `mp_13_0_4_offset.h`, `smu_v13_0_4_ppsmc.h`) and Mesa 26.3.1 ACO (`src/amd/compiler/aco_opcodes.py`, `aco_assembler.cpp`):
+Derived from or cross-checked against MIT-licensed Linux `drivers/gpu/drm/amd/` (`clearstate_gfx10.h`, `clearstate_gfx11.h`, `gfx_v10_0.c`, `gfx_v11_0.c`, `gmc_v11_0.c`, `gfxhub_v3_0.c`, `mmhub_v3_0_1.c`, `amdgpu_ucode.c`, `amdgpu_psp.c`, `amdgpu_vm.h`, `amdgpu_vm_pt.c`, `v11_structs.h`, `gc_11_0_0_{offset,sh_mask,default}.h`, `mmhub_3_0_1_{offset,sh_mask}.h`, `nbio_7_7_0_{offset,sh_mask}.h`, `mp_13_0_4_offset.h`, `smu_v13_0_4_ppsmc.h`, `dcn_3_0_0_offset.h`, `dcn_3_1_4_{offset,sh_mask}.h`, `display/dc/dce/dce_audio.c`, `dcn30_afmt.c`, `dcn31_afmt.c`, `dcn10_stream_encoder.c`, `dcn10_link_encoder.c`, `dcn30_dio_stream_encoder.c`, `dcn314_dio_stream_encoder.c`) and Mesa 26.3.1 ACO (`src/amd/compiler/aco_opcodes.py`, `aco_assembler.cpp`):
 
 ```text
 Copyright 2019 Advanced Micro Devices, Inc.

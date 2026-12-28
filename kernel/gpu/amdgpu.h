@@ -856,16 +856,27 @@ typedef struct AmdGpuInfo {
 #define DCN3_OTG_MASTER_LOCK(o)       (0x1B8Bu + (u32)(o) * DCN3_OTG_STRIDE)
 #define DCN3_OTG_GLOBAL_CTRL0(o)      (0x1B90u + (u32)(o) * DCN3_OTG_STRIDE)
 
-/* DCN 3.0 DCCG clock/DTO registers (HWID_DMU, base[1] = 0xC0) */
+/* DCN 3.0 / 3.1.4 DCCG clock/DTO registers (HWID_DMU, base[1] = 0xC0) */
 #define DCN3_DENTIST_DISPCLK_CNTL     0x0064u
 #define DCN3_OTG_PIXEL_RATE_CNTL(o)   (0x0080u + (u32)(o) * 4u)
 #define DCN3_DP_DTO_PHASE(o)          (0x0081u + (u32)(o) * 4u)
 #define DCN3_DP_DTO_MODULO(o)         (0x0082u + (u32)(o) * 4u)
 #define DCN3_DPPCLK0_DTO_PARAM        0x0099u
+#define DCN3_DCCG_AUDIO_DTO_SOURCE    0x00ABu
+#define DCN3_DCCG_AUDIO_DTO0_PHASE    0x00ACu
+#define DCN3_DCCG_AUDIO_DTO0_MODULE   0x00ADu
 #define DCN3_DPPCLK_DTO_CTRL          0x00B6u
 
-/* DCN 3.0 PHY SYMCLK, DP AUX, DIG, and DP stream registers (HWID_DMU, base[2] = 0x34C0) */
+/* DCN 3.0 / 3.1.4 PHY SYMCLK, Azalia, DP AUX, AFMT, DIG, HDMI, and DP stream registers (HWID_DMU, base[2] = 0x34C0) */
 #define DCN3_PHYSYMCLK_CNTL(i)        (0x0052u + (u32)(i))
+#define DCN3_AZ_ENDPOINT_INDEX(i)     (0x0386u + (u32)(i) * 6u)
+#define DCN3_AZ_ENDPOINT_DATA(i)      (0x0387u + (u32)(i) * 6u)
+#define DCN3_AZ_IX_CHANNEL_SPEAKER    0x0025u
+#define DCN3_AZ_IX_AUDIO_DESC0        0x0028u
+#define DCN3_AZ_IX_SINK_INFO0         0x003Au
+#define DCN3_AZ_IX_SINK_INFO1         0x003Bu
+#define DCN3_AZ_IX_SINK_INFO4         0x003Eu
+#define DCN3_AZ_IX_HOT_PLUG_CONTROL   0x0054u
 #define DCN3_AUX_STRIDE               0x001Cu
 #define DCN3_AUX_CONTROL(i)           (0x1F50u + (u32)(i) * DCN3_AUX_STRIDE)
 #define DCN3_AUX_SW_CONTROL(i)        (0x1F51u + (u32)(i) * DCN3_AUX_STRIDE)
@@ -874,10 +885,33 @@ typedef struct AmdGpuInfo {
 #define DCN3_AUX_SW_STATUS(i)         (0x1F54u + (u32)(i) * DCN3_AUX_STRIDE)
 #define DCN3_AUX_SW_DATA(i)           (0x1F56u + (u32)(i) * DCN3_AUX_STRIDE)
 #define DCN3_DIG_STRIDE               0x0100u
+#define DCN3_AFMT_AUDIO_PKT_CTL2(i)   (0x2075u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_0(i)          (0x2078u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_1(i)          (0x2079u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_2(i)          (0x207Fu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_AUDIO_PKT_CTL(i)    (0x2082u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_INFOFRAME_CTL0(i)   (0x2083u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_AUDIO_SRC_CTL(i)    (0x2085u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_MEM_PWR(i)          (0x2087u + (u32)(i) * DCN3_DIG_STRIDE)
 #define DCN3_DIG_FE_CNTL(i)           (0x208Bu + (u32)(i) * DCN3_DIG_STRIDE)
 #define DCN3_DIG_FIFO_STATUS(i)       (0x2091u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_BE_CNTL(i)           (0x20B0u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_BE_EN_CNTL(i)        (0x20B1u + (u32)(i) * DCN3_DIG_STRIDE)
+/* DCN 3.1.x shifts DIG0_HDMI_CONTROL..DIG0_DIG_BE_EN_CNTL by +1 vs DCN 3.0.0 (`sh` = 0 or 1). */
+#define DCN3_HDMI_CONTROL(i, sh)      (0x2093u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_AUDIO_PKT_CTL(i, s) (0x2095u + (u32)(s)  + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_PKT_CTL(i, s)   (0x2096u + (u32)(s)  + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_VBI_PKT_CTL(i, s)   (0x2097u + (u32)(s)  + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_INFOFRAME_CTL0(i,s) (0x2098u + (u32)(s)  + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_INFOFRAME_CTL1(i,s) (0x2099u + (u32)(s)  + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_GC(i, sh)           (0x209Du + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_32_0(i, sh)     (0x20A7u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_32_1(i, sh)     (0x20A8u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_44_0(i, sh)     (0x20A9u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_44_1(i, sh)     (0x20AAu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_48_0(i, sh)     (0x20ABu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_48_1(i, sh)     (0x20ACu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_CNTL(i, sh)         (0x20AFu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_BE_CNTL(i, sh)       (0x20B0u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_BE_EN_CNTL(i, sh)    (0x20B1u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
 #define DCN3_DP_LINK_CNTL(i)          (0x2108u + (u32)(i) * DCN3_DIG_STRIDE)
 #define DCN3_DP_PIXEL_FORMAT(i)       (0x2109u + (u32)(i) * DCN3_DIG_STRIDE)
 #define DCN3_DP_VID_STREAM_CNTL(i)    (0x210Cu + (u32)(i) * DCN3_DIG_STRIDE)

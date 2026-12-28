@@ -2,6 +2,8 @@
 
 ## PetraOS 0.5.4-dev
 
+- Enabled HDMI audio output on AMD Radeon 780M and RX 6900 XT graphics cards
+  (verified on Radeon 780M; not yet tested over HDMI on RX 6900 XT).
 - Completed AMD Radeon 780M graphics support, including the GPU desktop
   compositor, Vulkan, and Direct3D games.
 - Added Wi-Fi support for MediaTek MT7922 / AMD RZ616 wireless cards (2.4 GHz
