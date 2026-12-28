@@ -642,9 +642,11 @@ static void cpu_load_tables(Cpu *c)
     __writemsr(MSR_KERNEL_GS_BASE, 0);
 
     /* SYSCALL: CS = STAR[47:32] = 08, SS = 08+8 = 10.
-       SYSRET (64-bit): CS = STAR[63:48]+16 = 0x28|3, SS = STAR[63:48]+8 = 0x20|3. */
+       SYSRET (64-bit): CS = STAR[63:48]+16 = 2B, SS = STAR[63:48]+8 = 23.
+       The base must carry RPL 3 itself: AMD CPUs do not force it on SS, and an
+       SS of 20 makes the next IRETQ to ring 3 raise #GP(20) in the kernel. */
     __writemsr(MSR_EFER, __readmsr(MSR_EFER) | EFER_SCE);
-    __writemsr(MSR_STAR, (0x18ull << 48) | ((u64)SEL_KCODE << 32));
+    __writemsr(MSR_STAR, ((u64)SEL_UCODE32 << 48) | ((u64)SEL_KCODE << 32));
     __writemsr(MSR_LSTAR, dmap + (u64)syscall_entry);
     __writemsr(MSR_CSTAR, dmap + (u64)syscall_compat_reject);
     __writemsr(MSR_SFMASK, SFMASK_BITS);

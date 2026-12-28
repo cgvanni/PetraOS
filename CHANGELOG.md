@@ -4,6 +4,7 @@
 
 - Fixed Vulkan games slowing down and showing torn or leftover images when
   maximized on AMD graphics cards. This affected PCs without Resizable BAR.
+- Fixed kernel panic on program start on AMD CPUs.
 
 ## PetraOS 0.5.3
 
