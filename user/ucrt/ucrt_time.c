@@ -186,7 +186,7 @@ double __cdecl ucrt_difftime64(ucrt_time64_t t1, ucrt_time64_t t0)
 
 int __cdecl ucrt_timespec64_get(UCRT_TIMESPEC64 *ts, int base)
 {
-    if (!ts || base != 1 /* TIME_UTC */) return 0;
+    if (!ts || base != U_TIME_UTC) return 0;
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;

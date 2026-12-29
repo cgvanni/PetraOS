@@ -6,7 +6,11 @@
  * Built with /O1 /GS- /Gs1048576 /Zl and linked with /nodefaultlib (ZERO Microsoft CRT!).
  */
 #define WIN32_LEAN_AND_MEAN
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <intrin.h>
@@ -254,13 +258,13 @@ void __cdecl __security_check_cookie(uintptr_t cookie)
 #endif
 {
     if (cookie != __security_cookie)
-        TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+        TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 void __cdecl __GSHandlerCheck(void) {}
 void __cdecl __report_rangecheckfailure(void)
 {
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 /* --------------------------------------------------- Common CRT startup helper */
@@ -554,7 +558,7 @@ void __stdcall __std_init_once_link_alternate_names_and_abort(void)
     volatile void *a = (void *)InitOnceBeginInitialize;
     volatile void *b = (void *)InitOnceComplete;
     (void)a; (void)b;
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 /* MSVC <atomic> wait/notify shims */

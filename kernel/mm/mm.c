@@ -609,7 +609,7 @@ void mm_init(void)
         *(u32 *)(g_kuser_shared + 0x260) = 19045u;      /* NtBuildNumber */
         *(u32 *)(g_kuser_shared + 0x264) = 1u;          /* NtProductWinNt */
         *(u8  *)(g_kuser_shared + 0x268) = 1u;          /* ProductTypeIsValid */
-        *(u16 *)(g_kuser_shared + 0x26A) = 9u;          /* NativeProcessorArchitecture = AMD64 */
+        *(u16 *)(g_kuser_shared + 0x26A) = PROCESSOR_ARCHITECTURE_AMD64; /* NativeProcessorArchitecture */
         *(u32 *)(g_kuser_shared + 0x26C) = 10u;         /* NtMajorVersion */
         *(u32 *)(g_kuser_shared + 0x270) = 0u;          /* NtMinorVersion */
         {
@@ -619,23 +619,23 @@ void mm_init(void)
             __cpuid(r1, 1);
             if (r0[0] >= 7) __cpuidex(r7, 7, 0);
             u64 xcr0 = cpu_xcr0();
-            pf[2]  = (u8)(((u32)r1[3] >> 8)  & 1u);     /* PF_COMPARE_EXCHANGE_DOUBLE */
-            pf[3]  = (u8)(((u32)r1[3] >> 23) & 1u);     /* PF_MMX_INSTRUCTIONS_AVAILABLE */
-            pf[6]  = 1u;                                /* PF_XMMI_INSTRUCTIONS_AVAILABLE (SSE) */
-            pf[8]  = 1u;                                /* PF_RDTSC_INSTRUCTION_AVAILABLE */
-            pf[9]  = 1u;                                /* PF_PAE_ENABLED */
-            pf[10] = 1u;                                /* PF_XMMI64_INSTRUCTIONS_AVAILABLE (SSE2) */
-            pf[12] = g_nx ? 1u : 0u;                    /* PF_NX_ENABLED */
-            pf[13] = (u8)((u32)r1[2] & 1u);             /* PF_SSE3_INSTRUCTIONS_AVAILABLE */
-            pf[14] = (u8)(((u32)r1[2] >> 13) & 1u);     /* PF_COMPARE_EXCHANGE128 */
-            pf[17] = xcr0 ? 1u : 0u;                    /* PF_XSAVE_ENABLED */
-            pf[23] = 1u;                                /* PF_FASTFAIL_AVAILABLE */
-            pf[36] = (u8)(((u32)r1[2] >> 9)  & 1u);     /* PF_SSSE3_INSTRUCTIONS_AVAILABLE */
-            pf[37] = (u8)(((u32)r1[2] >> 19) & 1u);     /* PF_SSE4_1_INSTRUCTIONS_AVAILABLE */
-            pf[38] = (u8)(((u32)r1[2] >> 20) & 1u);     /* PF_SSE4_2_INSTRUCTIONS_AVAILABLE */
-            pf[39] = ((xcr0 & 6ull) == 6ull) ? 1u : 0u; /* PF_AVX_INSTRUCTIONS_AVAILABLE */
-            pf[40] = (r0[0] >= 7 && (xcr0 & 6ull) == 6ull && (((u32)r7[1] >> 5) & 1u)) ? 1u : 0u;
-            pf[41] = (r0[0] >= 7 && (xcr0 & 0xE6ull) == 0xE6ull && (((u32)r7[1] >> 16) & 1u)) ? 1u : 0u;
+            pf[PF_COMPARE_EXCHANGE_DOUBLE]        = (u8)(((u32)r1[3] >> 8)  & 1u);
+            pf[PF_MMX_INSTRUCTIONS_AVAILABLE]     = (u8)(((u32)r1[3] >> 23) & 1u);
+            pf[PF_XMMI_INSTRUCTIONS_AVAILABLE]    = 1u; /* SSE */
+            pf[PF_RDTSC_INSTRUCTION_AVAILABLE]    = 1u;
+            pf[PF_PAE_ENABLED]                    = 1u;
+            pf[PF_XMMI64_INSTRUCTIONS_AVAILABLE]  = 1u; /* SSE2 */
+            pf[PF_NX_ENABLED]                     = g_nx ? 1u : 0u;
+            pf[PF_SSE3_INSTRUCTIONS_AVAILABLE]    = (u8)((u32)r1[2] & 1u);
+            pf[PF_COMPARE_EXCHANGE128]            = (u8)(((u32)r1[2] >> 13) & 1u);
+            pf[PF_XSAVE_ENABLED]                  = xcr0 ? 1u : 0u;
+            pf[PF_FASTFAIL_AVAILABLE]             = 1u;
+            pf[PF_SSSE3_INSTRUCTIONS_AVAILABLE]   = (u8)(((u32)r1[2] >> 9)  & 1u);
+            pf[PF_SSE4_1_INSTRUCTIONS_AVAILABLE]  = (u8)(((u32)r1[2] >> 19) & 1u);
+            pf[PF_SSE4_2_INSTRUCTIONS_AVAILABLE]  = (u8)(((u32)r1[2] >> 20) & 1u);
+            pf[PF_AVX_INSTRUCTIONS_AVAILABLE]     = ((xcr0 & 6ull) == 6ull) ? 1u : 0u;
+            pf[PF_AVX2_INSTRUCTIONS_AVAILABLE]    = (r0[0] >= 7 && (xcr0 & 6ull) == 6ull && (((u32)r7[1] >> 5) & 1u)) ? 1u : 0u;
+            pf[PF_AVX512F_INSTRUCTIONS_AVAILABLE] = (r0[0] >= 7 && (xcr0 & 0xE6ull) == 0xE6ull && (((u32)r7[1] >> 16) & 1u)) ? 1u : 0u;
         }
         *(i64 *)(g_kuser_shared + 0x300) = 1000000ll;   /* QpcFrequency (1 MHz, matches QPF) */
         *(u32 *)(g_kuser_shared + 0x3C0) = 1u;          /* ActiveProcessorCount (updated on tick) */

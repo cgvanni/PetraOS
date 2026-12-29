@@ -801,7 +801,7 @@ u64 PetraGpuCreateContext(u64 *a)
                     s_s ? " (rate-limited)" : "");
             s_s = 0;
         }
-        w32_set_err(5u);
+        w32_set_err(ERROR_ACCESS_DENIED);
         return 0;
     }
 

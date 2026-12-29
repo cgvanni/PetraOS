@@ -5,7 +5,11 @@
  * exports needed by 32-bit ucrtbase.dll, msvcrt.dll, and C/C++ programs.
  */
 #define WIN32_LEAN_AND_MEAN
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -26,13 +30,13 @@ purecall_handler_t __cdecl _set_purecall_handler(purecall_handler_t fn)
 int __cdecl _purecall(void)
 {
     if (g_purecall_handler) g_purecall_handler();
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
     return 0;
 }
 
 void __cdecl __std_terminate(void)
 {
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 /* 32-bit setjmp / longjmp (saves EBP, EBX, EDI, ESI, ESP, EIP in buf[0..5]) */

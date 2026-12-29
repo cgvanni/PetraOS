@@ -4,7 +4,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <unknwn.h>
 #define DWRITE_EXPORT
 #include <dwrite_3.h>
@@ -17,7 +21,7 @@ extern "C" const GUID IID_IUnknown = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00,
 
 extern "C" int __cdecl _purecall(void)
 {
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
     return 0;
 }
 
@@ -91,7 +95,7 @@ static void dw_free(void *p)
 void *__cdecl operator new(size_t sz)
 {
     void *p = dw_malloc(sz);
-    if (!p) TerminateProcess(GetCurrentProcess(), 0xC0000017u);
+    if (!p) TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_NO_MEMORY);
     return p;
 }
 

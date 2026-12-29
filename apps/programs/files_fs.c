@@ -549,7 +549,7 @@ int perform_copy_or_move(const char *src_path, const char *src_name, const char 
     if (move) {
         if (sicmp(src_path, dst) == 0) { if (final_name) scpy(final_name, name, 260); return 1; }
         if (!MoveFileA(src_path, dst)) {
-            if (GetLastError() != 17) return 0; /* ERROR_NOT_SAME_DEVICE */
+            if (GetLastError() != ERROR_NOT_SAME_DEVICE) return 0;
             if (GetFileAttributesA(dst) != INVALID_FILE_ATTRIBUTES) return 0;
             int copied = is_dir ? copy_tree(src_path, dst, 0) : (CopyFileA(src_path, dst, TRUE) != 0);
             if (!copied || !delete_tree(src_path, 0)) return 0;

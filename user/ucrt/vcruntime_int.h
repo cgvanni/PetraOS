@@ -4,7 +4,11 @@
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <intrin.h>
@@ -17,8 +21,6 @@
 #define VCR_EH_MAGIC_NUMBER2        0x19930521u
 #define VCR_EH_MAGIC_NUMBER3        0x19930522u
 #define VCR_EH_PURE_MAGIC           0x19940000u
-#define VCR_STATUS_LONGJUMP         0x80000026u
-#define VCR_STATUS_CONSOLIDATE      0x80000029u
 
 #define VCR_EXCEPTION_UNWIND        0x66u
 #define VCR_EXCEPTION_TARGET_UNWIND 0x20u

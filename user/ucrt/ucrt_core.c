@@ -34,7 +34,6 @@ static unsigned int g_abort_behavior = 1;
 
 typedef int (__cdecl *ucrt_new_handler_t)(size_t);
 typedef void (__cdecl *ucrt_inv_param_t)(const wchar_t *, const wchar_t *, const wchar_t *, unsigned int, uintptr_t);
-typedef void (__cdecl *ucrt_sig_handler_t)(int);
 typedef void (__stdcall *ucrt_tls_atexit_cb_t)(void *, unsigned long, void *);
 
 static ucrt_new_handler_t    g_new_handler = NULL;
@@ -519,11 +518,11 @@ void __cdecl ucrt_quick_exit(int code)
 void __cdecl ucrt_abort(void)
 {
     ucrt_sig_handler_t h = (ucrt_sig_handler_t)InterlockedCompareExchangePointer(
-        (PVOID volatile *)&g_sig_handlers[22 /* SIGABRT */], NULL, NULL);
-    if (h && h != (ucrt_sig_handler_t)1 /* SIG_IGN */) {
+        (PVOID volatile *)&g_sig_handlers[U_SIGABRT], NULL, NULL);
+    if (h && h != U_SIG_IGN) {
         InterlockedCompareExchangePointer(
-            (PVOID volatile *)&g_sig_handlers[22], NULL, (PVOID)h);
-        h(22);
+            (PVOID volatile *)&g_sig_handlers[U_SIGABRT], NULL, (PVOID)h);
+        h(U_SIGABRT);
     }
     TerminateProcess(GetCurrentProcess(), 3);
 }
@@ -551,7 +550,7 @@ void __cdecl ucrt_invalid_param_noinfo(void)
 void __cdecl ucrt_invalid_param_noinfo_noreturn(void)
 {
     ucrt_invalid_param_noinfo();
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 void *__cdecl ucrt_set_invalid_parameter_handler(void *fn)
@@ -578,7 +577,7 @@ void __cdecl ucrt_invoke_watson(const wchar_t *expr, const wchar_t *func,
                                 const wchar_t *file, unsigned int line, uintptr_t res)
 {
     (void)expr; (void)func; (void)file; (void)line; (void)res;
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 void __cdecl ucrt_assert(const char *msg, const char *file, unsigned int line)
@@ -1301,9 +1300,9 @@ ucrt_sig_handler_t __cdecl ucrt_signal(int sig, ucrt_sig_handler_t func)
 {
     if (sig < 0 || sig >= 24) {
         *ucrt_errno_ptr() = U_EINVAL;
-        return (ucrt_sig_handler_t)(intptr_t)-1;
+        return U_SIG_ERR;
     }
-    if (func == (ucrt_sig_handler_t)2 /* SIG_GET */) {
+    if (func == U_SIG_GET) {
         return (ucrt_sig_handler_t)InterlockedCompareExchangePointer(
             (PVOID volatile *)&g_sig_handlers[sig], NULL, NULL);
     }
@@ -1319,14 +1318,14 @@ int __cdecl ucrt_raise(int sig)
     }
     ucrt_sig_handler_t h = (ucrt_sig_handler_t)InterlockedCompareExchangePointer(
         (PVOID volatile *)&g_sig_handlers[sig], NULL, NULL);
-    if (h == (ucrt_sig_handler_t)1 /* SIG_IGN */) return 0;
+    if (h == U_SIG_IGN) return 0;
     if (h) {
         InterlockedCompareExchangePointer(
             (PVOID volatile *)&g_sig_handlers[sig], NULL, (PVOID)h);
         h(sig);
         return 0;
     }
-    if (sig == 22 /* SIGABRT */ || sig == 15 /* SIGTERM */ || sig == 2 /* SIGINT */)
+    if (sig == U_SIGABRT || sig == U_SIGTERM || sig == U_SIGINT)
         TerminateProcess(GetCurrentProcess(), 3);
     return 0;
 }

@@ -7,7 +7,11 @@
  * helpers, and common Rtl* / Nt* routines.
  */
 #define WIN32_LEAN_AND_MEAN
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <intrin.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -1175,7 +1179,7 @@ PVOID NTAPI RtlDecodePointer(PVOID Ptr)
 
 LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW lpVersionInformation)
 {
-    if (!lpVersionInformation) return (LONG)0xC000000DL;
+    if (!lpVersionInformation) return STATUS_INVALID_PARAMETER;
     lpVersionInformation->dwMajorVersion = 10;
     lpVersionInformation->dwMinorVersion = 0;
     lpVersionInformation->dwBuildNumber  = 19045;
@@ -1187,15 +1191,15 @@ LONG NTAPI RtlGetVersion(PRTL_OSVERSIONINFOW lpVersionInformation)
 ULONG NTAPI RtlNtStatusToDosError(LONG Status)
 {
     if (Status == 0) return 0;
-    if (Status == (LONG)0xC0000005L) return ERROR_ACCESS_DENIED;
-    if (Status == (LONG)0xC0000008L) return ERROR_INVALID_HANDLE;
-    if (Status == (LONG)0xC000000DL) return ERROR_INVALID_PARAMETER;
-    if (Status == (LONG)0xC0000017L) return ERROR_NOT_ENOUGH_MEMORY;
-    if (Status == (LONG)0xC0000022L) return ERROR_ACCESS_DENIED;
-    if (Status == (LONG)0xC0000034L) return ERROR_FILE_NOT_FOUND;
-    if (Status == (LONG)0xC000003AL) return ERROR_PATH_NOT_FOUND;
-    if (Status == (LONG)0xC0000035L) return ERROR_ALREADY_EXISTS;
-    if (Status == (LONG)0x00000102L) return ERROR_TIMEOUT;
+    if (Status == STATUS_ACCESS_VIOLATION) return ERROR_ACCESS_DENIED;
+    if (Status == STATUS_INVALID_HANDLE) return ERROR_INVALID_HANDLE;
+    if (Status == STATUS_INVALID_PARAMETER) return ERROR_INVALID_PARAMETER;
+    if (Status == STATUS_NO_MEMORY) return ERROR_NOT_ENOUGH_MEMORY;
+    if (Status == STATUS_ACCESS_DENIED) return ERROR_ACCESS_DENIED;
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND) return ERROR_FILE_NOT_FOUND;
+    if (Status == STATUS_OBJECT_PATH_NOT_FOUND) return ERROR_PATH_NOT_FOUND;
+    if (Status == STATUS_OBJECT_NAME_COLLISION) return ERROR_ALREADY_EXISTS;
+    if (Status == STATUS_TIMEOUT) return ERROR_TIMEOUT;
     return ERROR_GEN_FAILURE;
 }
 
@@ -1311,7 +1315,7 @@ ULONG NTAPI RtlRemoveVectoredExceptionHandler(PVOID Handle)
 
 LONG NTAPI NtClose(HANDLE h)
 {
-    return CloseHandle(h) ? 0 : (LONG)0xC0000008L;
+    return CloseHandle(h) ? 0 : STATUS_INVALID_HANDLE;
 }
 
 LONG NTAPI NtDelayExecution(BOOLEAN Alertable, PLARGE_INTEGER DelayInterval)
@@ -1332,8 +1336,8 @@ LONG NTAPI NtWaitForSingleObject(HANDLE Handle, BOOLEAN Alertable, PLARGE_INTEGE
     }
     DWORD r = WaitForSingleObjectEx(Handle, ms, Alertable);
     if (r == WAIT_OBJECT_0) return 0;
-    if (r == WAIT_TIMEOUT)  return (LONG)0x00000102L;
-    return (LONG)0xC0000008L;
+    if (r == WAIT_TIMEOUT)  return STATUS_TIMEOUT;
+    return STATUS_INVALID_HANDLE;
 }
 
 typedef struct _PETRA_IO_STATUS_BLOCK32 {
@@ -1348,23 +1352,23 @@ static LONG dos_to_ntstatus32(DWORD e)
 {
     switch (e) {
     case 0: return 0;
-    case ERROR_FILE_NOT_FOUND:     return (LONG)0xC000000Fu; /* STATUS_NO_SUCH_FILE */
-    case ERROR_PATH_NOT_FOUND:     return (LONG)0xC000003Au; /* STATUS_OBJECT_PATH_NOT_FOUND */
-    case ERROR_ACCESS_DENIED:      return (LONG)0xC0000022u; /* STATUS_ACCESS_DENIED */
-    case ERROR_INVALID_HANDLE:     return (LONG)0xC0000008u; /* STATUS_INVALID_HANDLE */
-    case ERROR_NOT_ENOUGH_MEMORY:  return (LONG)0xC0000017u; /* STATUS_NO_MEMORY */
-    case ERROR_SHARING_VIOLATION:  return (LONG)0xC0000043u; /* STATUS_SHARING_VIOLATION */
-    case ERROR_HANDLE_EOF:         return (LONG)0xC0000011u; /* STATUS_END_OF_FILE */
-    case ERROR_INVALID_PARAMETER:  return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
-    case ERROR_BROKEN_PIPE:        return (LONG)0xC000014Bu; /* STATUS_PIPE_BROKEN */
-    case ERROR_DISK_FULL:          return (LONG)0xC000007Fu; /* STATUS_DISK_FULL */
-    case ERROR_PIPE_BUSY:          return (LONG)0xC00000AEu; /* STATUS_PIPE_BUSY */
-    case ERROR_NO_DATA:            return (LONG)0xC00000B1u; /* STATUS_PIPE_CLOSING */
-    case ERROR_PIPE_LISTENING:     return (LONG)0xC00000B3u; /* STATUS_PIPE_LISTENING */
-    case ERROR_OPERATION_ABORTED:  return (LONG)0xC0000120u; /* STATUS_CANCELLED */
-    case ERROR_IO_PENDING:         return (LONG)0x00000103u; /* STATUS_PENDING */
-    case ERROR_NOACCESS:           return (LONG)0xC0000005u; /* STATUS_ACCESS_VIOLATION */
-    default:                       return (LONG)0xC0000001u; /* STATUS_UNSUCCESSFUL */
+    case ERROR_FILE_NOT_FOUND:     return STATUS_NO_SUCH_FILE;
+    case ERROR_PATH_NOT_FOUND:     return STATUS_OBJECT_PATH_NOT_FOUND;
+    case ERROR_ACCESS_DENIED:      return STATUS_ACCESS_DENIED;
+    case ERROR_INVALID_HANDLE:     return STATUS_INVALID_HANDLE;
+    case ERROR_NOT_ENOUGH_MEMORY:  return STATUS_NO_MEMORY;
+    case ERROR_SHARING_VIOLATION:  return STATUS_SHARING_VIOLATION;
+    case ERROR_HANDLE_EOF:         return STATUS_END_OF_FILE;
+    case ERROR_INVALID_PARAMETER:  return STATUS_INVALID_PARAMETER;
+    case ERROR_BROKEN_PIPE:        return STATUS_PIPE_BROKEN;
+    case ERROR_DISK_FULL:          return STATUS_DISK_FULL;
+    case ERROR_PIPE_BUSY:          return STATUS_PIPE_BUSY;
+    case ERROR_NO_DATA:            return STATUS_PIPE_CLOSING;
+    case ERROR_PIPE_LISTENING:     return STATUS_PIPE_LISTENING;
+    case ERROR_OPERATION_ABORTED:  return STATUS_CANCELLED;
+    case ERROR_IO_PENDING:         return STATUS_PENDING;
+    case ERROR_NOACCESS:           return STATUS_ACCESS_VIOLATION;
+    default:                       return STATUS_UNSUCCESSFUL;
     }
 }
 
@@ -1377,7 +1381,7 @@ LONG NTAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID A
     DWORD saved_err = teb_get_last_error();
     DWORD ftype = GetFileType(FileHandle);
     if (ApcRoutine || (ftype == FILE_TYPE_PIPE && (Event || ApcContext))) {
-        LONG st = (LONG)0xC00000BBu; /* STATUS_NOT_SUPPORTED */
+        LONG st = STATUS_NOT_SUPPORTED;
         if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
         teb_set_last_error(saved_err);
         return st;
@@ -1404,7 +1408,7 @@ LONG NTAPI NtReadFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID A
         st = dos_to_ntstatus32(GetLastError());
         if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = got; }
     } else if (Length > 0 && got == 0) {
-        st = (LONG)0xC0000011u; /* STATUS_END_OF_FILE */
+        st = STATUS_END_OF_FILE;
         if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
     } else {
         st = 0;
@@ -1423,7 +1427,7 @@ LONG NTAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID 
     DWORD saved_err = teb_get_last_error();
     DWORD ftype = GetFileType(FileHandle);
     if (ApcRoutine || (ftype == FILE_TYPE_PIPE && (Event || ApcContext))) {
-        LONG st = (LONG)0xC00000BBu; /* STATUS_NOT_SUPPORTED */
+        LONG st = STATUS_NOT_SUPPORTED;
         if (IoStatusBlock) { IoStatusBlock->Status = st; IoStatusBlock->Information = 0; }
         teb_set_last_error(saved_err);
         return st;
@@ -1602,7 +1606,7 @@ static PVOID WINAPI rtl_unwind_impl(PVOID TargetFrame, PVOID TargetIp,
 
     if (!ExceptionRecord) {
         memset(&local_rec, 0, sizeof(local_rec));
-        local_rec.ExceptionCode    = 0xC0000027u; /* STATUS_UNWIND */
+        local_rec.ExceptionCode    = (DWORD)STATUS_UNWIND;
         local_rec.ExceptionAddress = _ReturnAddress();
         ExceptionRecord = &local_rec;
     }

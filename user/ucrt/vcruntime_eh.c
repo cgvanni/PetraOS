@@ -244,7 +244,7 @@ EXCEPTION_DISPOSITION __cdecl __C_specific_handler(
                 }
                 if (res < 0) {
                     if (flags & EXCEPTION_NONCONTINUABLE) {
-                        RaiseException(0xC0000025u, EXCEPTION_NONCONTINUABLE, 0, NULL);
+                        RaiseException((DWORD)STATUS_NONCONTINUABLE_EXCEPTION, EXCEPTION_NONCONTINUABLE, 0, NULL);
                         return ExceptionContinueSearch;
                     }
                     return ExceptionContinueExecution;
@@ -439,7 +439,7 @@ static void vcr_transfer_to_catch(
 {
     EXCEPTION_RECORD crec;
     memset(&crec, 0, sizeof(crec));
-    crec.ExceptionCode = VCR_STATUS_CONSOLIDATE;
+    crec.ExceptionCode = (DWORD)STATUS_UNWIND_CONSOLIDATE;
     crec.ExceptionFlags = EXCEPTION_NONCONTINUABLE;
     crec.NumberParameters = 4;
     crec.ExceptionInformation[0] = (ULONG_PTR)vcr_catch_guard_callback;
@@ -598,10 +598,10 @@ EXCEPTION_DISPOSITION __cdecl __CxxFrameHandler3(
 
         int32_t target_state = -1;
         if (ExceptionRecord->ExceptionFlags & VCR_EXCEPTION_TARGET_UNWIND) {
-            if (ExceptionRecord->ExceptionCode == VCR_STATUS_CONSOLIDATE &&
+            if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_UNWIND_CONSOLIDATE &&
                 ExceptionRecord->NumberParameters >= 4) {
                 target_state = (int32_t)(int64_t)ExceptionRecord->ExceptionInformation[3];
-            } else if (ExceptionRecord->ExceptionCode == VCR_STATUS_LONGJUMP) {
+            } else if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_LONGJUMP) {
                 target_state = fh3_ip_to_state(fi, base, DispatcherContext->TargetIp);
             }
         } else if (is_funclet && enclosing_tb) {
@@ -923,10 +923,10 @@ EXCEPTION_DISPOSITION __cdecl __CxxFrameHandler4(
 
         int32_t target_state = -1;
         if (ExceptionRecord->ExceptionFlags & VCR_EXCEPTION_TARGET_UNWIND) {
-            if (ExceptionRecord->ExceptionCode == VCR_STATUS_CONSOLIDATE &&
+            if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_UNWIND_CONSOLIDATE &&
                 ExceptionRecord->NumberParameters >= 4) {
                 target_state = (int32_t)(int64_t)ExceptionRecord->ExceptionInformation[3];
-            } else if (ExceptionRecord->ExceptionCode == VCR_STATUS_LONGJUMP) {
+            } else if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_LONGJUMP) {
                 target_state = fh4_ip_to_state(&fi, base, DispatcherContext->FunctionEntry,
                                                DispatcherContext->TargetIp);
             }

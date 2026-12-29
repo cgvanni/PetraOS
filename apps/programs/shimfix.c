@@ -100,12 +100,12 @@ static int match_sym_value(const char *p, unsigned long long *out)
         { "TRUE", 1ULL },
         { "S_FALSE", 1ULL },
         { "INVALID_HANDLE_VALUE", 0xFFFFFFFFFFFFFFFFULL },
-        { "E_NOTIMPL", 0x80004001ULL },
-        { "E_FAIL", 0x80004005ULL },
-        { "E_INVALIDARG", 0x80070057ULL },
-        { "E_ACCESSDENIED", 0x80070005ULL },
-        { "ERROR_NOT_SUPPORTED", 50ULL },
-        { "ERROR_CALL_NOT_IMPLEMENTED", 120ULL },
+        { "E_NOTIMPL", (unsigned long long)(DWORD)E_NOTIMPL },
+        { "E_FAIL", (unsigned long long)(DWORD)E_FAIL },
+        { "E_INVALIDARG", (unsigned long long)(DWORD)E_INVALIDARG },
+        { "E_ACCESSDENIED", (unsigned long long)(DWORD)E_ACCESSDENIED },
+        { "ERROR_NOT_SUPPORTED", ERROR_NOT_SUPPORTED },
+        { "ERROR_CALL_NOT_IMPLEMENTED", ERROR_CALL_NOT_IMPLEMENTED },
     };
     for (size_t i = 0; i < sizeof syms / sizeof *syms; i++) {
         size_t n = strlen(syms[i].name);

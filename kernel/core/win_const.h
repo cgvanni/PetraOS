@@ -480,6 +480,8 @@
 #define OPEN_EXISTING                              3
 #define PAGE_READWRITE                             0x4u
 #define PF_AVX_INSTRUCTIONS_AVAILABLE              39
+#define PF_AVX2_INSTRUCTIONS_AVAILABLE             40
+#define PF_AVX512F_INSTRUCTIONS_AVAILABLE          41
 #define PF_COMPARE_EXCHANGE128                     14
 #define PF_COMPARE_EXCHANGE_DOUBLE                 2
 #define PF_FASTFAIL_AVAILABLE                      23

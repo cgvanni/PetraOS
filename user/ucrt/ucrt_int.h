@@ -8,7 +8,11 @@
 #pragma once
 
 #define WIN32_LEAN_AND_MEAN
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
@@ -75,6 +79,18 @@ typedef int64_t   ucrt_fpos_t;
 typedef uint16_t  ucrt_wint_t;
 typedef uint16_t  ucrt_wctype_t;
 typedef int32_t   ucrt_clock_t;
+typedef void (__cdecl *ucrt_sig_handler_t)(int);
+
+/* Signal numbers & handlers (<signal.h>) */
+#define U_SIGINT        2
+#define U_SIGTERM       15
+#define U_SIGABRT       22
+#define U_SIG_ERR       ((ucrt_sig_handler_t)(intptr_t)-1)
+#define U_SIG_IGN       ((ucrt_sig_handler_t)1)
+#define U_SIG_GET       ((ucrt_sig_handler_t)2)
+
+/* timespec_get base (<time.h>) */
+#define U_TIME_UTC      1
 
 #define UCRT_EOF       (-1)
 #define UCRT_WEOF      ((ucrt_wint_t)0xFFFFu)

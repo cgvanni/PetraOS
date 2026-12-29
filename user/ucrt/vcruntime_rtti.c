@@ -111,7 +111,7 @@ void __cdecl __std_terminate(void)
         vcr_term_fn fn = (vcr_term_fn)GetProcAddress(ucrt, "terminate");
         if (fn) fn();
     }
-    TerminateProcess(GetCurrentProcess(), 0xC0000409u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
 vcr_purecall_fn __cdecl _set_purecall_handler(vcr_purecall_fn fn)
@@ -139,13 +139,13 @@ void __cdecl vcr_longjmp(VCR_JUMP_BUFFER *jb, int val)
     }
     EXCEPTION_RECORD rec;
     memset(&rec, 0, sizeof(rec));
-    rec.ExceptionCode = VCR_STATUS_LONGJUMP;
+    rec.ExceptionCode = (DWORD)STATUS_LONGJUMP;
     rec.NumberParameters = 1;
     rec.ExceptionInformation[0] = (ULONG_PTR)jb;
     CONTEXT ctx;
     RtlUnwindEx((PVOID)jb->Frame, (PVOID)jb->Rip, &rec, (PVOID)(ULONG_PTR)(unsigned int)val, &ctx, NULL);
     /* Unreachable unless RtlUnwindEx failed without raising */
-    TerminateProcess(GetCurrentProcess(), 0xC0000029u);
+    TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_INVALID_UNWIND_TARGET);
 }
 
 /* --------------------------------------------------- std::exception helpers */
