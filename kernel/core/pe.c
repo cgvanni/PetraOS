@@ -61,7 +61,7 @@ static Module *pe_load_on_demand(const char *name)
             proc_tls_add_module(&g_mods[to_init[i]]);
         for (u32 i = 0; i < n_to_init; i++) {
             const Module *dm = &g_mods[to_init[i]];
-            if (dm->entry) user_call(dm->entry, dm->base, 1, 0, 0);
+            if (dm->entry) user_call(dm->entry, dm->base, DLL_PROCESS_ATTACH, 0, 0);
         }
     }
     return m;
@@ -483,14 +483,14 @@ static const char *relocate(const Module *m, u64 rva, u64 size, u64 delta, int i
             u16 e = rd16(img + i);
             u64 t = page + (e & 0xFFF);
             u32 typ = e >> 12;
-            if (typ == 0) continue;                     /* IMAGE_REL_BASED_ABSOLUTE */
+            if (typ == IMAGE_REL_BASED_ABSOLUTE) continue;
             if (is_pe32) {
-                if (typ == 3) {                         /* IMAGE_REL_BASED_HIGHLOW  */
+                if (typ == IMAGE_REL_BASED_HIGHLOW) {
                     if (t + 4 > m->size) return "relocation outside the image";
                     *(u32 *)(img + t) += (u32)delta;
                     continue;
                 }
-            } else if (typ == 10) {                     /* IMAGE_REL_BASED_DIR64    */
+            } else if (typ == IMAGE_REL_BASED_DIR64) {
                 if (t + 8 > m->size) return "relocation outside the image";
                 *(u64 *)(img + t) += delta;
                 continue;

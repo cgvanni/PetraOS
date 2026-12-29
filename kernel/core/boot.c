@@ -618,7 +618,7 @@ static u64 move_image_low(u64 base, u64 size)
             break;
         for (u32 i = 0; i < (blk[1] - 8) / 2; i++) {
             u16 e = ((const u16 *)(blk + 2))[i];
-            if (e >> 12 == 10 && blk[0] + (e & 0xFFFu) + 8ull <= size)      /* IMAGE_REL_BASED_DIR64 */
+            if (e >> 12 == IMAGE_REL_BASED_DIR64 && blk[0] + (e & 0xFFFu) + 8ull <= size)
                 *(u64 *)(to + blk[0] + (e & 0xFFF)) += to - base;
         }
         off += blk[1];

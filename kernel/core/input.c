@@ -103,7 +103,7 @@ void input_ctrl_c(int id)
         int prev = con_select(id);
         kprintf("^C\n");
         con_select(prev);
-        proc_kill(in->fg, 0xC000013A);
+        proc_kill(in->fg, STATUS_CONTROL_C_EXIT);
     } else {
         in->ctrl_c = 1;
         sched_wake(in->buf);
@@ -631,7 +631,7 @@ static u8 ext_vk(u8 sc)             /* E0-prefixed scancodes */
     case 0x1C: return 0x0D;         /* keypad Enter */
     case 0x1D: return 0x11;         /* right Ctrl */
     case 0x35: return 0x6F;         /* keypad / */
-    case 0x37: return 0x2C;         /* PrintScreen (VK_SNAPSHOT) */
+    case 0x37: return VK_SNAPSHOT;  /* PrintScreen */
     case 0x38: return 0x12;         /* right Alt */
     case 0x47: return 0x24;         /* Home */
     case 0x48: return 0x26;         /* Up */

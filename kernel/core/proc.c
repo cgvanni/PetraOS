@@ -459,7 +459,7 @@ void proc_tls_add_module(const Module *m)
             u64 cb = w32 ? (u64)*(const u32 *)p : *(const u64 *)p;
             if (!cb) break;
             if (w32) cb += WOW64_BASE;
-            user_call(cb, w32 ? (u32)m->base : m->base, 1, 0, 0);    /* DLL_PROCESS_ATTACH */
+            user_call(cb, w32 ? (u32)m->base : m->base, DLL_PROCESS_ATTACH, 0, 0);
         }
     }
 }
@@ -481,8 +481,8 @@ static void run_tls_callbacks(u32 reason)
     }
 }
 
-void proc_tls_attach(void) { run_tls_callbacks(2); }   /* DLL_THREAD_ATTACH */
-void proc_tls_detach(void) { run_tls_callbacks(3); }   /* DLL_THREAD_DETACH */
+void proc_tls_attach(void) { run_tls_callbacks(DLL_THREAD_ATTACH); }
+void proc_tls_detach(void) { run_tls_callbacks(DLL_THREAD_DETACH); }
 
 /* The fields of a TEB that the kernel fills in. */
 static void teb_init(u64 teb, u64 stack_top, u64 stack_size, u32 pid, u32 tid)
@@ -806,7 +806,7 @@ Process *proc_spawn_ex(const char *filename, const char *cmdline, const ProcSpaw
     kstrlcpy(p->cmdline, cmdline, sizeof p->cmdline);
     p->pid = s_next_pid += 4;
     p->parent_pid = (opts && opts->parent) ? opts->parent->pid : 0u;
-    if (opts && (opts->create_flags & 0x00000200u /* CREATE_NEW_PROCESS_GROUP */))
+    if (opts && (opts->create_flags & CREATE_NEW_PROCESS_GROUP))
         p->pgroup_id = p->pid;
     else if (opts && opts->parent && opts->parent->pgroup_id)
         p->pgroup_id = opts->parent->pgroup_id;
@@ -861,7 +861,7 @@ Process *proc_spawn_ex(const char *filename, const char *cmdline, const ProcSpaw
         proc_check_kill();
         return NULL;
     }
-    if (input_hung_up((int)p->con)) proc_kill(p, 0xC000013A);     /* its terminal closed meanwhile */
+    if (input_hung_up((int)p->con)) proc_kill(p, STATUS_CONTROL_C_EXIT); /* its terminal closed meanwhile */
     if (g_proc && (g_proc->killed || g_proc->exiting)) {
         proc_detach(p);
         proc_check_kill();
@@ -893,7 +893,7 @@ void proc_console_close(int id, int move)
     for (int i = 0; i < MAX_PROCS; i++) {
         Process *p = g_procs[i];
         if (!p || p->con != (u32)id) continue;
-        proc_kill(p, 0xC000013A);
+        proc_kill(p, STATUS_CONTROL_C_EXIT);
         if (move) p->con = 0;
     }
 }
@@ -1202,7 +1202,7 @@ u64 user_call(u64 fn, u64 a0, u64 a1, u64 a2, u64 a3)
         u64 ursp = t->user_rsp < 0x100000000ull ? (WOW64_BASE + t->user_rsp) : t->user_rsp;
         u64 sp = ((ursp - 64) & ~15ull) - 20;
         if (ursp < WOW64_USER_MIN + 4096 || !vm_user_ok(sp - 256, 256 + 32, 1) || t->cb_depth >= 24)
-            proc_die("stack overflow in a 32-bit callback", 0xC00000FD);
+            proc_die("stack overflow in a 32-bit callback", STATUS_STACK_OVERFLOW);
         /* Push 32-bit __stdcall frame: [sp+0]=CBRET_THUNK32, [sp+4..16]=a0..a3, [sp+20]=0 (5th arg) */
         u32 *f32 = (u32 *)sp;
         f32[0] = (u32)CBRET_THUNK;
@@ -1236,7 +1236,7 @@ u64 user_call(u64 fn, u64 a0, u64 a1, u64 a2, u64 a3)
        32-byte home area; RSP % 16 == 8 as after a call. */
     u64 sp = ((t->user_rsp - 128) & ~15ull) - 8;
     if (t->user_rsp < USER_MIN + 4096 || !vm_user_ok(sp - 256, 256 + 40, 1) || t->cb_depth >= 24)
-        proc_die("stack overflow in a window procedure", 0xC00000FD);
+        proc_die("stack overflow in a window procedure", STATUS_STACK_OVERFLOW);
     *(u64 *)sp = CBRET_THUNK;
 
     u64 old_rsp = t->user_rsp, old_ctx = t->cb_ctx, old_top = sched_ktop();
@@ -1269,14 +1269,14 @@ int proc_try_deliver_fault(TrapFrame *tf, u64 cr2)
     u64 info[2] = { 0, 0 };
     u64 exc_rip = tf->rip;
     switch (tf->vector) {
-    case 0:  code = 0xC0000094u; break;         /* STATUS_INTEGER_DIVIDE_BY_ZERO */
-    case 1:  code = 0x80000004u; break;         /* STATUS_SINGLE_STEP            */
-    case 3:  code = 0x80000003u; if (exc_rip) exc_rip--; break; /* STATUS_BREAKPOINT (INT 3 trap) */
-    case 4:  code = 0xC0000095u; break;         /* STATUS_INTEGER_OVERFLOW       */
-    case 6:  code = 0xC000001Du; break;         /* STATUS_ILLEGAL_INSTRUCTION    */
-    case 13: code = 0xC0000005u; break;         /* STATUS_ACCESS_VIOLATION       */
+    case 0:  code = STATUS_INTEGER_DIVIDE_BY_ZERO; break;
+    case 1:  code = STATUS_SINGLE_STEP; break;
+    case 3:  code = STATUS_BREAKPOINT; if (exc_rip) exc_rip--; break; /* INT 3 trap */
+    case 4:  code = STATUS_INTEGER_OVERFLOW; break;
+    case 6:  code = STATUS_ILLEGAL_INSTRUCTION; break;
+    case 13: code = STATUS_ACCESS_VIOLATION; break;
     case 14:
-        code = 0xC0000005u;                     /* STATUS_ACCESS_VIOLATION       */
+        code = STATUS_ACCESS_VIOLATION;
         nparams = 2;
         info[0] = (tf->error & 0x10) ? 8 : (tf->error & 2) ? 1 : 0;
         info[1] = cr2;
@@ -1400,26 +1400,28 @@ static int unwind_step(u64 r[16], u64 *rip, int first)
             memcpy(codes, (const void *)(ui + 4), 2ull * n);
             for (u32 i = 0; i < n; ) {
                 u32 at = codes[i] & 0xFF, op = (codes[i] >> 8) & 15, info = codes[i] >> 12;
-                u32 len = op == 1 ? 2 + (info != 0) : (op == 4 || op == 6 || op == 8) ? 2 : (op == 5 || op == 9) ? 3 : 1;
+                u32 len = op == UWOP_ALLOC_LARGE ? 2 + (info != 0)
+                        : (op == UWOP_SAVE_NONVOL || op == UWOP_EPILOG || op == UWOP_SAVE_XMM128) ? 2
+                        : (op == UWOP_SAVE_NONVOL_FAR || op == UWOP_SAVE_XMM128_FAR) ? 3 : 1;
                 if (i + len > n) return 0;
                 if (!(first && !chained && at > off)) {
                     switch (op) {
-                    case 0:                                     /* UWOP_PUSH_NONVOL     */
+                    case UWOP_PUSH_NONVOL:
                         if (!uread64(r[4], &r[info])) return 0;
                         r[4] += 8;
                         break;
-                    case 1:                                     /* UWOP_ALLOC_LARGE     */
+                    case UWOP_ALLOC_LARGE:
                         r[4] += info ? (codes[i + 1] | (u64)codes[i + 2] << 16) : codes[i + 1] * 8ull;
                         break;
-                    case 2: r[4] += info * 8ull + 8; break;     /* UWOP_ALLOC_SMALL     */
-                    case 3: r[4] = r[freg] - foff * 16ull; break;   /* UWOP_SET_FPREG   */
-                    case 4:                                     /* UWOP_SAVE_NONVOL     */
+                    case UWOP_ALLOC_SMALL: r[4] += info * 8ull + 8; break;
+                    case UWOP_SET_FPREG: r[4] = r[freg] - foff * 16ull; break;
+                    case UWOP_SAVE_NONVOL:
                         if (!uread64(r[4] + codes[i + 1] * 8ull, &r[info])) return 0;
                         break;
-                    case 5:                                     /* UWOP_SAVE_NONVOL_FAR */
+                    case UWOP_SAVE_NONVOL_FAR:
                         if (!uread64(r[4] + (codes[i + 1] | (u64)codes[i + 2] << 16), &r[info])) return 0;
                         break;
-                    case 10: {                                  /* UWOP_PUSH_MACHFRAME  */
+                    case UWOP_PUSH_MACHFRAME: {
                         u64 f = r[4] + (info ? 8 : 0);
                         return uread64(f, rip) && uread64(f + 24, &r[4]);
                     }
@@ -1427,7 +1429,7 @@ static int unwind_step(u64 r[16], u64 *rip, int first)
                 }
                 i += len;
             }
-            if (!(hdr[0] >> 3 & 4)) break;                      /* UNW_FLAG_CHAININFO   */
+            if (!(hdr[0] >> 3 & UNW_FLAG_CHAININFO)) break;
             u64 next = ui + 4 + 2ull * ((n + 1) & ~1u);
             if (!vm_user_ok(next, 12, 0)) return 0;
             memcpy(rf, (const void *)next, 12);
@@ -1562,7 +1564,7 @@ void proc_diag_record_unimpl(const char *dll, const char *fn, const u64 *args)
 {
     Process *p = g_proc;
     DiagReport *dr = diag_alloc_slot(p, 1);
-    dr->fault_code = 0xC0000139u;
+    dr->fault_code = STATUS_ENTRYPOINT_NOT_FOUND;
     if (dll) kstrlcpy(dr->dll, dll, sizeof dr->dll);
     if (fn)  kstrlcpy(dr->fn, fn, sizeof dr->fn);
     ksnprintf(dr->what, sizeof dr->what, "unimplemented API %s!%s", dr->dll, dr->fn);
@@ -1657,19 +1659,19 @@ u64 PetraDiagQuery(u64 *a)
     u64 ubuf = a[1];
     u32 cap = (u32)a[2];
     const DiagReport *dr = diag_get_recent(idx);
-    if (!dr) { w32_set_err(2); return 0; }
+    if (!dr) { w32_set_err(ERROR_FILE_NOT_FOUND); return 0; }
     if (dr->privileged && g_proc && g_proc->trust_caps == 0) {
-        w32_set_err(5);
+        w32_set_err(ERROR_ACCESS_DENIED);
         return 0;
     }
     char *kbuf = NULL;
     usize pages = 0;
     if (ubuf && cap) {
         if (cap > 16384u) cap = 16384u;
-        if (!w32_uok(ubuf, cap, 1)) { w32_set_err(998); return 0; }
+        if (!w32_uok(ubuf, cap, 1)) { w32_set_err(ERROR_NOACCESS); return 0; }
         pages = ((usize)cap + PAGE_SIZE - 1) / PAGE_SIZE;
         kbuf = pages_alloc(pages, 0);
-        if (!kbuf) { w32_set_err(8); return 0; }
+        if (!kbuf) { w32_set_err(ERROR_NOT_ENOUGH_MEMORY); return 0; }
     }
     DiagJson dj = { kbuf, 0, kbuf ? cap : 0 };
     char nb[160];
@@ -1776,23 +1778,23 @@ NORETURN void proc_on_fault(const TrapFrame *tf, u64 cr2)
         "machine check", "SIMD floating-point exception", "virtualization exception",
         "control protection exception" };
     char what[96], msg[256];
-    u32 status = 0xC0000005;
+    u32 status = STATUS_ACCESS_VIOLATION;
     /* __fastfail is "int 29h": no ring-3 gate, so it arrives as #GP or #NP
        with error code = IDT selector 0x29*8 | IDT bit. */
     if ((tf->vector == 13 || tf->vector == 11) && tf->error == ((0x29 << 3) | 2)) {
         ksnprintf(what, sizeof what, "fast fail (code %llu)", tf->rcx);
-        status = 0xC0000409;
+        status = STATUS_STACK_BUFFER_OVERRUN;
     } else switch (tf->vector) {
     case 0:
-        status = 0xC0000094;
+        status = STATUS_INTEGER_DIVIDE_BY_ZERO;
         kstrlcpy(what, "integer divide error", sizeof what);
         break;
     case 6:
-        status = 0xC000001D;
+        status = STATUS_ILLEGAL_INSTRUCTION;
         kstrlcpy(what, "illegal instruction", sizeof what);
         break;
     case 13:
-        status = 0xC0000096;
+        status = STATUS_PRIVILEGED_INSTRUCTION;
         kstrlcpy(what, "privileged instruction or general protection fault", sizeof what);
         break;
     case 14:

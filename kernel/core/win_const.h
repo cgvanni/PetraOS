@@ -13,7 +13,7 @@
 #pragma once
 
 /* ------------------------------------------------------------------ */
-/* Win32 error codes (winerror.h) (35) */
+/* Win32 error codes (winerror.h) */
 /* ------------------------------------------------------------------ */
 #define ERROR_ACCESS_DENIED                        5
 #define ERROR_ALREADY_EXISTS                       183
@@ -52,7 +52,7 @@
 #define RPC_E_TIMEOUT                              0x8001011Full
 
 /* ------------------------------------------------------------------ */
-/* NTSTATUS and exception codes (ntstatus.h / winnt.h) (20) */
+/* NTSTATUS and exception codes (ntstatus.h / winnt.h) */
 /* ------------------------------------------------------------------ */
 #define STATUS_ACCESS_VIOLATION                    0xC0000005u
 #define STATUS_BREAKPOINT                          0x80000003u
@@ -76,7 +76,7 @@
 #define STATUS_UNSUCCESSFUL                        0xC0000001u
 
 /* ------------------------------------------------------------------ */
-/* HRESULT, COM, security, audio and DirectInput codes (19) */
+/* HRESULT, COM, security, audio and DirectInput codes */
 /* ------------------------------------------------------------------ */
 #define E_ACCESSDENIED                             0x80070005ull
 #define E_FAIL                                     0x80004005ull
@@ -99,7 +99,7 @@
 #define TRUST_E_NOSIGNATURE                        0x800B0100u
 
 /* ------------------------------------------------------------------ */
-/* Winsock and IP Helper constants (6) */
+/* Winsock and IP Helper constants */
 /* ------------------------------------------------------------------ */
 #define AF_INET                                    2
 #define AF_INET6                                   23
@@ -109,7 +109,7 @@
 #define WSA_IO_PENDING                             997
 
 /* ------------------------------------------------------------------ */
-/* User32 messages, styles, virtual keys and UI constants (217) */
+/* User32 messages, styles, virtual keys and UI constants */
 /* ------------------------------------------------------------------ */
 #define BF_ADJUST                                  0x2000
 #define BF_BOTTOM                                  0x08
@@ -165,6 +165,7 @@
 #define GW_HWNDPREV                                3
 #define GW_OWNER                                   4
 #define IMAGE_CURSOR                               2
+#define IMAGE_REL_BASED_ABSOLUTE                   0
 #define IMAGE_REL_BASED_DIR64                      10
 #define IMAGE_REL_BASED_HIGHLOW                    3
 #define LBN_DBLCLK                                 2
@@ -330,7 +331,7 @@
 #define WS_VSCROLL                                 0x200000u
 
 /* ------------------------------------------------------------------ */
-/* GDI32 drawing, font, bitmap and region constants (12) */
+/* GDI32 drawing, font, bitmap and region constants */
 /* ------------------------------------------------------------------ */
 #define BLACK_PEN                                  7
 #define CLR_INVALID                                0xFFFFFFFFu
@@ -346,7 +347,7 @@
 #define TA_RIGHT                                   2
 
 /* ------------------------------------------------------------------ */
-/* Kernel32 file, memory, process, thread, console, registry, NLS and unwind constants (177) */
+/* Kernel32 file, memory, process, thread, console, registry, NLS and unwind constants */
 /* ------------------------------------------------------------------ */
 #define CALLBACK_EVENT                             0x50000u
 #define CALLBACK_FUNCTION                          0x30000u
@@ -398,6 +399,7 @@
 #define DIK_SPACE                                  57
 #define DIK_TAB                                    15
 #define DIK_UP                                     200
+#define DLL_PROCESS_ATTACH                         1
 #define DLL_THREAD_ATTACH                          2
 #define DLL_THREAD_DETACH                          3
 #define DRIVE_FIXED                                3
@@ -518,11 +520,16 @@
 #define TRUETYPE_FONTTYPE                          4
 #define TRUNCATE_EXISTING                          5
 #define UNW_FLAG_CHAININFO                         4
+#define UWOP_PUSH_NONVOL                           0
+#define UWOP_ALLOC_LARGE                           1
 #define UWOP_ALLOC_SMALL                           2
-#define UWOP_PUSH_MACHFRAME                        10
+#define UWOP_SET_FPREG                             3
 #define UWOP_SAVE_NONVOL                           4
 #define UWOP_SAVE_NONVOL_FAR                       5
-#define UWOP_SET_FPREG                             3
+#define UWOP_EPILOG                                6
+#define UWOP_SAVE_XMM128                           8
+#define UWOP_SAVE_XMM128_FAR                       9
+#define UWOP_PUSH_MACHFRAME                        10
 #define VER_PLATFORM_WIN32_NT                      2
 #define WAIT_FAILED                                0xFFFFFFFFu
 #define WAIT_TIMEOUT                               0x102u

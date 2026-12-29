@@ -1034,7 +1034,7 @@ static void cmd_kill(const char *args)
             Process *proc = proc_by_pid((u32)pid64);
             if (proc && proc->state != P_EXITED) {
                 kprintf("kill: terminating %s (pid %u)\n", proc->name, proc->pid);
-                proc_kill(proc, 0xC000013A);
+                proc_kill(proc, STATUS_CONTROL_C_EXIT);
             } else {
                 kprintf("kill: no running process with pid %u\n", (u32)pid64);
             }
@@ -1047,7 +1047,7 @@ static void cmd_kill(const char *args)
                 if (!proc || proc->state == P_EXITED) continue;
                 if (kstricmp(proc->name, tok) == 0 || kstricmp(proc->name, with_exe) == 0) {
                     kprintf("kill: terminating %s (pid %u)\n", proc->name, proc->pid);
-                    proc_kill(proc, 0xC000013A);
+                    proc_kill(proc, STATUS_CONTROL_C_EXIT);
                     hits++;
                 }
             }
