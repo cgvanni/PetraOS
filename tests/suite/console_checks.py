@@ -1,16 +1,25 @@
 """Checks on the console: commands, and what their output must and must not contain."""
-import os, zlib
+import os, re, zlib
 
 from common import NIC_MODELS, ROOT
 from ntfs_image import NTFS_BIG_RUNS, ntfs_wof_xpress_content, ntfs_wof_lzx_content
 from pictures import image_files
 
 
+def _petra_version_banner():
+    with open(os.path.join(ROOT, "kernel", "core", "kernel.h"), encoding="utf-8") as f:
+        m = re.search(r'#define\s+PETRA_VERSION\s+"([^"]+)"', f.read())
+    if not m:
+        raise RuntimeError("PETRA_VERSION not found in kernel/core/kernel.h")
+    return "PetraOS " + m.group(1)
+
+
 def base_tests(esp):
     """(command, [(wait_for_text, bytes_to_send), ...], [must contain], [must not contain])"""
     readme_size = os.path.getsize(os.path.join(esp, "readme.txt"))
+    ver_banner = _petra_version_banner()
     return [
-        ("ver", [], ["PetraOS 0.5"], []),
+        ("ver", [], [ver_banner], []),
         ("dmesg", [], ["PetraOS: kernel at", "smp:"], ["PANIC"]),
         ("lspci", [], ["[ECAM seg 0", "host bridge"], ["PANIC"]),
         ("lspci -v", [], ["[ECAM seg 0", "BAR"], ["PANIC"]),
@@ -529,7 +538,7 @@ def machine_tests(args, disk, esp, has_ntfs=False, ntfs_big=None):
             ("cat W:\\hello.txt", ["Hello from read-only NTFS W!", "exited with code 0 "], ["FAIL", "PANIC"], 30),
             ("cat W:\\sub\\nested.txt", ["NTFS_FRAG_HEAD", "NTFS_FRAG_TAIL_OK", "exited with code 0 "],
              ["FAIL", "PANIC"], 30),
-            ("W:\\test.cmd", ["ntfs_script_ok", "PetraOS 0.5"], ["not a command", "PANIC"], 30),
+            ("W:\\test.cmd", ["ntfs_script_ok", _petra_version_banner()], ["not a command", "PANIC"], 30),
             ("mkdir W:\\nope", ["mkdir:", "read-only"], ["PANIC"], 30),
             ("copy C:\\PetraOS\\system\\readme.txt W:\\nope.txt", ["copy:", "read-only"], ["bytes copied", "PANIC"], 30),
             ("del W:\\hello.txt", ["del:", "read-only"], ["PANIC"], 30),

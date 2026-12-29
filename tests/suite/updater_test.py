@@ -151,12 +151,15 @@ def hash_region(path, offset, length):
 class MockFeedServer:
     """Local HTTP server mimicking GitHub's /releases/latest + manifest + asset endpoints."""
 
-    def __init__(self, manifest_bytes, image_path, tamper_byte=False, drop_after=None, asset_name="petraos-system.img"):
+    def __init__(self, manifest_bytes, image_path, tamper_byte=False, drop_after=None,
+                 asset_name="petraos-system.img", long_csp_len=5000, bad_location_len=0):
         self.manifest_bytes = manifest_bytes
         self.image_path = image_path
         self.tamper_byte = tamper_byte
         self.drop_after = drop_after
         self.asset_name = asset_name
+        self.long_csp_len = long_csp_len
+        self.bad_location_len = bad_location_len
         self.image_requests = 0
 
         parent = self
@@ -192,6 +195,17 @@ class MockFeedServer:
                     self.end_headers()
                     self.wfile.write(body)
                 elif self.path == "/dl/manifest":
+                    self.send_response(302)
+                    if parent.bad_location_len > 0:
+                        self.send_header("Location", f"http://10.0.2.2:{parent.port}/dl/" + ("a" * parent.bad_location_len))
+                    else:
+                        self.send_header("Location", f"http://10.0.2.2:{parent.port}/dl/manifest-body")
+                    if parent.long_csp_len > 0:
+                        self.send_header("Content-Security-Policy", "default-src 'none'; " + ("x" * parent.long_csp_len))
+                    self.send_header("Content-Length", "0")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                elif self.path == "/dl/manifest-body":
                     b = parent.manifest_bytes
                     self.send_response(200)
                     self.send_header("Content-Length", str(len(b)))
@@ -201,6 +215,8 @@ class MockFeedServer:
                 elif self.path == "/dl/redirect":
                     self.send_response(302)
                     self.send_header("Location", f"http://10.0.2.2:{parent.port}/dl/image")
+                    if parent.long_csp_len > 0:
+                        self.send_header("Content-Security-Policy", "default-src 'none'; " + ("y" * parent.long_csp_len))
                     self.send_header("Content-Length", "0")
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -676,6 +692,39 @@ def test_usb_refusal(workdir, test_updater_exe, verbose, shots_dir=None):
     return "USB boot cleanly refused updates (ERROR usb)"
 
 
+def test_long_headers(workdir, priv_d, sys_a, sys_b, verbose):
+    img, _ = make_installed_base(workdir, sys_a, ver_a="0.5.4")
+    sz_b, sha_b = sign_release.sha256_file(sys_b)
+    manifest = sign_release.build_signed_manifest(priv_d, "0.5.5", sz_b, sha_b,
+                                                  date_str="2026-12-29", notes=["Long header check"])
+
+    # 1) 12 KB ignored header (larger than the 8 KB line buffer) must drain cleanly and pass.
+    srv_ok = MockFeedServer(manifest, sys_b, long_csp_len=12000)
+    # 2) Oversized Location header (> 4 KB MAX_URL, inside 8 KB line buffer) must fail closed.
+    srv_bad4 = MockFeedServer(manifest, sys_b, long_csp_len=0, bad_location_len=4200)
+    # 3) Oversized Location header (> 8 KB line buffer, truncated path) must also fail closed.
+    srv_bad9 = MockFeedServer(manifest, sys_b, long_csp_len=0, bad_location_len=9000)
+    q = NetQemuBoot(img, workdir, verbose=verbose)
+    try:
+        q.start()
+        q.wait_net()
+        out_ok = q.run(f"C:\\PetraOS\\system\\updater.exe check --feed {srv_ok.feed_url} --current 0.5.4", timeout=45)
+        if "FOUND_VER 0.5.5" not in out_ok:
+            raise AssertionError(f"12 KB ignored CSP header failed check:\n{out_ok}")
+        out_bad4 = q.run(f"C:\\PetraOS\\system\\updater.exe check --feed {srv_bad4.feed_url} --current 0.5.4", timeout=45)
+        if "ERROR network" not in out_bad4 or "redirect URL too long" not in out_bad4:
+            raise AssertionError(f"4.2 KB Location header should fail with redirect URL too long:\n{out_bad4}")
+        out_bad9 = q.run(f"C:\\PetraOS\\system\\updater.exe check --feed {srv_bad9.feed_url} --current 0.5.4", timeout=45)
+        if "ERROR network" not in out_bad9 or "redirect URL too long" not in out_bad9:
+            raise AssertionError(f"9 KB truncated Location header should fail with redirect URL too long:\n{out_bad9}")
+    finally:
+        q.close()
+        srv_ok.close()
+        srv_bad4.close()
+        srv_bad9.close()
+    return "12 KB ignored CSP header drained cleanly; 4.2 KB & 9 KB Locations rejected"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -712,6 +761,7 @@ def main():
             ("powercut-write", lambda: test_powercut_write(workdir, priv_d, sys_a, sys_b, args.verbose)),
             ("bad-update-rollback", lambda: test_bad_update_rollback(workdir, priv_d, sys_a, sys_bad, args.verbose, args.shots)),
             ("usb-refusal", lambda: test_usb_refusal(workdir, test_updater, args.verbose, args.shots)),
+            ("long-headers", lambda: test_long_headers(workdir, priv_d, sys_a, sys_b, args.verbose)),
         ]
         if only:
             cases = [(n, fn) for n, fn in cases if any(o in n for o in only)]

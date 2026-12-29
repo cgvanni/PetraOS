@@ -173,7 +173,17 @@ static int bind_installer_apis(void)
 
 static void detect_petra_version(void)
 {
-    /* Pull PetraOS version from README / env if available, else default. */
+    HKEY hk = NULL;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\PetraOS", 0, KEY_READ, &hk) == ERROR_SUCCESS) {
+        DWORD type = 0, cb = (DWORD)sizeof g_petra_ver;
+        if (RegQueryValueExA(hk, "Version", NULL, &type, (LPBYTE)g_petra_ver, &cb) == ERROR_SUCCESS &&
+            type == REG_SZ && g_petra_ver[0]) {
+            g_petra_ver[sizeof(g_petra_ver) - 1] = 0;
+            RegCloseKey(hk);
+            return;
+        }
+        RegCloseKey(hk);
+    }
     const char *v = getenv("PETRA_VERSION");
     if (v && v[0]) {
         snprintf(g_petra_ver, sizeof g_petra_ver, "%s", v);

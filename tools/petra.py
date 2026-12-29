@@ -8,6 +8,7 @@
   petra usb <drive>          check the boot files and copy them to a FAT32 USB stick
   petra usb-img [out.img]    build a Live or Installer (--mode installer) GPT USB image
   petra system-img [out.img] build the standalone ready-made FAT32 system partition image
+  petra release [options]    build all release files into local/release/<version>/
   petra ping|push|pull|exec|screen|wm|input|reload|push-os   control/update a PetraOS machine ('dev on')
   petra clean                delete what the build and the tests made
   petra help [command]       this text, or more about a command
@@ -19,7 +20,7 @@ Folders:
                 fonts/ (Inter and JetBrains Mono for tools/mkfont.ps1), firmware/,
                 settings.txt (lines NAME=value, for example QEMU_DIR=D:\\qemu)
 """
-import json, os, shutil, subprocess, sys, time
+import hashlib, json, os, re, shutil, subprocess, sys, time
 
 import dev_client, fetch, ninja_gen, targets
 
@@ -334,6 +335,23 @@ def cmd_usb(args):
     return run_script("tools/prep_baremetal.py", ["--copy-usb", drive] + args[1:])
 
 
+def read_petra_version():
+    path = os.path.join(ROOT, "kernel", "core", "kernel.h")
+    with open(path, encoding="utf-8") as f:
+        m = re.search(r'#define\s+PETRA_VERSION\s+"([^"]+)"', f.read())
+    if not m:
+        fail("PETRA_VERSION not found in kernel\\core\\kernel.h")
+    return m.group(1)
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def cmd_usb_img(args):
     if not args or args[0].startswith("-"):
         mode = "live"
@@ -342,7 +360,8 @@ def cmd_usb_img(args):
                 mode = args[i + 1]
             elif tok.startswith("--mode="):
                 mode = tok.split("=", 1)[1]
-        args = [os.path.join("local", f"PetraOS-0.6.0-{mode}.img")] + list(args)
+        ver = read_petra_version()
+        args = [os.path.join("local", f"PetraOS-{ver}-{mode}.img")] + list(args)
     return run_script("tools/mkusb_img.py", args)
 
 
@@ -350,6 +369,127 @@ def cmd_system_img(args):
     if not args or args[0].startswith("-"):
         args = [os.path.join("build", "out", "petraos-system.img")] + list(args)
     return run_script("tools/mkusb_img.py", [args[0], "--system-img"] + list(args[1:]))
+
+
+HELP_RELEASE = """petra release [--out <dir>] [--no-build] [--keep-raw]
+
+Builds all PetraOS release files in the right order and places them into one folder
+(default: local\\release\\<version>\\):
+  PetraOS-<version>-live.img.zip
+  PetraOS-<version>-installer.img.zip
+  petraos-system.img
+
+Then prints the sign and verify commands so petraos-update.manifest lands in the same folder.
+Options:
+  --out <dir>   write release files to <dir> instead of local\\release\\<version>
+  --no-build    skip 'petra build' (reuse existing build\\esp and build\\out binaries)
+  --keep-raw    keep the uncompressed live and installer .img files alongside the .zip archives"""
+
+
+def cmd_release(args):
+    out_dir = None
+    no_build = False
+    keep_raw = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-h", "--help"):
+            print(HELP_RELEASE)
+            return 0
+        elif a == "--no-build":
+            no_build = True
+            i += 1
+        elif a == "--keep-raw":
+            keep_raw = True
+            i += 1
+        elif a == "--out" and i + 1 < len(args):
+            out_dir = args[i + 1]
+            i += 2
+        elif a.startswith("--out="):
+            out_dir = a.split("=", 1)[1]
+            i += 1
+        else:
+            fail(f"unknown option for release: {a} (use 'petra help release')")
+
+    ver = read_petra_version()
+    if ver.endswith("-dev"):
+        print(f"WARNING: PETRA_VERSION is \"{ver}\" (still ends in -dev).")
+    if os.path.isdir(LOCAL_BOOT) and os.listdir(LOCAL_BOOT):
+        fail(f"{LOCAL_BOOT} is not empty; remove personal files from local\\boot before building a release")
+
+    if not out_dir:
+        out_dir = os.path.join(LOCAL, "release", ver)
+    out_dir = os.path.abspath(out_dir)
+    os.makedirs(out_dir, exist_ok=True)
+
+    sys_img = os.path.join(out_dir, "petraos-system.img")
+    live_img = os.path.join(out_dir, f"PetraOS-{ver}-live.img")
+    inst_img = os.path.join(out_dir, f"PetraOS-{ver}-installer.img")
+    live_zip = live_img + ".zip"
+    inst_zip = inst_img + ".zip"
+    manifest_path = os.path.join(out_dir, "petraos-update.manifest")
+
+    # Remove all expected release outputs up front so a failed run never leaves mixed files.
+    for old in (manifest_path, sys_img, live_img, inst_img, live_zip, inst_zip):
+        if os.path.exists(old):
+            os.remove(old)
+
+    if not no_build:
+        rc = cmd_build([])
+        if rc:
+            return rc
+
+    # Verify required release files exist and the built release kernel matches PETRA_VERSION.
+    rel_kernel = os.path.join(BUILD, "out", "BOOTX64-release.EFI")
+    required = [
+        rel_kernel,
+        os.path.join(BUILD, "out", "bootsel.efi"),
+        os.path.join(ESP, "certs.pem"),
+        os.path.join(ESP, "updater.exe"),
+        os.path.join(ESP, "settings.exe"),
+        os.path.join(ESP, "installer.exe"),
+        os.path.join(ESP, "browser.exe"),
+        os.path.join(ESP, "vulkan_radeon.dll"),
+        os.path.join(ESP, "SysWOW64", "vulkan_radeon.dll"),
+    ]
+    missing = [os.path.relpath(p, ROOT) for p in required if not os.path.isfile(p)]
+    if missing:
+        fail("release build is missing required file(s): " + ", ".join(missing))
+    with open(rel_kernel, "rb") as f:
+        kbytes = f.read()
+    if f"PetraOS {ver} (Build".encode("ascii") not in kbytes:
+        fail(f"build\\out\\BOOTX64-release.EFI does not match PETRA_VERSION \"{ver}\" (run without --no-build)")
+
+    rc = run_script("tools/mkusb_img.py", [sys_img, "--system-img"])
+    if rc:
+        return rc
+    rc = run_script("tools/mkusb_img.py", [live_img, "--mode", "live", "--zip"])
+    if rc:
+        return rc
+    rc = run_script("tools/mkusb_img.py", [inst_img, "--mode", "installer",
+                                           "--system-img-file", sys_img, "--zip"])
+    if rc:
+        return rc
+
+    if not keep_raw:
+        for raw, zf in ((live_img, live_zip), (inst_img, inst_zip)):
+            if os.path.exists(zf) and os.path.exists(raw):
+                os.remove(raw)
+
+    rel_dir = os.path.relpath(out_dir, ROOT) if out_dir.lower().startswith(ROOT.lower()) else out_dir
+    rel_sys = os.path.join(rel_dir, "petraos-system.img")
+    rel_man = os.path.join(rel_dir, "petraos-update.manifest")
+
+    print("")
+    print(f"Release {ver} ready in: {rel_dir}")
+    for p in (live_zip, inst_zip, sys_img):
+        sz_mb = os.path.getsize(p) / (1024 * 1024)
+        print(f"  {os.path.basename(p):<36s} {sz_mb:6.2f} MiB  sha256={_sha256_file(p)[:16]}...")
+    print("")
+    print("Next: sign and verify the update manifest (adds petraos-update.manifest to the same folder):")
+    print(f'  python tools\\sign_release.py sign --key <private-key> --image "{rel_sys}" --version {ver} --notes "Main changes" --out "{rel_man}"')
+    print(f'  python tools\\sign_release.py verify --pubkey apps\\shared\\update_pubkey.h --manifest "{rel_man}" --image "{rel_sys}"')
+    return 0
 
 
 def cmd_clean(args):
@@ -409,6 +549,8 @@ def cmd_push_os(args):
 def cmd_help(args):
     if args[:1] == ["run"]:
         print(HELP_RUN)
+    elif args[:1] == ["release"]:
+        print(HELP_RELEASE)
     elif args[:1] in (["dev"], ["push"], ["pull"], ["exec"], ["screen"], ["wm"], ["input"],
                       ["ping"], ["reload"], ["push-os"]):
         print(HELP_DEV)
@@ -419,6 +561,7 @@ def cmd_help(args):
 
 COMMANDS = {"setup": cmd_setup, "build": cmd_build, "run": cmd_run, "test": cmd_test,
             "usb": cmd_usb, "usb-img": cmd_usb_img, "system-img": cmd_system_img,
+            "release": cmd_release,
             "ping": cmd_ping, "push": cmd_push, "pull": cmd_pull, "exec": cmd_exec,
             "screen": cmd_screen, "wm": cmd_wm, "input": cmd_input,
             "reload": cmd_reload, "push-os": cmd_push_os,

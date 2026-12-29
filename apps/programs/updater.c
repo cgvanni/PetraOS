@@ -29,7 +29,8 @@
 #define STAGE_DIR          "C:\\Home\\.petra"
 #define STAGE_FILE         "C:\\Home\\.petra\\update.tmp"
 
-#define MAX_URL            2048
+#define MAX_URL            4096
+#define MAX_HDR_LINE_DRAIN 65536
 #define MAX_REDIRECTS      6
 #define MAX_MANIFEST_BYTES 65536
 #define MAX_JSON_BYTES     262144
@@ -244,9 +245,11 @@ static int hs_fill(HttpStream *hs, char *err, size_t err_cap)
     return r;
 }
 
-static int hs_read_line(HttpStream *hs, char *out, size_t cap, char *err, size_t err_cap)
+static int hs_read_line(HttpStream *hs, char *out, size_t cap, int *truncated, char *err, size_t err_cap)
 {
-    size_t n = 0;
+    size_t n = 0, total = 0;
+    int trunc = 0;
+    if (truncated) *truncated = 0;
     for (;;) {
         if (hs->pos >= hs->len) {
             int r = hs_fill(hs, err, err_cap);
@@ -254,12 +257,21 @@ static int hs_read_line(HttpStream *hs, char *out, size_t cap, char *err, size_t
         }
         char c = (char)hs->buf[hs->pos++];
         if (c == '\n') {
-            if (n > 0 && out[n - 1] == '\r') n--;
+            if (!trunc && n > 0 && out[n - 1] == '\r') n--;
             out[n] = 0;
+            if (truncated) *truncated = trunc;
             return (int)n;
         }
-        if (n + 1 >= cap) { snprintf(err, err_cap, "HTTP header line too long"); return -1; }
-        out[n++] = c;
+        total++;
+        if (n + 1 < cap) {
+            out[n++] = c;
+        } else {
+            if (!truncated || total > MAX_HDR_LINE_DRAIN) {
+                snprintf(err, err_cap, "HTTP header line too long");
+                return -1;
+            }
+            trunc = 1;
+        }
     }
 }
 
@@ -384,8 +396,8 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
             return -1;
         }
 
-        char line[4096];
-        int ll = hs_read_line(&hs, line, sizeof line, err, err_cap);
+        char line[8192];
+        int ll = hs_read_line(&hs, line, sizeof line, NULL, err, err_cap);
         if (ll < 0) { hs_close(&hs); return ll; }
         int status = 0;
         if (strncmp(line, "HTTP/1.", 7) == 0) {
@@ -405,7 +417,8 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
         loc[0] = 0;
 
         for (int hc = 0; hc < 256; hc++) {
-            ll = hs_read_line(&hs, line, sizeof line, err, err_cap);
+            int trunc = 0;
+            ll = hs_read_line(&hs, line, sizeof line, &trunc, err, err_cap);
             if (ll < 0) { hs_close(&hs); return ll; }
             if (ll == 0) break;
             char *col = strchr(line, ':');
@@ -414,13 +427,29 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
             char *val = col + 1;
             while (*val == ' ' || *val == '\t') val++;
             if (_stricmp(line, "Location") == 0) {
+                if (trunc || strlen(val) >= sizeof(loc)) {
+                    hs_close(&hs);
+                    snprintf(err, err_cap, "redirect URL too long");
+                    return -1;
+                }
                 strncpy(loc, val, sizeof(loc) - 1);
                 loc[sizeof(loc) - 1] = 0;
             } else if (_stricmp(line, "Content-Length") == 0) {
+                if (trunc) {
+                    hs_close(&hs);
+                    snprintf(err, err_cap, "HTTP header line too long");
+                    return -1;
+                }
                 has_clen = 1;
                 clen = _strtoui64(val, NULL, 10);
-            } else if (_stricmp(line, "Transfer-Encoding") == 0 && strstr(val, "chunked")) {
-                chunked = 1;
+            } else if (_stricmp(line, "Transfer-Encoding") == 0) {
+                if (trunc) {
+                    hs_close(&hs);
+                    snprintf(err, err_cap, "HTTP header line too long");
+                    return -1;
+                }
+                if (strstr(val, "chunked"))
+                    chunked = 1;
             }
         }
 
@@ -431,8 +460,12 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
                 return -1;
             }
             if (loc[0] == '/') {
-                snprintf(cur_url, sizeof cur_url, "%s://%s:%s%s",
-                         u.is_https ? "https" : "http", u.host, u.port, loc);
+                int nw = snprintf(cur_url, sizeof cur_url, "%s://%s:%s%s",
+                                  u.is_https ? "https" : "http", u.host, u.port, loc);
+                if (nw < 0 || (size_t)nw >= sizeof cur_url) {
+                    snprintf(err, err_cap, "redirect URL too long");
+                    return -1;
+                }
             } else {
                 strncpy(cur_url, loc, sizeof(cur_url) - 1);
                 cur_url[sizeof(cur_url) - 1] = 0;
@@ -454,11 +487,11 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
         uint64_t got_total = 0;
         if (chunked) {
             for (;;) {
-                ll = hs_read_line(&hs, line, sizeof line, err, err_cap);
+                ll = hs_read_line(&hs, line, sizeof line, NULL, err, err_cap);
                 if (ll < 0) { hs_close(&hs); return ll; }
                 uint64_t csz = _strtoui64(line, NULL, 16);
                 if (csz == 0) break;
-                if (got_total + csz > max_bytes) {
+                if (csz > max_bytes - got_total) {
                     hs_close(&hs);
                     snprintf(err, err_cap, "download size exceeds limit");
                     return -1;
