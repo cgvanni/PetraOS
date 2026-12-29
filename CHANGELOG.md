@@ -1,5 +1,7 @@
 # Changelog
 
+## PetraOS 0.6.1-dev
+
 ## PetraOS 0.6.0
 
 - Improved certificate checks in the browser.

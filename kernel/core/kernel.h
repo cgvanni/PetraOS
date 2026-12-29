@@ -69,7 +69,7 @@ typedef u64                usize;
 #endif
 #define NORETURN __declspec(noreturn)
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
-#define PETRA_VERSION "0.6.0"
+#define PETRA_VERSION "0.6.1-dev"
 /* Generated per kernel build into build/out/version.c by tools/ninja_gen.py. */
 extern const char g_petra_build[];      /* monotonic build number, e.g. "78" or "78+" */
 extern const char g_petra_build_hash[]; /* 8-hex SHA-256 fingerprint of kernel sources */
