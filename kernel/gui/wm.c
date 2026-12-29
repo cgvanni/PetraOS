@@ -1605,33 +1605,34 @@ static void on_key(const InputEvent *in)
             return;
         }
         if ((in->mods & MOD_ALT) && in->vk == 0x73) {       /* Alt+F4 */
+            if (g_installer_mode) return;
             WmEvent e = { WE_CLOSE };
             e.injected = inj;
             send(s_focus, &e);
             return;
         }
         if ((in->mods & MOD_WIN) && in->vk == 0x0D) {       /* Super+Enter */
-            desktop_open_terminal();
+            if (!g_installer_mode) desktop_open_terminal();
             return;
         }
         if ((in->mods & MOD_WIN) && in->vk == 0x20) {       /* Super+Space: Command Palette */
-            desktop_toggle_palette();
+            if (!g_installer_mode) desktop_toggle_palette();
             return;
         }
         if (in->vk == 0x2C || ((in->mods & MOD_WIN) && (in->mods & MOD_SHIFT) && in->vk == 'S')) {
-            desktop_screenshot();
+            if (!g_installer_mode) desktop_screenshot();
             return;
         }
         if (((in->mods & MOD_ALT) && in->vk == 0x78) || /* Alt+F9 */
             ((in->mods & MOD_WIN) && (in->mods & MOD_SHIFT) && in->vk == 'R')) {
-            desktop_toggle_record(1);
+            if (!g_installer_mode) desktop_toggle_record(1);
             return;
         }
     } else if (in->vk == 0x5B && s_win_alone) {             /* Super alone: the menu */
         u8 menu_inj = (inj || s_win_alone_injected) ? 1 : 0;
         s_win_alone = 0;
         s_win_alone_injected = 0;
-        desktop_toggle_menu_ex(menu_inj);
+        if (!g_installer_mode) desktop_toggle_menu_ex(menu_inj);
         return;
     }
     if (in->vk == 0x5B) return;

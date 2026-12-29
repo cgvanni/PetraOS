@@ -476,3 +476,14 @@ static inline void sspi_proc_exit(struct Process *p)
     for (int i = 0; i < MAX_PROCS; i++)
         if (s_sspi[i].owner == p) { s_sspi[i].owner = NULL; s_sspi[i].tbl_w = s_sspi[i].tbl_a = 0; }
 }
+
+/* Installer drive service (win32_system.c) */
+u64 PetraInstallList(u64 *a);
+u64 PetraInstallClaim(u64 *a);
+u64 PetraInstallRead(u64 *a);
+u64 PetraInstallWrite(u64 *a);
+u64 PetraInstallFlush(u64 *a);
+u64 PetraInstallRelease(u64 *a);
+u64 PetraInstallProbeFw(u64 *a);
+u64 PetraInstallPower(u64 *a);
+u64 PetraInstallDmesg(u64 *a);

@@ -1,6 +1,7 @@
 /* win32_system.c -- kernel32.dll: smaller functions: versions, volumes, named pipes, languages, processor groups.
  */
 #include "win32_int.h"
+#include "bootstate.h"
 
 #define ERROR_INVALID_FUNCTION     1
 #define ERROR_BUFFER_OVERFLOW      111
@@ -1015,4 +1016,225 @@ u64 BuildExplicitAccessWithNameW(u64 *a)
         memcpy((void *)a[0], ea, sizeof ea);
     }
     return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Installer drive service (installer.exe only)                       */
+/* ------------------------------------------------------------------ */
+static int installer_caller_ok(void)
+{
+    return g_installer_mode && g_proc && proc_has_trust_cap(g_proc, TRUST_CAP_INSTALLER);
+}
+
+/* PetraInstallList(PetraInstallDriveAbi *out, u32 max_out) -> count, or ~0ull on denied */
+u64 PetraInstallList(u64 *a)
+{
+    if (!installer_caller_ok()) return (u64)-1;
+    u32 max_out = (u32)a[1];
+    if (!a[0] || max_out == 0) return 0;
+    if (max_out > PETRA_INSTALL_MAX_DRIVES) max_out = PETRA_INSTALL_MAX_DRIVES;
+    u64 bytes = (u64)max_out * sizeof(PetraInstallDriveAbi);
+    if (!uok(a[0], bytes, 1)) return (u64)-1;
+
+    u64 npages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    PetraInstallDriveAbi *kbuf = (PetraInstallDriveAbi *)pages_alloc(npages, 0);
+    if (!kbuf) return 0;
+    int n = install_list_drives(kbuf, (int)max_out);
+    if (n > 0) {
+        u64 out_bytes = (u64)n * sizeof(PetraInstallDriveAbi);
+        if (uok(a[0], out_bytes, 1))
+            memcpy((void *)a[0], kbuf, out_bytes);
+        else
+            n = -1;
+    }
+    pages_free(kbuf, npages);
+    return (u64)(i64)n;
+}
+
+/* PetraInstallClaim(const PetraInstallClaimAbi *req) -> PETRA_INST_* */
+u64 PetraInstallClaim(u64 *a)
+{
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    if (!a[0] || !uok(a[0], sizeof(PetraInstallClaimAbi), 0))
+        return PETRA_INST_ERR_INVAL;
+    PetraInstallClaimAbi req;
+    memcpy(&req, (const void *)a[0], sizeof req);
+    return install_claim_drive(g_proc->pid, &req);
+}
+
+/* PetraInstallRead(u64 lba, u64 count, void *buf) -> PETRA_INST_* */
+u64 PetraInstallRead(u64 *a)
+{
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    u64 lba = a[0], count = a[1], ub = a[2];
+    u64 max_cnt = PETRA_INSTALL_MAX_IO_BYTES / PETRA_SYSTEM_SECTOR_SIZE;
+    if (!ub || count == 0 || count > max_cnt) return PETRA_INST_ERR_INVAL;
+    u64 bytes = count * PETRA_SYSTEM_SECTOR_SIZE;
+    if (!uok(ub, bytes, 1)) return PETRA_INST_ERR_INVAL;
+
+    u64 npages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    void *kbuf = pages_alloc(npages, 1);
+    if (!kbuf) return PETRA_INST_ERR_IO;
+    u32 rc = install_read_blocks(g_proc->pid, lba, count, kbuf);
+    if (rc == PETRA_INST_OK) {
+        if (uok(ub, bytes, 1))
+            memcpy((void *)ub, kbuf, bytes);
+        else
+            rc = PETRA_INST_ERR_INVAL;
+    }
+    pages_free(kbuf, npages);
+    return rc;
+}
+
+/* PetraInstallWrite(u64 lba, u64 count, const void *buf) -> PETRA_INST_* */
+u64 PetraInstallWrite(u64 *a)
+{
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    u64 lba = a[0], count = a[1], ub = a[2];
+    u64 max_cnt = PETRA_INSTALL_MAX_IO_BYTES / PETRA_SYSTEM_SECTOR_SIZE;
+    if (!ub || count == 0 || count > max_cnt) return PETRA_INST_ERR_INVAL;
+    u64 bytes = count * PETRA_SYSTEM_SECTOR_SIZE;
+    if (!uok(ub, bytes, 0)) return PETRA_INST_ERR_INVAL;
+
+    u64 npages = (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+    void *kbuf = pages_alloc(npages, 1);
+    if (!kbuf) return PETRA_INST_ERR_IO;
+    memcpy(kbuf, (const void *)ub, bytes);
+    u32 rc = install_write_blocks(g_proc->pid, lba, count, kbuf);
+    pages_free(kbuf, npages);
+    return rc;
+}
+
+/* PetraInstallFlush(void) -> PETRA_INST_* */
+u64 PetraInstallFlush(u64 *a)
+{
+    (void)a;
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    return install_flush_drive(g_proc->pid);
+}
+
+/* PetraInstallRelease(void) -> PETRA_INST_* */
+u64 PetraInstallRelease(u64 *a)
+{
+    (void)a;
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    return install_release_drive(g_proc->pid);
+}
+
+typedef struct InstallFwCtx {
+    PetraInstallFwAbi *out;
+    u32 max_out;
+    u32 count;
+} InstallFwCtx;
+
+static void install_fw_add(InstallFwCtx *c, u32 dev_id, u32 kind, const char *name,
+                           const char *purpose, const char *exact_file)
+{
+    for (u32 i = 0; i < c->count; i++)
+        if (c->out[i].dev_id == dev_id) return;
+    if (c->count >= c->max_out) return;
+    PetraInstallFwAbi *e = &c->out[c->count++];
+    memset(e, 0, sizeof *e);
+    e->dev_id = dev_id;
+    e->kind = kind;
+    kstrlcpy(e->name, name, sizeof e->name);
+    kstrlcpy(e->purpose, purpose, sizeof e->purpose);
+    if (exact_file)
+        kstrlcpy(e->exact_file, exact_file, sizeof e->exact_file);
+}
+
+static void install_fw_pci_cb(const PciDev *d, const char *cls_name, void *ctx)
+{
+    (void)cls_name;
+    InstallFwCtx *c = (InstallFwCtx *)ctx;
+    if (d->vendor == 0x1002u) {
+        if (d->device == PCI_DEV_NAVI21_XTX || d->device == PCI_DEV_NAVI21_XTXH ||
+            d->device == PCI_DEV_NAVI21_KXTX || d->device == PCI_DEV_NAVI21_PRO_W68 ||
+            d->device == PCI_DEV_NAVI21_PRO_V620 || d->device == PCI_DEV_NAVI21_PRO_W69) {
+            install_fw_add(c, PETRA_FW_DEV_AMD_NAVI21, PETRA_FW_KIND_GPU,
+                           "AMD Radeon RX 6900 XT graphics",
+                           "Needed for games, 3D programs and local AI", NULL);
+        } else if (d->device == PCI_DEV_PHOENIX_1 || d->device == PCI_DEV_HAWK_POINT) {
+            install_fw_add(c, PETRA_FW_DEV_AMD_PHOENIX, PETRA_FW_KIND_GPU,
+                           "AMD Radeon 780M graphics",
+                           "Needed for games, 3D programs and local AI", NULL);
+        } else if (d->device == PCI_DEV_PHOENIX_2) {
+            install_fw_add(c, PETRA_FW_DEV_AMD_PHOENIX2, PETRA_FW_KIND_GPU,
+                           "AMD Radeon 740M graphics",
+                           "Needed for games, 3D programs and local AI", NULL);
+        }
+    } else if (d->vendor == 0x10DEu && d->device >= 0x2200u && d->device <= 0x223Fu) {
+        install_fw_add(c, PETRA_FW_DEV_NV_GA102, PETRA_FW_KIND_GPU,
+                       "NVIDIA GeForce RTX 3080 graphics",
+                       "Needed for games, 3D programs and local AI", NULL);
+    } else if ((d->vendor == 0x14C3u && (d->device == 0x0616u || d->device == 0x7922u)) ||
+               (d->vendor == 0x0E8Du && d->device == 0x7922u)) {
+        install_fw_add(c, PETRA_FW_DEV_MTK_MT7922, PETRA_FW_KIND_WIFI,
+                       "MediaTek MT7922 Wi-Fi",
+                       "Needed for Wi-Fi. A network cable works without it", NULL);
+    } else if (d->vendor == 0x8086u && d->device == 0x2723u) {
+        install_fw_add(c, PETRA_FW_DEV_IWL_AX200, PETRA_FW_KIND_WIFI,
+                       "Intel Wi-Fi 6 AX200",
+                       "Needed for Wi-Fi. A network cable works without it",
+                       "iwlwifi\\iwlwifi-cc-a0-77.ucode");
+    } else if (d->vendor == 0x8086u &&
+               (d->device == 0x06F0u || d->device == 0x02F0u || d->device == 0x34F0u ||
+                d->device == 0x3DF0u || d->device == 0x43F0u || d->device == 0x4DF0u ||
+                d->device == 0xA0F0u)) {
+        install_fw_add(c, PETRA_FW_DEV_IWL_AX201, PETRA_FW_KIND_WIFI,
+                       "Intel Wi-Fi 6 AX201",
+                       "Needed for Wi-Fi. A network cable works without it", NULL);
+    }
+}
+
+/* PetraInstallProbeFw(PetraInstallFwAbi *out, u32 max_out) -> count, or ~0ull on denied */
+u64 PetraInstallProbeFw(u64 *a)
+{
+    if (!installer_caller_ok()) return (u64)-1;
+    u32 max_out = (u32)a[1];
+    if (!a[0] || max_out == 0) return 0;
+    if (max_out > PETRA_INSTALL_MAX_FW) max_out = PETRA_INSTALL_MAX_FW;
+    u64 bytes = (u64)max_out * sizeof(PetraInstallFwAbi);
+    if (!uok(a[0], bytes, 1)) return (u64)-1;
+
+    PetraInstallFwAbi tmp[PETRA_INSTALL_MAX_FW];
+    InstallFwCtx ctx = { tmp, max_out, 0 };
+    pci_enum_all(install_fw_pci_cb, &ctx);
+    if (ctx.count > 0)
+        memcpy((void *)a[0], tmp, (u64)ctx.count * sizeof(PetraInstallFwAbi));
+    return ctx.count;
+}
+
+/* PetraInstallPower(u32 action) -> PETRA_INST_ERR_DENIED if disallowed (never returns on ok) */
+u64 PetraInstallPower(u64 *a)
+{
+    if (!installer_caller_ok()) return PETRA_INST_ERR_DENIED;
+    u32 act = (u32)a[0];
+    if (act != PETRA_POWER_SHUTDOWN && act != PETRA_POWER_REBOOT)
+        return PETRA_INST_ERR_INVAL;
+    install_release_drive(g_proc->pid);
+    fs_sync_freeze_timeout(5000);
+    if (act == PETRA_POWER_REBOOT) acpi_reboot();
+    else acpi_shutdown();
+    return PETRA_INST_OK;
+}
+
+/* PetraInstallDmesg(char *out, u32 cap) -> bytes written (excluding NUL), or ~0ull on denied */
+u64 PetraInstallDmesg(u64 *a)
+{
+    if (!installer_caller_ok()) return (u64)-1;
+    u32 cap = (u32)a[1];
+    if (!a[0] || cap == 0) return 0;
+    if (cap > 65536u) cap = 65536u;
+    if (!uok(a[0], cap, 1)) return (u64)-1;
+    u64 npages = ((u64)cap + PAGE_SIZE - 1) / PAGE_SIZE;
+    char *kbuf = (char *)pages_alloc(npages, 0);
+    if (!kbuf) return 0;
+    usize n = dmesg_copy(kbuf, cap);
+    if (n > 0 && uok(a[0], n, 1))
+        memcpy((void *)a[0], kbuf, n);
+    else if (n > 0)
+        n = 0;
+    pages_free(kbuf, npages);
+    return (u64)n;
 }

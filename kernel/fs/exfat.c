@@ -1772,6 +1772,8 @@ fail:
 
 /* ------------------------------------------------- unified disk registry */
 static DiskDev s_all_disks[MAX_DISKS];
+static u64     s_disk_gen[MAX_DISKS];
+static u64     s_next_disk_gen = 1;
 static int     s_nall_disks;
 static int     s_active_disk = -1;
 
@@ -1790,11 +1792,13 @@ int disk_register(const DiskDev *d)
     for (int i = 0; i < s_nall_disks; i++) {
         if (!s_all_disks[i].dev.present && !s_all_disks[i].read) {
             s_all_disks[i] = *d;
+            s_disk_gen[i] = s_next_disk_gen++;
             return i;
         }
     }
     if (s_nall_disks >= MAX_DISKS) return -1;
     s_all_disks[s_nall_disks] = *d;
+    s_disk_gen[s_nall_disks] = s_next_disk_gen++;
     return s_nall_disks++;
 }
 
@@ -2012,6 +2016,7 @@ static int exfat_try_mount_locked(const char **err_out)
 
     for (int i = 0; i < s_nall_disks; i++) {
         if (!s_all_disks[i].dev.present) continue;
+        if (install_disk_is_claimed(i)) continue;
         FsPart cands[16];
         int is_boot = 0, scan_err = 0;
         int nc = scan_disk_exfat(i, cands, (int)ARRAY_LEN(cands), &is_boot, &scan_err);
@@ -2124,6 +2129,7 @@ static int exfat_try_mount_locked(const char **err_out)
 }
 
 #include "bootstate_io.inl"
+#include "install_io.inl"
 
 void disk_mark_offline(int index)
 {
@@ -2141,6 +2147,8 @@ void disk_handle_detach(int index)
 
     kmutex_lock(&g_fs);
     bootstate_on_disk_detach_locked(index);
+    install_on_disk_detach_locked(index);
+    s_disk_gen[index] = s_next_disk_gen++;
     s_all_disks[index].dev.present = 0;
     if (index >= 0 && index < MAX_DISKS)
         s_disk_has_ntfs[index] = 0;

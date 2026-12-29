@@ -54,6 +54,8 @@
 #define PX_CI           0x38
 
 #define PX_CMD_ST       (1u << 0)
+#define PX_CMD_SUD      (1u << 1)
+#define PX_CMD_POD      (1u << 2)
 #define PX_CMD_FRE      (1u << 4)
 #define PX_CMD_FR       (1u << 14)
 #define PX_CMD_CR       (1u << 15)
@@ -503,6 +505,35 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
     }
     wr32(abar, HBA_IS, 0xFFFFFFFFu);
     pci_enable(pci);
+    /* Phase A: if firmware booted from USB/NVMe and skipped AHCI spin-up, assert
+       SUD + POD across all unlinked ports first and share one bounded link wait
+       so empty ports do not stack delays. */
+    u32 spin_mask = 0;
+    for (u32 p = 0; p < 32; p++) {
+        if (!((pi >> p) & 1u)) continue;
+        if (0x100 + (p + 1) * 0x80 > maplen) break;
+        volatile u8 *pr = abar + 0x100 + p * 0x80;
+        if ((rd32(pr, PX_SSTS) & 0xFu) == 3u) continue;
+        u32 pcmd = rd32(pr, PX_CMD);
+        if (pcmd != 0xFFFFFFFFu && (pcmd & (PX_CMD_SUD | PX_CMD_POD)) != (PX_CMD_SUD | PX_CMD_POD)) {
+            wr32(pr, PX_CMD, pcmd | PX_CMD_SUD | PX_CMD_POD);
+            spin_mask |= (1u << p);
+        }
+    }
+    if (spin_mask) {
+        u64 wend = g_ticks + (HZ / 5 ? HZ / 5 : 1);
+        while (g_ticks <= wend) {
+            u32 left = 0;
+            for (u32 p = 0; p < 32; p++) {
+                if (!((spin_mask >> p) & 1u)) continue;
+                volatile u8 *pr = abar + 0x100 + p * 0x80;
+                if ((rd32(pr, PX_SSTS) & 0xFu) != 3u) left |= (1u << p);
+            }
+            if (!left) break;
+            sched_sleep(s_disks, 1);
+        }
+    }
+
     int first_disk = s_ndisks;
     for (u32 p = 0; p < 32 && s_ndisks < AHCI_MAX_DISKS; p++) {
         if (!((pi >> p) & 1u)) continue;
@@ -510,7 +541,6 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
         volatile u8 *pr = abar + 0x100 + p * 0x80;
         u32 ssts = rd32(pr, PX_SSTS);
         if ((ssts & 0xFu) != 3u || ((ssts >> 8) & 0xFu) != 1u) continue;
-        if (rd32(pr, PX_SIG) != SATA_SIG_ATA) continue;
 
         if (!port_stop(pr)) continue;
 
@@ -528,6 +558,48 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
         wr32(pr, PX_SERR, 0xFFFFFFFFu);
         wr32(pr, PX_IS,   0xFFFFFFFFu);
         wr32(pr, PX_IE,   0);
+        wr32(pr, PX_CMD,  (rd32(pr, PX_CMD) | PX_CMD_SUD | PX_CMD_POD | PX_CMD_FRE));
+
+        /* If firmware never enabled FIS receive before handoff, PX_SIG stays
+           0xFFFFFFFF until a full COMRESET (2 ms pulse, link-up, clear SERR,
+           then wait for BSY/DRQ clear and D2H Register FIS). */
+        if (rd32(pr, PX_SIG) == 0xFFFFFFFFu) {
+            u32 sctl = rd32(pr, PX_SCTL);
+            if (sctl != 0xFFFFFFFFu) {
+                wr32(pr, PX_SCTL, (sctl & ~0xFu) | 1u);
+                u64 t0 = time_us();
+                while (time_us() - t0 < 2000u)
+                    sched_sleep(s_disks, 1);
+                wr32(pr, PX_SCTL, sctl & ~0xFu);
+
+                u64 lend = g_ticks + AHCI_RESET_TIMEOUT;
+                while (g_ticks <= lend) {
+                    if ((rd32(pr, PX_SSTS) & 0xFu) == 3u) break;
+                    sched_sleep(s_disks, 1);
+                }
+                /* Clear PxSERR (including latched DIAG.X) before waiting on D2H FIS. */
+                wr32(pr, PX_SERR, 0xFFFFFFFFu);
+                wr32(pr, PX_IS,   0xFFFFFFFFu);
+
+                u64 wend = g_ticks + (10 * HZ);
+                while (g_ticks <= wend) {
+                    if (rd32(pr, PX_SIG) != 0xFFFFFFFFu &&
+                        (rd32(pr, PX_TFD) & 0x88u) == 0)
+                        break;
+                    sched_sleep(s_disks, 1);
+                }
+                wr32(pr, PX_SERR, 0xFFFFFFFFu);
+                wr32(pr, PX_IS,   0xFFFFFFFFu);
+            }
+        }
+
+        if (rd32(pr, PX_SIG) != SATA_SIG_ATA) {
+            if (port_stop(pr)) {
+                page_free(clb);
+                page_free(ctbl);
+            }
+            continue;
+        }
         port_start(pr);
 
         AhciDisk *d = &s_disks[s_ndisks];

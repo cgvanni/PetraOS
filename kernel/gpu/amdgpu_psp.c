@@ -54,7 +54,7 @@ static int fw_file_sub_ok(u64 min_off, u64 off, u64 size, u64 file_sz)
     return 1;
 }
 
-/* ------------------------------------------- Stage 2: PSP 11.0.7, GCVM GART & SDMA 5.2 */
+/* ------------------------------------------- PSP 11.0.7, GCVM GART & SDMA 5.2 */
 
 static AmdFwImage *find_loaded_fw(const char *name)
 {

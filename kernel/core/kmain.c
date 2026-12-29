@@ -1433,6 +1433,11 @@ static void shell(void *arg)
         gpudev_boot_init();                     /* auto-init supported GPUs once C: and Dev Mode are ready */
         wifi_boot_init();                       /* probe Wi-Fi adapters and auto-connect saved profile */
     }
+    if (g_installer_mode && g_gui && ram_find("installer.exe")) {
+        struct Process *ip = proc_spawn("C:\\PetraOS\\system\\installer.exe", "installer.exe");
+        if (ip) proc_detach(ip);
+        else kprintf("PetraOS: failed to start C:\\PetraOS\\system\\installer.exe\n");
+    }
     boot_confirm_kick();
     input_set_tab_cb(shell_tab_complete);
     shell_loop();

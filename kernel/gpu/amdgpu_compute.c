@@ -103,7 +103,7 @@ static const u32 k_gfx1030_q8_0_gemv_x4[] = {
 #define STAGE_GFX_MQD_OFF     0x01662000ull     /* 4 KB v10_gfx_mqd (async GFX ring)*/
 #define STAGE_MEC_W_OFF       0x01700000ull     /* 8 MB GEMV weights / VecAdd C     */
 
-/* ------------------------------------------- Stage 2: Live MEC1 Compute Queue & gfx1030 Shaders */
+/* ------------------------------------------- Live MEC1 Compute Queue & gfx1030 Shaders */
 
 static void grbm_select(u32 me, u32 pipe, u32 queue, u32 vmid)
 {

@@ -1749,7 +1749,8 @@ static int menu_boot_app_label(const char *name, char *label, usize cap)
 {
     usize n = kstrlen(name);
     if (n < 5 || kstricmp(name + n - 4, ".exe") || pe_subsystem(name) != 2) return 0;
-    if (kstricmp(name, "settings.exe") == 0 || kstricmp(name, "chat.exe") == 0) return 0;
+    if (kstricmp(name, "settings.exe") == 0 || kstricmp(name, "chat.exe") == 0 ||
+        kstricmp(name, "installer.exe") == 0) return 0;
     kstrlcpy(label, name, n - 3 < cap ? n - 3 : cap);
     for (char *c = label; *c; c++)
         *c = (char)((*c >= 'A' && *c <= 'Z') ? *c + 32 : *c);
@@ -3403,6 +3404,7 @@ u64 desktop_next_wake(void)
 
 static void panel_draw(void)
 {
+    if (!s_panel) return;
     static const char *const days[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     static const char *const months[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
                                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -3967,7 +3969,7 @@ void desktop_frame(void)
     }
     if (s_panel_dirty) {
         s_panel_dirty = 0;
-        panel_draw();
+        if (s_panel) panel_draw();
     }
 }
 
@@ -3975,6 +3977,8 @@ void desktop_init(void)
 {
     if (!gfx_alloc(&s_wall, g_scr_w, g_scr_h)) panic("no memory for the desktop");
     desktop_draw_wallpaper(&s_wall);
+    if (g_installer_mode)
+        return;
 
     s_panel = wm_create("panel", 0, g_scr_h - PANEL_H, g_scr_w, PANEL_H,
                         WF_SYSTEM_PANEL | WF_TOPMOST | WF_NOFOCUS | WF_NOLIST | WF_GLASS, panel_event, NULL, NULL);

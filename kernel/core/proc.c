@@ -47,6 +47,7 @@ static void proc_free(Process *p)
             memset(s_slot_stack[i], 0, sizeof s_slot_stack[i]);
         }
     sync_proc_detach(pid);
+    install_on_proc_exit(pid);
     limits_ended(p);
     perf_ended(p);
     pages_free(p, PROC_PAGES);
@@ -534,7 +535,8 @@ int proc_is_privileged_exe(const char *name)
            !kstricmp(name, "ggufbench.exe") ||
 #endif
            !kstricmp(name, "settings.exe") ||
-           !kstricmp(name, "recorder.exe") || !kstricmp(name, "chat.exe") || !kstricmp(name, "ai.exe");
+           !kstricmp(name, "recorder.exe") || !kstricmp(name, "chat.exe") ||
+           !kstricmp(name, "ai.exe") || !kstricmp(name, "installer.exe");
 }
 
 /* Build the process image in the current (new, empty) address space.
@@ -603,6 +605,8 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
             caps |= TRUST_CAP_AGENT;
         if (!kstricmp(exe->name, "ai.exe"))
             caps |= TRUST_CAP_AICFG;
+        if (g_installer_mode && !kstricmp(exe->name, "installer.exe"))
+            caps |= TRUST_CAP_INSTALLER;
         p->trust_caps = caps;
     } else {
         p->trusted_ramdisk = 0;

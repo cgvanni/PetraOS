@@ -229,6 +229,7 @@ int  ntfs_init(void);                       /* probe all disks read-only for NTF
 int  ntfs_unmount(void);                    /* unmount W: and free NTFS buffers; 0 if files still open */
 void ntfs_on_disk_detach(int disk_idx);     /* unmount W: if its backing disk is unplugged */
 int  ntfs_mounted(void);
+int  ntfs_disk_idx(void);                   /* disk index holding W:, or -1 if unmounted */
 const char *ntfs_label(void);
 const char *ntfs_disk_name(void);
 void ntfs_usage(u64 *total_bytes, u64 *free_bytes);
@@ -248,3 +249,17 @@ int  bootstate_is_installed(void);          /* 1 if booted from installed A/B dr
 int  bootstate_needs_confirm(void);         /* 1 if current slot is TRIAL and needs mark-good */
 int  bootstate_mark_good(void);             /* confirm current TRIAL slot GOOD in State partition */
 int  bootstate_get(struct PetraBootState *out, int *slot_out, char disk_out[16]);
+
+/* ------------------------------------------------------------------ */
+/* Installer drive service (install_io.inl in exfat.c)                */
+/* ------------------------------------------------------------------ */
+struct PetraInstallDriveAbi;
+struct PetraInstallClaimAbi;
+int  install_disk_is_claimed(int idx);
+void install_on_proc_exit(u32 pid);
+int  install_list_drives(struct PetraInstallDriveAbi *out, int max_out);
+u32  install_claim_drive(u32 owner_pid, const struct PetraInstallClaimAbi *req);
+u32  install_read_blocks(u32 owner_pid, u64 lba, u64 count, void *kbuf);
+u32  install_write_blocks(u32 owner_pid, u64 lba, u64 count, const void *kbuf);
+u32  install_flush_drive(u32 owner_pid);
+u32  install_release_drive(u32 owner_pid);

@@ -998,8 +998,10 @@ int ntfs_init(void)
     NtfsCand best;
     memset(&best, 0, sizeof best);
     int have = 0;
-    for (int i = 0; i < nd; i++)
+    for (int i = 0; i < nd; i++) {
+        if (install_disk_is_claimed(i)) continue;
         ntfs_scan_disk(i, &best, &have);
+    }
 
     if (!have) {
         ntfs_free_bufs();
@@ -1105,6 +1107,7 @@ void ntfs_on_disk_detach(int disk_idx)
 /* ------------------------------------------- Public Read-Only API */
 
 int ntfs_mounted(void) { return NV.mounted; }
+int ntfs_disk_idx(void) { return NV.mounted ? NV.disk_idx : -1; }
 const char *ntfs_label(void) { return NV.mounted ? NV.label : ""; }
 const char *ntfs_disk_name(void)
 {

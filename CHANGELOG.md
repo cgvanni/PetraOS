@@ -2,6 +2,11 @@
 
 ## PetraOS 0.5.4-dev
 
+- Added a full-screen installer that erases a chosen internal drive, installs
+  PetraOS and bundled firmware, checks every copied file, and makes the drive
+  bootable. Verified on an AMD Radeon 780M PC installing from USB onto a 1 TB
+  internal NVMe drive; SATA and failure-recovery paths have only been tested in
+  QEMU so far.
 - Added the A/B installed drive layout with automatic rollback if a new system
   fails to start, a separate Installer USB image alongside the Live USB image,
   and bundled AMD GPU and MediaTek Wi-Fi firmware with their vendor licences

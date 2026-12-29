@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 2 verification in QEMU (disk images only):
+"""A/B drive layout, boot selector, and USB image verification in QEMU (disk images only):
   1. Installed 5-partition GPT drive on NVMe: bootsel.efi -> System A (TRIAL, tries=3),
      confirms tries decremented before boot (3->2), verifies AMD+MediaTek firmware and
      licences on C: (and zero NVIDIA/Intel firmware), waits past PETRA_MARK_GOOD_SEC
@@ -15,7 +15,7 @@
      NVIDIA/Intel blobs, PETRA_INSTALL marker detection in Installer mode, and Live mode.
 
 Usage:
-    python tests/suite/stage2_boot_test.py [-v] [--only NAME ...]
+    python tests/suite/boot_layout_test.py [-v] [--only NAME ...]
 """
 import argparse
 import os
@@ -540,7 +540,7 @@ def main():
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
-    print(f"\nStage 2 boot/layout/images: {passed} passed, {failed} failed")
+    print(f"\nBoot layout and images: {passed} passed, {failed} failed")
     return 1 if failed else 0
 
 

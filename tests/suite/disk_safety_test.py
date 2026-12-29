@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Stage 1 internal-drive safety verification in QEMU (disk images only).
+"""Internal-drive safety verification in QEMU (disk images only).
 
-Exercises every Stage 1 requirement on both NVMe and SATA (AHCI):
+Exercises internal-drive safety on both NVMe and SATA (AHCI):
   1. Normal use + perf flush count and throughput (NVMe and SATA) + exfat_check.py
   2. Power cut during active writes (NVMe and SATA): kill QEMU mid-write, verify
      with exfat_check.py that zero structural corruption occurred (only VolumeDirty
@@ -659,7 +659,7 @@ def main():
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
 
-    print(f"\nStage 1 disk safety: {passed} passed, {failed} failed")
+    print(f"\nDisk safety: {passed} passed, {failed} failed")
     return 1 if failed else 0
 
 

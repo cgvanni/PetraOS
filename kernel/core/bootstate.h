@@ -3,7 +3,7 @@
  * Single source of truth shared by:
  *   - boot/bootsel.c          (UEFI A/B boot selector on the Boot ESP)
  *   - kernel/fs/bootstate_io.inl (kernel boot-state reader and "mark good" writer)
- *   - Stage 3 installer and Stage 4 updater
+ *   - apps/programs/installer.c and the Settings updater
  *
  * Installed drive GPT layout (1 MiB aligned, fresh random GUIDs per install):
  *   1. Boot     (260 MiB)  EFI System Partition, FAT32, holds only bootsel.efi as \EFI\BOOT\BOOTX64.EFI
@@ -32,6 +32,7 @@ typedef unsigned long long bs_u64;
 #define PETRA_STATE_PART_MB      1ull
 #define PETRA_SYS_PART_MB        512ull
 #define PETRA_MIN_DATA_MB        512ull
+#define PETRA_MIN_INSTALL_MB     2048ull
 #define PETRA_SYSTEM_SECTOR_SIZE 512u
 
 /* PetraOS State partition GPT Type GUID: 50455452-414F-5353-5441-544500000001
@@ -155,3 +156,100 @@ static __inline int petra_slot_bootable(const PetraSlotInfo *s)
     if (s->state == PETRA_SLOT_TRIAL && s->tries_left > 0) return 1;
     return 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Installer drive service ABI (installer.exe <-> kernel)             */
+/* ------------------------------------------------------------------ */
+#define PETRA_INSTALL_MAX_DRIVES    16u
+#define PETRA_INSTALL_MAX_PARTS     8u
+#define PETRA_INSTALL_MAX_FW        8u
+#define PETRA_INSTALL_MAX_IO_BYTES  (1u << 20) /* max 1 MiB per read/write call */
+
+#define PETRA_BUS_UNKNOWN           0u
+#define PETRA_BUS_NVME              1u
+#define PETRA_BUS_SATA              2u
+#define PETRA_BUS_USB               3u
+
+#define PETRA_DRV_BOOT_DISK         (1u << 0)
+#define PETRA_DRV_MOUNTED           (1u << 1)
+#define PETRA_DRV_HAS_WINDOWS       (1u << 2)
+#define PETRA_DRV_TOO_SMALL         (1u << 3)
+#define PETRA_DRV_BAD_SECTOR        (1u << 4)
+#define PETRA_DRV_CLAIMED           (1u << 5)
+#define PETRA_DRV_UNREADABLE        (1u << 6)
+#define PETRA_DRV_UNKNOWN_DATA      (1u << 7)
+
+#define PETRA_PART_OTHER            0u
+#define PETRA_PART_EFI              1u
+#define PETRA_PART_WINDOWS          2u
+#define PETRA_PART_RECOVERY         3u
+#define PETRA_PART_PETRA            4u
+#define PETRA_PART_MSR              5u
+
+#define PETRA_INST_OK               0u
+#define PETRA_INST_ERR_DENIED       1u
+#define PETRA_INST_ERR_BOOT_DISK    2u
+#define PETRA_INST_ERR_MOUNTED      3u
+#define PETRA_INST_ERR_CHANGED      4u
+#define PETRA_INST_ERR_TOO_SMALL    5u
+#define PETRA_INST_ERR_BAD_SECTOR   6u
+#define PETRA_INST_ERR_BOUNDS       7u
+#define PETRA_INST_ERR_IO           8u
+#define PETRA_INST_ERR_BUSY         9u
+#define PETRA_INST_ERR_INVAL        10u
+
+#define PETRA_POWER_SHUTDOWN        1u
+#define PETRA_POWER_REBOOT          2u
+
+#define PETRA_FW_KIND_GPU           1u
+#define PETRA_FW_KIND_WIFI          2u
+
+#define PETRA_FW_DEV_AMD_NAVI21     1u
+#define PETRA_FW_DEV_AMD_PHOENIX    2u
+#define PETRA_FW_DEV_AMD_PHOENIX2   3u
+#define PETRA_FW_DEV_NV_GA102       4u
+#define PETRA_FW_DEV_MTK_MT7922     5u
+#define PETRA_FW_DEV_IWL_AX200      6u
+#define PETRA_FW_DEV_IWL_AX201      7u
+
+typedef struct PetraInstallPartAbi {
+    bs_u64 start_lba;
+    bs_u64 len_lba;
+    bs_u32 kind;                    /* PETRA_PART_* */
+    bs_u32 pad;
+    char   label[32];
+} PetraInstallPartAbi;
+
+typedef struct PetraInstallDriveAbi {
+    bs_u32 disk_idx;
+    bs_u32 bus_kind;                /* PETRA_BUS_* */
+    bs_u32 block_size;
+    bs_u32 flags;                   /* PETRA_DRV_* */
+    bs_u64 gen;                     /* monotonic attach generation */
+    bs_u64 nblocks;
+    bs_u32 sig_crc;                 /* CRC-32 of LBA 0 + LBA 1 at list time */
+    bs_u32 part_count;              /* total partitions found on drive */
+    bs_u32 shown_parts;             /* entries filled in parts[] (<= PETRA_INSTALL_MAX_PARTS) */
+    bs_u32 pad;
+    char   name[16];                /* e.g. "nvme0", "sata0", "usb0" */
+    char   loc[24];                 /* e.g. "03:00.0 ns1", "00:1f.2 p0" */
+    char   model[48];
+    PetraInstallPartAbi parts[PETRA_INSTALL_MAX_PARTS];
+} PetraInstallDriveAbi;
+
+typedef struct PetraInstallClaimAbi {
+    bs_u32 disk_idx;
+    bs_u32 block_size;
+    bs_u32 sig_crc;
+    bs_u32 pad;
+    bs_u64 gen;
+    bs_u64 nblocks;
+} PetraInstallClaimAbi;
+
+typedef struct PetraInstallFwAbi {
+    bs_u32 dev_id;                  /* PETRA_FW_DEV_* */
+    bs_u32 kind;                    /* PETRA_FW_KIND_* */
+    char   name[48];
+    char   purpose[64];
+    char   exact_file[48];          /* optional single required file under C:\PetraOS\firmware\ */
+} PetraInstallFwAbi;

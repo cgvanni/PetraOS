@@ -656,7 +656,7 @@ def build_installed_image(out_path, system_img_a, system_img_b=None, bootsel_pat
                           data_size="512M", slot_a_state=PETRA_SLOT_GOOD, slot_a_tries=0,
                           slot_b_state=PETRA_SLOT_EMPTY, slot_b_tries=0, active_slot=PETRA_SLOT_A,
                           slot_a_ver="0.5.4-dev", slot_b_ver="", extra_adds=(), no_firmware=False):
-    """Build a 5-partition installed GPT disk image matching the Stage 2/3 layout:
+    """Build a 5-partition installed GPT disk image:
     Boot (260 MiB ESP with bootsel.efi) + State (1 MiB dual-copy) + System A (512 MiB) +
     System B (512 MiB) + C: exFAT PETRAOS (remainder)."""
     mkdisk.check_safe_output_path(out_path)

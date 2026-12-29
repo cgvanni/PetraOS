@@ -47,6 +47,7 @@ PROGRAMS = [
     window("monitor"),
     window("paint"),
     program("settings", window=True, fast=True, libs=["gdi32.lib", "comdlg32.lib", "advapi32.lib"]),
+    program("installer", "crt", window=True, libs=["gdi32.lib", "user32.lib", "advapi32.lib"]),
     program("chat", "crt", window=True, libs=["gdi32.lib", "user32.lib", "advapi32.lib"]),
     program("cat"),
     program("cmd", "crt"),

@@ -22,7 +22,7 @@ typedef struct AmdFwImage {
     u32            calc_crc;
 } AmdFwImage;
 
-/* Stage 2 live bring-up state (32 MB BAR0-visible VRAM workspace at 64 MB..96 MB) */
+/* GPU bring-up workspace (32 MB BAR0-visible VRAM at 64 MB..96 MB) */
 #define VRAM_STAGE_OFF       (64ull << 20)
 #define STAGE_SDMA_VSRC_OFF  0x01200000ull      /* 2 MB VRAM test src buffer        */
 #define STAGE_SDMA_VDST_OFF  0x01400000ull      /* 2 MB VRAM test dst buffer        */
