@@ -42,6 +42,7 @@ typedef struct BlhHit {
 
 typedef struct BlhLoadOpts {
     const char *base_url;
+    const char *insecure_origin;
     int         light_theme;   /* 0 = dark Catppuccin default, 1 = light canvas */
     int         zoom;          /* -1, 0, +1 */
     int         viewport_w;
@@ -55,6 +56,7 @@ typedef struct BlhCssOpts {
     const char *base_url;
     const char *ca_path;
     unsigned    tls_flags;
+    const char *insecure_origin;
     int         light_theme;
     int       (*is_canceled)(void *ctx);   /* called on several threads */
     void       *cancel_ctx;

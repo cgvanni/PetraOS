@@ -37,6 +37,7 @@ typedef struct FetchOpts {
     size_t      post_len;
     const char *ca_path;                                     /* optional PEM CA file */
     unsigned    tls_flags;                                   /* TLS_OPT_* */
+    const char *insecure_origin;                             /* optional "host:port" allowed to skip cert verify */
     size_t      max_body;                                    /* 0 => BNET_MAX_BODY */
     int         no_meta_refresh;                             /* 1 for subresource/image fetches */
     int       (*is_canceled)(void *ctx);
@@ -78,6 +79,7 @@ void bnet_canon_url(const char *in, char *out, size_t cap);
 void bnet_resolve_rel_url(const char *base, const char *rel, char *out, size_t cap);
 void bnet_url_encode(const char *in, char *out, size_t cap);
 void bnet_split_fragment(const char *url, char *base_out, size_t base_cap, char *frag_out, size_t frag_cap);
+int  bnet_url_origin(const char *url, char *out, size_t cap);
 
 /* HTTP/1.1 + HTTPS fetcher (GET, POST, redirects, gzip/deflate, cookies, data: URIs) */
 FetchResult *bnet_fetch(const char *url, const FetchOpts *opts);

@@ -137,8 +137,8 @@ void activate_page_hit(BrowserTab *t, const BlhHit *hit)
     }
     if ((hit->kind != BLH_HIT_JS_ELEM && hit->kind != BLH_HIT_LINK) || !hit->href[0]) return;
     int ctrl_held = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-    if (ctrl_held && g_ntabs < MAX_TABS) tab_create(hit->href);
-    else navigate_tab(t, hit->href, 1, 0, NULL, 0, 0);
+    if (ctrl_held && g_ntabs < MAX_TABS && !browser_is_allow_untrusted_url(hit->href)) tab_create(hit->href);
+    else navigate_tab(t, hit->href, NAV_PAGE_CLICK, 1, 0, NULL, 0, NULL);
 }
 
 void submit_form_idx(BrowserTab *t, int form_idx)
@@ -149,7 +149,7 @@ void submit_form_idx(BrowserTab *t, int form_idx)
         ? blh_build_form_submit(t->lh, form_idx, t->cur_url, target, sizeof target, post_buf, sizeof post_buf, &is_post)
         : bdoc_build_form_submit(&t->doc, form_idx, t->cur_url, target, sizeof target, post_buf, sizeof post_buf, &is_post);
     if (ok)
-        navigate_tab(t, target, 1, is_post, is_post ? post_buf : NULL, is_post ? strlen(post_buf) : 0, 0);
+        navigate_tab(t, target, NAV_FORM, 1, is_post, is_post ? post_buf : NULL, is_post ? strlen(post_buf) : 0, NULL);
 }
 
 void handle_button(int id)
@@ -160,13 +160,13 @@ void handle_button(int id)
         t->hist_scroll[t->hist_pos] = t->scroll_y;
         t->hist_pos--;
         int target_s = t->hist_scroll[t->hist_pos];
-        navigate_tab(t, t->hist[t->hist_pos], 0, 0, NULL, 0, 0);
+        navigate_tab(t, t->hist[t->hist_pos], NAV_INTERNAL, 0, 0, NULL, 0, NULL);
         t->scroll_y = target_s;
     } else if (id == ID_FWD && t->hist_pos + 1 < t->hist_len) {
         t->hist_scroll[t->hist_pos] = t->scroll_y;
         t->hist_pos++;
         int target_s = t->hist_scroll[t->hist_pos];
-        navigate_tab(t, t->hist[t->hist_pos], 0, 0, NULL, 0, 0);
+        navigate_tab(t, t->hist[t->hist_pos], NAV_INTERNAL, 0, 0, NULL, 0, NULL);
         t->scroll_y = target_s;
     } else if (id == ID_RELOAD) {
         if (t->loading) {
@@ -175,13 +175,13 @@ void handle_button(int id)
             scpy(t->status_text, "Stopped", sizeof t->status_text);
             mark_dirty(DIRTY_TOOLBAR | DIRTY_STATUS);
         } else {
-            navigate_tab(t, t->cur_url, 0, 0, NULL, 0, 0);
+            navigate_tab(t, t->cur_url, NAV_INTERNAL, 0, 0, NULL, 0, NULL);
         }
     } else if (id == ID_HOME) {
-        navigate_tab(t, "about:home", 1, 0, NULL, 0, 0);
+        navigate_tab(t, "about:home", NAV_INTERNAL, 1, 0, NULL, 0, NULL);
     } else if (id == ID_GO) {
         g_url_focus = 0;
-        navigate_tab(t, t->url_edit, 1, 0, NULL, 0, 0);
+        navigate_tab(t, t->url_edit, NAV_TYPED, 1, 0, NULL, 0, NULL);
     } else if (id == ID_SRC) {
         t->view_src = !t->view_src;
         t->scroll_y = 0;

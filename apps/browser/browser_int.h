@@ -36,6 +36,14 @@
 
 enum { ID_BACK = 1, ID_FWD, ID_RELOAD, ID_HOME, ID_GO, ID_SRC, ID_THEME };
 
+typedef enum NavSource {
+    NAV_TYPED      = 0, /* address bar, Go button, startup URL, new tab */
+    NAV_PAGE_CLICK = 1, /* direct user click on a link in the currently displayed page */
+    NAV_FORM       = 2, /* HTML form submission */
+    NAV_SCRIPT     = 3, /* JavaScript location/navigation */
+    NAV_INTERNAL   = 4  /* Back/Forward/Reload/Home or internal retry */
+} NavSource;
+
 typedef struct ToolBtn {
     RECT r;
     int  id;
@@ -52,6 +60,7 @@ typedef struct BuildTask {
     char          *html;
     size_t         html_len;
     char           base_url[BNET_MAX_URL];
+    char           insecure_origin[300];
     int            light_page, zoom, view_w, view_h;
     BlhImageSizes *known_images;
     int            adopt_flags;
@@ -108,7 +117,10 @@ typedef struct BrowserTab {
     int      load_pct;
     int      view_src;
     int      is_https;
-    int      allow_insecure_once;
+    int      cert_warn_active;          /* 1 ONLY while showing our own cert warning page */
+    char     cert_warn_url[BNET_MAX_URL];
+    char     cert_warn_origin[300];     /* "host:port" that triggered the cert warning */
+    char     insecure_origin[300];      /* "host:port" allowed for this load & same-origin subresources */
     TlsInfo  tls_info;
 
     char    *raw_headers;
@@ -213,8 +225,19 @@ void tab_switch(int idx);
 /* browser_fetch.c */
 extern int g_js_enabled;
 void free_fetch_done_msg(FetchDoneMsg *dm);
+void set_tab_html(BrowserTab *t, const char *url, const char *hdrs,
+                  const char *html, size_t len, int is_html, int status);
 void show_cert_page(BrowserTab *t);
-void navigate_tab(BrowserTab *t, const char *raw_url, int record_hist, int is_post, const char *post_body, size_t post_len, unsigned extra_tls_flags);
+int  browser_check_allow_untrusted(const BrowserTab *t, NavSource src,
+                                   char *out_url, size_t url_cap,
+                                   char *out_origin, size_t origin_cap);
+static inline int browser_is_allow_untrusted_url(const char *url)
+{
+    return url && bnet_str_iprefix(url, "about:allow-untrusted");
+}
+void navigate_tab(BrowserTab *t, const char *raw_url, NavSource src, int record_hist,
+                  int is_post, const char *post_body, size_t post_len,
+                  const char *insecure_origin);
 void tab_sync_from_js(BrowserTab *t);
 void handle_fetch_done(BrowserTab *t, FetchDoneMsg *dm);
 
@@ -239,6 +262,7 @@ void handle_button(int id);
 /* browser_dump.c */
 extern int g_dump_js;
 int dump_page(const char *raw_url, const char *ca_path, unsigned tls_flags);
+int run_cert_selftest(int argc, const char **argv);
 
 static inline LONG tab_bump_req_gen(BrowserTab *t)
 {

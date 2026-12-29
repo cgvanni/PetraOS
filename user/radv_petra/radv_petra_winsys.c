@@ -620,21 +620,25 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
    info->drm_minor = 60;
    info->drm_patchlevel = 0;
 
-   /* Report modern FW versions so RADV uses standard GFX10.3 / GFX11 RS64 packets. */
+   /* Report the actual CP firmware versions shipped for each GPU.
+    * Phoenix (GC 11.0.1 / 11.0.4) runs F32 CP microcode (header v1.0,
+    * PFP 0x6f = 111 < EVENT_WRITE_ZPASS_PFP_VERSION 1458), not RS64, so
+    * RADV must emit EVENT_WRITE(PIXEL_PIPE_STAT_DUMP) instead of the
+    * RS64-only PKT3_EVENT_WRITE_ZPASS packet for occlusion queries. */
    if (is_phoenix) {
-      info->me_fw_version = 2000;
-      info->me_fw_feature = 1;
-      info->mec_fw_version = 2000;
-      info->mec_fw_feature = 1;
-      info->pfp_fw_version = 2000;
-      info->pfp_fw_feature = 1;
+      info->me_fw_version = 103;   /* gc_11_0_1/4_me.bin  (0x67) */
+      info->me_fw_feature = 35;
+      info->mec_fw_version = 70;   /* gc_11_0_1/4_mec.bin (0x46) */
+      info->mec_fw_feature = 35;
+      info->pfp_fw_version = 111;  /* gc_11_0_1/4_pfp.bin (0x6f) */
+      info->pfp_fw_feature = 35;
    } else {
-      info->me_fw_version = 100;
-      info->me_fw_feature = 46;
-      info->mec_fw_version = 150;
-      info->mec_fw_feature = 46;
-      info->pfp_fw_version = 100;
-      info->pfp_fw_feature = 46;
+      info->me_fw_version = 64;    /* sienna_cichlid_me.bin  (0x40) */
+      info->me_fw_feature = 44;
+      info->mec_fw_version = 134;  /* sienna_cichlid_mec.bin (0x86) */
+      info->mec_fw_feature = 44;
+      info->pfp_fw_version = 109;  /* sienna_cichlid_pfp.bin (0x6d) */
+      info->pfp_fw_feature = 44;
    }
    info->address32_hi = (uint32_t)(PETRA_VA32_BASE >> 32);
 
@@ -701,9 +705,10 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
       info->total_attribute_pos_prim_ring_size = info->prim_ring_offset;
    }
 
-   info->discardable_allows_big_page = true;
-   info->scratch_wavesize_granularity_shift = 10;
-   info->scratch_wavesize_granularity = 1024;
+   info->discardable_allows_big_page = info->gfx_level >= GFX10_3 && info->gfx_level < GFX12 &&
+                                       info->has_dedicated_vram;
+   info->scratch_wavesize_granularity_shift = info->gfx_level >= GFX11 ? 8 : 10;
+   info->scratch_wavesize_granularity = BITFIELD_BIT(info->scratch_wavesize_granularity_shift);
    info->max_scratch_waves = MAX2(32u * info->max_good_cu_per_sa * info->max_sa_per_se * info->num_se, 32u);
    info->has_scratch_base_registers = (info->gfx_level >= GFX11);
    info->max_gflops = 128u * info->num_cu * info->max_gpu_freq_mhz / 1000u;

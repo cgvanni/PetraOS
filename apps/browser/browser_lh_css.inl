@@ -104,7 +104,8 @@ static bool rect_intersect(const RECT &a, const RECT &b, RECT &out)
 struct CssCacheEntry {
     std::string url;
     std::string text;
-    std::string base;   /* address of the file after redirects */
+    std::string base;            /* address of the file after redirects */
+    std::string insecure_origin; /* empty for verified CSS; host:port for untrusted */
     uint64_t    stamp;
 };
 
@@ -118,36 +119,49 @@ static SRWLOCK       g_css_lock = SRWLOCK_INIT;
 static CssCacheEntry g_css_cache[kCssCacheCap];
 static uint64_t      g_css_clock = 0;
 
-static bool css_cache_get(const std::string &url, std::string &out, std::string &base)
+static bool css_cache_get(const std::string &url, const std::string &insecure_origin,
+                          std::string &out, std::string &base)
 {
     AcquireSRWLockExclusive(&g_css_lock);
     bool found = false;
     for (size_t i = 0; i < kCssCacheCap; i++) {
         if (!g_css_cache[i].url.empty() && g_css_cache[i].url == url) {
-            g_css_cache[i].stamp = ++g_css_clock;
-            out = g_css_cache[i].text;
-            base = g_css_cache[i].base;
-            found = true;
-            break;
+            bool ok = g_css_cache[i].insecure_origin.empty() ||
+                      (!insecure_origin.empty() &&
+                       bnet_str_ieq(g_css_cache[i].insecure_origin.c_str(), insecure_origin.c_str()));
+            if (ok) {
+                g_css_cache[i].stamp = ++g_css_clock;
+                out = g_css_cache[i].text;
+                base = g_css_cache[i].base;
+                found = true;
+                break;
+            }
         }
     }
     ReleaseSRWLockExclusive(&g_css_lock);
     return found;
 }
 
-static void css_cache_put(const std::string &url, const std::string &text, const std::string &base)
+static void css_cache_put(const std::string &url, const std::string &text,
+                          const std::string &base, const std::string &insecure_origin)
 {
     if (url.empty() || text.size() > kCssMaxBytes) return;
     AcquireSRWLockExclusive(&g_css_lock);
     size_t slot = 0;
     uint64_t oldest = UINT64_MAX;
     for (size_t i = 0; i < kCssCacheCap; i++) {
-        if (g_css_cache[i].url == url || g_css_cache[i].url.empty()) { slot = i; break; }
+        if (g_css_cache[i].url.empty() ||
+            (g_css_cache[i].url == url &&
+             bnet_str_ieq(g_css_cache[i].insecure_origin.c_str(), insecure_origin.c_str()))) {
+            slot = i;
+            break;
+        }
         if (g_css_cache[i].stamp < oldest) { oldest = g_css_cache[i].stamp; slot = i; }
     }
     g_css_cache[slot].url   = url;
     g_css_cache[slot].text  = text;
     g_css_cache[slot].base  = base;
+    g_css_cache[slot].insecure_origin = insecure_origin;
     g_css_cache[slot].stamp = ++g_css_clock;
     ReleaseSRWLockExclusive(&g_css_lock);
 }

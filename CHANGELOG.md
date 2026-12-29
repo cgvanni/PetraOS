@@ -2,6 +2,11 @@
 
 ## PetraOS 0.6.0
 
+- Improved certificate checks in the browser.
+- Fixed GPU hangs when loading into 3D games (such as World of Warcraft) on
+  AMD Radeon 780M graphics, and aligned RDNA 3 scratch-memory and APU page
+  settings in the 64-bit and 32-bit Vulkan drivers. Verified on an AMD Radeon
+  780M PC.
 - Added an Updates page in Settings (under System) that checks GitHub on click,
   verifies the release signature and checksum before writing anything, installs
   updates into the spare A/B system slot, and lets you roll back if needed.

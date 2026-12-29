@@ -367,8 +367,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 int ctrl_held = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
                 char dst[BNET_MAX_URL];
                 scpy(dst, t->doc.links[r->link_idx].url, sizeof dst);
-                if (ctrl_held && g_ntabs < MAX_TABS) tab_create(dst);
-                else navigate_tab(t, dst, 1, 0, NULL, 0, 0);
+                if (ctrl_held && g_ntabs < MAX_TABS && !browser_is_allow_untrusted_url(dst)) tab_create(dst);
+                else navigate_tab(t, dst, NAV_PAGE_CLICK, 1, 0, NULL, 0, NULL);
                 return 0;
             }
             t->focus_ctrl = -1;
@@ -625,7 +625,7 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 paste_into_url(t);
                 return 0;
             }
-            if (wp == VK_RETURN) { g_url_focus = 0; navigate_tab(t, t->url_edit, 1, 0, NULL, 0, 0); return 0; }
+            if (wp == VK_RETURN) { g_url_focus = 0; navigate_tab(t, t->url_edit, NAV_TYPED, 1, 0, NULL, 0, NULL); return 0; }
             if (wp == VK_BACK) {
                 if (t->url_sel_a != t->url_sel_b) {
                     url_delete_sel(t);
@@ -786,12 +786,17 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
 
-    int dump = 0;
+    int dump = 0, cert_test = 0;
+    const char *ct_args[16];
+    char *ct_owned[16] = {0};
+    int ct_n = 0;
     char start_url[BNET_MAX_URL] = "";
     const char *p = lpCmdLine ? lpCmdLine : "";
     char tok[BNET_MAX_URL];
     while ((p = cmd_next_arg(p, tok, sizeof tok)) != NULL) {
-        if (strcmp(tok, "--dump") == 0) {
+        if (strcmp(tok, "--test-cert") == 0) {
+            cert_test = 1;
+        } else if (strcmp(tok, "--dump") == 0) {
             dump = 1;
         } else if (strcmp(tok, "--js") == 0) {
             g_dump_js = 1;
@@ -808,10 +813,22 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR lpCmdLine, int nShow)
         } else if (strcmp(tok, "--ca") == 0) {
             const char *np = cmd_next_arg(p, g_ca_path, sizeof g_ca_path);
             if (np) p = np;
+        } else if (cert_test && ct_n < 16) {
+            ct_owned[ct_n] = _strdup(tok);
+            if (ct_owned[ct_n]) ct_args[ct_n++] = ct_owned[ct_n];
         } else if (!start_url[0]) {
             scpy(start_url, tok, sizeof start_url);
         }
     }
+
+    if (cert_test) {
+        int rc = run_cert_selftest(ct_n, ct_args);
+        for (int i = 0; i < ct_n; i++) free(ct_owned[i]);
+        bnet_close_idle();
+        WSACleanup();
+        return rc;
+    }
+    for (int i = 0; i < ct_n; i++) free(ct_owned[i]);
 
     if (dump) {
         int rc = dump_page(start_url, g_ca_path, g_default_tls_flags);

@@ -406,7 +406,7 @@ struct BrowserLH {
     CssVarMap css_vars;
     CssVarSet css_root_vars;
 
-    std::string base_url, title, cursor;
+    std::string base_url, insecure_origin, title, cursor;
     int         light_theme, zoom, viewport_w, viewport_h;
 
     std::vector<ImgEntry>    images;
@@ -591,7 +591,7 @@ namespace {
  * left; a loaded file adds the addresses of its @import rules. lock protects urls, next,
  * running and threads. The result of a load is an entry of the CSS cache. */
 struct BlhCssLoad {
-    std::string              base_url, ca_path;
+    std::string              base_url, ca_path, insecure_origin;
     unsigned                 tls_flags;
     int                      light_theme;
     int                    (*is_canceled)(void *ctx);
@@ -616,7 +616,8 @@ static void css_load_add(BlhCssLoad *cl, const std::string &base, const std::str
 {
     std::string url = resolve_address(base, href.c_str()), css, css_base;
     if (!bnet_str_iprefix(url.c_str(), "http://") && !bnet_str_iprefix(url.c_str(), "https://")) return;
-    if (css_url_is_inactive_theme(url, cl->light_theme) || css_cache_get(url, css, css_base)) return;
+    if (css_url_is_inactive_theme(url, cl->light_theme) ||
+        css_cache_get(url, cl->insecure_origin, css, css_base)) return;
 
     AcquireSRWLockExclusive(&cl->lock);
     if (cl->urls.size() < kCssMaxFetchesPerPage &&
@@ -663,13 +664,14 @@ static DWORD WINAPI css_load_thread(LPVOID param)
         fo.no_meta_refresh = 1;
         fo.ca_path = cl->ca_path.empty() ? nullptr : cl->ca_path.c_str();
         fo.tls_flags = cl->tls_flags;
+        fo.insecure_origin = cl->insecure_origin.empty() ? nullptr : cl->insecure_origin.c_str();
         fo.is_canceled = css_load_canceled;
         fo.cancel_ctx = cl;
         FetchResult *r = bnet_fetch(url.c_str(), &fo);
         try {
             if (r && r->ok && r->http_status < 400 && r->body && r->body_len > 0) {
                 std::string css(r->body, r->body_len), base(r->final_url[0] ? r->final_url : url.c_str());
-                css_cache_put(url, css, base);
+                css_cache_put(url, css, base, cl->insecure_origin);
                 css_load_add_imports(cl, base, css);
             }
         } catch (...) {}    /* out of memory: the page is shown without this file */
@@ -768,9 +770,10 @@ BlhCssLoad *blh_css_begin(const BlhCssOpts *opts)
 {
     try {
         BlhCssLoad *cl = new BlhCssLoad();
-        cl->base_url    = opts->base_url ? opts->base_url : "";
-        cl->ca_path     = opts->ca_path ? opts->ca_path : "";
-        cl->tls_flags   = opts->tls_flags;
+        cl->base_url        = opts->base_url ? opts->base_url : "";
+        cl->ca_path         = opts->ca_path ? opts->ca_path : "";
+        cl->insecure_origin = opts->insecure_origin ? opts->insecure_origin : "";
+        cl->tls_flags       = opts->tls_flags;
         cl->light_theme = opts->light_theme;
         cl->is_canceled = opts->is_canceled;
         cl->cancel_ctx  = opts->cancel_ctx;
@@ -837,7 +840,8 @@ BrowserLH *blh_build(const char *html, size_t html_len, const BlhLoadOpts *opts)
     try {
         lh = new BrowserLH();
         lh->container.reset(new PetraContainer(lh));
-        lh->base_url    = opts->base_url ? opts->base_url : "";
+        lh->base_url        = opts->base_url ? opts->base_url : "";
+        lh->insecure_origin = opts->insecure_origin ? opts->insecure_origin : "";
         lh->light_theme = opts->light_theme;
         lh->zoom        = opts->zoom;
         lh->viewport_w  = opts->viewport_w > 0 ? opts->viewport_w : 800;

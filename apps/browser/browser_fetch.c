@@ -10,6 +10,7 @@ typedef struct FetchTask {
     char      *post_body;
     size_t     post_len;
     unsigned   tls_flags;
+    char       insecure_origin[300];
     int        light_page, zoom;
     int        view_w, view_h;
     BlhImageSizes *known_images;    /* of the page shown before, which often has the same pictures */
@@ -66,6 +67,7 @@ static DWORD WINAPI fetch_worker_proc(LPVOID param)
     fo.post_len = ft->post_len;
     fo.ca_path = ft->ca_path[0] ? ft->ca_path : NULL;
     fo.tls_flags = ft->tls_flags;
+    fo.insecure_origin = ft->insecure_origin[0] ? ft->insecure_origin : NULL;
     fo.is_canceled = fetch_is_canceled;
     fo.cancel_ctx = ft;
     fo.on_status = fetch_on_status;
@@ -82,6 +84,7 @@ static DWORD WINAPI fetch_worker_proc(LPVOID param)
             co.base_url = r->final_url[0] ? r->final_url : ft->url;
             co.ca_path = ft->ca_path[0] ? ft->ca_path : NULL;
             co.tls_flags = ft->tls_flags;
+            co.insecure_origin = ft->insecure_origin[0] ? ft->insecure_origin : NULL;
             co.light_theme = ft->light_page;
             co.is_canceled = fetch_is_canceled;
             co.cancel_ctx = ft;
@@ -94,6 +97,7 @@ static DWORD WINAPI fetch_worker_proc(LPVOID param)
             memset(&jo, 0, sizeof jo);
             jo.ca_path = ft->ca_path[0] ? ft->ca_path : NULL;
             jo.tls_flags = ft->tls_flags;
+            jo.insecure_origin = ft->insecure_origin[0] ? ft->insecure_origin : NULL;
             jo.fetch_external = 1;
             const char *pu = r->final_url[0] ? r->final_url : ft->url;
             dm->js = bjs_create_and_run(pu, r->body ? r->body : "", r->body_len, &jo);
@@ -110,6 +114,7 @@ static DWORD WINAPI fetch_worker_proc(LPVOID param)
             BlhLoadOpts lo;
             memset(&lo, 0, sizeof lo);
             lo.base_url = r->final_url[0] ? r->final_url : ft->url;
+            lo.insecure_origin = ft->insecure_origin[0] ? ft->insecure_origin : NULL;
             lo.light_theme = ft->light_page;
             lo.zoom = ft->zoom;
             lo.viewport_w = ft->view_w;
@@ -147,7 +152,14 @@ static void push_history(BrowserTab *t, const char *url)
     t->hist_pos = t->hist_len++;
 }
 
-static void set_tab_html(BrowserTab *t, const char *url, const char *hdrs, const char *html, size_t len, int is_html, int status)
+static void clear_cert_warn(BrowserTab *t)
+{
+    t->cert_warn_active = 0;
+    t->cert_warn_url[0] = 0;
+    t->cert_warn_origin[0] = 0;
+}
+
+void set_tab_html(BrowserTab *t, const char *url, const char *hdrs, const char *html, size_t len, int is_html, int status)
 {
     tab_cancel_build(t);
     bjs_destroy(t->js); t->js = NULL;
@@ -165,6 +177,7 @@ static void set_tab_html(BrowserTab *t, const char *url, const char *hdrs, const
     }
     t->raw_is_html = is_html;
     t->http_status = status;
+    clear_cert_warn(t);
     t->focus_ctrl = -1;
     t->hover_link = -1;
     t->hover_url[0] = 0;
@@ -226,8 +239,20 @@ void show_cert_page(BrowserTab *t)
     set_tab_html(t, "about:cert", NULL, html, strlen(html), 1, 0);
 }
 
-void navigate_tab(BrowserTab *t, const char *raw_url, int record_hist,
-                         int is_post, const char *post_body, size_t post_len, unsigned extra_tls_flags)
+int browser_check_allow_untrusted(const BrowserTab *t, NavSource src,
+                                  char *out_url, size_t url_cap,
+                                  char *out_origin, size_t origin_cap)
+{
+    if (!t || src != NAV_PAGE_CLICK) return 0;
+    if (!t->cert_warn_active || !t->cert_warn_url[0] || !t->cert_warn_origin[0]) return 0;
+    if (out_url && url_cap) scpy(out_url, t->cert_warn_url, (int)url_cap);
+    if (out_origin && origin_cap) scpy(out_origin, t->cert_warn_origin, (int)origin_cap);
+    return 1;
+}
+
+void navigate_tab(BrowserTab *t, const char *raw_url, NavSource src, int record_hist,
+                  int is_post, const char *post_body, size_t post_len,
+                  const char *insecure_origin)
 {
     if (!t || !raw_url) return;
     char url[BNET_MAX_URL];
@@ -238,24 +263,37 @@ void navigate_tab(BrowserTab *t, const char *raw_url, int record_hist,
         url[--n] = 0;
     if (!url[0]) return;
 
-    if (bnet_str_ieq(url, "about:retry") && t->retry_url[0]) {
-        navigate_tab(t, t->retry_url, 0, 0, NULL, 0, 0);
+    if (browser_is_allow_untrusted_url(url)) {
+        char target_url[BNET_MAX_URL], target_origin[300];
+        if (!bnet_str_ieq(url, "about:allow-untrusted") ||
+            !browser_check_allow_untrusted(t, src, target_url, sizeof target_url,
+                                           target_origin, sizeof target_origin)) {
+            scpy(t->status_text, "Blocked about:allow-untrusted (only allowed from certificate warning click)", sizeof t->status_text);
+            mark_dirty(DIRTY_STATUS);
+            return;
+        }
+        clear_cert_warn(t);
+        navigate_tab(t, target_url, NAV_INTERNAL, 0, 0, NULL, 0, target_origin);
         return;
     }
-    if (bnet_str_ieq(url, "about:allow-untrusted") && t->retry_url[0]) {
-        t->allow_insecure_once = 1;
-        navigate_tab(t, t->retry_url, 0, 0, NULL, 0, TLS_OPT_INSECURE);
+    if (bnet_str_ieq(url, "about:retry") && t->retry_url[0]) {
+        clear_cert_warn(t);
+        t->insecure_origin[0] = 0;
+        navigate_tab(t, t->retry_url, NAV_INTERNAL, 0, 0, NULL, 0, NULL);
         return;
     }
     if (bnet_str_ieq(url, "about:cert")) {
+        t->insecure_origin[0] = 0;
         show_cert_page(t);
         return;
     }
     if (bnet_str_ieq(url, "about:console")) {
+        t->insecure_origin[0] = 0;
         show_console_page(t);
         return;
     }
     if (bnet_str_ieq(url, "about:home") || bnet_str_ieq(url, "about:blank")) {
+        t->insecure_origin[0] = 0;
         tab_bump_req_gen(t);
         tab_bump_img_gen(t);
         t->loading = 0; t->load_pct = 0; t->view_src = 0; t->is_https = 0;
@@ -295,6 +333,12 @@ void navigate_tab(BrowserTab *t, const char *raw_url, int record_hist,
         }
     }
 
+    clear_cert_warn(t);
+    if (insecure_origin && insecure_origin[0])
+        scpy(t->insecure_origin, insecure_origin, sizeof t->insecure_origin);
+    else
+        t->insecure_origin[0] = 0;
+
     if (record_hist) push_history(t, url);
     scpy(t->cur_url, url, sizeof t->cur_url);
     scpy(t->retry_url, url, sizeof t->retry_url);
@@ -323,7 +367,9 @@ void navigate_tab(BrowserTab *t, const char *raw_url, int record_hist,
             ft->post_len = post_len;
         }
     }
-    ft->tls_flags = g_default_tls_flags | extra_tls_flags;
+    ft->tls_flags = g_default_tls_flags;
+    if (t->insecure_origin[0])
+        scpy(ft->insecure_origin, t->insecure_origin, sizeof ft->insecure_origin);
     ft->light_page = g_light_page;
     ft->zoom = g_zoom;
     page_view_size(&ft->view_w, &ft->view_h);
@@ -345,7 +391,7 @@ void tab_sync_from_js(BrowserTab *t)
     if (!t || !t->js) return;
     char nav[BNET_MAX_URL];
     if (bjs_take_navigation(t->js, nav, sizeof nav) && nav[0]) {
-        navigate_tab(t, nav, 1, 0, NULL, 0, 0);
+        navigate_tab(t, nav, NAV_SCRIPT, 1, 0, NULL, 0, NULL);
         return;
     }
     if (bjs_is_dirty(t->js)) {
@@ -383,24 +429,53 @@ void handle_fetch_done(BrowserTab *t, FetchDoneMsg *dm)
     t->is_https = r->is_https;
     t->tls_info = r->tls_info;
     if (!r->ok) {
-        char eesc[600], uesc[BNET_MAX_URL], http_alt[BNET_MAX_URL] = "", err_html[4096];
+        char eesc[600], warn_origin[300] = "";
+        const char *fail_url = r->final_url[0] ? r->final_url : t->cur_url;
+        int can_allow = r->tls_cert_err && bnet_url_origin(fail_url, warn_origin, sizeof warn_origin);
+        t->insecure_origin[0] = 0;
         bdoc_html_escape(r->error[0] ? r->error : "Unknown network error", eesc, sizeof eesc);
-        bdoc_html_escape(r->final_url[0] ? r->final_url : t->cur_url, uesc, sizeof uesc);
-        if (bnet_str_iprefix(t->retry_url, "https://"))
-            snprintf(http_alt, sizeof http_alt, " | <a href=\"http://%s\">Try plain HTTP</a>", t->retry_url + 8);
-        const char *untrusted_link = r->tls_cert_err ? " | <a href=\"about:allow-untrusted\">Proceed anyway (untrusted)</a>" : "";
-        snprintf(err_html, sizeof err_html,
-            "<html><head><title>Connection Error</title></head><body>"
-            "<h1>Could Not Load Page</h1>"
-            "<p><b>Address:</b> <code>%s</code></p>"
-            "<blockquote><b>Error:</b> %s</blockquote>"
-            "<p><a href=\"about:retry\">Retry</a>%s%s | <a href=\"about:home\">Home</a></p>"
-            "</body></html>", uesc, eesc, http_alt, untrusted_link);
-        set_tab_html(t, r->final_url[0] ? r->final_url : t->cur_url, NULL, err_html, strlen(err_html), 1, 0);
+        size_t ucap = strlen(fail_url) * 6 + 32;
+        char *uesc = (char *)malloc(ucap);
+        char *http_esc = NULL;
+        size_t http_alt_cap = 64;
+        if (bnet_str_iprefix(fail_url, "https://")) {
+            size_t hcap = strlen(fail_url + 8) * 6 + 32;
+            http_esc = (char *)malloc(hcap);
+            if (http_esc) {
+                bdoc_html_escape(fail_url + 8, http_esc, hcap);
+                http_alt_cap = strlen(http_esc) + 64;
+            }
+        }
+        char *http_alt = (char *)calloc(1, http_alt_cap);
+        if (uesc) bdoc_html_escape(fail_url, uesc, ucap);
+        if (http_alt && http_esc)
+            snprintf(http_alt, http_alt_cap, " | <a href=\"http://%s\">Try plain HTTP</a>", http_esc);
+        const char *untrusted_link = can_allow ? " | <a href=\"about:allow-untrusted\">Proceed anyway (untrusted)</a>" : "";
+        size_t html_cap = (uesc ? strlen(uesc) : 0) + strlen(eesc) + (http_alt ? strlen(http_alt) : 0) + 1024;
+        char *err_html = (char *)malloc(html_cap);
+        int showed_warn = 0;
+        if (err_html) {
+            snprintf(err_html, html_cap,
+                "<html><head><title>Connection Error</title></head><body>"
+                "<h1>Could Not Load Page</h1>"
+                "<p><b>Address:</b> <code>%s</code></p>"
+                "<blockquote><b>Error:</b> %s</blockquote>"
+                "<p><a href=\"about:retry\">Retry</a>%s%s | <a href=\"about:home\">Home</a></p>"
+                "</body></html>", uesc ? uesc : "", eesc, http_alt ? http_alt : "", untrusted_link);
+            set_tab_html(t, fail_url, NULL, err_html, strlen(err_html), 1, 0);
+            showed_warn = 1;
+        }
+        free(err_html); free(http_alt); free(http_esc); free(uesc);
+        if (can_allow && showed_warn) {
+            t->cert_warn_active = 1;
+            scpy(t->cert_warn_url, fail_url, sizeof t->cert_warn_url);
+            scpy(t->cert_warn_origin, warn_origin, sizeof t->cert_warn_origin);
+        }
         scpy(t->status_text, r->error, sizeof t->status_text);
         free_fetch_done_msg(dm);
         return;
     }
+    clear_cert_warn(t);
 
     tab_cancel_build(t);
     bjs_destroy(t->js);
@@ -431,7 +506,7 @@ void handle_fetch_done(BrowserTab *t, FetchDoneMsg *dm)
             scpy(t->hist[t->hist_pos], r->final_url, sizeof t->hist[0]);
     }
     if (dm->js_nav[0]) {
-        navigate_tab(t, dm->js_nav, 1, 0, NULL, 0, 0);
+        navigate_tab(t, dm->js_nav, NAV_SCRIPT, 1, 0, NULL, 0, NULL);
         free_fetch_done_msg(dm);
         return;
     }

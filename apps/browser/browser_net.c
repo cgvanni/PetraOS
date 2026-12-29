@@ -1021,11 +1021,41 @@ static void conn_close(NetConn *c)
     free(c);
 }
 
+static int format_url_origin(const BUrl *u, char *out, size_t cap)
+{
+    if (!u || !out || !cap || !u->is_https || !u->host[0] || !u->port)
+        return 0;
+    snprintf(out, cap, "%s:%u", u->host, (unsigned)u->port);
+    for (char *p = out; *p; p++) *p = (char)bnet_ch_lo(*p);
+    return 1;
+}
+
+int bnet_url_origin(const char *url, char *out, size_t cap)
+{
+    if (!url || !out || !cap) return 0;
+    out[0] = 0;
+    BUrl u;
+    if (!bnet_parse_url(url, &u, NULL, 0))
+        return 0;
+    return format_url_origin(&u, out, cap);
+}
+
+static unsigned effective_tls_flags(const BUrl *u, const FetchOpts *opts)
+{
+    unsigned flags = opts ? opts->tls_flags : 0;
+    if (opts && opts->insecure_origin && opts->insecure_origin[0]) {
+        char hp[300];
+        if (format_url_origin(u, hp, sizeof hp) && bnet_str_ieq(hp, opts->insecure_origin))
+            flags |= TLS_OPT_INSECURE;
+    }
+    return flags;
+}
+
 /* Removes and returns a pooled connection that fits (u, opts), or NULL. */
 static NetConn *pool_take(const BUrl *u, const FetchOpts *opts)
 {
     const char *ca = (opts && opts->ca_path) ? opts->ca_path : "";
-    unsigned flags = opts ? opts->tls_flags : 0;
+    unsigned flags = effective_tls_flags(u, opts);
     for (;;) {
         NetConn *found = NULL, *expired = NULL;
         double now = bnet_now_ms();
@@ -1094,7 +1124,7 @@ static NetConn *conn_open(const BUrl *u, const FetchOpts *opts, FetchResult *r)
     c->is_https = u->is_https;
     scpy_n(c->host, u->host, sizeof c->host);
     c->port = u->port;
-    c->tls_flags = opts ? opts->tls_flags : 0;
+    c->tls_flags = effective_tls_flags(u, opts);
     scpy_n(c->ca_path, (opts && opts->ca_path) ? opts->ca_path : "", sizeof c->ca_path);
     c->s = connect_with_cancel(u->host, u->port, opts, r->error, sizeof r->error);
     if (c->s == INVALID_SOCKET) { conn_close(c); return NULL; }
@@ -1104,7 +1134,7 @@ static NetConn *conn_open(const BUrl *u, const FetchOpts *opts, FetchResult *r)
         report_status(opts, smsg, 35);
         TlsConfig tcfg;
         memset(&tcfg, 0, sizeof tcfg);
-        tcfg.flags = opts ? opts->tls_flags : 0;
+        tcfg.flags = c->tls_flags;
         tcfg.timeout_ms = BNET_TIMEOUT_S * 1000;
         tcfg.ca_path = opts ? opts->ca_path : NULL;
         tcfg.alpn = "http/1.1";
@@ -1467,8 +1497,8 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
             }
             char next_url[BNET_MAX_URL];
             bnet_resolve_rel_url(r->final_url, location, next_url, sizeof next_url);
-            if (!next_url[0]) {
-                snprintf(r->error, sizeof r->error, "Invalid redirect Location: %.120s", location);
+            if (!next_url[0] || (!bnet_str_iprefix(next_url, "http://") && !bnet_str_iprefix(next_url, "https://"))) {
+                snprintf(r->error, sizeof r->error, "Blocked redirect to disallowed address: %.120s", location);
                 return r;
             }
             /* Preserve fragment if redirect Location had none */
@@ -1517,9 +1547,15 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
             status >= 200 && status < 300 && bnet_str_icontains(ctype, "html")) {
             char murl[BNET_MAX_URL];
             if (find_meta_refresh(body, blen, murl, sizeof murl)) {
+                if (bnet_str_iprefix(murl, "about:")) {
+                    free(hdrs); free(body);
+                    snprintf(r->error, sizeof r->error, "Blocked meta refresh to disallowed address: %.120s", murl);
+                    return r;
+                }
                 char next_url[BNET_MAX_URL];
                 bnet_resolve_rel_url(r->final_url, murl, next_url, sizeof next_url);
-                if (next_url[0] && !bnet_str_ieq(next_url, r->final_url)) {
+                if (next_url[0] && (bnet_str_iprefix(next_url, "http://") || bnet_str_iprefix(next_url, "https://")) &&
+                    !bnet_str_ieq(next_url, r->final_url)) {
                     free(hdrs); free(body);
                     method = "GET"; post_body = NULL; post_len = 0;
                     scpy_n(cur, next_url, sizeof cur);

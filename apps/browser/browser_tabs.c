@@ -9,6 +9,7 @@ typedef struct ImgTask {
     char url[BNET_MAX_URL];
     char ca_path[260];
     unsigned tls_flags;
+    char insecure_origin[300];
 } ImgTask;
 
 /* ------------------------------------------------------------------ globals */
@@ -165,6 +166,7 @@ static void tab_build_here(BrowserTab *t)
     const char *html = tab_html(t, &len);
     memset(&lo, 0, sizeof lo);
     lo.base_url = t->cur_url;
+    lo.insecure_origin = t->insecure_origin[0] ? t->insecure_origin : NULL;
     lo.light_theme = g_light_page;
     lo.zoom = g_zoom;
     page_view_size(&lo.viewport_w, &lo.viewport_h);
@@ -184,6 +186,7 @@ static DWORD WINAPI build_thread(LPVOID param)
     BlhLoadOpts lo;
     memset(&lo, 0, sizeof lo);
     lo.base_url = bt->base_url;
+    lo.insecure_origin = bt->insecure_origin[0] ? bt->insecure_origin : NULL;
     lo.light_theme = bt->light_page;
     lo.zoom = bt->zoom;
     lo.viewport_w = bt->view_w;
@@ -218,6 +221,7 @@ void start_build(BrowserTab *t, int new_html)
     bt->tab_id = t->id;
     bt->gen = t->build_gen;
     scpy(bt->base_url, t->cur_url, sizeof bt->base_url);
+    scpy(bt->insecure_origin, t->insecure_origin, sizeof bt->insecure_origin);
     bt->light_page = g_light_page;
     bt->zoom = g_zoom;
     page_view_size(&bt->view_w, &bt->view_h);
@@ -318,6 +322,7 @@ static void img_process_task(ImgTask *it)
     fo.no_meta_refresh = 1;
     fo.ca_path = it->ca_path[0] ? it->ca_path : NULL;
     fo.tls_flags = it->tls_flags;
+    fo.insecure_origin = it->insecure_origin[0] ? it->insecure_origin : NULL;
     fo.is_canceled = img_is_canceled;
     fo.cancel_ctx = it;
 
@@ -453,7 +458,8 @@ void start_tab_images(BrowserTab *t)
             it->img_idx = i;
             scpy(it->url, u, sizeof it->url);
             scpy(it->ca_path, g_ca_path, sizeof it->ca_path);
-            it->tls_flags = g_default_tls_flags | (t->allow_insecure_once ? TLS_OPT_INSECURE : 0);
+            it->tls_flags = g_default_tls_flags;
+            if (t->insecure_origin[0]) scpy(it->insecure_origin, t->insecure_origin, sizeof it->insecure_origin);
             if (img_pool_enqueue(it)) launched++;
             else blh_image_set_state(t->lh, i, BLH_IMG_FAILED);
         }
@@ -470,7 +476,8 @@ void start_tab_images(BrowserTab *t)
         it->img_idx = i;
         scpy(it->url, im->url, sizeof it->url);
         scpy(it->ca_path, g_ca_path, sizeof it->ca_path);
-        it->tls_flags = g_default_tls_flags | (t->allow_insecure_once ? TLS_OPT_INSECURE : 0);
+        it->tls_flags = g_default_tls_flags;
+        if (t->insecure_origin[0]) scpy(it->insecure_origin, t->insecure_origin, sizeof it->insecure_origin);
         if (img_pool_enqueue(it)) launched++;
         else im->state = IMG_FAILED;
     }
@@ -491,7 +498,7 @@ BrowserTab *tab_create(const char *start_url)
     t->hover_link = -1;
     g_tabs[g_ntabs] = t;
     g_cur_tab = g_ntabs++;
-    navigate_tab(t, start_url ? start_url : "about:home", 1, 0, NULL, 0, 0);
+    navigate_tab(t, start_url ? start_url : "about:home", NAV_TYPED, 1, 0, NULL, 0, NULL);
     return t;
 }
 

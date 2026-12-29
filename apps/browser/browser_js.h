@@ -13,6 +13,7 @@ typedef struct BrowserJs BrowserJs;
 typedef struct BjsLoadOpts {
     const char *ca_path;
     unsigned    tls_flags;
+    const char *insecure_origin;
     int         fetch_external;  /* 1 = fetch <script src="..."> via bnet_fetch */
     int         timeout_ms;      /* per-script interrupt limit (0 => 500 ms) */
     int         page_budget_ms;  /* total JS budget during initial load (0 => 2000 ms) */

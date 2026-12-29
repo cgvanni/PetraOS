@@ -668,7 +668,7 @@ public:
             if (r && r->ok && r->body) css.assign(r->body, r->body_len);
             bnet_free_result(r);
             css_base = baseurl;
-        } else if (!css_cache_get(resolved, css, css_base)) {
+        } else if (!css_cache_get(resolved, m_lh->insecure_origin, css, css_base)) {
             return;     /* not loaded by blh_css_begin() .. blh_css_finish() */
         }
         text = preprocess_css(css, m_lh->css_vars, m_lh->css_root_vars, m_lh->light_theme);

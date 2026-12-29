@@ -69,7 +69,7 @@ struct BrowserJs {
     JsNode *doc, **nodes, *current_script, *write_after;
     int nodes_cap, next_nid, has_doctype, dirty, script_count, error_count, interrupted, has_nav;
     char page_url[BNET_MAX_URL], origin[320], nav_url[BNET_MAX_URL];
-    char title[512], cookie[4096], ca_path_buf[512];
+    char title[512], cookie[4096], ca_path_buf[512], insecure_origin_buf[300];
     BjsLoadOpts opts;
     char *console_buf;
     size_t console_len, console_cap;
@@ -1144,6 +1144,7 @@ static JSValue n_http_fetch(JSContext *ctx, JSValueConst this_val, int argc, JSV
     fopts.post_body = body; fopts.post_len = body_len;
     fopts.ca_path = js->ca_path_buf[0] ? js->ca_path_buf : NULL;
     fopts.tls_flags = js->opts.tls_flags;
+    fopts.insecure_origin = js->insecure_origin_buf[0] ? js->insecure_origin_buf : NULL;
     fopts.max_body = 1024 * 1024; fopts.no_meta_refresh = 1;
     cancel.deadline_ms = bnet_now_ms() + BJS_FETCH_TIMEOUT_MS;
     fopts.is_canceled = bjs_fetch_is_canceled; fopts.cancel_ctx = &cancel;
@@ -1774,6 +1775,7 @@ BrowserJs *bjs_create_and_run(const char *page_url, const char *html, size_t htm
     if (opts) {
         js->opts = *opts;
         if (opts->ca_path && opts->ca_path[0]) snprintf(js->ca_path_buf, sizeof(js->ca_path_buf), "%s", opts->ca_path);
+        if (opts->insecure_origin && opts->insecure_origin[0]) snprintf(js->insecure_origin_buf, sizeof(js->insecure_origin_buf), "%s", opts->insecure_origin);
     }
     if (js->opts.timeout_ms <= 0)     js->opts.timeout_ms = 500;
     if (js->opts.page_budget_ms <= 0) js->opts.page_budget_ms = 2000;
@@ -1812,7 +1814,9 @@ BrowserJs *bjs_create_and_run(const char *page_url, const char *html, size_t htm
                 bnet_resolve_rel_url(js->page_url, src_attr, resolved, sizeof(resolved));
                 memset(&fopts, 0, sizeof(fopts));
                 fopts.method = "GET"; fopts.ca_path = js->ca_path_buf[0] ? js->ca_path_buf : NULL;
-                fopts.tls_flags = js->opts.tls_flags; fopts.max_body = BJS_MAX_SCRIPT_SIZE; fopts.no_meta_refresh = 1;
+                fopts.tls_flags = js->opts.tls_flags;
+                fopts.insecure_origin = js->insecure_origin_buf[0] ? js->insecure_origin_buf : NULL;
+                fopts.max_body = BJS_MAX_SCRIPT_SIZE; fopts.no_meta_refresh = 1;
                 cancel.deadline_ms = bnet_now_ms() + BJS_EXT_TIMEOUT_MS;
                 fopts.is_canceled = bjs_fetch_is_canceled; fopts.cancel_ctx = &cancel;
                 t0 = bjs_now_ms(js);
