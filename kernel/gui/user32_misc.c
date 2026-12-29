@@ -1801,13 +1801,6 @@ enum UiInputKind {
 #define UI_TREE_TERMINALS 1u
 #define UI_TREE_HIDDEN    2u
 
-#ifndef VK_SHIFT
-#define VK_SHIFT   0x10
-#endif
-#ifndef VK_CONTROL
-#define VK_CONTROL 0x11
-#endif
-
 enum {
     UI_ITEM_TEXT   = 't',
     UI_ITEM_EDIT   = 'e',

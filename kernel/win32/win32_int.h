@@ -18,37 +18,13 @@
 #include "gpudev.h"
 #include "net.h"
 
-#define ERROR_FILE_NOT_FOUND       2
-#define ERROR_PATH_NOT_FOUND       3
-#define ERROR_TOO_MANY_OPEN_FILES  4
-#define ERROR_ACCESS_DENIED        5
-#define ERROR_INVALID_HANDLE       6
-#define ERROR_NOT_ENOUGH_MEMORY    8
-#define ERROR_NOT_SUPPORTED        50
-#define ERROR_INVALID_PARAMETER    87
-#define ERROR_CALL_NOT_IMPLEMENTED 120
-#define ERROR_NOT_FOUND            1168
-#define ERROR_NOT_ALL_ASSIGNED     1300
-#define ERROR_INSUFFICIENT_BUFFER  122
-#define ERROR_NEGATIVE_SEEK        131
-#define ERROR_ALREADY_EXISTS       183
-#define ERROR_MORE_DATA            234
-#define ERROR_NOACCESS             998
-
 /* Local handle ranges in the free gap 0x900..0xFFF (handles.h: H_FIND0..SYNC_HANDLE0). */
 #define H_REG0                     0x900ull
 #define H_PCON0                    0xB00ull    /* ConPTY HPCON handles (16 slots: 0xB00..0xB3C) */
 
-#define MAX_PATH             260
 #define MAX_STR              0x7FFFFFFEull     /* cap for unbounded user strings    */
 
-#define GENERIC_WRITE        0x40000000u
-#define GENERIC_ALL          0x10000000u
 #define WRITE_ACCESS         (GENERIC_WRITE | GENERIC_ALL | 0x10000u /*DELETE*/ | 0x6u /*WRITE/APPEND_DATA*/)
-#define OPEN_EXISTING        3
-#define OPEN_ALWAYS          4
-#define TRUNCATE_EXISTING    5
-#define HEAP_ZERO_MEMORY           0x08u
 
 /* Lives in the Process (pe.h: W32State); the array sizes there match
    MAX_OPEN, MAX_FIND and MAX_PATH. g_regions are the regions handed out by
@@ -97,7 +73,6 @@ typedef struct SspiCache {
     u64 tbl_a;
 } SspiCache;
 
-#define E_INVALIDARG               0x80070057ull
 #define DECL(f) u64 f(u64 *a);
 
 /* A function in the form the system call table needs; a[i] is argument i. */

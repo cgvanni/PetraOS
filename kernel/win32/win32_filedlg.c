@@ -4,10 +4,6 @@
  */
 #include "win32_int.h"
 
-#define E_NOINTERFACE          0x80004002ull
-#define E_FAIL                 0x80004005ull
-#define E_INVALIDARG           0x80070057ull
-#define E_OUTOFMEMORY          0x8007000Eull
 #define HRESULT_CANCELLED      0x800704C7ull    /* HRESULT_FROM_WIN32(ERROR_CANCELLED) */
 #define FOS_OVERWRITEPROMPT    0x00000002u
 #define FOS_PICKFOLDERS        0x00000020u

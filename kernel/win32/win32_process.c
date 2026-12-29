@@ -2,9 +2,7 @@
  */
 #include "win32_int.h"
 
-#define ERROR_NO_MORE_FILES        18
 #define ERROR_ENVVAR_NOT_FOUND     203
-#define ERROR_FILENAME_EXCED_RANGE 206
 
 /* ------------------------------------------------- per-process state */
 #define g_uef         (g_proc->w.uef)

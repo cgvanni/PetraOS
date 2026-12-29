@@ -20,37 +20,22 @@ int vfs_replace(const char *dst, const char *src, const char *bak);
 #define PIPE_CAP       (PIPE_PAGES * PAGE_SIZE)
 #define ZC_BYTES       (8ull << 20)             /* read straight into user pages: per file system call */
 
-#define ERROR_FILE_NOT_FOUND       2
-#define ERROR_PATH_NOT_FOUND       3
 #define ERROR_NOT_SAME_DEVICE      17
-#define ERROR_NO_MORE_FILES        18
 #define ERROR_NOT_READY            21
 #define ERROR_SHARING_VIOLATION    32
 #define ERROR_HANDLE_EOF           38
 #define ERROR_FILE_EXISTS          80
-#define ERROR_BROKEN_PIPE          109
 #define ERROR_DISK_FULL            112
-#define ERROR_CALL_NOT_IMPLEMENTED 120
-#define ERROR_INSUFFICIENT_BUFFER  122
 #define ERROR_INVALID_NAME         123
-#define ERROR_NEGATIVE_SEEK        131
 #define ERROR_DIR_NOT_EMPTY        145
-#define ERROR_ALREADY_EXISTS       183
 #define ERROR_BAD_EXE_FORMAT       193
-#define ERROR_FILENAME_EXCED_RANGE 206
-#define ERROR_DIRECTORY            267
 #define ERROR_PIPE_LISTENING       536
-#define ERROR_OPERATION_ABORTED    995
-#define ERROR_IO_DEVICE            1117
 #define ERROR_USER_MAPPED_FILE     1224
 #define ERROR_REQUEST_ABORTED      1235
 
-#define GENERIC_WRITE     0x40000000u
-#define GENERIC_ALL       0x10000000u
 #define FILE_WRITE_DATA   0x2u
 #define FILE_APPEND_DATA  0x4u
 #define WRITE_ACCESS      (GENERIC_WRITE | GENERIC_ALL | 0x10000u /*DELETE*/ | FILE_WRITE_DATA | FILE_APPEND_DATA)
-#define FILE_ATTRIBUTE_NORMAL 0x80u
 #define INVALID_ATTRS     0xFFFFFFFFull
 
 typedef struct PendPipeRd {
@@ -179,9 +164,6 @@ void file32_spos_drop(int spos_idx)
 }
 
 /* ------------------------------------------- ReadDirectoryChangesW watchers */
-#define FILE_ACTION_ADDED            1u
-#define FILE_ACTION_REMOVED          2u
-#define FILE_ACTION_MODIFIED         3u
 #define FILE_ACTION_RENAMED_OLD_NAME 4u
 #define FILE_ACTION_RENAMED_NEW_NAME 5u
 

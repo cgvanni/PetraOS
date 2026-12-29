@@ -2,7 +2,6 @@
  */
 #include "win32_int.h"
 
-#define ERROR_NO_MORE_ITEMS        259
 #define ERROR_UNSUPPORTED_TYPE     1630
 
 /* --------------------------------------------------- in-memory registry */

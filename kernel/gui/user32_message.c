@@ -5,7 +5,6 @@
 #define ERROR_NOT_ENOUGH_QUOTA       1816
 #define WM_SYSKEYUP    0x105
 #define WM_TIMER       0x113
-#define WM_RBUTTONUP     0x205
 #define WM_MBUTTONUP     0x208
 
 /* ------------------------------------------------------ message queue */

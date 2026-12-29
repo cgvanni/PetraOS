@@ -33,8 +33,6 @@
 #define SDECL(f) u64 f(u64 *a);
 SYNC32_LIST(SDECL, SDECL)
 
-#define AF_INET          2
-#define AF_INET6         23
 #define SOCK_STREAM      1
 #define SOCK_DGRAM       2
 #define IPPROTO_IP       0
@@ -115,8 +113,6 @@ SYNC32_LIST(SDECL, SDECL)
 #define WSA_INVALID_PARAMETER 87
 #define WSA_OPERATION_ABORTED 995
 #define WSA_IO_INCOMPLETE   996
-#define WSA_IO_PENDING      997
-#define ERROR_CALL_NOT_IMPLEMENTED 120
 #define WSAEINTR         10004
 #define WSAEACCES        10013
 #define WSAEFAULT        10014

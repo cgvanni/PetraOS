@@ -118,9 +118,6 @@ u64 CredDeleteW(u64 *a) { (void)a; return fail(ERROR_NOT_FOUND); }
 u64 CryptReleaseContext(u64 *a)   { (void)a; return 1; }
 
 /* ---------------------- COM / DWM / IMM / PSAPI / PDH / SetupAPI / UIA */
-#define E_NOINTERFACE  0x80004002ull
-#define E_NOTIMPL      0x80004001ull
-#define REGDB_E_CLASSNOTREG 0x80040154ull
 
 u64 stub_s_ok(u64 *a)        { (void)a; return 0; }
 

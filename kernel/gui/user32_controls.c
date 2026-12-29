@@ -2,7 +2,6 @@
  */
 #include "gui32_int.h"
 
-#define WM_CHAR        0x102
 #define WM_HSCROLL     0x114
 #define WM_VSCROLL     0x115
 #define WM_CUT           0x300

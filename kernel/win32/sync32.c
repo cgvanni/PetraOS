@@ -33,24 +33,14 @@
 
 int proc_thread_tebs(u64 *tebs, int max);      /* proc.c: TEBs of the live threads of g_proc */
 
-#define ERROR_FILE_NOT_FOUND     2
-#define ERROR_INVALID_HANDLE     6
-#define ERROR_NOT_ENOUGH_MEMORY  8
-#define ERROR_INVALID_PARAMETER  87
-#define ERROR_CALL_NOT_IMPLEMENTED 120
-#define ERROR_ALREADY_EXISTS     183
 #define ERROR_NOT_OWNER          288
 #define ERROR_TOO_MANY_POSTS     298
-#define ERROR_NOACCESS           998
 #define ERROR_TIMEOUT            1460
 
 #define INFINITE             0xFFFFFFFFu
 #define WAIT_OBJECT_0        0x000u
 #define WAIT_ABANDONED_0     0x080u
-#define WAIT_TIMEOUT         0x102u
-#define WAIT_FAILED          0xFFFFFFFFu
 #define MAX_WAIT             64                /* MAXIMUM_WAIT_OBJECTS */
-#define STILL_ACTIVE         259
 #define PROCESS_ALL_ACCESS   0x001FFFFFu
 #define CREATE_SUSPENDED     4
 #define THREAD_PRIO_ERROR    0x7FFFFFFF        /* THREAD_PRIORITY_ERROR_RETURN */

@@ -53,6 +53,7 @@
 #pragma once
 #include <intrin.h>
 #include <stdarg.h>
+#include "win_const.h"
 
 typedef unsigned char      u8;
 typedef unsigned short     u16;
@@ -932,3 +933,5 @@ void gui_proc_exit(struct Process *p);      /* destroy its windows and GDI objec
 u64  wall_unix_us(void);            /* unified wall clock: microseconds since 1970-01-01 */
 u32  rtc_seconds_today(void);       /* wall clock: seconds since local midnight */
 void rtc_date(u32 *year, u32 *month, u32 *day, u32 *weekday);   /* weekday 0 = Sunday */
+
+#include "win_struct.h"

@@ -1993,22 +1993,6 @@ static void tx_pop_open(u32 id, i32 anchor_x, int injected)
 #define PAL_FOOT_H  36
 #define PAL_MAX_RES 32
 
-#ifndef VK_BACK
-#define VK_BACK   0x08
-#endif
-#ifndef VK_RETURN
-#define VK_RETURN 0x0D
-#endif
-#ifndef VK_ESCAPE
-#define VK_ESCAPE 0x1B
-#endif
-#ifndef VK_UP
-#define VK_UP     0x26
-#endif
-#ifndef VK_DOWN
-#define VK_DOWN   0x28
-#endif
-
 enum { PAL_CALC = 1, PAL_WIN, PAL_APP, PAL_FILE, PAL_SHELL, PAL_AI };
 enum PalFileKind {
     PAL_FK_OTHER  = 0,

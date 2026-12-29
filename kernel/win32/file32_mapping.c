@@ -4,7 +4,6 @@
 
 #define ERROR_WRITE_FAULT          29
 #define ERROR_READ_FAULT           30
-#define ERROR_INVALID_ADDRESS      487
 #define ERROR_FILE_INVALID         1006
 #define ERROR_MAPPED_ALIGNMENT     1132
 #define MAX_SHMS                   8192

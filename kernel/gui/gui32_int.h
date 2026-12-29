@@ -25,57 +25,6 @@
 #include "sync.h"
 #include "handles.h"
 
-#define ERROR_NOT_ENOUGH_MEMORY      8
-#define ERROR_CALL_NOT_IMPLEMENTED   120
-#define ERROR_INVALID_PARAMETER      87
-#define ERROR_NOACCESS               998
-#define ERROR_INVALID_WINDOW_HANDLE  1400
-#define ERROR_INVALID_INDEX          1413
-#define WM_MOVE        0x003
-#define WM_SIZE        0x005
-#define WM_SETTEXT     0x00C
-#define WM_GETTEXT     0x00D
-#define WM_GETTEXTLENGTH 0x00E
-#define WM_PAINT       0x00F
-#define WM_CLOSE       0x010
-#define WM_QUIT        0x012
-#define WM_ERASEBKGND  0x014
-#define WM_NCCREATE    0x081
-#define WM_KEYDOWN     0x100
-#define WM_KEYUP       0x101
-#define WM_SYSKEYDOWN  0x104
-#define WM_INITDIALOG  0x110
-#define WM_COMMAND     0x111
-#define WM_INPUT       0x0FF
-#define WM_MOUSEMOVE     0x200
-#define WM_LBUTTONDOWN   0x201
-#define WM_LBUTTONUP     0x202
-#define WM_LBUTTONDBLCLK 0x203
-#define WM_RBUTTONDOWN   0x204
-#define WM_MBUTTONDOWN   0x207
-
-#define WS_POPUP       0x80000000u
-#define WS_CHILD       0x40000000u
-#define WS_MINIMIZE    0x20000000u
-#define WS_VISIBLE     0x10000000u
-#define WS_DISABLED    0x08000000u
-#define WS_MAXIMIZE    0x01000000u
-#define WS_CAPTION     0x00C00000u
-#define WS_VSCROLL     0x00200000u
-#define WS_HSCROLL     0x00100000u
-#define WS_GROUP       0x00020000u
-
-#define WS_EX_TOPMOST    0x00000008u
-#define WS_EX_TOOLWINDOW 0x00000080u
-#define WS_EX_APPWINDOW  0x00040000u
-#define WS_EX_LAYERED    0x00080000u
-#define WS_EX_NOACTIVATE 0x08000000u
-
-#define DT_CENTER      0x001
-#define DT_RIGHT       0x002
-#define DT_WORDBREAK   0x010
-#define DT_EXPANDTABS  0x040
-
 #define MAX_GUI_WIN 256
 #define MAX_MSG    2048
 #define MAX_CLASS  64

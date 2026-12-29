@@ -14,7 +14,6 @@
 #define WM_NCDESTROY   0x082
 #define WM_MOUSEWHEEL    0x20A
 #define WM_MOUSELEAVE    0x2A3
-#define CS_DBLCLKS       0x0008u
 #define WS_THICKFRAME  0x00040000u
 #define CW_USEDEFAULT  ((i32)0x80000000)
 #define BUILTIN_PROC(k)   (BUILTIN_PROC_BASE + (u64)(k))

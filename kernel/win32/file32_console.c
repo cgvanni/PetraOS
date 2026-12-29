@@ -178,10 +178,6 @@ u64 PeekConsoleInputA(u64 *a) { return con_read_input(a, 0, 1); }
 
 u64 PeekConsoleInputW(u64 *a) { return con_read_input(a, 1, 1); }
 
-#ifndef ERROR_CALL_NOT_IMPLEMENTED
-#define ERROR_CALL_NOT_IMPLEMENTED 120
-#endif
-
 static u64 write_con_input(u64 *a)
 {
     if (a[3] && w32_uok(a[3], 4, 1)) *(u32 *)a[3] = 0;

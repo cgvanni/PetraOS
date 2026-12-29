@@ -13,13 +13,6 @@
 #include "nvgpu.h"
 #include "petra_dev_abi.h"
 
-#define E_NOINTERFACE              0x80004002ull
-#define E_POINTER                  0x80004003ull
-#define E_FAIL                     0x80004005ull
-#define E_INVALIDARG               0x80070057ull
-#define E_OUTOFMEMORY              0x8007000Eull
-#define E_NOTFOUND                 0x80070490ull
-#define S_FALSE                    1ull
 #define AUDCLNT_E_NOT_INITIALIZED  0x88890001ull
 #define AUDCLNT_E_ALREADY_INIT     0x88890002ull
 #define AUDCLNT_E_BUFFER_TOO_LARGE 0x88890006ull
@@ -1201,19 +1194,13 @@ u64 aud_hw_support(u64 *a)
 
 /* ----------------------------------------------------- WinMM waveOut* */
 
-#define MMSYSERR_NOERROR      0u
 #define MMSYSERR_ERROR        1u
 #define MMSYSERR_BADDEVICEID  2u
 #define MMSYSERR_INVALHANDLE  5u
-#define MMSYSERR_NODRIVER     6u
 #define MMSYSERR_NOMEM        7u
-#define MMSYSERR_INVALPARAM   11u
 #define WAVERR_BADFORMAT      32u
 
-#define CALLBACK_TYPEMASK     0x00070000u
 #define CALLBACK_NULL         0x00000000u
-#define CALLBACK_FUNCTION     0x00030000u
-#define CALLBACK_EVENT        0x00050000u
 #define WAVE_FORMAT_QUERY     0x0001u
 
 #define WHDR_DONE             0x00000001u

@@ -2,7 +2,6 @@
  */
 #include "win32_int.h"
 
-#define ERROR_INVALID_ADDRESS      487
 #define MEM_COMMIT           0x1000u
 #define MEM_RESERVE          0x2000u
 #define MEM_DECOMMIT         0x4000u

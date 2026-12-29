@@ -6,10 +6,7 @@
  */
 #include "pe.h"
 
-#define ERROR_INVALID_PARAMETER    87
-#define ERROR_INSUFFICIENT_BUFFER  122
 #define ERROR_INVALID_FLAGS        1004
-#define ERROR_NOACCESS             998
 
 #define CT_CTYPE1 1
 #define CT_CTYPE2 2

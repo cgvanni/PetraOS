@@ -9,8 +9,6 @@
 #define DIERR_OUTOFMEMORY      0x8007000Eull
 #define DIERR_OBJECTNOTFOUND   0x80070002ull
 #define DIERR_UNSUPPORTED      0x80004001ull   /* E_NOTIMPL */
-#define E_NOINTERFACE          0x80004002ull
-#define E_POINTER              0x80004003ull
 
 #define DIDEVCAPS_DX3_SIZE     24u
 #define DIDEVCAPS_SIZE         44u

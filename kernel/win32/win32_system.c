@@ -4,7 +4,6 @@
 #include "bootstate.h"
 
 #define ERROR_INVALID_FUNCTION     1
-#define ERROR_BUFFER_OVERFLOW      111
 
 /* ------------------------------------------- smaller functions */
 
