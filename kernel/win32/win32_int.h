@@ -192,6 +192,9 @@ W32API(RegDeleteValueA) W32API(RegDeleteValueW) W32API(RegDeleteKeyA) W32API(Reg
 W32API(RegEnumKeyExW) W32API(RegEnumValueA) W32API(RegEnumValueW) W32API(RegQueryInfoKeyA)
 W32API(RegQueryInfoKeyW) W32API(RegCloseKey)
 
+/* win32_table.c */
+void win32_log_stub(u32 nr);
+
 /* win32_iocp.c */
 void iocp_proc_exit(struct Process *p);
 int iocp_close(u64 h);

@@ -275,6 +275,7 @@ void kprintf(const char *fmt, ...); /* -> con_write + dmesg ring buffer */
 void dmesg_dump(void);              /* print kernel boot/runtime log     */
 usize dmesg_copy(char *dst, usize cap); /* copy dmesg into dst; returns bytes */
 void dmesg_debug(const char *s, usize n); /* a program's debug text: serial port and dmesg, not the screen */
+void dmesg_log_line(const char *s, usize n); /* dmesg ring buffer only (no serial/screen), starting a new line if needed */
 
 /* ------------------------------------------------------------------ */
 /* input.c -- PS/2 keyboard and mouse, serial input                     */
@@ -875,9 +876,11 @@ typedef struct SysEntry {
     const char *dll;                /* e.g. "kernel32.dll" (lower case) */
     const char *name;               /* exported name, case sensitive    */
     SysFn       fn;
+    u8          is_stub;            /* 1: stub or placeholder logged by win32_log_stub() */
 } SysEntry;
 extern const SysEntry g_syscalls[];
 extern const u32      g_nsyscalls;
+void win32_dump_stubs(void);        /* shell command "stubs": print recorded stub calls */
 
 /* Syscall numbers >= SYS_UNIMPL_BASE identify an unresolved import
    (index into the current process's unresolved-import table). */

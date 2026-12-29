@@ -342,8 +342,12 @@ typedef struct Process {
     u8      ai_pad;
     u32     tx_id;                             /* >0: active transactional sandbox ID */
     char    privacy_reason[64];                /* path/prefix that triggered net_blocked */
+#define STUB_SLOT_NONE 0u
+#define STUB_SLOT_FULL 0xFFFFu
+
     SysTraceEnt sys_trace[SYS_TRACE_CAP];      /* ring buffer of recent Win32 syscalls */
     u32     sys_trace_pos;                     /* monotonic write index into sys_trace */
+    u16     stub_prog_slot;                    /* STUB_SLOT_NONE, 1..N (slot+1), or STUB_SLOT_FULL */
 } Process;
 
 /* limits.c. p may be NULL (kernel threads). */

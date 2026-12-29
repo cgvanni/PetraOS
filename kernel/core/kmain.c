@@ -65,6 +65,7 @@ static void cmd_help(void)
              "  ping <name|ip> [count]    nslookup <name>\n"
              "  mem | uptime | dmesg      memory | uptime | boot log\n"
              "  limits                    how full the fixed tables of each program got\n"
+             "  stubs                     list stub API calls recorded since boot\n"
              "  perf [seconds] | start | stop   where the time goes: CPUs, kernel lock, system calls\n"
              "  dev [on [port] [--allow-hw] | off | status | key]   opt-in LAN dev/remote mode\n"
              "  reload [C:\\BOOTX64.EFI]   hot-reload kernel in RAM\n"
@@ -849,7 +850,7 @@ static int tab_complete(char *buf, usize cap, usize *len, usize *cur, int *liste
     static char s_tok[260], s_dir_part[260], s_search[VFS_PATH], s_rep[300];
     static const char *k_builtins[] = {
         "help", "dir", "ls", "cd", "del", "mkdir", "rmdir", "copy", "ren", "move",
-        "disk", "lspci", "usb", "gpu", "diag", "mem", "dmesg", "limits", "perf", "mmtest", "gputest",
+        "disk", "lspci", "usb", "gpu", "diag", "mem", "dmesg", "stubs", "limits", "perf", "mmtest", "gputest",
         "cls", "clear", "ver", "uptime", "ps", "kill", "wm", "cpus", "reboot", "shutdown",
         "peinfo", "run", "echo", "net", "wifi", "wifitest", "ping", "nslookup", "screenshot", "term", "dev", "reload",
         "privacy", "uitree", "agent", "diagapp", "tx", NULL
@@ -1181,7 +1182,7 @@ static int shell_is_builtin_cmd(const char *p)
     static const char *const builtins[] = {
         "help", "?", "echo", "dir", "ls", "cd", "del", "mkdir", "md",
         "rmdir", "rd", "copy", "ren", "move", "disk", "lspci", "usb",
-        "audio", "gpu", "nvgpu", "diag", "mem", "net", "wifi", "wifitest", "ping", "nslookup", "dmesg",
+        "audio", "gpu", "nvgpu", "diag", "mem", "net", "wifi", "wifitest", "ping", "nslookup", "dmesg", "stubs",
         "limits", "perf", "dev", "reload", "kexec", "format", "mmtest",
         "gputest", "nvtest", "cls", "clear", "ver", "uptime", "ps", "kill", "wm",
         "screenshot", "shot", "cpus", "term", "reboot", "shutdown",
@@ -1334,6 +1335,7 @@ static void shell_exec(char *line, int depth)
     else if ((a = match(p, "ping")) != NULL) cmd_ping(a);
     else if ((a = match(p, "nslookup")) != NULL) cmd_nslookup(a);
     else if ((a = match(p, "dmesg")) != NULL) cmd_dmesg(a);
+    else if (match(p, "stubs")) win32_dump_stubs();
     else if (match(p, "limits")) limits_print();
     else if ((a = match(p, "perf")) != NULL) perf_cmd(a);
     else if ((a = match(p, "dev")) != NULL) dev_cmd(a);

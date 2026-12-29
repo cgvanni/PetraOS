@@ -31,7 +31,7 @@
 #include "sync.h"
 
 #define SDECL(f) u64 f(u64 *a);
-SYNC32_LIST(SDECL)
+SYNC32_LIST(SDECL, SDECL)
 
 #define AF_INET          2
 #define AF_INET6         23

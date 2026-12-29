@@ -2,6 +2,8 @@
 
 ## PetraOS 0.6.1-dev
 
+- Added logging of Win32 stub API calls (once per program and function in the boot log) and a `stubs` shell command to view them.
+
 ## PetraOS 0.6.0
 
 - Improved certificate checks in the browser.

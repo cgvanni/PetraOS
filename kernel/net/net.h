@@ -274,7 +274,7 @@ int  sock_ov_complete(u64 h, u64 ov, int wait, u32 *bytes_out, u32 *flags_out, u
 /* Implemented by sock32.c: u64 Name(u64 *a) like every Win32 function. The
    imports of curl.exe (C:\Windows\System32), nettest.exe and httpget.exe.
    SOCK32_ORD: the ordinals ws2_32.lib binds these by. */
-#define SOCK32_LIST(X) \
+#define SOCK32_LIST(X, XS) \
     X(WSAStartup) X(WSACleanup) X(WSAGetLastError) X(WSASetLastError) X(socket) X(closesocket) \
     X(bind) X(listen) X(accept) X(connect) X(send) X(recv) X(sendto) X(recvfrom) X(shutdown) \
     X(select) X(__WSAFDIsSet) X(ioctlsocket) X(WSAIoctl) X(setsockopt) X(getsockopt) X(getsockname) \
@@ -282,10 +282,10 @@ int  sock_ov_complete(u64 h, u64 ov, int wait, u32 *bytes_out, u32 *flags_out, u
     X(FreeAddrInfoW) X(GetNameInfoW) X(inet_addr) X(inet_ntoa) X(inet_pton) X(inet_ntop) \
     X(WSAPoll) X(WSACreateEvent) X(WSACloseEvent) X(WSAResetEvent) X(WSASetEvent) X(WSAEventSelect) \
     X(WSAEnumNetworkEvents) X(WSAWaitForMultipleEvents) X(WSASocketA) X(WSAHtons) \
-    X(GetAddrInfoExW) X(FreeAddrInfoExW) X(GetAddrInfoExCancel) \
-    X(WSAEnumNameSpaceProvidersW) X(WSAEnumProtocolsW) \
-    X(WSALookupServiceBeginW) X(WSALookupServiceNextW) X(WSALookupServiceEnd) X(WSANSPIoctl) \
-    X(WSASetServiceW) X(WSCEnumProtocols) X(WSCGetProviderPath)
+    X(GetAddrInfoExW) X(FreeAddrInfoExW) XS(GetAddrInfoExCancel) \
+    XS(WSAEnumNameSpaceProvidersW) XS(WSAEnumProtocolsW) \
+    XS(WSALookupServiceBeginW) XS(WSALookupServiceNextW) XS(WSALookupServiceEnd) XS(WSANSPIoctl) \
+    XS(WSASetServiceW) XS(WSCEnumProtocols) XS(WSCGetProviderPath)
 #define SOCK32_ORD(X) \
     X(accept, 1) X(bind, 2) X(closesocket, 3) X(connect, 4) X(getpeername, 5) X(getsockname, 6) \
     X(getsockopt, 7) X(ioctlsocket, 10) X(inet_addr, 11) X(inet_ntoa, 12) X(listen, 13) X(recv, 16) \

@@ -342,6 +342,20 @@ int main(int argc, char **argv)
     }
     dc_run_all(dc_check);
 
+    /* Call a shared stub (Beep), a named placeholder (SetConsoleCtrlHandler),
+       a marked stub without a WoW64 descriptor (SetFileApisToOEM), and real
+       non-stubs twice each so the harness verifies 32-bit stub logging. */
+    Beep(440, 1);
+    Beep(440, 1);
+    SetConsoleCtrlHandler(NULL, FALSE);
+    SetConsoleCtrlHandler(NULL, FALSE);
+    SetFileApisToOEM();
+    SetFileApisToOEM();
+    (void)AreFileApisANSI();
+    (void)AreFileApisANSI();
+    (void)IsDebuggerPresent();
+    (void)IsDebuggerPresent();
+
     DWORD ec32 = 0, ec64 = 0;
     CHECK(run_child("wow64test.exe --child 77", &ec32) && ec32 == 77,
           "32-bit child CreateProcessA failed ec=%lu", (unsigned long)ec32);

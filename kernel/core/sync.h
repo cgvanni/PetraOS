@@ -108,11 +108,11 @@ u32  sync_get_proc_id(u64 h);
 /* Handles of sync32.c's objects (threads, events, semaphores, mutexes) are
    SYNC_HANDLE0 + 4*i (range defined in handles.h). */
 
-#define SYNC32_LIST(X) \
-    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) X(SuspendThread) \
+#define SYNC32_LIST(X, XS) \
+    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) XS(SuspendThread) \
     X(SwitchToThread) X(GetThreadPriority) X(SetThreadPriority) X(SetThreadAffinityMask) \
-    X(GetThreadId) X(SetThreadIdealProcessor) X(GetThreadContext) X(SetThreadContext) \
-    X(QueueUserAPC) \
+    X(GetThreadId) XS(SetThreadIdealProcessor) X(GetThreadContext) XS(SetThreadContext) \
+    XS(QueueUserAPC) \
     X(WaitForSingleObject) X(WaitForSingleObjectEx) X(WaitForMultipleObjects) X(WaitForMultipleObjectsEx) X(SleepEx) \
     X(CreateEventA) X(CreateEventW) X(CreateEventExA) X(CreateEventExW) X(OpenEventA) X(OpenEventW) X(SetEvent) X(ResetEvent) \
     X(CreateSemaphoreA) X(CreateSemaphoreW) X(CreateSemaphoreExA) X(CreateSemaphoreExW) X(OpenSemaphoreA) X(ReleaseSemaphore) \

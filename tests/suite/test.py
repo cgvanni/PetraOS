@@ -302,6 +302,77 @@ def main():
                         for line in out.splitlines()[1:]:
                             if INFO.search(line) or (command in ("cpus", "disk") and line.strip() and not PROMPT.search(line)):
                                 print("     " + line.strip())
+                def check_stub_log(check_name, must_once, must_zero, wrap_check=False):
+                    nonlocal passed
+                    probs = []
+                    # Run "stubs" before "dmesg" so any accidental write-back into dmesg
+                    # would duplicate lines and fail the dmesg count == 1 assertion.
+                    for cmd_name in ("stubs", "dmesg"):
+                        dout, dok = run(cmd_name, [], 30)
+                        if not dok:
+                            probs.append(f"{cmd_name} timed out")
+                            continue
+                        dlines = [ln.strip() for ln in dout.splitlines()]
+                        for line in must_once:
+                            cnt = dlines.count(line)
+                            if cnt != 1:
+                                probs.append(f"{cmd_name}: expected 1x {line!r}, got {cnt}")
+                        for line in must_zero:
+                            cnt = dlines.count(line)
+                            if cnt != 0:
+                                probs.append(f"{cmd_name}: unexpected {line!r} ({cnt}x)")
+                    if wrap_check and not probs:
+                        _, fok = run("compattest --fill-dmesg", [], 30)
+                        if not fok:
+                            probs.append("compattest --fill-dmesg timed out")
+                        else:
+                            dout, dok = run("dmesg", [], 30)
+                            sout, sok = run("stubs", [], 30)
+                            if not dok or not sok:
+                                probs.append("post-wrap dmesg/stubs timed out")
+                            else:
+                                dlines = [ln.strip() for ln in dout.splitlines()]
+                                slines = [ln.strip() for ln in sout.splitlines()]
+                                if dlines.count(must_once[0]) != 0:
+                                    probs.append(f"dmesg did not wrap ({must_once[0]!r} still present)")
+                                for line in must_once:
+                                    cnt = slines.count(line)
+                                    if cnt != 1:
+                                        probs.append(f"post-wrap stubs: expected 1x {line!r}, got {cnt}")
+                    print(f"{'ok  ' if not probs else 'FAIL'} {check_name}" +
+                          ("" if not probs else "  <- " + "; ".join(probs)))
+                    if probs:
+                        failures.append(check_name)
+                    else:
+                        passed += 1
+
+                if finished and command == "compattest":
+                    check_stub_log(
+                        "stub-log",
+                        (
+                            "stub: compattest.exe: advapi32.dll!InitializeSecurityDescriptor",
+                            "stub: compattest.exe: kernel32.dll!CreateJobObjectW",
+                        ),
+                        (
+                            "stub: compattest.exe: advapi32.dll!RegCloseKey",
+                            "stub: compattest.exe: kernel32.dll!IsDebuggerPresent",
+                            "stub: compattest.exe: kernel32.dll!AreFileApisANSI",
+                        ),
+                        wrap_check=True,
+                    )
+                if finished and command == "wow64test":
+                    check_stub_log(
+                        "wow64-stub-log",
+                        (
+                            "stub: wow64test.exe: kernel32.dll!Beep",
+                            "stub: wow64test.exe: kernel32.dll!SetConsoleCtrlHandler",
+                            "stub: wow64test.exe: kernel32.dll!SetFileApisToOEM",
+                        ),
+                        (
+                            "stub: wow64test.exe: kernel32.dll!AreFileApisANSI",
+                            "stub: wow64test.exe: kernel32.dll!IsDebuggerPresent",
+                        ),
+                    )
                 if not finished:
                     # Drain/resync serial cleanly; if shell is wedged, abort remaining serial checks
                     # and count them as skipped (never passed!).

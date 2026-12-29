@@ -2731,10 +2731,37 @@ static void test_pipe_net_gui_regressions(void)
     printf("compattest: pipe/net/gui regressions ok\n");
 }
 
+static void test_stub_logging(void)
+{
+    /* Call a shared stub (stub_one), a named placeholder (CreateJobObjectW),
+       and real non-stub functions twice each so the harness can verify dmesg
+       records exactly one stub line per (program, function) and zero false
+       positives from folded non-stubs. */
+    BYTE sd[64];
+    InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
+    InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
+    HANDLE hj1 = CreateJobObjectW(NULL, NULL);
+    HANDLE hj2 = CreateJobObjectW(NULL, NULL);
+    check(hj1 != NULL && hj2 != NULL, "stub-log: CreateJobObjectW returned handles");
+    (void)IsDebuggerPresent();
+    (void)IsDebuggerPresent();
+    (void)AreFileApisANSI();
+    (void)AreFileApisANSI();
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0)
         return run_child_hwnd_mode(argv[2]);
+    if (argc >= 2 && strcmp(argv[1], "--fill-dmesg") == 0) {
+        char pad[256];
+        memset(pad, 'd', sizeof(pad) - 2);
+        pad[sizeof(pad) - 2] = '\n';
+        pad[sizeof(pad) - 1] = '\0';
+        for (int i = 0; i < 140; i++)
+            OutputDebugStringA(pad);
+        return 0;
+    }
 
     test_ntdll_and_pe();
     test_msvcrt_and_env();
@@ -2756,6 +2783,7 @@ int main(int argc, char **argv)
     test_vscode_conpty_and_watch();
     test_audit_regressions();
     test_pipe_net_gui_regressions();
+    test_stub_logging();
     dc_run_all(check);
     printf("compattest: timerqueue/dinput8/xaudio ok\n");
 

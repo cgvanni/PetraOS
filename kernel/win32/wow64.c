@@ -2346,6 +2346,8 @@ void wow64_syscall(TrapFrame *tf)
     }
 
     if (nr < g_nsyscalls) {
+        if (g_syscalls[nr].is_stub)
+            win32_log_stub(nr);
         w64_cache_init();
         const W64Desc *d = nr < W64_MAX_CACHE ? s_w64_cache[nr] : NULL;
         if (!d) {

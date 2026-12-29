@@ -1375,6 +1375,16 @@ void dmesg_debug(const char *s, usize n)
         serial_putc_noblock(s[i]);
 }
 
+void dmesg_log_line(const char *s, usize n)
+{
+    if (s_dmesg_pos > 0 || s_dmesg_wrap) {
+        char prev = s_dmesg[(s_dmesg_pos + DMESG_CAP - 1u) % DMESG_CAP];
+        if (prev != '\n')
+            dmesg_append("\n", 1);
+    }
+    dmesg_append(s, n);
+}
+
 usize dmesg_copy(char *dst, usize cap)
 {
     if (!dst || !cap) return 0;
