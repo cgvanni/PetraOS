@@ -57,6 +57,7 @@ enum { DRAG_NONE, DRAG_MOVE, DRAG_RESIZE };
 enum { CUR_ARROW, CUR_EW, CUR_NS, CUR_NWSE, CUR_NESW, CUR_COUNT };
 
 int g_gui;
+volatile u64 g_wm_heartbeat;
 i32 g_scr_w, g_scr_h;
 
 static Window  s_win[MAX_WIN];
@@ -2169,6 +2170,7 @@ static void wm_main(void *arg)
     (void)arg;
     s_wm_thread = g_thread;
     for (;;) {
+        g_wm_heartbeat++;
         wm_gpu_apply_req();
         wm_process_mode_req();
         wm_check_disp_confirm();

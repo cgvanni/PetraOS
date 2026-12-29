@@ -39,6 +39,8 @@ typedef struct EFI_GUID {
     { 0x5B1B31A1, 0x9562, 0x11D2, { 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_DEVICE_PATH_PROTOCOL_GUID \
     { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+#define EFI_BLOCK_IO_PROTOCOL_GUID \
+    { 0x964E5B21, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID \
     { 0x964E5B22, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID \
@@ -104,6 +106,9 @@ struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
 };
 
 /* ---- Boot Services (44 function slots) ---------------------------------- */
+#define ByProtocol 2u
+typedef struct EFI_DEVICE_PATH_PROTOCOL EFI_DEVICE_PATH_PROTOCOL;
+
 typedef struct EFI_BOOT_SERVICES {
     EFI_TABLE_HEADER Hdr;
     /* Task priority */
@@ -116,7 +121,8 @@ typedef struct EFI_BOOT_SERVICES {
     EFI_STATUS (*GetMemoryMap)(UINTN *MemoryMapSize, EFI_MEMORY_DESCRIPTOR *MemoryMap,
                                UINTN *MapKey, UINTN *DescriptorSize,
                                UINT32 *DescriptorVersion);                  /*  5 */
-    void *AllocatePool;                                            /*  6 */
+    EFI_STATUS (*AllocatePool)(EFI_MEMORY_TYPE PoolType, UINTN Size,
+                               void **Buffer);                     /*  6 */
     EFI_STATUS (*FreePool)(void *Buffer);                          /*  7 */
     /* Events and timers */
     void *CreateEvent;                                             /*  8 */
@@ -137,10 +143,13 @@ typedef struct EFI_BOOT_SERVICES {
     void *LocateDevicePath;                                        /* 21 */
     void *InstallConfigurationTable;                               /* 22 */
     /* Images */
-    void *LoadImage;                                               /* 23 */
-    void *StartImage;                                              /* 24 */
+    EFI_STATUS (*LoadImage)(UINT8 BootPolicy, EFI_HANDLE ParentImageHandle,
+                            EFI_DEVICE_PATH_PROTOCOL *DevicePath, void *SourceBuffer,
+                            UINTN SourceSize, EFI_HANDLE *ImageHandle);     /* 23 */
+    EFI_STATUS (*StartImage)(EFI_HANDLE ImageHandle, UINTN *ExitDataSize,
+                             CHAR16 **ExitData);                            /* 24 */
     void *Exit;                                                    /* 25 */
-    void *UnloadImage;                                             /* 26 */
+    EFI_STATUS (*UnloadImage)(EFI_HANDLE ImageHandle);             /* 26 */
     EFI_STATUS (*ExitBootServices)(EFI_HANDLE ImageHandle, UINTN MapKey);   /* 27 */
     /* Miscellaneous */
     void *GetNextMonotonicCount;                                   /* 28 */
@@ -148,7 +157,10 @@ typedef struct EFI_BOOT_SERVICES {
     EFI_STATUS (*SetWatchdogTimer)(UINTN Timeout, UINT64 WatchdogCode,
                                    UINTN DataSize, CHAR16 *WatchdogData);   /* 30 */
     /* Driver support (EFI 1.1+) */
-    void *ConnectController;                                       /* 31 */
+    EFI_STATUS (*ConnectController)(EFI_HANDLE ControllerHandle,
+                                    EFI_HANDLE *DriverImageHandle,
+                                    EFI_DEVICE_PATH_PROTOCOL *RemainingDevicePath,
+                                    UINT8 Recursive);              /* 31 */
     void *DisconnectController;                                    /* 32 */
     /* Open and close protocol (EFI 1.1+) */
     void *OpenProtocol;                                            /* 33 */
@@ -156,7 +168,9 @@ typedef struct EFI_BOOT_SERVICES {
     void *OpenProtocolInformation;                                 /* 35 */
     /* Library (EFI 1.1+) */
     void *ProtocolsPerHandle;                                      /* 36 */
-    void *LocateHandleBuffer;                                      /* 37 */
+    EFI_STATUS (*LocateHandleBuffer)(UINT32 SearchType, const EFI_GUID *Protocol,
+                                     void *SearchKey, UINTN *NoHandles,
+                                     EFI_HANDLE **Buffer);         /* 37 */
     EFI_STATUS (*LocateProtocol)(const EFI_GUID *Protocol, void *Registration,
                                  void **Interface);                /* 38 */
     void *InstallMultipleProtocolInterfaces;                       /* 39 */
@@ -207,17 +221,18 @@ typedef struct EFI_SYSTEM_TABLE {
 /* ---- Device Path protocol ------------------------------------------------ */
 #define EFI_DP_TYPE_MEDIA          0x04u
 #define EFI_DP_SUBTYPE_HARDDRIVE   0x01u
+#define EFI_DP_SUBTYPE_FILEPATH    0x04u
 #define EFI_DP_TYPE_END            0x7Fu
 #define EFI_DP_SUBTYPE_END_ENTIRE  0xFFu
 #define EFI_HD_SIG_MBR             0x01u
 #define EFI_HD_SIG_GUID            0x02u
 
 #pragma pack(push, 1)
-typedef struct EFI_DEVICE_PATH_PROTOCOL {
+struct EFI_DEVICE_PATH_PROTOCOL {
     UINT8 Type;
     UINT8 SubType;
     UINT8 Length[2];
-} EFI_DEVICE_PATH_PROTOCOL;
+};
 
 typedef struct EFI_HARDDRIVE_DEVICE_PATH {
     EFI_DEVICE_PATH_PROTOCOL Header;
@@ -229,6 +244,33 @@ typedef struct EFI_HARDDRIVE_DEVICE_PATH {
     UINT8  SignatureType;
 } EFI_HARDDRIVE_DEVICE_PATH;
 #pragma pack(pop)
+
+/* ---- Block I/O protocol -------------------------------------------------- */
+typedef struct EFI_BLOCK_IO_MEDIA {
+    UINT32 MediaId;
+    UINT8  RemovableMedia;
+    UINT8  MediaPresent;
+    UINT8  LogicalPartition;
+    UINT8  ReadOnly;
+    UINT8  WriteCaching;
+    UINT8  Pad1[3];
+    UINT32 BlockSize;
+    UINT32 IoAlign;
+    UINT32 Pad2;
+    UINT64 LastBlock;
+} EFI_BLOCK_IO_MEDIA;
+
+typedef struct EFI_BLOCK_IO_PROTOCOL EFI_BLOCK_IO_PROTOCOL;
+struct EFI_BLOCK_IO_PROTOCOL {
+    UINT64              Revision;
+    EFI_BLOCK_IO_MEDIA *Media;
+    EFI_STATUS (*Reset)(EFI_BLOCK_IO_PROTOCOL *This, UINT8 ExtendedVerification);
+    EFI_STATUS (*ReadBlocks)(EFI_BLOCK_IO_PROTOCOL *This, UINT32 MediaId, UINT64 Lba,
+                             UINTN BufferSize, void *Buffer);
+    EFI_STATUS (*WriteBlocks)(EFI_BLOCK_IO_PROTOCOL *This, UINT32 MediaId, UINT64 Lba,
+                              UINTN BufferSize, void *Buffer);
+    EFI_STATUS (*FlushBlocks)(EFI_BLOCK_IO_PROTOCOL *This);
+};
 
 /* ---- Loaded Image protocol ------------------------------------------------ */
 typedef struct EFI_LOADED_IMAGE_PROTOCOL {
@@ -347,9 +389,14 @@ EFI_CHECK(bs_allocpages, EFI_OFFSETOF(EFI_BOOT_SERVICES, AllocatePages) == 0x28)
 EFI_CHECK(bs_getmmap,    EFI_OFFSETOF(EFI_BOOT_SERVICES, GetMemoryMap) == 0x38);
 EFI_CHECK(bs_freepool,   EFI_OFFSETOF(EFI_BOOT_SERVICES, FreePool) == 0x48);
 EFI_CHECK(bs_handleprot, EFI_OFFSETOF(EFI_BOOT_SERVICES, HandleProtocol) == 0x98);
+EFI_CHECK(bs_loadimage,  EFI_OFFSETOF(EFI_BOOT_SERVICES, LoadImage) == 0xC8);
+EFI_CHECK(bs_startimage, EFI_OFFSETOF(EFI_BOOT_SERVICES, StartImage) == 0xD0);
+EFI_CHECK(bs_unloadimg,  EFI_OFFSETOF(EFI_BOOT_SERVICES, UnloadImage) == 0xE0);
 EFI_CHECK(bs_exitbs,     EFI_OFFSETOF(EFI_BOOT_SERVICES, ExitBootServices) == 0xE8);
 EFI_CHECK(bs_stall,      EFI_OFFSETOF(EFI_BOOT_SERVICES, Stall) == 0xF8);
 EFI_CHECK(bs_watchdog,   EFI_OFFSETOF(EFI_BOOT_SERVICES, SetWatchdogTimer) == 0x100);
+EFI_CHECK(bs_connect,    EFI_OFFSETOF(EFI_BOOT_SERVICES, ConnectController) == 0x108);
+EFI_CHECK(bs_lochandles, EFI_OFFSETOF(EFI_BOOT_SERVICES, LocateHandleBuffer) == 0x138);
 EFI_CHECK(bs_locateprot, EFI_OFFSETOF(EFI_BOOT_SERVICES, LocateProtocol) == 0x140);
 EFI_CHECK(bs_size,       sizeof(EFI_BOOT_SERVICES) == 0x178);
 EFI_CHECK(rs_reset,      EFI_OFFSETOF(EFI_RUNTIME_SERVICES, ResetSystem) == 0x68);
@@ -366,3 +413,8 @@ EFI_CHECK(gopm_fbbase,   EFI_OFFSETOF(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE, FrameBu
 EFI_CHECK(gopi_pitch,    EFI_OFFSETOF(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION, PixelsPerScanLine) == 0x20);
 EFI_CHECK(dp_hdr_size,   sizeof(EFI_DEVICE_PATH_PROTOCOL) == 4);
 EFI_CHECK(hd_dp_size,    sizeof(EFI_HARDDRIVE_DEVICE_PATH) == 42);
+EFI_CHECK(bio_bs,        EFI_OFFSETOF(EFI_BLOCK_IO_MEDIA, BlockSize) == 0x0C);
+EFI_CHECK(bio_lastblk,   EFI_OFFSETOF(EFI_BLOCK_IO_MEDIA, LastBlock) == 0x18);
+EFI_CHECK(bio_read,      EFI_OFFSETOF(EFI_BLOCK_IO_PROTOCOL, ReadBlocks) == 0x18);
+EFI_CHECK(bio_write,     EFI_OFFSETOF(EFI_BLOCK_IO_PROTOCOL, WriteBlocks) == 0x20);
+EFI_CHECK(bio_flush,     EFI_OFFSETOF(EFI_BLOCK_IO_PROTOCOL, FlushBlocks) == 0x28);

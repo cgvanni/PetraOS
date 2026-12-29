@@ -1636,8 +1636,12 @@ static void xhci_hotplug_thread(void *arg)
 
                 if (disk_hotplug_ready()) {
                     int added = xhci_register_disks();
-                    if (added > 0 && !fs_mounted())
-                        disk_probe_exfat();
+                    if (added > 0) {
+                        if (!fs_mounted())
+                            disk_probe_exfat();
+                        else
+                            disk_probe_bootstate();
+                    }
                 }
             }
         }

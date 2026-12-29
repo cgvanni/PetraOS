@@ -89,9 +89,10 @@ static __inline int fs_dev_read_bytes(int disk_idx, u32 bs, u64 nblocks,
 }
 
 typedef struct FsPart {
-    u64 lba;        /* starting logical block on disk */
-    u64 len;        /* length in logical blocks */
-    u8  guid[16];   /* GPT UniquePartitionGUID (zero for MBR / whole-disk) */
+    u64 lba;            /* starting logical block on disk */
+    u64 len;            /* length in logical blocks */
+    u8  type_guid[16];  /* GPT PartitionTypeGUID (zero for MBR / whole-disk) */
+    u8  guid[16];       /* GPT UniquePartitionGUID (zero for MBR / whole-disk) */
 } FsPart;
 
 typedef struct FsDiskTable {
@@ -185,6 +186,7 @@ static __inline int fs_scan_partitions_ex(int disk_idx, FsPart *out, int max, u8
                     continue;
                 out[nc].lba = first;
                 out[nc].len = last - first + 1ull;
+                memcpy(out[nc].type_guid, pt, 16);
                 memcpy(out[nc].guid, pt + 16, 16);
                 nc++;
             }

@@ -278,6 +278,7 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     plan->new_bi   = nbi;
     plan->bi_pages = bi_pages;
     memcpy(nbi, &g_boot, sizeof *nbi);
+    nbi->boot_from_kexec = 1;
     nbi->kernel_base = (u64)base;
     nbi->kernel_size = img_pages * PAGE_SIZE;
     nbi->kexec_dev_port = 0;

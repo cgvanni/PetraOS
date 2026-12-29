@@ -139,6 +139,7 @@ typedef struct BootInfo {
     u64  boot_part_len;
     u8   boot_part_type;
     u8   boot_part_sig[16];         /* GPT: 16-byte UniquePartitionGUID; MBR: 4-byte disk sig in [0..3] */
+    u8   boot_from_kexec;           /* 1 if started by kexec hot-reload (reuses natural 1B padding) */
     /* Filled only by kexec (0 on cold UEFI boot) to resume Dev Mode after hot reload. */
     u16  kexec_dev_port;
     u8   kexec_dev_allow_hw;
@@ -160,6 +161,9 @@ typedef struct KexecHeader {
 extern const KexecHeader g_kexec_hdr; /* defined in boot.c */
 
 extern BootInfo g_boot;                 /* defined in boot.c            */
+extern int      g_installer_mode;       /* 1 if PETRA_INSTALL marker was on the boot volume */
+extern volatile u64 g_wm_heartbeat;     /* incremented each wm_main loop iteration (wm.c) */
+void            boot_confirm_kick(void);/* start/wake boot-confirm thread if a trial slot needs confirming */
 
 #define BOOTSTACK_SIZE 0x10000
 extern u8 g_bootstack[BOOTSTACK_SIZE];  /* defined in kmain.c           */

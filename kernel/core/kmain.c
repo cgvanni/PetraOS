@@ -10,6 +10,7 @@
 #include "audio.h"
 #include "dev.h"
 #include "kexec.h"
+#include "bootstate.h"
 
 void proc_list(void);                   /* proc.c */
 void proc_list_ex(int show_threads);    /* proc.c */
@@ -17,6 +18,7 @@ void wm_stats(void);                    /* wm.c */
 void wm_gpu_cmd(const char *arg);       /* wm.c */
 
 u8 g_bootstack[BOOTSTACK_SIZE];
+int g_installer_mode;
 
 const BootFile *ram_find(const char *name)
 {
@@ -255,6 +257,103 @@ static void cmd_disk(void)
                 ntfs_label(), ntfs_disk_name(), total >> 20);
     else if (disk_has_ntfs_candidate())
         kprintf("  W: NTFS volume (off -- enable in Files, Settings -> Security, or 'privacy windows on')\n");
+}
+
+static const char *slot_state_str(u8 st)
+{
+    switch (st) {
+    case PETRA_SLOT_EMPTY:  return "empty";
+    case PETRA_SLOT_TRIAL:  return "trial";
+    case PETRA_SLOT_GOOD:   return "good";
+    case PETRA_SLOT_FAILED: return "failed";
+    }
+    return "unknown";
+}
+
+static void cmd_bootstate(void)
+{
+    PetraBootState st;
+    int slot = -1;
+    char dname[16];
+    if (g_installer_mode)
+        kprintf("  mode: installer (PETRA_INSTALL marker present)\n");
+    if (!bootstate_get(&st, &slot, dname)) {
+        kprintf("  boot: live/USB (no A/B State partition on boot disk)\n");
+        return;
+    }
+    kprintf("  boot: installed on %s, running slot %c, active=%c, seq=%llu\n",
+            dname, slot == 0 ? 'A' : 'B', st.active_slot == 0 ? 'A' : 'B', st.seq);
+    for (int i = 0; i < 2; i++) {
+        kprintf("  slot %c: %-6s tries=%u ver=\"%s\"\n",
+                i == 0 ? 'A' : 'B', slot_state_str(st.slot[i].state),
+                (u32)st.slot[i].tries_left,
+                st.slot[i].version[0] ? st.slot[i].version : "");
+    }
+    if (st.last_failed_slot == PETRA_SLOT_A || st.last_failed_slot == PETRA_SLOT_B) {
+        kprintf("  last_failed: slot %c ver=\"%s\" reason=%u\n",
+                st.last_failed_slot == 0 ? 'A' : 'B',
+                st.last_failed_ver[0] ? st.last_failed_ver : "",
+                st.last_failed_reason);
+    }
+}
+
+static int s_boot_confirm_chan;
+static int s_boot_confirm_running;
+
+/* Background thread: once the desktop, WM heartbeat, and C: mount have all run
+   normally for PETRA_MARK_GOOD_SEC seconds, confirm a TRIAL A/B slot as GOOD.
+   Retries with backoff on transient State write/flush failures. */
+static void boot_confirm_thread(void *arg)
+{
+    (void)arg;
+    u64 healthy_since = 0;
+    u64 last_hb = g_wm_heartbeat;
+    u64 last_hb_tick = g_ticks;
+    u32 backoff_sec = 5;
+
+    while (!g_installer_mode && !g_boot.boot_from_kexec && bootstate_needs_confirm()) {
+        u64 now = g_ticks;
+        u64 hb = g_wm_heartbeat;
+        if (hb != last_hb) {
+            last_hb = hb;
+            last_hb_tick = now;
+        }
+        int wm_alive = (hb > 0) && ((now - last_hb_tick) <= (u64)5 * HZ);
+        if (g_gui && fs_mounted() && wm_alive) {
+            if (!healthy_since)
+                healthy_since = now;
+            if ((now - healthy_since) >= (u64)PETRA_MARK_GOOD_SEC * HZ) {
+                if (bootstate_mark_good())
+                    break;
+                /* Transient State write/flush error: retry with bounded backoff. */
+                sched_sleep(&s_boot_confirm_chan, (u64)backoff_sec * HZ);
+                if (backoff_sec < 30) {
+                    backoff_sec *= 2;
+                    if (backoff_sec > 30) backoff_sec = 30;
+                }
+                continue;
+            }
+        } else {
+            healthy_since = 0;
+        }
+        sched_sleep(&s_boot_confirm_chan, HZ / 2);
+    }
+    s_boot_confirm_running = 0;
+}
+
+void boot_confirm_kick(void)
+{
+    if (g_installer_mode || g_boot.boot_from_kexec)
+        return;
+    if (!bootstate_needs_confirm())
+        return;
+    if (!s_boot_confirm_running) {
+        s_boot_confirm_running = 1;
+        if (!thread_create("boot-confirm", boot_confirm_thread, NULL, NULL, as_kernel(), 1))
+            s_boot_confirm_running = 0;
+    } else {
+        sched_wake(&s_boot_confirm_chan);
+    }
 }
 
 static void cmd_dmesg(const char *args)
@@ -1214,6 +1313,7 @@ static void shell_exec(char *line, int depth)
     else if ((a = match(p, "copy")) != NULL) cmd_two("copy", a, 1);
     else if ((a = match(p, "ren")) != NULL || (a = match(p, "move")) != NULL) cmd_two("ren", a, 0);
     else if (match(p, "disk")) cmd_disk();
+    else if (match(p, "bootstate")) cmd_bootstate();
     else if ((a = match(p, "lspci")) != NULL) {
         if (kstricmp(a, "-v") == 0) pci_list_verbose();
         else if (kstricmp(a, "-i") == 0) pci_list_irq();
@@ -1333,6 +1433,7 @@ static void shell(void *arg)
         gpudev_boot_init();                     /* auto-init supported GPUs once C: and Dev Mode are ready */
         wifi_boot_init();                       /* probe Wi-Fi adapters and auto-connect saved profile */
     }
+    boot_confirm_kick();
     input_set_tab_cb(shell_tab_complete);
     shell_loop();
 }
@@ -1368,6 +1469,9 @@ void kmain(void)
     (void)keep_kexec_hdr;
     serial_init();
     kprintf("\nPetraOS: kernel at %p, %u boot files\n", (void *)g_boot.kernel_base, g_boot.nfiles);
+    g_installer_mode = (ram_find("PETRA_INSTALL") != NULL);
+    if (g_installer_mode)
+        kprintf("PetraOS: installer mode (PETRA_INSTALL marker present)\n");
     cpu_init();
     mm_init();
     irq_init();

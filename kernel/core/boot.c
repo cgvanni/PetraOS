@@ -547,6 +547,7 @@ static EFI_STATUS exit_boot_services(EFI_HANDLE image)
     g_boot.mmap = (u8 *)(usize)addr;
     screen_free();                              /* before the map is read, so that it is free in it */
 
+    int ebs_called = 0;
     for (attempt = 0; attempt < EXIT_ATTEMPTS; attempt++) {
         size = pages * PAGE_SIZE;
         s = g_bs->GetMemoryMap(&size, (EFI_MEMORY_DESCRIPTOR *)g_boot.mmap, &key,
@@ -554,6 +555,7 @@ static EFI_STATUS exit_boot_services(EFI_HANDLE image)
         if (EFI_ERROR(s))
             break;
         /* No output between the final GetMemoryMap and ExitBootServices. */
+        ebs_called = 1;
         s = g_bs->ExitBootServices(image, key);
         if (!EFI_ERROR(s)) {
             g_boot.mmap_size = size;
@@ -562,11 +564,16 @@ static EFI_STATUS exit_boot_services(EFI_HANDLE image)
         }
     }
     /* Boot services may be partly shut down after a failed ExitBootServices,
-       so a message is only safe if it was never called. */
-    if (attempt == 0) {
-        g_boot_screen = 0;
-        report(L"ERROR: cannot read the memory map", s);
+       so never return to the boot selector (which calls ConOut/BlockIo/LoadImage).
+       Cold-reset via Runtime Services so tries_left handles rollback cleanly. */
+    if (ebs_called) {
+        if (g_st && g_st->RuntimeServices && g_st->RuntimeServices->ResetSystem)
+            g_st->RuntimeServices->ResetSystem(EfiResetCold, s, 0, NULL);
+        for (;;)
+            __halt();
     }
+    g_boot_screen = 0;
+    report(L"ERROR: cannot read the memory map", s);
     return s;
 }
 

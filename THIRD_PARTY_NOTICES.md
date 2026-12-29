@@ -2,7 +2,9 @@
 
 PetraOS is original code licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`Required Notice: Copyright 2026 cgvanni`).
 
-This file lists every third-party hardware definition, statically linked library, prebuilt driver/runtime, certificate bundle, and font included in the repository or in PetraOS release images (`build/esp` and `PetraOS-*-usb.img.zip`). Full texts of longer licenses (`Apache-2.0`, `ISC`, `LGPL-2.1`, `MPL-2.0`, and `OFL-1.1`) are included in the `licenses/` directory distributed alongside this file.
+This file lists every third-party hardware definition, statically linked library, prebuilt driver/runtime, certificate bundle, font, and hardware firmware blob included in the repository or in PetraOS release images (`build/esp`, `PetraOS-*-live.img.zip`, and `PetraOS-*-installer.img.zip`). Full texts of longer licenses (`Apache-2.0`, `ISC`, `LGPL-2.1`, `MPL-2.0`, `OFL-1.1`, `LICENSE.amdgpu`, and `LICENCE.mediatek`) are included in the `licenses/` directory distributed alongside this file.
+
+Bundled AMD and MediaTek hardware firmware files are distributed unmodified under their own vendor licenses (`licenses/LICENSE.amdgpu` and `licenses/LICENCE.mediatek`) and are **not** covered by the PetraOS PolyForm Noncommercial License 1.0.0.
 
 ---
 
@@ -803,4 +805,30 @@ Euler Fraktur from AMSFonts are Copyright American Mathematical Society
 (Blue Sky Research / Y&Y, Inc.); permission is granted for free general use,
 provided the AMS copyright notice is removed from any altered derivative
 versions and metrics changes use a different font name.
+
+---
+
+## 5. Bundled Hardware Firmware (Live and Installer Images)
+
+The hardware firmware binaries listed below are fetched unmodified from the upstream `linux-firmware` repository (<https://gitlab.com/kernel-firmware/linux-firmware>) and packaged into PetraOS Live and Installer images under `\PetraOS\firmware\`. They are **not** committed to the PetraOS source repository and are **not** covered by the PetraOS PolyForm Noncommercial License 1.0.0; each file remains governed solely by its vendor license included in `licenses/`.
+
+NVIDIA GPU and Intel Wi-Fi firmware binaries are **not** included in PetraOS images.
+
+### AMD GPU Firmware (`licenses/LICENSE.amdgpu`)
+
+Files (unmodified from `linux-firmware/amdgpu/`, packaged in `\PetraOS\firmware\amdgpu\`):
+
+- Radeon RX 6900 XT (Navi 21 / Sienna Cichlid): `sienna_cichlid_sos.bin`, `sienna_cichlid_ta.bin`, `sienna_cichlid_smc.bin`, `sienna_cichlid_rlc.bin`, `sienna_cichlid_sdma.bin`, `sienna_cichlid_mec.bin`, `sienna_cichlid_mec2.bin`, `sienna_cichlid_pfp.bin`, `sienna_cichlid_me.bin`, `sienna_cichlid_ce.bin`
+- Radeon 780M / 760M (Phoenix / GC 11.0.1): `psp_13_0_4_toc.bin`, `psp_13_0_4_ta.bin`, `gc_11_0_1_imu.bin`, `gc_11_0_1_rlc.bin`, `gc_11_0_1_pfp.bin`, `gc_11_0_1_me.bin`, `gc_11_0_1_mec.bin`, `sdma_6_0_1.bin`, `dcn_3_1_4_dmcub.bin`
+- Radeon 740M (Phoenix 2 / GC 11.0.4): `psp_13_0_11_toc.bin`, `psp_13_0_11_ta.bin`, `gc_11_0_4_imu.bin`, `gc_11_0_4_rlc.bin`, `gc_11_0_4_pfp.bin`, `gc_11_0_4_me.bin`, `gc_11_0_4_mec.bin` (shares `sdma_6_0_1.bin` and `dcn_3_1_4_dmcub.bin`)
+
+Copyright (C) 2024 Advanced Micro Devices, Inc. All rights reserved. Redistributed unmodified in binary form only under the AMD microcode license; see the full verbatim text in `licenses/LICENSE.amdgpu`.
+
+### MediaTek Wi-Fi 6E Firmware (`licenses/LICENCE.mediatek`)
+
+Files (unmodified from `linux-firmware/mediatek/`, packaged in `\PetraOS\firmware\mediatek\`):
+
+- MediaTek MT7922 / AMD RZ616: `WIFI_MT7922_patch_mcu_1_1_hdr.bin`, `WIFI_RAM_CODE_MT7922_1.bin`
+
+Copyright MediaTek Inc. Redistributed unmodified for use with devices containing MediaTek chipsets under the MediaTek firmware license; see the full verbatim text in `licenses/LICENCE.mediatek`.
 ```

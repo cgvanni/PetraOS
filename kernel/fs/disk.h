@@ -238,3 +238,13 @@ u64  ntfs_size(NtfsFile *f);
 i64  ntfs_read(NtfsFile *f, u64 off, void *buf, u64 n);
 int  ntfs_stat(const char *path, FsStat *st);
 int  ntfs_readdir(const char *dir, u64 *cookie, FsStat *st);
+
+/* ------------------------------------------------------------------ */
+/* A/B boot-state tracking on installed drives (bootstate_io.inl)     */
+/* ------------------------------------------------------------------ */
+struct PetraBootState;
+void disk_probe_bootstate(void);            /* re-probe boot disk State partition (late USB hotplug) */
+int  bootstate_is_installed(void);          /* 1 if booted from installed A/B drive */
+int  bootstate_needs_confirm(void);         /* 1 if current slot is TRIAL and needs mark-good */
+int  bootstate_mark_good(void);             /* confirm current TRIAL slot GOOD in State partition */
+int  bootstate_get(struct PetraBootState *out, int *slot_out, char disk_out[16]);

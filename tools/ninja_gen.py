@@ -325,6 +325,14 @@ def add_kernel(w):
     return out_rel
 
 
+def add_bootsel(w):
+    """Minimal UEFI A/B boot selector (boot/bootsel.c -> build/out/bootsel.efi)."""
+    obj = w.compile("boot/bootsel.c", "boot/bootsel", T.FLAGS_KERNEL + ["/Ikernel/core"])
+    out = "build/out/bootsel.efi"
+    w.build([out], "link", [obj], flags=T.LINK_KERNEL, target=out)
+    return out
+
+
 def add_system_dlls(w):
     src = Sources("user")
     for dll in T.SYSTEM_DLLS:
@@ -510,6 +518,7 @@ def write(env=None):
             env = compiler_environment(vs)
     w = Writer(nasm=find_nasm(), x86=find_x86_toolchain(env))
     kernel_release = add_kernel(w)
+    bootsel = add_bootsel(w)
     add_system_dlls(w)
     add_system_dlls_32(w)
     crt0 = add_crt0(w)
@@ -526,7 +535,8 @@ def write(env=None):
             phony = name
         w.build([phony], "phony", [out])
     w.build(["kernel-release"], "phony", [kernel_release])
-    w.build(["all"], "phony", sorted(w.boot.values()) + [kernel_release])
+    w.build(["bootsel"], "phony", [bootsel])
+    w.build(["all"], "phony", sorted(w.boot.values()) + [kernel_release, bootsel])
     w.lines += ["default all", ""]
     os.makedirs(os.path.join(BUILD, "out"), exist_ok=True)
     os.makedirs(os.path.join(BUILD, "out", "SysWOW64"), exist_ok=True)

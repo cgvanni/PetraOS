@@ -6,7 +6,8 @@
   petra run [QEMU options]   start PetraOS in QEMU
   petra test [options]       run the checks; petra test --help lists the options
   petra usb <drive>          check the boot files and copy them to a FAT32 USB stick
-  petra usb-img [out.img]    build a flashable dual-partition GPT USB image (FAT32 + exFAT)
+  petra usb-img [out.img]    build a Live or Installer (--mode installer) GPT USB image
+  petra system-img [out.img] build the standalone ready-made FAT32 system partition image
   petra ping|push|pull|exec|screen|wm|input|reload|push-os   control/update a PetraOS machine ('dev on')
   petra clean                delete what the build and the tests made
   petra help [command]       this text, or more about a command
@@ -335,8 +336,20 @@ def cmd_usb(args):
 
 def cmd_usb_img(args):
     if not args or args[0].startswith("-"):
-        args = [os.path.join("local", "PetraOS-0.5.4-dev-usb.img")] + list(args)
+        mode = "live"
+        for i, tok in enumerate(args):
+            if tok == "--mode" and i + 1 < len(args):
+                mode = args[i + 1]
+            elif tok.startswith("--mode="):
+                mode = tok.split("=", 1)[1]
+        args = [os.path.join("local", f"PetraOS-0.5.4-dev-{mode}.img")] + list(args)
     return run_script("tools/mkusb_img.py", args)
+
+
+def cmd_system_img(args):
+    if not args or args[0].startswith("-"):
+        args = [os.path.join("build", "out", "petraos-system.img")] + list(args)
+    return run_script("tools/mkusb_img.py", [args[0], "--system-img"] + list(args[1:]))
 
 
 def cmd_clean(args):
@@ -405,7 +418,7 @@ def cmd_help(args):
 
 
 COMMANDS = {"setup": cmd_setup, "build": cmd_build, "run": cmd_run, "test": cmd_test,
-            "usb": cmd_usb, "usb-img": cmd_usb_img,
+            "usb": cmd_usb, "usb-img": cmd_usb_img, "system-img": cmd_system_img,
             "ping": cmd_ping, "push": cmd_push, "pull": cmd_pull, "exec": cmd_exec,
             "screen": cmd_screen, "wm": cmd_wm, "input": cmd_input,
             "reload": cmd_reload, "push-os": cmd_push_os,

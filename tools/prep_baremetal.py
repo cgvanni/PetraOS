@@ -29,10 +29,45 @@ RELEASE_KERNEL = os.path.join(ROOT, "build", "out", "BOOTX64-release.EFI")
 BRAVE_CMD_ASSET = os.path.join(ROOT, "assets", "boot", "brave.cmd")
 VSCODE_CMD_ASSET = os.path.join(ROOT, "assets", "boot", "vscode.cmd")
 
-LINUX_AMD_FW_BASE = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdgpu/"
-LINUX_NV_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/nvidia/ga102/gsp/"
-LINUX_IWL_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/intel/iwlwifi/"
-LINUX_MTK_FW_BASE = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/mediatek/"
+LINUX_FW_REV = "9a2a3333228a853a6e1f0fbb4ce0176335c337df"
+LINUX_AMD_FW_BASE = f"https://gitlab.com/kernel-firmware/linux-firmware/-/raw/{LINUX_FW_REV}/amdgpu/"
+LINUX_NV_FW_BASE = f"https://gitlab.com/kernel-firmware/linux-firmware/-/raw/{LINUX_FW_REV}/nvidia/ga102/gsp/"
+LINUX_IWL_FW_BASE = f"https://gitlab.com/kernel-firmware/linux-firmware/-/raw/{LINUX_FW_REV}/intel/iwlwifi/"
+LINUX_MTK_FW_BASE = f"https://gitlab.com/kernel-firmware/linux-firmware/-/raw/{LINUX_FW_REV}/mediatek/"
+BUNDLED_FW_DIR = os.path.join(ROOT, "third_party", "firmware")
+
+# Pinned SHA-256 digests of the unmodified AMD + MediaTek firmware blobs from
+# linux-firmware commit LINUX_FW_REV (cached files are verified against these).
+BUNDLED_FW_SHA256 = {
+    "amdgpu/dcn_3_1_4_dmcub.bin":             "454d3eb73045d0a46f9014c42c76df9e65ae9e5da45b8c331584443fe49a8516",
+    "amdgpu/gc_11_0_1_imu.bin":               "ac71f4eec713fc35b4a1fe27531e3eb04edd81eeac2cef64df01ac50d8510805",
+    "amdgpu/gc_11_0_1_me.bin":                "62c5e749ad848941e5d8b85f66eeb2b969ee82919724dfd94dbf6e354be8befc",
+    "amdgpu/gc_11_0_1_mec.bin":               "b0a4006b3934adc1d7996e6d901206dea37203b4839debe4a5ed4e393a615cbb",
+    "amdgpu/gc_11_0_1_pfp.bin":               "449c72cae1c57838185197ad4003aeee7ccbdba892a28bb2624d9e85f57a2df1",
+    "amdgpu/gc_11_0_1_rlc.bin":               "5f07dc1f0a75ecd9cb56d805ea869184a50ed9e43d811ebf833b8906534650ef",
+    "amdgpu/gc_11_0_4_imu.bin":               "ac71f4eec713fc35b4a1fe27531e3eb04edd81eeac2cef64df01ac50d8510805",
+    "amdgpu/gc_11_0_4_me.bin":                "e310c7293da21f8042fb60b867cc97107191e21104e1a73523fa7bc3f1176e5f",
+    "amdgpu/gc_11_0_4_mec.bin":               "9b73415db92b185450ff769db4f66636794343e9f968335d62fea6c8142f5e38",
+    "amdgpu/gc_11_0_4_pfp.bin":               "e475f7e1afd6d475c164f109446bdb76c37bb02db45b945fe17ceb7a80cd984f",
+    "amdgpu/gc_11_0_4_rlc.bin":               "257ced82d7bec41249b06592ee0c44fb8f9262de2c6af9c52dc6f6a8a702063e",
+    "amdgpu/psp_13_0_11_ta.bin":              "f4a2687e1cd940b016e308bc87b9b840f845526d9ef21147416d89c1c72a7944",
+    "amdgpu/psp_13_0_11_toc.bin":             "11e3529d748e2b6b204681183360a6ead80665b8deda996dfcf35973f789fc3d",
+    "amdgpu/psp_13_0_4_ta.bin":               "f4a2687e1cd940b016e308bc87b9b840f845526d9ef21147416d89c1c72a7944",
+    "amdgpu/psp_13_0_4_toc.bin":              "11e3529d748e2b6b204681183360a6ead80665b8deda996dfcf35973f789fc3d",
+    "amdgpu/sdma_6_0_1.bin":                  "708c2c2c45262c98ebe8e34e32c3f1ce8eb5b007bab560c9ea9b576a8e4d6768",
+    "amdgpu/sienna_cichlid_ce.bin":           "156769265ed26c8cb14902a13e14871732245daeffb793bdf394c1bd3de76f00",
+    "amdgpu/sienna_cichlid_me.bin":           "fbdf0e27e1c232e5b0a69f52efd5692a1803ec2a0d77201ea678dc8bc6407116",
+    "amdgpu/sienna_cichlid_mec.bin":          "ce7442ce45828e5726bb7b05d1fba7f228dd184f5c0a9daf6647a025540d7d39",
+    "amdgpu/sienna_cichlid_mec2.bin":         "ce7442ce45828e5726bb7b05d1fba7f228dd184f5c0a9daf6647a025540d7d39",
+    "amdgpu/sienna_cichlid_pfp.bin":          "fa904ab1609ab090d90edc0d11132fc9821a05800466b04a193c62d5a5c2d5ae",
+    "amdgpu/sienna_cichlid_rlc.bin":          "19d19bce396b6dc725acb87cdf419e6151a1b2961ff43d6e026e17ecf20c83d0",
+    "amdgpu/sienna_cichlid_sdma.bin":         "1aad9d95e1205d4a0c8da01670aa9fc6f77010ac04a321d8c644f581ada6c7ce",
+    "amdgpu/sienna_cichlid_smc.bin":          "0eb99764288f764fd853d6973693ffa52419cc7ba62074aee85df4a3e8d0286d",
+    "amdgpu/sienna_cichlid_sos.bin":          "67706b9e1545bf68850bf9cea97660af5972574ecb0ca30041174efbb59fac37",
+    "amdgpu/sienna_cichlid_ta.bin":           "dc28d6a9abc3e3a1e9e8c4f787fc179a3e02bd1d5d6a72f178f88b1ad5e61569",
+    "mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin": "88170a049a9447da71597d4130517a696936c70b58f1b3075aadfd0bc9483397",
+    "mediatek/WIFI_RAM_CODE_MT7922_1.bin":    "c9ec89b9c819998d1a90542ca8d4ef623edcf73404eb250744f71cea438cef85",
+}
 BRAVE_RELEASES_API = "https://api.github.com/repos/brave/brave-browser/releases/latest"
 VSCODE_RELEASES_API = "https://update.code.visualstudio.com/api/update/win32-x64-archive/stable/latest"
 USER_AGENT = "petra-prep/1.0"
@@ -276,6 +311,28 @@ def check_firmware_dir(fw_dir, gpu="navi21"):
     return ok
 
 
+def _sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            chunk = f.read(1 << 20)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _atomic_write_bytes(dst, data):
+    tmp = dst + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, dst)
+
+
 def fetch_firmware_dir(fw_dir, gpu="navi21"):
     os.makedirs(fw_dir, exist_ok=True)
     seen = set()
@@ -287,14 +344,18 @@ def fetch_firmware_dir(fw_dir, gpu="navi21"):
                 continue
             seen.add(name)
             dst = os.path.join(fw_dir, name)
+            expect_sha = BUNDLED_FW_SHA256.get(f"amdgpu/{name}") if kind != "nvidia" else None
             if os.path.exists(dst) and os.path.getsize(dst) >= 32:
-                print(f"  skip {name:<30} (already exists, {os.path.getsize(dst):,} B)")
-                continue
+                if not expect_sha or _sha256_file(dst) == expect_sha:
+                    print(f"  skip {name:<30} (verified, {os.path.getsize(dst):,} B)")
+                    continue
+                print(f"  redo {name:<30} (cached SHA-256 mismatch, re-downloading)")
             url = base_url + name
             print(f"  get  {name:<30} ... ", end="", flush=True)
             data = http_get_bytes(url, timeout=60)
-            with open(dst, "wb") as f:
-                f.write(data)
+            if expect_sha and _sha256_bytes(data) != expect_sha:
+                sys.exit(f"\nprep_baremetal: SHA-256 mismatch for {url}: got {_sha256_bytes(data)}, expected {expect_sha}")
+            _atomic_write_bytes(dst, data)
             print(f"{len(data):,} B")
     return check_firmware_dir(fw_dir, gpu=gpu)
 
@@ -359,19 +420,37 @@ def fetch_mtk_wifi_dir(mtk_dir):
     print(f"\nDownloading MediaTek Wi-Fi 6E (MT7922 / RZ616) firmware into: {mtk_dir}")
     for name, _ in MTK_WIFI_FW:
         dst = os.path.join(mtk_dir, name)
+        expect_sha = BUNDLED_FW_SHA256.get(f"mediatek/{name}")
         if os.path.exists(dst):
             with open(dst, "rb") as f:
-                valid, _ = check_mtk_blob(name, f.read())
-            if valid:
-                print(f"  skip {name:<36} (already exists, {os.path.getsize(dst):,} B)")
+                raw = f.read()
+            valid, _ = check_mtk_blob(name, raw)
+            if valid and (not expect_sha or _sha256_bytes(raw) == expect_sha):
+                print(f"  skip {name:<36} (verified, {len(raw):,} B)")
                 continue
+            print(f"  redo {name:<36} (cached file invalid/hash mismatch, re-downloading)")
         url = LINUX_MTK_FW_BASE + name
         print(f"  get  {name:<36} ... ", end="", flush=True)
         data = http_get_bytes(url, timeout=60)
-        with open(dst, "wb") as f:
-            f.write(data)
+        if expect_sha and _sha256_bytes(data) != expect_sha:
+            sys.exit(f"\nprep_baremetal: SHA-256 mismatch for {url}: got {_sha256_bytes(data)}, expected {expect_sha}")
+        _atomic_write_bytes(dst, data)
         print(f"{len(data):,} B")
     return check_mtk_wifi_dir(mtk_dir)
+
+
+def fetch_bundled_firmware(dst_root=BUNDLED_FW_DIR):
+    """Fetch and validate ONLY unmodified AMD (navi21/phoenix/phoenix2) and
+    MediaTek (mt7922) firmware from linux-firmware for Live/Installer images.
+    Never downloads or returns NVIDIA or Intel firmware."""
+    amd_dir = os.path.join(dst_root, "amdgpu")
+    mtk_dir = os.path.join(dst_root, "mediatek")
+    for gpu_key in ("navi21", "phoenix", "phoenix2"):
+        if not fetch_firmware_dir(amd_dir, gpu=gpu_key):
+            sys.exit(f"prep_baremetal: failed to fetch/validate AMD {gpu_key} firmware")
+    if not fetch_mtk_wifi_dir(mtk_dir):
+        sys.exit("prep_baremetal: failed to fetch/validate MediaTek MT7922 firmware")
+    return amd_dir, mtk_dir
 
 
 def _safe_extract_zip(zf, dest_dir):

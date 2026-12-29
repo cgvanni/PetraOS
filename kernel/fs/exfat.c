@@ -2123,6 +2123,8 @@ static int exfat_try_mount_locked(const char **err_out)
     return 1;
 }
 
+#include "bootstate_io.inl"
+
 void disk_mark_offline(int index)
 {
     if (index < 0 || index >= s_nall_disks) return;
@@ -2138,6 +2140,7 @@ void disk_handle_detach(int index)
     kstrlcpy(dname, s_all_disks[index].name, sizeof dname);
 
     kmutex_lock(&g_fs);
+    bootstate_on_disk_detach_locked(index);
     s_all_disks[index].dev.present = 0;
     if (index >= 0 && index < MAX_DISKS)
         s_disk_has_ntfs[index] = 0;
@@ -2178,16 +2181,31 @@ int disk_hotplug_ready(void)
     return g_disk_init_done;
 }
 
+void disk_probe_bootstate(void)
+{
+    if (!g_disk_init_done) return;
+    int need = 0;
+    kmutex_lock(&g_fs);
+    if (!s_bs_present)
+        bootstate_init_locked();
+    need = bootstate_needs_confirm();
+    kmutex_unlock(&g_fs);
+    if (need)
+        boot_confirm_kick();
+}
+
 void disk_probe_exfat(void)
 {
     if (!g_disk_init_done) return;
     const char *err = NULL;
+    int need_confirm = 0;
     kmutex_lock(&g_fs);
-    if (g_mounted) {
-        kmutex_unlock(&g_fs);
-        return;
-    }
-    int ok = exfat_try_mount_locked(&err);
+    int ok = 0;
+    if (!g_mounted)
+        ok = exfat_try_mount_locked(&err);
+    if (!s_bs_present)
+        bootstate_init_locked();
+    need_confirm = bootstate_needs_confirm();
     kmutex_unlock(&g_fs);
     if (ok) {
         u64 mb = (g_disk.nblocks * g_disk.block_size) >> 20;
@@ -2195,6 +2213,8 @@ void disk_probe_exfat(void)
                 disk_active_name(), g_disk.model, mb, V.label,
                 (u64)V.count << V.cshift >> 20, (u64)V.free << V.cshift >> 20);
     }
+    if (need_confirm)
+        boot_confirm_kick();
 }
 
 void disk_init(void)
@@ -2213,6 +2233,7 @@ void disk_init(void)
     const char *err = NULL;
     kmutex_lock(&g_fs);
     int ok = exfat_try_mount_locked(&err);
+    bootstate_init_locked();
     kmutex_unlock(&g_fs);
 
     if (ok) {

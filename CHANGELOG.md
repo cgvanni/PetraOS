@@ -2,6 +2,11 @@
 
 ## PetraOS 0.5.4-dev
 
+- Added the A/B installed drive layout with automatic rollback if a new system
+  fails to start, a separate Installer USB image alongside the Live USB image,
+  and bundled AMD GPU and MediaTek Wi-Fi firmware with their vendor licences
+  (NVIDIA and Intel firmware are not included). Not yet tested on real hardware
+  (QEMU only so far).
 - Improved safety for running `C:` on internal NVMe and SATA drives: file data
   is now flushed to the drive before directory entries are updated so a power
   cut cannot leave entries pointing at unwritten data, slow or stuck drives get
