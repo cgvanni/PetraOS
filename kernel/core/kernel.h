@@ -133,6 +133,12 @@ typedef struct BootInfo {
     u32 nsub;
     BootFile sub[MAX_SUBFILES];     /* the files in folders; name = file name only  */
     u16 sub_dir[MAX_SUBFILES];      /* folder of sub[i]: index in dirs[] plus 1     */
+    /* Boot partition identity from li->DeviceHandle's Hard Drive device path
+       (preserved across kexec). boot_part_type: 0 = unknown, 1 = MBR, 2 = GPT. */
+    u64  boot_part_lba;
+    u64  boot_part_len;
+    u8   boot_part_type;
+    u8   boot_part_sig[16];         /* GPT: 16-byte UniquePartitionGUID; MBR: 4-byte disk sig in [0..3] */
     /* Filled only by kexec (0 on cold UEFI boot) to resume Dev Mode after hot reload. */
     u16  kexec_dev_port;
     u8   kexec_dev_allow_hw;

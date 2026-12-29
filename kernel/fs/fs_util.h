@@ -89,18 +89,28 @@ static __inline int fs_dev_read_bytes(int disk_idx, u32 bs, u64 nblocks,
 }
 
 typedef struct FsPart {
-    u64 lba;    /* starting logical block on disk */
-    u64 len;    /* length in logical blocks */
+    u64 lba;        /* starting logical block on disk */
+    u64 len;        /* length in logical blocks */
+    u8  guid[16];   /* GPT UniquePartitionGUID (zero for MBR / whole-disk) */
 } FsPart;
+
+typedef struct FsDiskTable {
+    u8  kind;       /* 0 = none/error, 1 = whole-disk, 2 = GPT, 3 = MBR */
+    u8  read_err;   /* 1 if a disk read failed while scanning the table */
+    u32 mbr_sig;    /* MBR 4-byte disk signature at LBA 0 offset 440 (kind == 3) */
+} FsDiskTable;
 
 /* Enumerate candidate partition ranges on `disk_idx` (strictly read-only):
  *   1. Whole-disk volume ("EXFAT   " or "NTFS    " at LBA 0) -> single entry (0, nblocks).
  *   2. GPT partition table ("EFI PART" at LBA 1) -> all non-empty entries within disk bounds.
  *   3. MBR partition table (0x55AA at offset 510) -> all non-zero, non-0xEE entries within bounds.
  * `scratch` must point to at least PAGE_SIZE bytes of DMA-safe kernel memory.
+ * If `tbl_out` is non-NULL, fills table kind, MBR signature, and read_err status.
  * Returns number of entries written to `out[0..max-1]`. */
-static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *scratch)
+static __inline int fs_scan_partitions_ex(int disk_idx, FsPart *out, int max, u8 *scratch,
+                                          FsDiskTable *tbl_out)
 {
+    if (tbl_out) memset(tbl_out, 0, sizeof *tbl_out);
     const DiskDev *d = disk_get(disk_idx);
     if (!d || !d->dev.present || !d->dev.block_size || d->dev.block_size > PAGE_SIZE ||
         !d->dev.nblocks || max <= 0)
@@ -109,13 +119,17 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
     u32 bs = d->dev.block_size;
     u64 nb = d->dev.nblocks;
     u8 sec0[512];
-    if (!fs_dev_read_bytes(disk_idx, bs, nb, 0, sec0, 512, scratch))
+    if (!fs_dev_read_bytes(disk_idx, bs, nb, 0, sec0, 512, scratch)) {
+        if (tbl_out) tbl_out->read_err = 1;
         return 0;
+    }
 
     /* 1. Whole-disk (superfloppy / unpartitioned image) */
     if (memcmp(sec0 + 3, "EXFAT   ", 8) == 0 || memcmp(sec0 + 3, "NTFS    ", 8) == 0) {
+        memset(&out[0], 0, sizeof out[0]);
         out[0].lba = 0;
         out[0].len = nb;
+        if (tbl_out) tbl_out->kind = 1;
         return 1;
     }
 
@@ -123,8 +137,13 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
 
     /* 2. GPT partition table (LBA 1 = "EFI PART") */
     u8 hdr[92];
-    if (nb >= 34 && fs_dev_read_bytes(disk_idx, bs, nb, (u64)bs, hdr, 92, scratch) &&
-        memcmp(hdr, "EFI PART", 8) == 0) {
+    int has_lba1 = nb >= 34 && fs_dev_read_bytes(disk_idx, bs, nb, (u64)bs, hdr, 92, scratch);
+    if (nb >= 34 && !has_lba1) {
+        if (tbl_out) tbl_out->read_err = 1;
+        return 0;
+    }
+    if (has_lba1 && memcmp(hdr, "EFI PART", 8) == 0) {
+        if (tbl_out) tbl_out->kind = 2;
         u64 ent_lba = fs_rd64(hdr + 72);
         u32 ent_cnt = fs_rd32(hdr + 80);
         u32 ent_sz  = fs_rd32(hdr + 84);
@@ -142,7 +161,10 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
                 if (blk < cur || blk >= cur + cur_n) {
                     cur_n = nb - blk < per ? nb - blk : per;
                     cur = blk;
-                    if (!disk_read_dev(disk_idx, blk, cur_n, scratch)) break;
+                    if (!disk_read_dev(disk_idx, blk, cur_n, scratch)) {
+                        if (tbl_out) tbl_out->read_err = 1;
+                        break;
+                    }
                 }
                 u8 pt[48];
                 u64 at = (blk - cur) * bs + in;
@@ -150,8 +172,10 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
                     memcpy(pt, scratch + at, 48);
                 } else {                    /* the entry crosses the end of the page */
                     cur_n = 0;
-                    if (!fs_dev_read_bytes(disk_idx, bs, nb, blk * (u64)bs + in, pt, 48, scratch))
+                    if (!fs_dev_read_bytes(disk_idx, bs, nb, blk * (u64)bs + in, pt, 48, scratch)) {
+                        if (tbl_out) tbl_out->read_err = 1;
                         break;
+                    }
                 }
                 if (fs_rd64(pt) == 0 && fs_rd64(pt + 8) == 0)
                     continue;
@@ -161,6 +185,7 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
                     continue;
                 out[nc].lba = first;
                 out[nc].len = last - first + 1ull;
+                memcpy(out[nc].guid, pt + 16, 16);
                 nc++;
             }
         }
@@ -169,6 +194,14 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
 
     /* 3. MBR partition table fallback */
     if (sec0[510] == 0x55u && sec0[511] == 0xAAu) {
+        int has_ee = 0;
+        for (int i = 0; i < 4; i++) {
+            if (sec0[446 + i * 16 + 4] == 0xEEu) has_ee = 1;
+        }
+        if (!has_ee && tbl_out) {
+            tbl_out->kind = 3;
+            tbl_out->mbr_sig = fs_rd32(sec0 + 440);
+        }
         for (int i = 0; i < 4 && nc < max; i++) {
             const u8 *pe = sec0 + 446 + i * 16;
             u8 ptype = pe[4];
@@ -179,10 +212,46 @@ static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *s
             /* 64-bit overflow-safe partition bounds check */
             if (!first || !nsec || first >= nb || nsec > nb - first)
                 continue;
+            memset(&out[nc], 0, sizeof out[nc]);
             out[nc].lba = first;
             out[nc].len = nsec;
             nc++;
         }
     }
     return nc;
+}
+
+static __inline int fs_scan_partitions(int disk_idx, FsPart *out, int max, u8 *scratch)
+{
+    return fs_scan_partitions_ex(disk_idx, out, max, scratch, NULL);
+}
+
+/* Return 1 if an already-scanned partition table matches the UEFI Hard Drive
+   device path (part_type: 1 = MBR 4-byte disk sig + range, 2 = GPT 16-byte GUID). */
+static __inline int fs_table_matches_boot_part(const FsDiskTable *tbl, const FsPart *parts, int np,
+                                               u8 part_type, const u8 sig[16],
+                                               u64 part_lba, u64 part_len)
+{
+    if (!tbl || tbl->read_err) return 0;
+    if (part_type == 2u) {
+        if (tbl->kind != 2u) return 0;
+        u8 any = 0;
+        for (int i = 0; i < 16; i++) any |= sig[i];
+        if (!any) return 0;
+        for (int i = 0; i < np; i++) {
+            if (memcmp(parts[i].guid, sig, 16) == 0)
+                return 1;
+        }
+        return 0;
+    }
+    if (part_type == 1u) {
+        u32 want_sig = fs_rd32(sig);
+        if (tbl->kind != 3u || !want_sig || tbl->mbr_sig != want_sig) return 0;
+        for (int i = 0; i < np; i++) {
+            if (part_len == 0 || (parts[i].lba == part_lba && parts[i].len == part_len))
+                return 1;
+        }
+        return 0;
+    }
+    return 0;
 }

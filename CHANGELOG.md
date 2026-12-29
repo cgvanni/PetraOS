@@ -2,6 +2,14 @@
 
 ## PetraOS 0.5.4-dev
 
+- Improved safety for running `C:` on internal NVMe and SATA drives: file data
+  is now flushed to the drive before directory entries are updated so a power
+  cut cannot leave entries pointing at unwritten data, slow or stuck drives get
+  longer timeouts and reset recovery before being disabled, and booting with
+  more than one `PETRAOS` drive mounts the one you booted from (refusing if
+  unclear). USB boot and hot reload were verified on real hardware; NVMe/SATA
+  power-cut, slow-drive, and multi-drive selection have only been tested in QEMU
+  so far.
 - Enabled HDMI audio output on AMD Radeon 780M and RX 6900 XT graphics cards
   (verified on Radeon 780M; not yet tested over HDMI on RX 6900 XT).
 - Completed AMD Radeon 780M graphics support, including the GPU desktop

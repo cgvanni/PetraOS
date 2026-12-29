@@ -37,6 +37,8 @@ typedef struct EFI_GUID {
 
 #define EFI_LOADED_IMAGE_PROTOCOL_GUID \
     { 0x5B1B31A1, 0x9562, 0x11D2, { 0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
+#define EFI_DEVICE_PATH_PROTOCOL_GUID \
+    { 0x09576E91, 0x6D3F, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID \
     { 0x964E5B22, 0x6459, 0x11D2, { 0x8E, 0x39, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B } }
 #define EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID \
@@ -202,6 +204,32 @@ typedef struct EFI_SYSTEM_TABLE {
     void                            *ConfigurationTable;
 } EFI_SYSTEM_TABLE;
 
+/* ---- Device Path protocol ------------------------------------------------ */
+#define EFI_DP_TYPE_MEDIA          0x04u
+#define EFI_DP_SUBTYPE_HARDDRIVE   0x01u
+#define EFI_DP_TYPE_END            0x7Fu
+#define EFI_DP_SUBTYPE_END_ENTIRE  0xFFu
+#define EFI_HD_SIG_MBR             0x01u
+#define EFI_HD_SIG_GUID            0x02u
+
+#pragma pack(push, 1)
+typedef struct EFI_DEVICE_PATH_PROTOCOL {
+    UINT8 Type;
+    UINT8 SubType;
+    UINT8 Length[2];
+} EFI_DEVICE_PATH_PROTOCOL;
+
+typedef struct EFI_HARDDRIVE_DEVICE_PATH {
+    EFI_DEVICE_PATH_PROTOCOL Header;
+    UINT32 PartitionNumber;
+    UINT64 PartitionStart;
+    UINT64 PartitionSize;
+    UINT8  Signature[16];
+    UINT8  MBRType;
+    UINT8  SignatureType;
+} EFI_HARDDRIVE_DEVICE_PATH;
+#pragma pack(pop)
+
 /* ---- Loaded Image protocol ------------------------------------------------ */
 typedef struct EFI_LOADED_IMAGE_PROTOCOL {
     UINT32            Revision;
@@ -336,3 +364,5 @@ EFI_CHECK(file_read,     EFI_OFFSETOF(EFI_FILE_PROTOCOL, Read) == 0x20);
 EFI_CHECK(gop_mode,      EFI_OFFSETOF(EFI_GRAPHICS_OUTPUT_PROTOCOL, Mode) == 0x18);
 EFI_CHECK(gopm_fbbase,   EFI_OFFSETOF(EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE, FrameBufferBase) == 0x18);
 EFI_CHECK(gopi_pitch,    EFI_OFFSETOF(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION, PixelsPerScanLine) == 0x20);
+EFI_CHECK(dp_hdr_size,   sizeof(EFI_DEVICE_PATH_PROTOCOL) == 4);
+EFI_CHECK(hd_dp_size,    sizeof(EFI_HARDDRIVE_DEVICE_PATH) == 42);

@@ -9,16 +9,23 @@
  * pages: the PRDT holds the physical address of each page of the caller's
  * buffer (user pages are pinned meanwhile); a buffer that is not 2-byte
  * aligned goes through the 64 KB bounce buffer. The waiting thread sleeps
- * until the controller's MSI (or, without one, the next timer tick). A port
- * whose command times out is stopped and never used again.
+ * until the controller's MSI (or, without one, the next timer tick). On a
+ * command timeout, the driver attempts one bounded COMRESET port recovery
+ * before stopping and disabling the port.
  */
 #include "disk.h"
 
 #define AHCI_MAX_CTRL   4
 #define AHCI_MAX_DISKS  8
-#define AHCI_BOUNCE_SZ  65536u      /* 64 KB bounce buffer (128 x 512B sectors) */
-#define AHCI_PRDT_MAX   128         /* PRDT entries in the command table (16 bytes each, at +0x80) */
-#define AHCI_TIMEOUT    (5 * HZ)
+#define AHCI_BOUNCE_SZ      65536u      /* 64 KB bounce buffer (128 x 512B sectors) */
+#define AHCI_PRDT_MAX       128         /* PRDT entries in the command table (16 bytes each, at +0x80) */
+#define AHCI_IDENT_TIMEOUT  (5 * HZ)    /* IDENTIFY DEVICE during boot probe */
+#define AHCI_BSY_TIMEOUT    (10 * HZ)   /* wait for BSY/DRQ clear before issuing */
+#define AHCI_IO_TIMEOUT     (30 * HZ)   /* READ/WRITE DMA EXT */
+#define AHCI_FLUSH_TIMEOUT  (60 * HZ)   /* FLUSH CACHE EXT (0xEA) */
+#define AHCI_RESET_TIMEOUT  (5 * HZ)    /* COMRESET link-up and TFD ready */
+#define AHCI_MAX_RESETS     4u          /* retire port after this many resets in AHCI_RESET_WIN */
+#define AHCI_RESET_WIN      (300 * HZ)  /* 5-minute reset budget window */
 
 /* HBA Generic Host Control registers (BAR5) */
 #define HBA_CAP         0x00
@@ -42,6 +49,7 @@
 #define PX_TFD          0x20
 #define PX_SIG          0x24
 #define PX_SSTS         0x28
+#define PX_SCTL         0x2C
 #define PX_SERR         0x30
 #define PX_CI           0x38
 
@@ -76,6 +84,10 @@ typedef struct AhciCtrl {
 typedef struct AhciDisk {
     int          present;
     int          dead;              /* a command timed out: the port is stopped */
+    u8           dma_unstopped;     /* 1 if port_stop() failed to confirm CR==0 && FR==0 */
+    u32          resets;
+    u64          reset_win_start;
+    KMutex       lock;              /* serializes commands and recovery on this port only */
     PciDev       pci;
     AhciCtrl    *ctrl;
     u32          port;
@@ -90,7 +102,7 @@ static AhciCtrl s_ctrls[AHCI_MAX_CTRL];
 static AhciDisk s_disks[AHCI_MAX_DISKS];
 static int      s_ndisks;
 static u8      *s_bounce;           /* shared 64 KB DMA bounce buffer (< 4 GB)          */
-static KMutex   s_lock;
+static KMutex   s_bounce_lock;      /* guards s_bounce for unaligned buffers only       */
 
 static u32  rd32(volatile u8 *b, u32 o) { return *(volatile u32 *)(b + o); }
 static void wr32(volatile u8 *b, u32 o, u32 v) { *(volatile u32 *)(b + o) = v; }
@@ -116,55 +128,165 @@ static void ahci_irq(void *arg)
 static int port_stop(volatile u8 *pr)
 {
     u32 cmd = rd32(pr, PX_CMD);
+    if (cmd == 0xFFFFFFFFu) return 0;
     cmd &= ~(PX_CMD_ST | PX_CMD_FRE);
     wr32(pr, PX_CMD, cmd);
-    u64 end = g_ticks + HZ / 2;
-    while (rd32(pr, PX_CMD) & (PX_CMD_FR | PX_CMD_CR)) {
+    u64 end = g_ticks + HZ;
+    for (;;) {
+        u32 v = rd32(pr, PX_CMD);
+        if (v == 0xFFFFFFFFu) return 0;
+        if (!(v & (PX_CMD_FR | PX_CMD_CR))) return 1;
         if (g_ticks > end) return 0;
         sched_sleep(s_disks, 1);
     }
-    return 1;
 }
 
-static void port_start(volatile u8 *pr)
+static int port_start(volatile u8 *pr)
 {
-    u64 end = g_ticks + HZ / 2;
-    while ((rd32(pr, PX_CMD) & PX_CMD_CR) && g_ticks <= end)
+    u64 end = g_ticks + HZ;
+    for (;;) {
+        u32 v = rd32(pr, PX_CMD);
+        if (v == 0xFFFFFFFFu) return 0;
+        if (!(v & PX_CMD_CR)) break;
+        if (g_ticks > end) return 0;
         sched_sleep(s_disks, 1);
+    }
     u32 cmd = rd32(pr, PX_CMD);
     wr32(pr, PX_CMD, cmd | PX_CMD_FRE);
     wr32(pr, PX_CMD, cmd | PX_CMD_FRE | PX_CMD_ST);
+    return 1;
 }
 
 /* A wait for the port timed out: stop it (which ends its DMA) and mark it
-   failed, so that no command is issued to it again. */
+   failed, so that no command is issued to it again. If port_stop() cannot
+   confirm CR==0 && FR==0, mark dma_unstopped so callers do not unpin pages. */
 static int port_fail(AhciDisk *d)
 {
     d->dead = 1;
-    port_stop(d->pregs);
+    if (!port_stop(d->pregs))
+        d->dma_unstopped = 1;
     kprintf("ahci: port %u (%s): command timeout -- port disabled\n", d->port, d->dev.model);
     return 0;
 }
 
+/* AHCI 1.3 section 10.4.2 port reset (COMRESET): mask port interrupts, stop
+   command engine and FIS receive, assert PxSCTL.DET=1 for >= 2 ms (wall time)
+   then clear, wait for link-up and TFD ready, restore CLB/FB/IE, and restart
+   the port. Bounded throughout. */
+static int port_comreset(AhciDisk *d)
+{
+    volatile u8 *pr = d->pregs;
+    if (d->resets == 0 || g_ticks - d->reset_win_start > AHCI_RESET_WIN) {
+        d->resets = 0;
+        d->reset_win_start = g_ticks;
+    }
+    if (d->resets >= AHCI_MAX_RESETS) {
+        kprintf("ahci: port %u (%s): too many port resets (%u in 5 min) -- disabling\n",
+                d->port, d->dev.model, d->resets);
+        return 0;
+    }
+    u32 cmd = rd32(pr, PX_CMD);
+    if (cmd == 0xFFFFFFFFu) return 0;
+
+    /* Mask port interrupts during reset so ahci_irq cannot wake sleeps early. */
+    wr32(pr, PX_IE, 0);
+
+    /* Clear ST first, then FRE (best-effort wait; COMRESET proceeds if hung). */
+    wr32(pr, PX_CMD, cmd & ~PX_CMD_ST);
+    u64 end = g_ticks + HZ;
+    while (g_ticks <= end) {
+        u32 v = rd32(pr, PX_CMD);
+        if (v == 0xFFFFFFFFu) return 0;
+        if (!(v & PX_CMD_CR)) break;
+        sched_sleep(s_disks, 1);
+    }
+    wr32(pr, PX_CMD, rd32(pr, PX_CMD) & ~PX_CMD_FRE);
+    end = g_ticks + HZ;
+    while (g_ticks <= end) {
+        u32 v = rd32(pr, PX_CMD);
+        if (v == 0xFFFFFFFFu) return 0;
+        if (!(v & PX_CMD_FR)) break;
+        sched_sleep(s_disks, 1);
+    }
+
+    /* Issue COMRESET: hold PxSCTL.DET = 1 for at least 1 ms (2 ms wall time). */
+    u32 sctl = rd32(pr, PX_SCTL);
+    if (sctl == 0xFFFFFFFFu) return 0;
+    wr32(pr, PX_SCTL, (sctl & ~0xFu) | 1u);
+    u64 pulse_t0 = time_us();
+    while (time_us() - pulse_t0 < 2000u)
+        sched_sleep(s_disks, 1);
+    wr32(pr, PX_SCTL, sctl & ~0xFu);
+
+    /* Wait for PHY link establishment (PxSSTS.DET == 3). */
+    end = g_ticks + AHCI_RESET_TIMEOUT;
+    for (;;) {
+        u32 ssts = rd32(pr, PX_SSTS);
+        if (ssts == 0xFFFFFFFFu) return 0;
+        if ((ssts & 0xFu) == 3u) break;
+        if (g_ticks > end) return 0;
+        sched_sleep(s_disks, 1);
+    }
+
+    /* Restore CLB/FB and interrupt mask in case the HBA cleared them on reset. */
+    wr32(pr, PX_CLB,  (u32)(u64)d->clb);
+    wr32(pr, PX_CLBU, (u32)((u64)d->clb >> 32));
+    wr32(pr, PX_FB,   (u32)((u64)d->clb + 0x800));
+    wr32(pr, PX_FBU,  (u32)(((u64)d->clb + 0x800) >> 32));
+    wr32(pr, PX_SERR, 0xFFFFFFFFu);
+    wr32(pr, PX_IS,   0xFFFFFFFFu);
+    d->irq_is = 0;
+
+    /* Enable FIS receive before waiting for D2H Register FIS to clear BSY/DRQ. */
+    wr32(pr, PX_CMD, rd32(pr, PX_CMD) | PX_CMD_FRE);
+    end = g_ticks + AHCI_RESET_TIMEOUT;
+    for (;;) {
+        u32 tfd = rd32(pr, PX_TFD);
+        if (tfd == 0xFFFFFFFFu) return 0;
+        if (!(tfd & 0x88u)) break;
+        if (g_ticks > end) return 0;
+        sched_sleep(s_disks, 1);
+    }
+
+    wr32(pr, PX_SERR, 0xFFFFFFFFu);
+    wr32(pr, PX_IS,   0xFFFFFFFFu);
+    d->irq_is = 0;
+    wr32(pr, PX_IE, (d->ctrl && d->ctrl->vector >= 0) ? PX_IE_ALL : 0);
+    if (!port_start(pr)) return 0;
+    d->resets++;
+    kprintf("ahci: port %u (%s): COMRESET recovery succeeded (resets=%u)\n",
+            d->port, d->dev.model, d->resets);
+    return 1;
+}
+
 /* AHCI 1.3 section 6.2.2 error recovery (TFES / HBFS / HBDS / IFS):
    clear PxCMD.ST, wait for PxCMD.CR == 0 (which clears PxCI), clear PxSERR
-   and PxIS, and restart PxCMD.ST so subsequent commands can succeed. */
+   and PxIS, and restart PxCMD.ST so subsequent commands can succeed.
+   If the port remains stuck/busy, escalate to COMRESET before giving up. */
 static void port_recover(AhciDisk *d)
 {
     volatile u8 *pr = d->pregs;
     u32 cmd = rd32(pr, PX_CMD);
+    if (cmd == 0xFFFFFFFFu) {
+        port_fail(d);
+        return;
+    }
     wr32(pr, PX_CMD, cmd & ~PX_CMD_ST);
-    u64 end = g_ticks + HZ / 2;
+    u64 end = g_ticks + HZ;
     while (rd32(pr, PX_CMD) & PX_CMD_CR) {
         if (g_ticks > end) {
-            port_fail(d);
+            if (!port_comreset(d)) port_fail(d);
             return;
         }
-        sched_sleep(s_disks, 1);
+        sched_sleep(d, 1);
     }
     wr32(pr, PX_SERR, 0xFFFFFFFFu);
     wr32(pr, PX_IS, 0xFFFFFFFFu);
     d->irq_is = 0;
+    if (rd32(pr, PX_TFD) & 0x88u) {
+        if (!port_comreset(d)) port_fail(d);
+        return;
+    }
     cmd = rd32(pr, PX_CMD);
     wr32(pr, PX_CMD, cmd | PX_CMD_FRE | PX_CMD_ST);
 }
@@ -193,80 +315,113 @@ static int build_prdt(AhciDisk *d, const u8 *buf, u32 bytes, u32 *nent)
 }
 
 /* Issue one ATA command on slot 0 (with optional DMA data transfer of
-   `bytes` at dma_buf, which build_prdt accepts). */
+   `bytes` at dma_buf, which build_prdt accepts). On timeout, tries one
+   bounded COMRESET port recovery before disabling the port. */
 static int ahci_cmd(AhciDisk *d, u8 ata_cmd, u64 lba, u16 sectors, int write, const void *dma_buf, u32 bytes)
 {
     volatile u8 *pr = d->pregs;
-    if (d->dead) return 0;
+    u64 cmd_to = (ata_cmd == ATA_CMD_FLUSH_EX) ? AHCI_FLUSH_TIMEOUT
+               : (ata_cmd == ATA_CMD_IDENTIFY) ? AHCI_IDENT_TIMEOUT
+               : AHCI_IO_TIMEOUT;
+    u64 bsy_to = (ata_cmd == ATA_CMD_IDENTIFY) ? AHCI_IDENT_TIMEOUT : AHCI_BSY_TIMEOUT;
+    int max_att = (ata_cmd == ATA_CMD_IDENTIFY) ? 1 : 2;
 
-    /* Wait until port is not busy (BSY | DRQ clear). */
-    u64 end = g_ticks + AHCI_TIMEOUT;
-    while (rd32(pr, PX_TFD) & 0x88u) {
-        if (g_ticks > end) return port_fail(d);
-        sched_sleep(d, 1);
-    }
+    for (int attempt = 0; attempt < max_att; attempt++) {
+        if (d->dead) return 0;
 
-    wr32(pr, PX_IS, 0xFFFFFFFFu);
-    d->irq_is = 0;
-
-    u32 nent = 0;
-    memset(d->ctbl, 0, 0x80);
-    if (bytes && !build_prdt(d, (const u8 *)dma_buf, bytes, &nent)) return 0;
-
-    /* Command Header 0 (32 bytes at clb + 0) */
-    u32 *hdr = (u32 *)d->clb;
-    memset(hdr, 0, 32);
-    u32 flags = 5u;                                 /* CFL = 5 dwords (20-byte H2D FIS) */
-    if (write) flags |= (1u << 6);                  /* W = write */
-    hdr[0] = flags | (nent << 16);                  /* PRDTL */
-    hdr[1] = 0;                                     /* PRDBC */
-    hdr[2] = (u32)(u64)d->ctbl;
-    hdr[3] = (u32)((u64)d->ctbl >> 32);
-
-    /* Command Table: H2D Register FIS (20 bytes at ctbl + 0), PRDT at +0x80 */
-    u8 *fis = d->ctbl;
-    fis[0] = 0x27;                                  /* FIS_TYPE_REG_H2D */
-    fis[1] = 0x80;                                  /* C = command      */
-    fis[2] = ata_cmd;
-    fis[4] = (u8)(lba & 0xFF);
-    fis[5] = (u8)((lba >> 8) & 0xFF);
-    fis[6] = (u8)((lba >> 16) & 0xFF);
-    fis[7] = (ata_cmd == ATA_CMD_IDENTIFY || ata_cmd == ATA_CMD_FLUSH_EX) ? 0x00u : 0x40u; /* LBA mode */
-    fis[8] = (u8)((lba >> 24) & 0xFF);
-    fis[9] = (u8)((lba >> 32) & 0xFF);
-    fis[10] = (u8)((lba >> 40) & 0xFF);
-    fis[12] = (u8)(sectors & 0xFF);
-    fis[13] = (u8)(sectors >> 8);
-
-    _mm_sfence();
-    wr32(pr, PX_CI, 1u);
-
-    end = g_ticks + AHCI_TIMEOUT;
-    for (;;) {
-        u32 is = rd32(pr, PX_IS) | d->irq_is;
-        if (is & PX_IS_ERR) {                       /* TFES / HBFS / HBDS / IFS */
-            port_recover(d);
-            return 0;
-        }
-        if (!(rd32(pr, PX_CI) & 1u)) {
+        /* Wait until port is not busy (BSY | DRQ clear). */
+        u64 end = g_ticks + bsy_to;
+        int bsy_ok = 0;
+        for (;;) {
             u32 tfd = rd32(pr, PX_TFD);
-            if (tfd & 0x01u) {                      /* ERR bit set */
+            if (tfd == 0xFFFFFFFFu) return port_fail(d);
+            if (!(tfd & 0x88u)) { bsy_ok = 1; break; }
+            if (g_ticks > end) break;
+            sched_sleep(d, 1);
+        }
+        if (!bsy_ok) {
+            if (attempt + 1 < max_att && port_comreset(d))
+                continue;
+            return port_fail(d);
+        }
+
+        wr32(pr, PX_IS, 0xFFFFFFFFu);
+        d->irq_is = 0;
+
+        u32 nent = 0;
+        memset(d->ctbl, 0, 0x80);
+        if (bytes && !build_prdt(d, (const u8 *)dma_buf, bytes, &nent)) return 0;
+
+        /* Command Header 0 (32 bytes at clb + 0) */
+        u32 *hdr = (u32 *)d->clb;
+        memset(hdr, 0, 32);
+        u32 flags = 5u;                                 /* CFL = 5 dwords (20-byte H2D FIS) */
+        if (write) flags |= (1u << 6);                  /* W = write */
+        hdr[0] = flags | (nent << 16);                  /* PRDTL */
+        hdr[1] = 0;                                     /* PRDBC */
+        hdr[2] = (u32)(u64)d->ctbl;
+        hdr[3] = (u32)((u64)d->ctbl >> 32);
+
+        /* Command Table: H2D Register FIS (20 bytes at ctbl + 0), PRDT at +0x80 */
+        u8 *fis = d->ctbl;
+        fis[0] = 0x27;                                  /* FIS_TYPE_REG_H2D */
+        fis[1] = 0x80;                                  /* C = command      */
+        fis[2] = ata_cmd;
+        fis[4] = (u8)(lba & 0xFF);
+        fis[5] = (u8)((lba >> 8) & 0xFF);
+        fis[6] = (u8)((lba >> 16) & 0xFF);
+        fis[7] = (ata_cmd == ATA_CMD_IDENTIFY || ata_cmd == ATA_CMD_FLUSH_EX) ? 0x00u : 0x40u; /* LBA mode */
+        fis[8] = (u8)((lba >> 24) & 0xFF);
+        fis[9] = (u8)((lba >> 32) & 0xFF);
+        fis[10] = (u8)((lba >> 40) & 0xFF);
+        fis[12] = (u8)(sectors & 0xFF);
+        fis[13] = (u8)(sectors >> 8);
+
+        _mm_sfence();
+        wr32(pr, PX_CI, 1u);
+
+        end = g_ticks + cmd_to;
+        int timed_out = 0;
+        for (;;) {
+            u32 ci = rd32(pr, PX_CI);
+            if (ci == 0xFFFFFFFFu) return port_fail(d);
+            u32 is = rd32(pr, PX_IS) | d->irq_is;
+            if (is & PX_IS_ERR) {                       /* TFES / HBFS / HBDS / IFS */
                 port_recover(d);
                 return 0;
             }
-            return 1;
+            if (!(ci & 1u)) {
+                u32 tfd = rd32(pr, PX_TFD);
+                if (tfd & 0x01u) {                      /* ERR bit set */
+                    port_recover(d);
+                    return 0;
+                }
+                return 1;
+            }
+            if (g_ticks > end) {
+                timed_out = 1;
+                break;
+            }
+            sched_sleep(d, 1);
         }
-        if (g_ticks > end)
+        if (timed_out) {
+            if (attempt + 1 < max_att) {
+                kprintf("ahci: port %u (%s): command 0x%02x timeout -- attempting port reset\n",
+                        d->port, d->dev.model, (u32)ata_cmd);
+                if (port_comreset(d))
+                    continue;
+            }
             return port_fail(d);
-        sched_sleep(d, 1);
+        }
     }
+    return 0;
 }
 
 static int ahci_xfer(void *ctx, int write, u64 lba, u64 count, u8 *buf)
 {
     AhciDisk *d = (AhciDisk *)ctx;
     if (!d->present || !count || count > d->dev.nblocks || lba > d->dev.nblocks - count) return 0;
-    kmutex_lock(&s_lock);
+    kmutex_lock(&d->lock);
     u32 bs = d->dev.block_size;
     u64 va = (u64)buf, first = va & ~(u64)(PAGE_SIZE - 1);
     int pin = 0, ok = 1;
@@ -280,17 +435,23 @@ static int ahci_xfer(void *ctx, int write, u64 lba, u64 count, u8 *buf)
     while (count && ok) {
         u32 nb = (u32)(count < max_sec ? count : max_sec);
         u32 bytes = nb * bs;
-        u8 *mem = direct ? buf : s_bounce;
-        if (write && !direct) memcpy(s_bounce, buf, bytes);
-        ok = ahci_cmd(d, write ? ATA_CMD_WRITE_DMA_EX : ATA_CMD_READ_DMA_EX,
-                      lba, (u16)nb, write, mem, bytes);
-        if (ok && !write && !direct) ok = disk_copy_out(buf, s_bounce, bytes);
+        if (direct) {
+            ok = ahci_cmd(d, write ? ATA_CMD_WRITE_DMA_EX : ATA_CMD_READ_DMA_EX,
+                          lba, (u16)nb, write, buf, bytes);
+        } else {
+            kmutex_lock(&s_bounce_lock);
+            if (write) memcpy(s_bounce, buf, bytes);
+            ok = ahci_cmd(d, write ? ATA_CMD_WRITE_DMA_EX : ATA_CMD_READ_DMA_EX,
+                          lba, (u16)nb, write, s_bounce, bytes);
+            if (ok && !write) ok = disk_copy_out(buf, s_bounce, bytes);
+            kmutex_unlock(&s_bounce_lock);
+        }
         lba += nb;
         count -= nb;
         buf += bytes;
     }
-    if (pin) vm_unpin(pin);
-    kmutex_unlock(&s_lock);
+    if (pin && !d->dma_unstopped) vm_unpin(pin);
+    kmutex_unlock(&d->lock);
     return ok;
 }
 
@@ -300,9 +461,9 @@ static int ahci_flush_cb(void *ctx)
 {
     AhciDisk *d = (AhciDisk *)ctx;
     if (!d->present) return 0;
-    kmutex_lock(&s_lock);
+    kmutex_lock(&d->lock);
     int ok = ahci_cmd(d, ATA_CMD_FLUSH_EX, 0, 0, 0, NULL, 0);
-    kmutex_unlock(&s_lock);
+    kmutex_unlock(&d->lock);
     return ok;
 }
 
@@ -380,9 +541,10 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
 
         memset(s_bounce, 0, 512);
         if (!ahci_cmd(d, ATA_CMD_IDENTIFY, 0, 1, 0, s_bounce, 512)) {
-            port_stop(pr);
-            page_free(clb);
-            page_free(ctbl);
+            if (port_stop(pr)) {
+                page_free(clb);
+                page_free(ctbl);
+            }
             continue;
         }
         const u16 *id = (const u16 *)s_bounce;
@@ -406,9 +568,10 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
             if (wsec * 2u == 4096u) bs = 4096u;
         }
         if (nsec == 0) {
-            port_stop(pr);
-            page_free(clb);
-            page_free(ctbl);
+            if (port_stop(pr)) {
+                page_free(clb);
+                page_free(ctbl);
+            }
             continue;
         }
         d->dev.present = 1;

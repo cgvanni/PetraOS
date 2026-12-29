@@ -1,6 +1,6 @@
-/* exfat.c -- the file system: exFAT volume on NVMe/SATA/USB (strictly requiring
- * a single volume labeled "PETRAOS"), after Microsoft's "exFAT file system
- * specification".
+/* exfat.c -- the file system: exFAT volume on NVMe/SATA/USB (selecting the
+ * boot disk's "PETRAOS" volume when multiple are present, or refusing if
+ * ambiguous), after Microsoft's "exFAT file system specification".
  *
  * On-disk layout (offsets in sectors from the start of the volume):
  *   0..11   main boot region: boot sector, 8 extended boot sectors, OEM
@@ -120,10 +120,13 @@ typedef struct Vol {
     u64 bitmap;                 /* byte offset of the allocation bitmap */
     u32 free, hint;             /* free clusters; where allocation searches start */
     u16 vflags;                 /* VolumeFlags from boot sector offset 106 */
-    int dirty;                  /* 1 if VolumeDirty (bit 1) is currently set on disk */
-    u8  dirty_at_mount;         /* 1 if VolumeDirty was already set at mount (never clear) */
+    u32 vol_serial;             /* VolumeSerialNumber from boot sector offset 100 */
+    int dirty;                  /* 1 = set on disk, 0 = clean, -1 = unknown (force rewrite) */
+    u8  dirty_at_mount;         /* 1 if VolumeDirty was set at mount or a flush failed (never clear) */
     u8  ro_fault;               /* 1 if a FAT/bitmap page was poisoned: refuse new allocs */
     u8  poisoned_meta_or_data;  /* 1 if any FAT/bitmap or dcache page was poisoned: hold dir pages & fail sync */
+    u8  unflushed_writes;       /* 1 if any blk_write() ran since the last completed blk_flush() */
+    u8  unflushed_data_alloc;   /* 1 if a data or FAT/bitmap write ran since the last completed blk_flush() */
     char label[12];
 } Vol;
 
@@ -145,6 +148,8 @@ static int disk_select(int index);
 static int blk_read(u64 lba, u64 count, void *buf);
 static int blk_write(u64 lba, u64 count, const void *buf);
 static int blk_flush(void);
+static int blk_flush_barrier(void);
+static int blk_flush_data_barrier(void);
 
 static u32 clsize(void) { return 1u << V.cshift; }
 static int cl_ok(u32 c) { return c >= 2 && c - 2 < V.count; }
@@ -153,15 +158,23 @@ static u32 ncl(u64 bytes) { return (u32)((bytes + clsize() - 1) >> V.cshift); }
 
 /* ------------------------------------------------------------ disk access */
 
-/* Whole sectors at a volume byte offset. */
-static int dev_rw(int write, u64 pos, u64 len, void *buf)
+/* Whole sectors at a volume byte offset. dir_meta == 1 for directory-entry
+   page writeback so unflushed_data_alloc tracks only file data and FAT/bitmap. */
+static int dev_rw_ex(int write, u64 pos, u64 len, void *buf, int dir_meta)
 {
     u32 bs = g_disk.block_size;
     if (!g_disk.present || !bs) return 0;
     if (pos > V.bytes || len > V.bytes - pos) return 0;
     if (((V.off + pos) % bs) != 0 || (len % bs) != 0) return 0;
     u64 lba = (V.off + pos) / bs;
-    return write ? blk_write(lba, len / bs, buf) : blk_read(lba, len / bs, buf);
+    if (!write) return blk_read(lba, len / bs, buf);
+    if (!dir_meta) V.unflushed_data_alloc = 1;
+    return blk_write(lba, len / bs, buf);
+}
+
+static int dev_rw(int write, u64 pos, u64 len, void *buf)
+{
+    return dev_rw_ex(write, pos, len, buf, 0);
 }
 
 /* ------------------------------------------------------------ metadata cache */
@@ -405,6 +418,7 @@ static int page_writeback(u32 i)
     if (!p->dirty) return 1;
     u32 spp = CPAGE >> V.sshift;
     u8 *base = mcache_ptr(i);
+    int dir_meta = !is_alloc_page(p->pos);
     for (u32 s = 0; s < spp;) {
         if (!(p->dirty >> s & 1)) {
             s++;
@@ -412,8 +426,8 @@ static int page_writeback(u32 i)
         }
         u32 e = s;
         while (e < spp && (p->dirty >> e & 1)) e++;
-        if (!dev_rw(1, p->pos + ((u64)s << V.sshift), (u64)(e - s) << V.sshift,
-                    base + (s << V.sshift))) {
+        if (!dev_rw_ex(1, p->pos + ((u64)s << V.sshift), (u64)(e - s) << V.sshift,
+                       base + (s << V.sshift), dir_meta)) {
             p->fail_cnt++;
             if ((u32)p->fail_cnt >= MCACHE_MAX_FAILS) {
                 /* FS-3 / FS-4 / FS-5: ANY poisoned metadata page (FAT, bitmap, OR directory)
@@ -463,7 +477,13 @@ static int vol_set_dirty(int dirty)
     if (dirty) fl |= 2u;
     else       fl &= (u16)~2u;
     *(u16 *)(g_scratch + 106) = fl;
-    if (!dev_rw(1, 0, S, g_scratch) || !blk_flush()) return 0;
+    if (!dev_rw(1, 0, S, g_scratch)) return 0;
+    if (!blk_flush()) {
+        /* Sector 0 write may have reached media while flush failed: treat on-disk
+           VolumeDirty state as unknown so a subsequent vol_set_dirty(1) rewrites. */
+        V.dirty = -1;
+        return 0;
+    }
     V.vflags = fl;
     V.dirty = dirty;
     return 1;
@@ -492,19 +512,19 @@ static int cache_flush_kind(int alloc_only)
 }
 
 /* Ordered metadata flush for growth / creation:
-   1. Flush all dirty FAT and Allocation Bitmap pages first. If power is lost
-      after step 1, newly allocated clusters are marked used in the bitmap and
-      linked in the FAT, but no directory entry references them yet (harmless
-      leaked clusters, no cross-linking; detectable via VolumeDirty = 1).
-   2. Flush all dirty Directory pages second. If power is lost after step 2,
-      every directory entry points only to clusters whose data, FAT chain and
-      bitmap bits are already on disk. */
+   1. Flush all dirty file data (dcache) and dirty FAT / Allocation Bitmap pages.
+   2. If any directory pages are dirty and any data or FAT/bitmap writes are
+      unflushed in the drive's write cache, issue blk_flush_data_barrier() so the
+      drive cannot reorder directory entries ahead of the data, FAT, or bitmap.
+   3. Flush all dirty Directory pages. */
 static int dcache_flush(void);
 
 static int cache_flush(void)
 {
     if (!dcache_flush()) return 0;
     if (!cache_flush_kind(1)) return 0;
+    if (!g_mcache_dirty_cnt) return 1;
+    if (!blk_flush_data_barrier()) return 0;
     return cache_flush_kind(0);
 }
 
@@ -527,9 +547,11 @@ static int mcache_evict(u32 v)
     if (v >= g_mcache_pages || g_cp[v].poisoned) return 0;
     if (g_cp[v].valid && g_cp[v].dirty) {
         /* Preserve write order on eviction: never write a dirty directory
-           page before dirty file data or FAT/bitmap pages that describe its clusters,
-           or after any FAT/bitmap or data page has been poisoned. */
-        if (!is_alloc_page(g_cp[v].pos) && (V.poisoned_meta_or_data || !dcache_flush() || !cache_flush_kind(1))) return 0;
+           page before dirty file data or FAT/bitmap pages that describe its clusters
+           are flushed to media, or after any FAT/bitmap or data page has been poisoned. */
+        if (!is_alloc_page(g_cp[v].pos) &&
+            (V.poisoned_meta_or_data || !dcache_flush() || !cache_flush_kind(1) || !blk_flush_data_barrier()))
+            return 0;
         if (!page_writeback(v)) return 0;
     }
     g_cp[v].valid = 0;
@@ -656,7 +678,8 @@ static int data_rw(int write, u64 pos, u64 len, void *buf)
                     u64 b = p0 + CPAGE < end ? p0 + CPAGE : end;
                     memcpy(mcache_ptr(idx) + (a - p0), (u8 *)buf + (a - pos), b - a);
                 } else if (p->dirty) {
-                    if (!is_alloc_page(p->pos) && (V.poisoned_meta_or_data || !cache_flush_kind(1)))
+                    if (!is_alloc_page(p->pos) &&
+                        (V.poisoned_meta_or_data || !dcache_flush() || !cache_flush_kind(1) || !blk_flush_data_barrier()))
                         return 0;
                     if (p->dirty && !page_writeback(idx))
                         return 0;
@@ -1538,31 +1561,45 @@ static Node *node_find(u64 key)
 #define MAX_DISKS 24
 static u8 s_disk_has_ntfs[MAX_DISKS];
 
+/* Returns 1 = exFAT, 0 = other valid signature, -1 = read error. */
 static int is_exfat_dev(int disk_idx, u64 lba)
 {
     const DiskDev *d = disk_get(disk_idx);
-    if (!d || !d->dev.present || !d->dev.block_size || lba >= d->dev.nblocks) return 0;
-    if (lba > (~0ull / d->dev.block_size)) return 0;
+    if (!d || !d->dev.present || !d->dev.block_size || lba >= d->dev.nblocks) return -1;
+    if (lba > (~0ull / d->dev.block_size)) return -1;
     char sig[8];
     if (!fs_dev_read_bytes(disk_idx, d->dev.block_size, d->dev.nblocks,
                            lba * (u64)d->dev.block_size + 3u, sig, 8, g_scratch))
-        return 0;
+        return -1;
     if (memcmp(sig, "NTFS    ", 8) == 0 && disk_idx >= 0 && disk_idx < MAX_DISKS)
         s_disk_has_ntfs[disk_idx] = 1;
-    return memcmp(sig, "EXFAT   ", 8) == 0;
+    return memcmp(sig, "EXFAT   ", 8) == 0 ? 1 : 0;
 }
 
-/* Enumerate all exFAT candidate ranges (lba, len) on disk `disk_idx`. */
-static int find_volumes(int disk_idx, FsPart *out, int max)
+/* Scan partitions on `disk_idx` once (sharing fs_scan_partitions_ex for both
+   boot-disk matching and exFAT candidate discovery). */
+static int scan_disk_exfat(int disk_idx, FsPart *out, int max, int *is_boot_out, int *scan_err_out)
 {
     if (disk_idx >= 0 && disk_idx < MAX_DISKS)
         s_disk_has_ntfs[disk_idx] = 0;
     FsPart all[16];
-    int np = fs_scan_partitions(disk_idx, all, (int)ARRAY_LEN(all), g_scratch);
+    FsDiskTable tbl;
+    int np = fs_scan_partitions_ex(disk_idx, all, (int)ARRAY_LEN(all), g_scratch, &tbl);
+    if (scan_err_out) *scan_err_out = tbl.read_err ? 1 : 0;
+    if (is_boot_out) {
+        *is_boot_out = (g_boot.boot_part_type == 1u || g_boot.boot_part_type == 2u)
+            ? fs_table_matches_boot_part(&tbl, all, np, g_boot.boot_part_type,
+                                         g_boot.boot_part_sig, g_boot.boot_part_lba, g_boot.boot_part_len)
+            : 0;
+    }
     int nc = 0;
     for (int k = 0; k < np && nc < max; k++) {
-        if (is_exfat_dev(disk_idx, all[k].lba))
+        int ex = is_exfat_dev(disk_idx, all[k].lba);
+        if (ex < 0) {
+            if (scan_err_out) *scan_err_out = 1;
+        } else if (ex > 0) {
             out[nc++] = all[k];
+        }
     }
     return nc;
 }
@@ -1615,7 +1652,7 @@ static const char *mount_range(u64 lba, u64 len)
        sectors/cluster, 110 NumberOfFats. */
     u64 vlen = G64(b + 72);
     u32 fatoff = G32(b + 80), fatlen = G32(b + 84), heap = G32(b + 88), count = G32(b + 92);
-    u32 root = G32(b + 96), flags = G16(b + 106), ss = b[108], cs = b[109], nfats = b[110];
+    u32 root = G32(b + 96), serial = G32(b + 100), flags = G16(b + 106), ss = b[108], cs = b[109], nfats = b[110];
     if (ss < 9 || ss > 12 || cs > 25 - ss || (1u << ss) < bs || (nfats != 1 && nfats != 2) ||
         b[105] != 1 || b[510] != 0x55 || b[511] != 0xAA)
         return "exFAT volume: unsupported boot sector";
@@ -1650,7 +1687,7 @@ static const char *mount_range(u64 lba, u64 len)
     nv.sshift = ss; nv.cshift = ss + cs;
     nv.fat = (fatoff + (u64)(nfats == 2 && (flags & 1)) * fatlen) * S;
     nv.fat_bytes = ((u64)count + 2) * 4; nv.bm_bytes = ((u64)count + 7) / 8;
-    nv.heap = heap * S; nv.count = count; nv.root = root;
+    nv.heap = heap * S; nv.count = count; nv.root = root; nv.vol_serial = serial;
     nv.vflags = (u16)flags; nv.dirty = (flags & 2u) != 0; nv.dirty_at_mount = (u8)nv.dirty; nv.ro_fault = 0;
 
     const char *err = NULL;
@@ -1832,6 +1869,7 @@ static int blk_write(u64 lba, u64 count, const void *buf)
     if (count == 0 || lba < V.part_lba || count > V.part_sectors ||
         lba - V.part_lba > V.part_sectors - count)
         return 0;
+    V.unflushed_writes = 1;
     u64 p0 = g_perf_on ? perf_now() : 0;
     int r = d->write(d->ctx, lba, count, buf);
     if (p0) perf_disk(1, count * d->dev.block_size, perf_now() - p0);
@@ -1846,7 +1884,31 @@ static int blk_flush(void)
     u64 p0 = g_perf_on ? perf_now() : 0;
     int r = d->flush(d->ctx);
     if (p0) perf_disk(2, 0, perf_now() - p0);
+    if (r) {
+        V.unflushed_writes = 0;
+        V.unflushed_data_alloc = 0;
+    } else {
+        /* A failed flush may have lost cached writes whose RAM pages are already
+           clean; never clear VolumeDirty for the remainder of this mount. */
+        V.dirty_at_mount = 1;
+    }
     return r;
+}
+
+/* Flush the drive's write cache only if at least one block write occurred since
+   the last completed flush. */
+static int blk_flush_barrier(void)
+{
+    if (!V.unflushed_writes) return 1;
+    return blk_flush();
+}
+
+/* Flush the drive's write cache only if file data or FAT/bitmap writes occurred
+   since the last completed flush (avoids directory-to-directory flushes). */
+static int blk_flush_data_barrier(void)
+{
+    if (!V.unflushed_data_alloc) return 1;
+    return blk_flush();
 }
 
 static void exfat_free_bufs(void)
@@ -1865,11 +1927,64 @@ typedef struct PetraMatch {
     int disk_idx;
     u64 lba;
     u64 len;
+    u32 vol_serial;
 } PetraMatch;
 
-/* Scan ALL present disks and partitions read-only for volumes labeled "PETRAOS".
- * Safety gate: ONLY mount when total_matches == 1. If > 1, warn loudly and
- * refuse to mount any of them so an internal drive can never be overwritten.
+typedef struct MountChoiceInput {
+    u8  boot_part_type;         /* 0 = unknown, 1 = MBR, 2 = GPT */
+    int boot_disk_matches;      /* number of disks matching boot partition ID */
+    int boot_scan_err;          /* 1 if boot disk had a read or exFAT validation error */
+    int total_matches;          /* total PETRAOS volumes across all disks */
+    int on_boot_total;          /* PETRAOS volumes on the unique boot disk */
+    int on_boot_idx;            /* matches[] index of the boot disk's PETRAOS volume */
+} MountChoiceInput;
+
+static int s_prev_c_mounted;
+static u32 s_prev_c_serial;
+
+/* Pure mount-selection policy (RULES.md 3.1). Returns index into matches[],
+   or -1 with *reason_out explaining why mounting is refused. */
+static int exfat_choose_mount(const MountChoiceInput *in, const char **reason_out)
+{
+    if (in->total_matches == 0) {
+        if (reason_out) *reason_out = "no exFAT volume labeled \"PETRAOS\"";
+        return -1;
+    }
+    if (in->boot_part_type != 0) {
+        if (in->boot_disk_matches > 1) {
+            if (reason_out) *reason_out = "duplicate boot partition ID across disks";
+            return -1;
+        }
+        if (in->boot_disk_matches == 0) {
+            if (reason_out) *reason_out = "boot disk not present";
+            return -1;
+        }
+        if (in->on_boot_total == 1 && in->on_boot_idx >= 0)
+            return in->on_boot_idx;
+        if (in->on_boot_total > 1) {
+            if (reason_out) *reason_out = "boot disk has multiple PETRAOS volumes";
+            return -1;
+        }
+        /* Boot disk has 0 PETRAOS volumes: fall back to "the only other one" ONLY
+           if scanning the boot disk succeeded cleanly without read/exFAT errors. */
+        if (in->boot_scan_err) {
+            if (reason_out) *reason_out = "boot disk scan had I/O or exFAT error";
+            return -1;
+        }
+        if (in->total_matches == 1)
+            return 0;
+        if (reason_out) *reason_out = "boot disk has no PETRAOS volume";
+        return -1;
+    }
+    /* Unknown boot partition ID (e.g., QEMU VVFAT or firmware without Hard Drive DP). */
+    if (in->total_matches == 1)
+        return 0;
+    if (reason_out) *reason_out = "boot disk not identified";
+    return -1;
+}
+
+/* Scan ALL present disks and partitions read-only for volumes labeled "PETRAOS",
+ * sharing one GPT/MBR scan per disk for both boot-disk matching and exFAT probing.
  * Caller must hold g_fs. */
 static int exfat_try_mount_locked(const char **err_out)
 {
@@ -1888,65 +2003,107 @@ static int exfat_try_mount_locked(const char **err_out)
         return 0;
     }
 
+    int boot_disk = -1;
+    int boot_disk_matches = 0;
+    int boot_scan_err = 0;
     PetraMatch matches[16];
     int nmatches = 0, total_matches = 0;
+    int on_boot_idx = -1, on_boot_total = 0;
 
     for (int i = 0; i < s_nall_disks; i++) {
         if (!s_all_disks[i].dev.present) continue;
         FsPart cands[16];
-        int nc = find_volumes(i, cands, (int)ARRAY_LEN(cands));
+        int is_boot = 0, scan_err = 0;
+        int nc = scan_disk_exfat(i, cands, (int)ARRAY_LEN(cands), &is_boot, &scan_err);
+        if (is_boot) {
+            boot_disk = i;
+            boot_disk_matches++;
+            if (scan_err) boot_scan_err = 1;
+        }
         if (!nc) continue;
         disk_select(i);
         for (int k = 0; k < nc; k++) {
             const char *merr = mount_range(cands[k].lba, cands[k].len);
-            if (!merr && kstricmp(V.label, "PETRAOS") == 0) {
+            if (merr) {
+                if (is_boot) boot_scan_err = 1;
+                continue;
+            }
+            if (kstricmp(V.label, "PETRAOS") == 0) {
+                int idx = -1;
                 if (nmatches < (int)ARRAY_LEN(matches)) {
+                    idx = nmatches;
                     matches[nmatches].disk_idx = i;
                     matches[nmatches].lba = cands[k].lba;
                     matches[nmatches].len = cands[k].len;
+                    matches[nmatches].vol_serial = V.vol_serial;
                     nmatches++;
                 }
                 total_matches++;
+                if (is_boot) {
+                    if (on_boot_total == 0) on_boot_idx = idx;
+                    on_boot_total++;
+                }
             }
         }
     }
+    if (boot_disk_matches > 1)
+        boot_disk = -1;
 
-    if (total_matches == 0) {
-        cache_drop();
-        memset(&V, 0, sizeof V);
-        disk_select(-1);
-        exfat_free_bufs();
-        if (err_out) *err_out = "no exFAT volume labeled \"PETRAOS\"";
-        return 0;
+    MountChoiceInput cin;
+    cin.boot_part_type    = g_boot.boot_part_type;
+    cin.boot_disk_matches = boot_disk_matches;
+    cin.boot_scan_err     = boot_scan_err;
+    cin.total_matches     = total_matches;
+    cin.on_boot_total     = (boot_disk_matches == 1) ? on_boot_total : 0;
+    cin.on_boot_idx       = (boot_disk_matches == 1) ? on_boot_idx : -1;
+
+    const char *reason = NULL;
+    int chosen = exfat_choose_mount(&cin, &reason);
+
+    /* After C: was detached, refuse to silently switch to a different volume
+       when boot_part_type was unknown (or if vol_serial changed on a non-boot disk). */
+    if (chosen >= 0 && s_prev_c_mounted && matches[chosen].vol_serial != s_prev_c_serial &&
+        !(boot_disk_matches == 1 && matches[chosen].disk_idx == boot_disk)) {
+        chosen = -1;
+        reason = "refusing to switch C: to a different volume after detach";
     }
 
-    if (total_matches > 1) {
+    if (chosen < 0) {
         cache_drop();
         memset(&V, 0, sizeof V);
         disk_select(-1);
         exfat_free_bufs();
-        kprintf("disk: WARNING: %d volumes labeled \"PETRAOS\" found -- REFUSING to mount any!\n",
-                total_matches);
-        for (int m = 0; m < nmatches; m++) {
-            const DiskDev *d = disk_get(matches[m].disk_idx);
-            kprintf("disk:   conflict #%d: %s (%s) \"%s\" LBA %llu (%llu sectors)\n",
-                    m + 1, d ? d->name : "?", d ? d->loc : "?",
-                    d ? d->dev.model : "?", matches[m].lba, matches[m].len);
+        if (total_matches > 0) {
+            kprintf("disk: WARNING: %d volume(s) labeled \"PETRAOS\" found (%s) -- REFUSING to mount any\n",
+                    total_matches, reason ? reason : "ambiguous");
+            for (int m = 0; m < nmatches; m++) {
+                const DiskDev *d = disk_get(matches[m].disk_idx);
+                kprintf("disk:   conflict #%d: %s (%s) \"%s\" LBA %llu (%llu sectors)%s\n",
+                        m + 1, d ? d->name : "?", d ? d->loc : "?",
+                        d ? d->dev.model : "?", matches[m].lba, matches[m].len,
+                        (boot_disk_matches == 1 && matches[m].disk_idx == boot_disk) ? " [boot disk]" : "");
+            }
         }
-        if (err_out) *err_out = "multiple PETRAOS volumes found (refused to mount)";
+        if (err_out) *err_out = reason ? reason : "refused to mount PETRAOS";
         return 0;
     }
 
-    /* Exactly 1 match: always drop cache, select that disk, and re-run mount_range()
+    if (total_matches > 1 && boot_disk_matches == 1) {
+        const DiskDev *bd = disk_get(boot_disk);
+        kprintf("disk: %d PETRAOS volumes found; selecting boot disk %s (%s)\n",
+                total_matches, bd ? bd->name : "?", bd ? bd->loc : "?");
+    }
+
+    /* Always drop cache, select the chosen disk, and re-run mount_range()
        so V, g_upcase, and g_cp are guaranteed to come from the matched PETRAOS volume. */
     cache_drop();
     memset(&V, 0, sizeof V);
-    if (!disk_select(matches[0].disk_idx)) {
+    if (!disk_select(matches[chosen].disk_idx)) {
         exfat_free_bufs();
         if (err_out) *err_out = "PETRAOS disk went offline";
         return 0;
     }
-    const char *merr = mount_range(matches[0].lba, matches[0].len);
+    const char *merr = mount_range(matches[chosen].lba, matches[chosen].len);
     if (merr || kstricmp(V.label, "PETRAOS") != 0) {
         cache_drop();
         memset(&V, 0, sizeof V);
@@ -1959,6 +2116,8 @@ static int exfat_try_mount_locked(const char **err_out)
     if (V.dirty_at_mount)
         kprintf("exfat: the volume was not closed before (its VolumeDirty flag is set)\n");
     g_mounted = 1;
+    s_prev_c_mounted = 1;
+    s_prev_c_serial = V.vol_serial;
     dcache_alloc();
     if (err_out) *err_out = NULL;
     return 1;
@@ -2176,21 +2335,18 @@ static i64 fs_commit_locked(i64 r)
 {
     if (g_mounted) {
         int meta_ok = 1;
-        int need_blk = 0;
         if (g_dcache_dirty_cnt) {
             if (!dcache_flush()) { meta_ok = 0; if (r >= 0) r = FS_EIO; }
-            need_blk = 1;
         }
         if (cache_is_dirty()) {
             if (!cache_flush()) { meta_ok = 0; if (r >= 0) r = FS_EIO; }
-            need_blk = 1;
         }
         if (V.ro_fault || V.poisoned_meta_or_data) {
             meta_ok = 0;
             if (r >= 0) r = FS_EIO;
         }
-        if (meta_ok && !any_dirty_node() && (need_blk || (V.dirty && !V.dirty_at_mount))) {
-            int blk_ok = blk_flush();
+        if (meta_ok && !any_dirty_node() && (V.unflushed_writes || (V.dirty && !V.dirty_at_mount))) {
+            int blk_ok = blk_flush_barrier();
             if (!blk_ok) {
                 if (r >= 0) r = FS_EIO;
             } else if (V.dirty && !V.dirty_at_mount) {
@@ -2244,7 +2400,7 @@ static int node_shrink_ordered(Node *nd, u64 new_size)
     Stream old_data = e->data;
     if (!vol_set_dirty(1)) return FS_EIO;
     /* Flush any buffered file data and pending FAT/bitmap allocations first. */
-    if (!dcache_flush() || !cache_flush_kind(1) || !blk_flush()) return FS_EIO;
+    if (!dcache_flush() || !cache_flush_kind(1) || !blk_flush_barrier()) return FS_EIO;
     e->data.size = new_size;
     if (e->valid > new_size) e->valid = new_size;
     if (want == 0) {
@@ -2256,7 +2412,7 @@ static int node_shrink_ordered(Node *nd, u64 new_size)
     int r = entry_store(e, 1);
     if (r) return r;
     nd->dirty = 0;
-    if (!cache_flush_kind(0) || !blk_flush()) return FS_EIO;
+    if (!cache_flush_kind(0) || !blk_flush_barrier()) return FS_EIO;
     if (want < have) {
         r = stream_shrink(&old_data, have, want);
         if (r) return r;
@@ -2264,7 +2420,7 @@ static int node_shrink_ordered(Node *nd, u64 new_size)
             e->data.cur_clus = 0;
             if (e->data.ext) e->data.ext->count = 0;
         }
-        if (!cache_flush_kind(1) || !blk_flush()) return FS_EIO;
+        if (!cache_flush_kind(1) || !blk_flush_barrier()) return FS_EIO;
     }
     return FS_OK;
 }
@@ -2386,8 +2542,8 @@ void fs_close(FsFile *f)
         if (nd->refs == 1 && nd->delete_on_close && !nd->dead && g_mounted && g_disk.present &&
             !V.ro_fault && !V.poisoned_meta_or_data) {
             nd->dirty = 0;
-            if (vol_set_dirty(1) && dcache_flush() && cache_flush_kind(1) && blk_flush()) {
-                if (set_delete(&nd->e) == FS_OK && cache_flush_kind(0) && blk_flush()) {
+            if (vol_set_dirty(1) && dcache_flush() && cache_flush_kind(1) && blk_flush_barrier()) {
+                if (set_delete(&nd->e) == FS_OK && cache_flush_kind(0) && blk_flush_barrier()) {
                     stream_shrink(&nd->e.data, ncl(nd->e.data.size), 0);
                     fs_commit_locked(FS_OK);
                 }
@@ -2404,10 +2560,10 @@ void fs_close(FsFile *f)
         }
         /* Commit deferred metadata (Finding 13) before dropping the handle:
            entry_store (RAM metadata cache) -> dcache_flush -> FAT/Bitmap ->
-           Directory -> blk_flush -> clear VolumeDirty if no other open file
-           has deferred metadata. */
+           barrier flush -> Directory -> blk_flush -> clear VolumeDirty if no
+           other open file has deferred metadata. */
         if (g_mounted && g_disk.present && !nd->dead && !V.ro_fault && !V.poisoned_meta_or_data &&
-            (nd->dirty || (nd->refs == 1 && (cache_is_dirty() || g_dcache_dirty_cnt)))) {
+            (nd->dirty || (nd->refs == 1 && (cache_is_dirty() || g_dcache_dirty_cnt || V.unflushed_writes)))) {
             int ok = 1, was_dirty = nd->dirty;
             if (was_dirty) {
                 if (entry_store(&nd->e, 0) == FS_OK) nd->dirty = 0;
@@ -2421,7 +2577,7 @@ void fs_close(FsFile *f)
                 ok = 0;
                 kprintf("exfat: fs_close: cache_flush failed (key=%llu)\n", nd->e.key);
             } else if (ok && !any_dirty_node()) {
-                if (!blk_flush()) { ok = 0; kprintf("exfat: fs_close: blk_flush failed (key=%llu)\n", nd->e.key); }
+                if (!blk_flush_barrier()) { ok = 0; kprintf("exfat: fs_close: blk_flush failed (key=%llu)\n", nd->e.key); }
                 else if (V.dirty && !V.dirty_at_mount) vol_set_dirty(0);
             }
             if (!ok && nd->refs == 1) V.dirty_at_mount = 1;
@@ -2620,14 +2776,14 @@ int fs_remove(const char *path)
     if (!r && (e.attr & FS_ATTR_DIR)) r = dir_empty(&e.data);
     if (r) return (int)fs_end_ro(r);
     if (!vol_set_dirty(1)) return (int)fs_end(FS_EIO);
-    if (!dcache_flush() || !cache_flush_kind(1) || !blk_flush()) return (int)fs_end(FS_EIO);
+    if (!dcache_flush() || !cache_flush_kind(1) || !blk_flush_barrier()) return (int)fs_end(FS_EIO);
     u32 rm_dir_first = (e.attr & FS_ATTR_DIR) ? e.data.first : 0;
     r = set_delete(&e);
     if (!r && rm_dir_first) {
         dent_inval_dir(rm_dir_first);
         dfree_inval_dir(rm_dir_first);
     }
-    if (!r && (!cache_flush_kind(0) || !blk_flush())) r = FS_EIO;
+    if (!r && (!cache_flush_kind(0) || !blk_flush_barrier())) r = FS_EIO;
     if (!r) r = stream_shrink(&e.data, ncl(e.data.size), 0);
     return (int)fs_end(r);
 }
@@ -2673,7 +2829,7 @@ int fs_rename(const char *from, const char *to)
     if ((r = dir_alloc(&dir, nc, &idx)) == 0 && (r = store_set(&dir.data, idx, set, nc)) == 0) {
         dfree_set(dir.data.first, idx + nc);
         dent_put(dir.data.first, name_hash(name, n), n, idx);
-        if (!cache_flush() || !blk_flush()) r = FS_EIO;
+        if (!cache_flush() || !blk_flush_barrier()) r = FS_EIO;
         else r = set_delete(&src);
     }
     return (int)fs_end(r);
@@ -2683,7 +2839,7 @@ int fs_sync(void)
 {
     if (!fs_begin()) return FS_ENODEV;
     int ok = !V.ro_fault && !V.poisoned_meta_or_data &&
-             dcache_flush() && flush_dirty_nodes_to_cache(1) && cache_flush() && blk_flush() &&
+             dcache_flush() && flush_dirty_nodes_to_cache(1) && cache_flush() && blk_flush_barrier() &&
              !V.ro_fault && !V.poisoned_meta_or_data;
     if (ok && V.dirty && !V.dirty_at_mount) ok = vol_set_dirty(0);
     kmutex_unlock(&g_fs);

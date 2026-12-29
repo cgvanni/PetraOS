@@ -25,6 +25,7 @@ static EFI_SYSTEM_TABLE  *g_st;
 static EFI_BOOT_SERVICES *g_bs;
 
 static const EFI_GUID g_loaded_image_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+static const EFI_GUID g_devpath_guid      = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static const EFI_GUID g_sfs_guid          = EFI_SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
 static const EFI_GUID g_gop_guid          = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 /* Configuration table entries: ACPI 2.0+ (XSDT) and ACPI 1.0 (RSDT) root pointers. */
@@ -646,6 +647,36 @@ EFI_STATUS efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     return boot(image, st, li, base);
 }
 
+/* Extract the Hard Drive Media Device Path node (GPT Partition GUID or MBR
+   disk signature + partition range) from `device` (li->DeviceHandle) into g_boot. */
+static void read_boot_part(EFI_HANDLE device)
+{
+    EFI_DEVICE_PATH_PROTOCOL *dp = NULL;
+    if (!device || EFI_ERROR(g_bs->HandleProtocol(device, &g_devpath_guid, (void **)&dp)) || !dp)
+        return;
+    const u8 *p = (const u8 *)dp;
+    for (int step = 0; step < 64; step++) {
+        u8 type = p[0], sub = p[1];
+        u16 len = (u16)p[2] | ((u16)p[3] << 8);
+        if (len < sizeof(EFI_DEVICE_PATH_PROTOCOL))
+            break;
+        if (type == EFI_DP_TYPE_END && sub == EFI_DP_SUBTYPE_END_ENTIRE)
+            break;
+        if (type == EFI_DP_TYPE_MEDIA && sub == EFI_DP_SUBTYPE_HARDDRIVE &&
+            len >= sizeof(EFI_HARDDRIVE_DEVICE_PATH)) {
+            EFI_HARDDRIVE_DEVICE_PATH hd;
+            memcpy(&hd, p, sizeof hd);
+            if (hd.SignatureType == EFI_HD_SIG_MBR || hd.SignatureType == EFI_HD_SIG_GUID) {
+                g_boot.boot_part_type = hd.SignatureType;
+                g_boot.boot_part_lba  = hd.PartitionStart;
+                g_boot.boot_part_len  = hd.PartitionSize;
+                memcpy(g_boot.boot_part_sig, hd.Signature, sizeof g_boot.boot_part_sig);
+            }
+        }
+        p += len;
+    }
+}
+
 static EFI_STATUS boot(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, EFI_LOADED_IMAGE_PROTOCOL *li, u64 base)
 {
     EFI_STATUS s;
@@ -655,6 +686,7 @@ static EFI_STATUS boot(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, EFI_LOADED_IMAGE_
     g_boot.kernel_base = base;
     g_boot.kernel_size = li->ImageSize;
     g_boot.acpi_rsdp = find_rsdp();
+    read_boot_part(li->DeviceHandle);
 
     setup_framebuffer();
     screen_begin();

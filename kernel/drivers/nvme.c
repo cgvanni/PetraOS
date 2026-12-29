@@ -12,7 +12,7 @@
  *
  * Each namespace is registered via disk_register(). exfat.c probes all
  * discovered NVMe/SATA/USB disks read-only via disk_read_dev() and mounts
- * read-write only when a single exFAT volume labeled "PETRAOS" is found, so
+ * read-write only the selected "PETRAOS" volume (RULES.md 3.1), so
  * non-PetraOS drives (e.g. a main Windows/Linux OS SSD) are never written to.
  */
 #include "disk.h"
@@ -33,7 +33,12 @@ BlockDev g_disk;
 #define NSLOTS         8            /* I/O commands in flight per controller    */
 #define BOUNCE_PAGES   64           /* 256 KB per command through the bounce buffer */
 #define MAX_XFER       (2u << 20)   /* bytes per command: one PRP list page (512 entries) covers it */
-#define CMD_TIMEOUT    (5 * HZ)
+#define ADMIN_TIMEOUT  (15 * HZ)    /* admin commands (Identify, Create Q) */
+#define IO_TIMEOUT     (30 * HZ)    /* I/O read / write commands */
+#define FLUSH_TIMEOUT  (60 * HZ)    /* NVMe Flush (write cache commit to NAND) */
+#define ABORT_TIMEOUT  (5 * HZ)     /* bounded wait for Admin Abort + I/O drain */
+#define NVME_MAX_RESETS 4u          /* retire controller after this many resets in NVME_RESET_WIN */
+#define NVME_RESET_WIN  (300 * HZ)  /* 5-minute reset budget window */
 #define POLL_US        1000         /* without an interrupt: busy-poll this long, then a tick */
 
 typedef struct Queue {
@@ -57,8 +62,13 @@ typedef struct NvmeCtrl {
     u64          max_xfer;          /* bytes per command (MDTS, MAX_XFER) */
     u64          max_bounce;        /* bytes per command through the bounce buffer */
     u64          ready_timeout;     /* ticks, from CAP.TO               */
+    u32          stride;            /* doorbell stride in bytes         */
+    u16          qsize;             /* entries per queue                */
     u32          nslots;
+    u32          resets;
+    u64          reset_win_start;
     int          dead;
+    u8           dma_unstopped;     /* 1 if controller did not confirm CSTS.RDY == 0 on fail */
     int          vector;
     u64          irqs;
     char         model[44];
@@ -104,12 +114,17 @@ static int wait_ready(NvmeCtrl *c, u32 want, u64 timeout)
 }
 
 /* A command did not complete in time: disable the controller (which stops
-   its DMA) and never use its queues again. */
+   its DMA) and never use its queues again. If CSTS.RDY == 0 is not confirmed,
+   also clear PCI Bus Master and mark dma_unstopped so callers do not unpin
+   pages that might still be targeted by DMA. */
 static void ctrl_fail(NvmeCtrl *c)
 {
     c->dead = 1;
     wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
-    wait_ready(c, 0, c->ready_timeout);
+    if (!wait_ready(c, 0, c->ready_timeout)) {
+        pci_enable_mem(&c->pci);
+        c->dma_unstopped = 1;
+    }
     kprintf("nvme: %s: command timeout -- controller disabled\n", c->model);
 }
 
@@ -154,39 +169,42 @@ static u32 cq_take(Queue *q)
 
 /* Wait until at least one command of q completes. With an interrupt the
    thread sleeps until it arrives; without one it polls for POLL_US, then a
-   tick at a time. 0 = no completion within CMD_TIMEOUT: the controller is
-   disabled. */
-static int cq_wait(NvmeCtrl *c, Queue *q)
+   tick at a time. Returns 1 if a completion was taken, 0 on timeout or
+   controller fatal / gone status. */
+static int cq_wait_to(NvmeCtrl *c, Queue *q, u64 timeout)
 {
     u64 poll_end = c->vector < 0 ? time_us() + POLL_US : 0;
-    u64 end = g_ticks + CMD_TIMEOUT;
+    u64 end = g_ticks + timeout;
     while (!cq_take(q)) {
         if (poll_end && time_us() < poll_end) {
             _mm_pause();
             continue;
         }
-        if (g_ticks > end) {
-            ctrl_fail(c);
+        u32 csts = rd32(c, REG_CSTS);
+        if (csts == 0xFFFFFFFFu || (csts & 2u))
             return 0;
-        }
+        if (g_ticks > end)
+            return 0;
         sched_sleep(q, 1);
     }
     return 1;
 }
 
-/* One command on q (slot 0), waited for. 1 = completed without error. */
-static int cmd_one(NvmeCtrl *c, Queue *q, u32 *cmd)
+/* One command on q (slot 0), waited for up to `timeout`.
+   Returns 1 = completed without error, 0 = completed with NVMe error status,
+   -1 = timed out or controller fatal/dead. */
+static int cmd_one_raw(NvmeCtrl *c, Queue *q, u32 *cmd, u64 timeout)
 {
-    if (c->dead) return 0;
+    if (c->dead) return -1;
     q->failed = 0;
     sq_put(q, 0, cmd);
     sq_ring(q);
     while (q->busy)
-        if (!cq_wait(c, q)) return 0;
-    return !q->failed;
+        if (!cq_wait_to(c, q, timeout)) return -1;
+    return q->failed ? 0 : 1;
 }
 
-static int admin_cmd(NvmeCtrl *c, u32 opcode, u32 nsid, u64 prp1, u32 dw10, u32 dw11)
+static int admin_cmd_raw(NvmeCtrl *c, u32 opcode, u32 nsid, u64 prp1, u32 dw10, u32 dw11, u64 timeout)
 {
     u32 cmd[16] = { 0 };
     cmd[0] = opcode;
@@ -195,7 +213,17 @@ static int admin_cmd(NvmeCtrl *c, u32 opcode, u32 nsid, u64 prp1, u32 dw10, u32 
     cmd[7] = (u32)(prp1 >> 32);
     cmd[10] = dw10;
     cmd[11] = dw11;
-    return cmd_one(c, &c->adm, cmd);
+    return cmd_one_raw(c, &c->adm, cmd, timeout);
+}
+
+static int admin_cmd(NvmeCtrl *c, u32 opcode, u32 nsid, u64 prp1, u32 dw10, u32 dw11)
+{
+    int r = admin_cmd_raw(c, opcode, nsid, prp1, dw10, dw11, ADMIN_TIMEOUT);
+    if (r < 0) {
+        ctrl_fail(c);
+        return 0;
+    }
+    return r;
 }
 
 static void queue_init(NvmeCtrl *c, Queue *q, u8 *sq, u8 *cq, u16 qid, u16 size, u32 stride)
@@ -208,6 +236,112 @@ static void queue_init(NvmeCtrl *c, Queue *q, u8 *sq, u8 *cq, u16 qid, u16 size,
     q->tail = q->head = 0;
     q->phase = 1;
     q->busy = q->failed = 0;
+}
+
+/* Bounded controller reset + I/O queue recreation (caller holds c->lock).
+   Confirms CSTS.RDY == 0 (DMA stopped) before reusing queue memory.
+   On failure disables the controller via ctrl_fail(). */
+static int nvme_reset_ctrl(NvmeCtrl *c)
+{
+    if (c->dead || !c->qmem || !c->qsize) return 0;
+    if (c->resets == 0 || g_ticks - c->reset_win_start > NVME_RESET_WIN) {
+        c->resets = 0;
+        c->reset_win_start = g_ticks;
+    }
+    if (c->resets >= NVME_MAX_RESETS) {
+        kprintf("nvme: %s: too many controller resets (%u in 5 min) -- disabling\n", c->model, c->resets);
+        ctrl_fail(c);
+        return 0;
+    }
+    kprintf("nvme: %s: command timeout -- resetting controller\n", c->model);
+    if (rd32(c, REG_CSTS) == 0xFFFFFFFFu) {
+        ctrl_fail(c);
+        return 0;
+    }
+    wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
+    if (!wait_ready(c, 0, c->ready_timeout)) {
+        ctrl_fail(c);
+        return 0;
+    }
+
+    memset(c->qmem, 0, 4 * PAGE_SIZE);
+    queue_init(c, &c->adm, c->qmem + 0 * PAGE_SIZE, c->qmem + 1 * PAGE_SIZE, 0, c->qsize, c->stride);
+    queue_init(c, &c->io,  c->qmem + 2 * PAGE_SIZE, c->qmem + 3 * PAGE_SIZE, 1, c->qsize, c->stride);
+    wr32(c, REG_AQA, ((u32)(c->qsize - 1) << 16) | (u32)(c->qsize - 1));
+    wr64(c, REG_ASQ, (u64)c->adm.sq);
+    wr64(c, REG_ACQ, (u64)c->adm.cq);
+    wr32(c, REG_CC, (6u << 16) | (4u << 20) | 1u);
+    if (!wait_ready(c, 1, c->ready_timeout)) {
+        ctrl_fail(c);
+        return 0;
+    }
+
+    u32 ien = c->vector >= 0 ? 2u : 0u;
+    if (admin_cmd_raw(c, 0x05, 0, (u64)c->io.cq, ((u32)(c->qsize - 1) << 16) | 1u, ien | 1u, ADMIN_TIMEOUT) != 1 ||
+        admin_cmd_raw(c, 0x01, 0, (u64)c->io.sq, ((u32)(c->qsize - 1) << 16) | 1u, (1u << 16) | 1u, ADMIN_TIMEOUT) != 1) {
+        ctrl_fail(c);
+        return 0;
+    }
+
+    c->resets++;
+    kprintf("nvme: %s: controller reset succeeded (resets=%u)\n", c->model, c->resets);
+    return 1;
+}
+
+/* Try Admin Abort (opcode 0x08) for stuck I/O commands, falling back to a
+   bounded controller reset if abort does not drain all in-flight I/O.
+   Caller holds c->lock. On return, either DMA has stopped and the controller is
+   ready (returns 1), or the controller has been disabled via ctrl_fail (0). */
+static int nvme_recover_io(NvmeCtrl *c, int try_abort)
+{
+    if (c->dead) return 0;
+    u32 csts = rd32(c, REG_CSTS);
+    if (try_abort && c->io.busy && !c->adm.busy && (csts & 3u) == 1u) {
+        u32 stuck = c->io.busy;
+        u32 nabort = 0;
+        int adm_ok = 1;
+        for (u32 cid = 0; cid < 32; cid++) {
+            if (!((stuck >> cid) & 1u)) continue;
+            /* Admin Abort (0x08): DW10 = (CID << 16) | SQID (1 = I/O SQ). */
+            int r = admin_cmd_raw(c, 0x08, 0, 0, (cid << 16) | 1u, 0, ABORT_TIMEOUT);
+            if (r < 0) {
+                adm_ok = 0;
+                break;
+            }
+            nabort++;
+        }
+        if (adm_ok) {
+            u64 drain_end = g_ticks + ABORT_TIMEOUT;
+            while (c->io.busy) {
+                if (cq_take(&c->io)) continue;
+                u32 s = rd32(c, REG_CSTS);
+                if (s == 0xFFFFFFFFu || (s & 2u) || g_ticks > drain_end) break;
+                sched_sleep(&c->io, 1);
+            }
+            if (!c->io.busy) {
+                kprintf("nvme: %s: I/O timeout, aborted %u command(s)\n", c->model, nabort);
+                return 1;
+            }
+        }
+    }
+    return nvme_reset_ctrl(c);
+}
+
+/* One I/O command on slot 0 with timeout + one abort/reset recovery retry. */
+static int cmd_one_io(NvmeCtrl *c, u32 *cmd, u64 timeout, int try_abort)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        u32 copy[16];
+        memcpy(copy, cmd, sizeof copy);
+        int r = cmd_one_raw(c, &c->io, copy, timeout);
+        if (r >= 0) return r;
+        if (c->dead) return 0;
+        if (attempt == 0 && nvme_recover_io(c, try_abort))
+            continue;
+        ctrl_fail(c);
+        return 0;
+    }
+    return 0;
 }
 
 static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
@@ -228,11 +362,14 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     u64 capreg = rd64(c, REG_CAP);
     u32 stride = 4u << ((capreg >> 32) & 0xF);
     u64 timeout = ((capreg >> 24) & 0xFF) * HZ / 2 + HZ;
+    if (timeout < 5 * HZ) timeout = 5 * HZ;
     u32 qn = (u32)(capreg & 0xFFFF) + 1;
     u16 qsize = (u16)(qn < QENTRIES ? qn : QENTRIES);
     if (0x1000 + 4 * stride > maplen || !((capreg >> 37) & 1) || ((capreg >> 48) & 0xF) != 0 || qsize < 2)
         return 0;
     c->ready_timeout = timeout;
+    c->stride = stride;
+    c->qsize = qsize;
     c->nslots = qsize - 1u < NSLOTS ? qsize - 1u : NSLOTS;
 
     /* Reset controller before enabling PCI Bus Master or interrupts. */
@@ -397,8 +534,9 @@ static void rw_cmd(u32 *cmd, int write, u32 nsid, u64 prp1, u64 prp2, u64 lba, u
 
 /* count blocks at lba to/from buf (4-byte aligned, every page mapped for
    the whole call), in commands of at most max_xfer bytes with up to nslots
-   in flight. Returns only when no command is in flight any more. */
-static int xfer_direct(NvmeCtrl *c, NvmeDisk *dk, int write, u64 lba, u64 count, u8 *buf)
+   in flight. Returns 1 = ok, 0 = media/PRP error, -1 = timeout (DMA stopped
+   via abort/reset or ctrl_fail before returning). */
+static int xfer_direct(NvmeCtrl *c, NvmeDisk *dk, int write, u64 lba, u64 count, u8 *buf, int allow_recover)
 {
     Queue *q = &c->io;
     u32 bs = dk->dev.block_size;
@@ -425,10 +563,14 @@ static int xfer_direct(NvmeCtrl *c, NvmeDisk *dk, int write, u64 lba, u64 count,
         }
         if (added) sq_ring(q);
         if (!q->busy) break;
-        if (!cq_wait(c, q)) return 0;
+        if (!cq_wait_to(c, q, IO_TIMEOUT)) {
+            if (allow_recover) nvme_recover_io(c, 1);
+            else               ctrl_fail(c);
+            return -1;
+        }
         if (q->failed) ok = 0;
     }
-    return ok && !q->failed;
+    return ok && !q->failed ? 1 : 0;
 }
 
 /* Through the bounce buffer, one command at a time: for buffers that are
@@ -443,7 +585,7 @@ static int xfer_bounce(NvmeCtrl *c, NvmeDisk *dk, int write, u64 lba, u64 count,
         if (write) memcpy(c->bounce, buf, bytes);
         if (!build_prp(c, 0, c->bounce, bytes, &prp1, &prp2)) return 0;
         rw_cmd(cmd, write, dk->nsid, prp1, prp2, lba, nb);
-        if (!cmd_one(c, &c->io, cmd)) return 0;
+        if (!cmd_one_io(c, cmd, IO_TIMEOUT, 1)) return 0;
         if (!write && !disk_copy_out(buf, c->bounce, bytes)) return 0;
         lba += nb;
         count -= nb;
@@ -470,11 +612,16 @@ static int xfer_disk(NvmeDisk *dk, int write, u64 lba, u64 count, u8 *buf)
         int user = va >= USER_MIN && va < USER_MAX;
         if (user)
             pin = vm_pin(first, (va + count * bs - first + PAGE_SIZE - 1) / PAGE_SIZE, !write);
-        if (user && !pin)
+        if (user && !pin) {
             ok = xfer_bounce(c, dk, write, lba, count, buf);
-        else
-            ok = xfer_direct(c, dk, write, lba, count, buf);
-        if (pin) vm_unpin(pin);
+        } else {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                int r = xfer_direct(c, dk, write, lba, count, buf, attempt == 0);
+                if (r >= 0) { ok = r; break; }
+                if (c->dead) { ok = 0; break; }
+            }
+        }
+        if (pin && !c->dma_unstopped) vm_unpin(pin);
     }
     kmutex_unlock(&c->lock);
     return ok;
@@ -497,7 +644,7 @@ static int nvme_flush_cb(void *ctx)
     kmutex_lock(&c->lock);
     u32 cmd[16] = { 0 };
     cmd[1] = dk->nsid;
-    int ok = cmd_one(c, &c->io, cmd);
+    int ok = cmd_one_io(c, cmd, FLUSH_TIMEOUT, 1);
     kmutex_unlock(&c->lock);
     return ok;
 }
