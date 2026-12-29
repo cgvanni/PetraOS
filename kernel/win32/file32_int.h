@@ -36,10 +36,11 @@ typedef char file_handles_fit[(H_FILE0 + 4ull * MAX_OPEN <= H_MAP0 && H_MAP0 + 4
 #define ERROR_NOACCESS             998
 #define VFS_EMAPPED                (-21)        /* file has an active user-mapped section */
 
-typedef struct VFile {                          /* an open file of X:, C:, or W:   */
+typedef struct VFile {                          /* an open file of X:, C:, D:-K:, or W: */
     const BootFile *ram;
     FsFile         *d;
     NtfsFile       *ntfs;
+    ExRoFile       *exro;
 } VFile;
 
 typedef struct OFile {                          /* a file handle                   */
@@ -179,8 +180,10 @@ static inline void vclose(VFile *v)
 {
     if (v->d) fs_close(v->d);
     if (v->ntfs) ntfs_close(v->ntfs);
+    if (v->exro) exfat_ro_close(v->exro);
     v->d = NULL;
     v->ntfs = NULL;
+    v->exro = NULL;
     v->ram = NULL;
 }
 
@@ -188,6 +191,7 @@ static inline u64 vsize(const VFile *v)
 {
     if (v->ram)  return v->ram->size;
     if (v->ntfs) return ntfs_size(v->ntfs);
+    if (v->exro) return exfat_ro_size(v->exro);
     return fs_size(v->d);
 }
 
@@ -239,6 +243,7 @@ static inline void file_put(OFile *f)
     int had_exfat_d = (lv.d != NULL);
     f->v.d = NULL;
     f->v.ntfs = NULL;
+    f->v.exro = NULL;
     f->v.ram = NULL;
     f->spos_idx = 0;
     if (spos > 0) file32_spos_drop(spos);

@@ -617,6 +617,71 @@ def test_boot_disk_selection(workdir, mini_esp, verbose):
     return "; ".join(results)
 
 
+def test_external_exfat_ro(workdir, verbose):
+    c_img = os.path.join(workdir, "exro-c.img")
+    d_img = os.path.join(workdir, "exro-d.img")
+    hello = os.path.join(workdir, "exro-hello.txt")
+    deep = os.path.join(workdir, "exro-deep.txt")
+    big = os.path.join(workdir, "exro-big.bin")
+    with open(hello, "wb") as f:
+        f.write(b"EXTERNAL_EXFAT_HELLO_OK\n")
+    with open(deep, "wb") as f:
+        f.write(b"EXTERNAL_EXFAT_SUBDIR_OK\n")
+    payload = bytes(((i * 73 + 19) ^ (i >> 7)) & 0xFF for i in range(131072))
+    with open(big, "wb") as f:
+        f.write(payload)
+
+    make_exfat_disk(c_img, size="64M")
+    subprocess.run(
+        [
+            sys.executable, os.path.join(ROOT, "tools", "mkdisk.py"),
+            d_img, "--size", "64M", "--label", "EXTERNAL",
+            "--add", f"{hello}=\\hello.txt",
+            "--add", f"{deep}=\\sub\\deep.txt",
+            "--add", f"{big}=\\big.bin",
+        ],
+        check=True, stdout=subprocess.DEVNULL,
+    )
+    d_sha0 = sha256_file(d_img)
+
+    args = bus_device_args("nvme", "d0", c_img) + bus_device_args("sata", "d1", d_img)
+    q = QemuSession(args, workdir, verbose=verbose)
+    try:
+        q.start()
+        disk_out = q.run("disk")
+        if 'D: exFAT volume "EXTERNAL"' not in disk_out or "read-only" not in disk_out:
+            raise AssertionError(f"external exFAT missing from disk:\n{disk_out}")
+        if "EXTERNAL_EXFAT_HELLO_OK" not in q.run("cat D:\\hello.txt"):
+            raise AssertionError("failed reading D:\\hello.txt")
+        if "EXTERNAL_EXFAT_SUBDIR_OK" not in q.run("cat D:\\sub\\deep.txt"):
+            raise AssertionError("failed reading D:\\sub\\deep.txt")
+        cp = q.run("copy D:\\big.bin C:\\exro_copy.bin", timeout=60)
+        if "131072 bytes copied" not in cp:
+            raise AssertionError(f"copy from D: failed:\n{cp}")
+        for ro_cmd in ("mkdir D:\\nope", "del D:\\hello.txt", "copy C:\\exro_copy.bin D:\\nope.bin", "ren D:\\hello.txt renamed.txt"):
+            ro_out = q.run(ro_cmd)
+            if "read-only" not in ro_out.lower():
+                raise AssertionError(f"expected read-only rejection for {ro_cmd}:\n{ro_out}")
+        cmd_out = q.run("cmd /c dir D:\\", timeout=30)
+        if "hello.txt" not in cmd_out or "big.bin" not in cmd_out:
+            raise AssertionError(f"cmd.exe dir D:\\ failed:\n{cmd_out}")
+    finally:
+        q.close()
+
+    if sha256_file(d_img) != d_sha0:
+        raise AssertionError("external exFAT image was modified!")
+    out_bin = os.path.join(workdir, "exro-extracted.bin")
+    ck = exfat_check.Checker(c_img)
+    try:
+        ck.run(extract=("\\exro_copy.bin", out_bin))
+    finally:
+        ck.f.close()
+    with open(out_bin, "rb") as f:
+        if f.read() != payload:
+            raise AssertionError("copied external exFAT file mismatch")
+    return "D: mounted read-only, 128 KB copy verified, writes refused, external image untouched"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -640,6 +705,7 @@ def main():
         ("nvme-slow", lambda: test_slow_drive(workdir, "nvme", args.verbose)),
         ("sata-slow", lambda: test_slow_drive(workdir, "sata", args.verbose)),
         ("boot-disk-select", lambda: test_boot_disk_selection(workdir, mini_esp, args.verbose)),
+        ("external-exfat-ro", lambda: test_external_exfat_ro(workdir, args.verbose)),
     ]
     if only:
         cases = [(n, fn) for n, fn in cases if any(o in n for o in only)]

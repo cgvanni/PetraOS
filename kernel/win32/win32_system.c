@@ -300,21 +300,51 @@ u64 GetLongPathNameW(u64 *a)
     return copy_out_str(a[1], a[1] ? (u32)a[2] : 0, tmp, 1, 0);
 }
 
-static u64 get_volume_info(u64 *a, int wide)
+static u64 get_volume_info(u64 *a, int wide, int by_handle)
 {
-    if (a[1] && (u32)a[2] > 0) copy_out_trunc(a[1], (u32)a[2], "PETRAOS", wide);
-    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = 0x50455452u;
+    char exro_lab[32];
+    const char *label = fs_mounted() ? fs_label() : "PETRAOS";
+    const char *fsname = "exFAT";
+    u32 serial = 0x50455452u;
+    u32 flags = 0x00000003u;
+    char drv = 'C';
+    if (by_handle) {
+        char hdrv = file32_handle_drive(a[0]);
+        if (!hdrv) return fail(ERROR_INVALID_HANDLE);
+        drv = hdrv;
+    } else if (a[0]) {
+        char root[32];
+        if (w32_ucopy(a[0], wide, root, sizeof root) >= 2 && root[1] == ':') {
+            char c = root[0];
+            if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+            drv = c;
+        }
+    }
+    if (drv >= 'D' && drv <= 'K') {
+        if (!exfat_ro_label(drv, exro_lab, sizeof exro_lab))
+            return fail(ERROR_PATH_NOT_FOUND);
+        label = exro_lab;
+        serial = exfat_ro_serial(drv);
+        flags = 0x00080003u; /* FILE_READ_ONLY_VOLUME | FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK */
+    } else if (drv == 'W') {
+        if (!ntfs_mounted()) return fail(ERROR_PATH_NOT_FOUND);
+        label = ntfs_label();
+        fsname = "NTFS";
+        flags = 0x00080003u;
+    }
+    if (a[1] && (u32)a[2] > 0) copy_out_trunc(a[1], (u32)a[2], label, wide);
+    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = serial;
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = 255;
-    if (a[5] && uok(a[5], 4, 1)) *(u32 *)a[5] = 0x00000003u;
-    if (a[6] && (u32)a[7] > 0) copy_out_trunc(a[6], (u32)a[7], "exFAT", wide);
+    if (a[5] && uok(a[5], 4, 1)) *(u32 *)a[5] = flags;
+    if (a[6] && (u32)a[7] > 0) copy_out_trunc(a[6], (u32)a[7], fsname, wide);
     return 1;
 }
 
-u64 GetVolumeInformationA(u64 *a) { return get_volume_info(a, 0); }
+u64 GetVolumeInformationA(u64 *a) { return get_volume_info(a, 0, 0); }
 
-u64 GetVolumeInformationW(u64 *a) { return get_volume_info(a, 1); }
+u64 GetVolumeInformationW(u64 *a) { return get_volume_info(a, 1, 0); }
 
-u64 GetVolumeInformationByHandleW(u64 *a) { return get_volume_info(a, 1); }
+u64 GetVolumeInformationByHandleW(u64 *a) { return get_volume_info(a, 1, 1); }
 
 u64 RaiseFailFastException(u64 *a)
 {
@@ -626,12 +656,23 @@ u64 GetShortPathNameW(u64 *a) { return get_short_path(a, 1); }
 
 u64 GetLogicalDriveStringsA(u64 *a)      /* (nBufferLength, lpBuffer) */
 {
-    const char *drives = ntfs_mounted() ? "C:\\\0W:\\\0" : "C:\\\0";
-    u32 total = ntfs_mounted() ? 9u : 5u;
+    u32 mask = (1u << ('C' - 'A')) |
+               exfat_ro_drive_mask() |
+               (ntfs_mounted() ? 1u << ('W' - 'A') : 0u);
+    char buf[26 * 4 + 1];
+    u32 total = 0;
+    for (int i = 0; i < 26; i++) {
+        if (!(mask & (1u << i))) continue;
+        buf[total++] = (char)('A' + i);
+        buf[total++] = ':';
+        buf[total++] = '\\';
+        buf[total++] = 0;
+    }
+    buf[total++] = 0;
     u32 cap = (u32)a[0];
-    if (cap < total) return total - 1;
+    if (cap < total) return total;
     if (!a[1] || !uok(a[1], total, 1)) return fail(ERROR_NOACCESS);
-    memcpy((void *)a[1], drives, total);
+    memcpy((void *)a[1], buf, total);
     return total - 1;
 }
 

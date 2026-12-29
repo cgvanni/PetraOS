@@ -2176,6 +2176,7 @@ void disk_handle_detach(int index)
         kprintf("disk: %s unplugged -- unmounted C:\n", dname);
 
     ntfs_on_disk_detach(index);
+    exfat_ro_on_disk_detach(index);
 
     /* Free slot for reuse now that neither C: nor W: references it. */
     s_all_disks[index].ctx = NULL;
@@ -2254,11 +2255,17 @@ void disk_init(void)
     }
     /* NTFS (W:) is disabled by default; mounted only after ntfs.cfg opt-in or user approval. */
     g_disk_init_done = 1;
+    exfat_ro_probe();
 }
 
 int fs_mounted(void)
 {
     return g_mounted;
+}
+
+int fs_is_active_part(int disk_idx, u64 part_lba)
+{
+    return g_mounted && disk_idx == s_active_disk && part_lba == V.part_lba;
 }
 
 const char *fs_label(void)

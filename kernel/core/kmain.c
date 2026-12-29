@@ -151,6 +151,8 @@ static void cmd_dir(const char *args)
         kprintf(", %llu MB free", vol_free >> 20);
     else if (full[0] == 'W' && vfs_usage(full, &vol_total, &vol_free) == FS_OK)
         kprintf(", %llu MB (READ-ONLY)", vol_total >> 20);
+    else if (full[0] >= 'D' && full[0] <= 'K' && vfs_usage(full, &vol_total, &vol_free) == FS_OK)
+        kprintf(", %llu MB, %llu MB free (READ-ONLY)", vol_total >> 20, vol_free >> 20);
     kprintf("\n");
 }
 
@@ -252,6 +254,7 @@ static void cmd_disk(void)
                 fs_label(), disk_active_name(), total >> 20, avail >> 20);
     else
         kprintf("  no exFAT volume mounted\n");
+    exfat_ro_list();
     if (ntfs_mounted() && vfs_usage("W:\\", &total, &avail) == FS_OK)
         kprintf("  W: NTFS volume \"%s\" (%s, READ-ONLY), %llu MB\n",
                 ntfs_label(), ntfs_disk_name(), total >> 20);

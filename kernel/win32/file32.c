@@ -1063,6 +1063,8 @@ static int same_ofile(const OFile *a, const OFile *b, u8 need_write)
     if (a->v.ram || b->v.ram) return a->v.ram && b->v.ram && a->v.ram == b->v.ram;
     if (a->v.ntfs || b->v.ntfs)
         return a->v.ntfs && b->v.ntfs && a->path[0] && b->path[0] && !kstricmp(a->path, b->path);
+    if (a->v.exro || b->v.exro)
+        return a->v.exro && b->v.exro && a->path[0] && b->path[0] && !kstricmp(a->path, b->path);
     return a->path[0] && b->path[0] && !kstricmp(a->path, b->path);
 }
 
@@ -1117,11 +1119,12 @@ static int inherit_file_into(Process *parent, Process *child, int pfi, int cfi, 
             lv.ram = pf->v.ram;
         } else {
             int had_ntfs = pf->v.ntfs != NULL;
+            int had_exro = pf->v.exro != NULL;
             if (open_full(path, write ? FS_O_WRITE : 0, write, &lv) != FS_OK) {
                 if (spos > 0) file32_spos_drop(spos);
                 return 0;
             }
-            if (had_ntfs && !lv.ntfs) {
+            if ((had_ntfs && !lv.ntfs) || (had_exro && !lv.exro)) {
                 vclose(&lv);
                 if (spos > 0) file32_spos_drop(spos);
                 return 0;
@@ -1567,6 +1570,12 @@ static PipeEnd *pipe_of(u64 h, KernelPipe **kp_out)
 
 int file32_is_file(u64 h) { return file_of(h) != NULL; }
 
+char file32_handle_drive(u64 h)
+{
+    OFile *f = file_of(h);
+    return (f && f->path[0]) ? up(f->path[0]) : 0;
+}
+
 int file32_is_pipe(u64 h) { return pipe_of(h, NULL) != NULL; }
 
 int file32_dup(u64 h)
@@ -1767,7 +1776,7 @@ u32 disk_io(OFile *f, u64 pos, u64 ubuf, u64 n, int write, u64 *done)
         u64 c = n - *done < pages * PAGE_SIZE ? n - *done : pages * PAGE_SIZE;
         i64 r;
         if (write) {
-            if (f->v.ntfs) { err = ERROR_ACCESS_DENIED; break; }
+            if (f->v.ntfs || f->v.exro) { err = ERROR_ACCESS_DENIED; break; }
             if (!vm_user_fill(ubuf + *done, c, 0)) { err = ERROR_NOACCESS; break; }
             memcpy(kb, (const void *)(ubuf + *done), c);
             r = fs_write(f->v.d, pos + *done, kb, c);
@@ -1885,7 +1894,7 @@ static u64 create_file(u64 *a, int wide)
     }
     f->write = (u8)write;
     f->append = (access & FILE_APPEND_DATA) && !(access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA));
-    f->delete_on_close = (((u32)a[5] & 0x04000000u) != 0 && write && !f->v.ram && !f->v.ntfs &&
+    f->delete_on_close = (((u32)a[5] & 0x04000000u) != 0 && write && !f->v.ram && !f->v.ntfs && !f->v.exro &&
                           vfs_ring3_may_delete(full)) ? 1 : 0;
     if (f->delete_on_close && f->v.d)
         fs_mark_delete_on_close(f->v.d, 1);
@@ -1965,7 +1974,7 @@ static u64 file_rw(u64 *a, int write)
     if (f->is_dir) return fail(ERROR_ACCESS_DENIED);
     if (!w32_uok(buf, n, !write) || (pn && !w32_uok(pn, 4, 1)) || (ov && !w32_uok(ov, 32, 1)))
         return fail(ERROR_NOACCESS);
-    if (write && (!f->write || f->v.ram || f->v.ntfs)) return fail(ERROR_ACCESS_DENIED);
+    if (write && (!f->write || f->v.ram || f->v.ntfs || f->v.exro)) return fail(ERROR_ACCESS_DENIED);
     pos = ov ? *(const u64 *)(ov + 16) : ofile_pos_get(f);
     f->refs++;
     if (write && (f->append || pos == ~0ull)) pos = vsize(&f->v);
@@ -2975,7 +2984,7 @@ u64 SetEndOfFile(u64 *a)
     OFile *f = file_of(a[0]);
     int e;
     if (!f) return fail(ERROR_INVALID_HANDLE);
-    if (!f->write || f->v.ram || f->v.ntfs) return fail(ERROR_ACCESS_DENIED);
+    if (!f->write || f->v.ram || f->v.ntfs || f->v.exro) return fail(ERROR_ACCESS_DENIED);
     u64 target_pos = ofile_pos_get(f);
     if (f->v.d) {
         u64 fkey = fs_key(f->v.d);
@@ -3069,7 +3078,7 @@ u64 GetFileInformationByHandle(u64 *a)
     OFile *f = file_of(a[0]);
     u8 d[52];
     if (!f) return fail(ERROR_INVALID_HANDLE);
-    u32 attr = f->is_dir ? FS_ATTR_DIR : ((f->v.ram || f->v.ntfs) ? FS_ATTR_READONLY : FS_ATTR_ARCHIVE);
+    u32 attr = f->is_dir ? FS_ATTR_DIR : ((f->v.ram || f->v.ntfs || f->v.exro) ? FS_ATTR_READONLY : FS_ATTR_ARCHIVE);
     u64 size = f->is_dir ? 0 : file_size(f);
     memset(d, 0, sizeof d);
     *(u32 *)(d + 0) = attr;
@@ -3093,7 +3102,7 @@ u64 GetFileInformationByHandleEx(u64 *a)
         u8 d[40];
         memset(d, 0, sizeof d);
         *(u64 *)(d + 0) = *(u64 *)(d + 8) = *(u64 *)(d + 16) = *(u64 *)(d + 24) = 132539328000000000ull;
-        *(u32 *)(d + 32) = f->is_dir ? FS_ATTR_DIR : ((f->v.ram || f->v.ntfs) ? FS_ATTR_READONLY : FS_ATTR_ARCHIVE);
+        *(u32 *)(d + 32) = f->is_dir ? FS_ATTR_DIR : ((f->v.ram || f->v.ntfs || f->v.exro) ? FS_ATTR_READONLY : FS_ATTR_ARCHIVE);
         memcpy((void *)a[2], d, sizeof d);
         return 1;
     }
@@ -3132,7 +3141,7 @@ u64 SetFileInformationByHandle(u64 *a)
     if (cls == 4 || cls == 21) {                /* FileDispositionInfo (1B) / FileDispositionInfoEx (4B) */
         if (sz < (cls == 21 ? 4u : 1u)) return fail(ERROR_INVALID_PARAMETER);
         int del = (cls == 21) ? ((*(const u32 *)a[2] & 1u) != 0) : (*(const u8 *)a[2] != 0);
-        if (!f->write || f->v.ram || f->v.ntfs || !vfs_ring3_may_delete(f->path))
+        if (!f->write || f->v.ram || f->v.ntfs || f->v.exro || !vfs_ring3_may_delete(f->path))
             return fail(ERROR_ACCESS_DENIED);
         if (del && f->is_dir) {
             /* Hold a ref across blocking readdir_full and re-validate f->open + access
@@ -3143,7 +3152,7 @@ u64 SetFileInformationByHandle(u64 *a)
             u64 cookie = 0;
             FsStat st;
             int rr = readdir_full(dpath, &cookie, &st);
-            if (!f->open || !f->write || f->v.ram || f->v.ntfs || !vfs_ring3_may_delete(f->path)) {
+            if (!f->open || !f->write || f->v.ram || f->v.ntfs || f->v.exro || !vfs_ring3_may_delete(f->path)) {
                 file_put(f);
                 return fail(ERROR_INVALID_HANDLE);
             }
@@ -3159,12 +3168,12 @@ u64 SetFileInformationByHandle(u64 *a)
     }
     if (cls == 5) {                             /* FileAllocationInfo */
         if (sz < 8) return fail(ERROR_INVALID_PARAMETER);
-        if (!f->write || f->v.ram || f->v.ntfs) return fail(ERROR_ACCESS_DENIED);
+        if (!f->write || f->v.ram || f->v.ntfs || f->v.exro) return fail(ERROR_ACCESS_DENIED);
         return 1;
     }
     if (cls == 6) {                             /* FileEndOfFileInfo */
         if (sz < 8) return fail(ERROR_INVALID_PARAMETER);
-        if (!f->write || f->v.ram || f->v.ntfs) return fail(ERROR_ACCESS_DENIED);
+        if (!f->write || f->v.ram || f->v.ntfs || f->v.exro) return fail(ERROR_ACCESS_DENIED);
         u64 nsz = *(const u64 *)a[2];
         if (f->v.d) {
             u64 fkey = fs_key(f->v.d);
@@ -3399,18 +3408,28 @@ u64 GetLogicalDrives(u64 *a)
 {
     (void)a;
     return (1u << ('C' - 'A')) |
+           exfat_ro_drive_mask() |
            (ntfs_mounted() ? 1u << ('W' - 'A') : 0u);
 }
 
 /* GetLogicalDriveStringsW(nBufferLength, lpBuffer). Needed by python314.dll. */
 u64 GetLogicalDriveStringsW(u64 *a)
 {
-    const char *drives = ntfs_mounted() ? "C:\\\0W:\\\0" : "C:\\\0";
-    u32 total = ntfs_mounted() ? 9u : 5u;       /* WCHARs incl. final double-NUL */
+    u32 mask = (u32)GetLogicalDrives(a);
+    char buf[26 * 4 + 1];
+    u32 total = 0;
+    for (int i = 0; i < 26; i++) {
+        if (!(mask & (1u << i))) continue;
+        buf[total++] = (char)('A' + i);
+        buf[total++] = ':';
+        buf[total++] = '\\';
+        buf[total++] = 0;
+    }
+    buf[total++] = 0;                           /* final double-NUL */
     u32 cap = (u32)a[0];
     if (cap < total) return total;
     if (!a[1] || !w32_uok(a[1], (u64)total * 2ull, 1)) return fail(ERROR_NOACCESS);
-    for (u32 i = 0; i < total; i++) ((u16 *)a[1])[i] = (u8)drives[i];
+    for (u32 i = 0; i < total; i++) ((u16 *)a[1])[i] = (u8)buf[i];
     return total - 1;                           /* WCHARs excl. final NUL */
 }
 
@@ -3420,6 +3439,10 @@ static u64 drive_type(u64 *a, int wide)
     if (!a[0]) kstrlcpy(full, vfs_cwd(), VFS_PATH);
     else if (!upath(a[0], wide, full)) return 1;            /* DRIVE_NO_ROOT_DIR */
     if (full[0] == 'W') return ntfs_mounted() ? 3 : 1;      /* DRIVE_FIXED */
+    if (full[0] >= 'D' && full[0] <= 'K') {
+        if (!exfat_ro_is_mounted(full[0])) return 1;        /* DRIVE_NO_ROOT_DIR */
+        return exfat_ro_is_removable(full[0]) ? 2 : 3;      /* DRIVE_REMOVABLE or DRIVE_FIXED */
+    }
     return fs_mounted() ? 3 : 6;                            /* DRIVE_FIXED or DRIVE_RAMDISK */
 }
 

@@ -19,6 +19,7 @@
 #include "net.h"
 
 #define ERROR_FILE_NOT_FOUND       2
+#define ERROR_PATH_NOT_FOUND       3
 #define ERROR_TOO_MANY_OPEN_FILES  4
 #define ERROR_ACCESS_DENIED        5
 #define ERROR_INVALID_HANDLE       6

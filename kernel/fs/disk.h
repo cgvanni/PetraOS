@@ -188,6 +188,7 @@ typedef struct FsFile FsFile;       /* an open file                      */
 void disk_init(void);
 int  disk_has_ntfs_candidate(void); /* 1 if an attached disk has an NTFS partition (no extra I/O) */
 int  fs_mounted(void);
+int  fs_is_active_part(int disk_idx, u64 part_lba); /* 1 if C: is mounted on (disk_idx, part_lba) */
 const char *fs_label(void);         /* volume label, "" if none          */
 void fs_usage(u64 *total_bytes, u64 *free_bytes);
 
@@ -239,6 +240,27 @@ u64  ntfs_size(NtfsFile *f);
 i64  ntfs_read(NtfsFile *f, u64 off, void *buf, u64 n);
 int  ntfs_stat(const char *path, FsStat *st);
 int  ntfs_readdir(const char *dir, u64 *cookie, FsStat *st);
+
+/* ------------------------------------------------------------------ */
+/* exfat_ro.c -- strictly read-only external exFAT volumes (D: .. K:) */
+/* ------------------------------------------------------------------ */
+typedef struct ExRoFile ExRoFile;
+
+void exfat_ro_probe(void);                  /* probe non-C: exFAT partitions on all disks */
+void exfat_ro_on_disk_detach(int disk_idx); /* unmount any D:..K: backed by unplugged disk */
+u32  exfat_ro_drive_mask(void);             /* bitmask for GetLogicalDrives() */
+int  exfat_ro_is_mounted(char letter);
+int  exfat_ro_label(char letter, char *out, usize cap);
+u32  exfat_ro_serial(char letter);
+int  exfat_ro_is_removable(char letter);
+void exfat_ro_usage(char letter, u64 *total_bytes, u64 *free_bytes);
+void exfat_ro_list(void);
+int  exfat_ro_stat(char letter, const char *rel, FsStat *st);
+int  exfat_ro_readdir(char letter, const char *dir, u64 *cookie, FsStat *st);
+int  exfat_ro_open(char letter, const char *rel, ExRoFile **out);
+void exfat_ro_close(ExRoFile *f);
+u64  exfat_ro_size(ExRoFile *f);
+i64  exfat_ro_read(ExRoFile *f, u64 off, void *buf, u64 n);
 
 /* ------------------------------------------------------------------ */
 /* A/B boot-state tracking on installed drives (bootstate_io.inl)     */

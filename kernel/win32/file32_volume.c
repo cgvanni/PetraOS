@@ -12,6 +12,7 @@
 /* ------------------------------------------------------------- paths */
 
 static int is_sep(char c) { return c == '\\' || c == '/'; }
+static int is_exro_drive(char c) { return c >= 'D' && c <= 'K'; }
 
 const char *vfs_cwd(void)
 {
@@ -27,7 +28,7 @@ int vfs_full_base(const char *cwd, const char *in, char *out)
     if (in[0] && in[1] == ':') {
         drive = up(in[0]);
         in += 2;
-        if (drive != 'C' && drive != 'W') return 0;
+        if (drive != 'C' && drive != 'W' && !is_exro_drive(drive)) return 0;
     }
     if (!is_sep(*in) && drive == cwd[0])        /* relative to the current directory */
         n = kstrlcpy(out, cwd, VFS_PATH);
@@ -666,10 +667,12 @@ int stat_full(const char *full, FsStat *st)
     memset(st, 0, sizeof *st);
     if (!full[3]) {                             /* a root directory */
         if (full[0] == 'W' && !ntfs_mounted()) return FS_ENODEV;
-        st->attr = FS_ATTR_DIR | ((full[0] == 'W' || !fs_mounted()) ? FS_ATTR_READONLY : 0);
+        if (is_exro_drive(full[0]) && !exfat_ro_is_mounted(full[0])) return FS_ENODEV;
+        st->attr = FS_ATTR_DIR | ((full[0] == 'W' || is_exro_drive(full[0]) || !fs_mounted()) ? FS_ATTR_READONLY : 0);
         return FS_OK;
     }
     if (full[0] == 'W') return ntfs_stat(full + 2, st);
+    if (is_exro_drive(full[0])) return exfat_ro_stat(full[0], full + 2, st);
     if (g_proc != NULL && g_proc->tx_id != 0) {
         int tx_err = FS_OK;
         if (tx_intercept_stat(g_proc->tx_id, full, st, &tx_err)) return tx_err;
@@ -713,6 +716,7 @@ int open_full(const char *full, u32 flags, int want_write, VFile *v)
     v->ram = NULL;
     v->d = NULL;
     v->ntfs = NULL;
+    v->exro = NULL;
     if (!full[3]) return FS_EISDIR;
     if (g_proc != NULL && privacy_is_path(full))
         privacy_mark_proc(g_proc, full);
@@ -721,6 +725,12 @@ int open_full(const char *full, u32 flags, int want_write, VFile *v)
         if (want_write || (flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC)))
             return VFS_EROFS;                   /* W: is strictly read-only! */
         return ntfs_open(full + 2, &v->ntfs);
+    }
+    if (is_exro_drive(full[0])) {
+        if (!exfat_ro_is_mounted(full[0])) return FS_ENODEV;
+        if (want_write || (flags & (FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC)))
+            return VFS_EROFS;                   /* external exFAT drives are strictly read-only */
+        return exfat_ro_open(full[0], full + 2, &v->exro);
     }
     if (g_proc != NULL && is_sys_read_protected(full))
         return VFS_EROFS;
@@ -764,6 +774,7 @@ int open_full(const char *full, u32 flags, int want_write, VFile *v)
 i64 vread(const VFile *v, u64 off, void *buf, u64 n)
 {
     if (v->ntfs) return ntfs_read(v->ntfs, off, buf, n);
+    if (v->exro) return exfat_ro_read(v->exro, off, buf, n);
     if (!v->ram) return fs_read(v->d, off, buf, n);
     u64 c = off < v->ram->size ? v->ram->size - off : 0;
     if (c > n) c = n;
@@ -776,6 +787,7 @@ int readdir_full(const char *full, u64 *cookie, FsStat *st)
     if (g_proc != NULL && privacy_is_path(full))
         privacy_mark_proc(g_proc, full);
     if (full[0] == 'W') return ntfs_readdir(full + 2, cookie, st);
+    if (is_exro_drive(full[0])) return exfat_ro_readdir(full[0], full + 2, cookie, st);
 
     /* Phase 0: real exFAT entries on C: */
     if (!(*cookie & (RAM_COOKIE_BIT | VIRT_COOKIE_BIT | TX_COOKIE_BIT))) {
@@ -963,7 +975,7 @@ int vfs_mkdir(const char *path)
         int tx_err = FS_OK;
         if (tx_intercept_mkdir(g_proc->tx_id, full, &tx_err)) return tx_err;
     }
-    if (full[0] == 'W' || !fs_mounted())
+    if (full[0] == 'W' || is_exro_drive(full[0]) || !fs_mounted())
         return stat_full(full, &st) == FS_OK ? FS_EEXIST : VFS_EROFS;
     const char *rel = sys_ram_rel(full);
     if (rel && rel[0]) {
@@ -990,7 +1002,7 @@ int vfs_remove(const char *path, int dir)
     }
     if ((e = stat_full(full, &st)) != FS_OK) return e;
     if (!!(st.attr & FS_ATTR_DIR) != !!dir) return dir ? FS_ENOTDIR : FS_EISDIR;
-    if (full[0] == 'W' || !full[3] || !fs_mounted()) return VFS_EROFS;
+    if (full[0] == 'W' || is_exro_drive(full[0]) || !full[3] || !fs_mounted()) return VFS_EROFS;
     if (fs_stat(full + 2, &st) != FS_OK) return VFS_EROFS;
     return fs_remove(full + 2);
 }
@@ -1013,7 +1025,7 @@ int vfs_rename(const char *from, const char *to)
         int tx_err = FS_OK;
         if (tx_intercept_rename(g_proc->tx_id, a, b, &tx_err)) return tx_err;
     }
-    if (a[0] == 'W' || !fs_mounted()) return VFS_EROFS;
+    if (a[0] == 'W' || is_exro_drive(a[0]) || !fs_mounted()) return VFS_EROFS;
     if (!a[3] || !b[3]) return FS_EINVAL;
     FsStat st;
     if (fs_stat(a + 2, &st) != FS_OK)
@@ -1226,6 +1238,9 @@ int vfs_usage(const char *path, u64 *total, u64 *free_bytes)
     } else if (full[0] == 'W') {
         if (!ntfs_mounted()) return FS_ENODEV;
         ntfs_usage(total, free_bytes);
+    } else if (is_exro_drive(full[0])) {
+        if (!exfat_ro_is_mounted(full[0])) return FS_ENODEV;
+        exfat_ro_usage(full[0], total, free_bytes);
     } else {
         return FS_ENODEV;
     }

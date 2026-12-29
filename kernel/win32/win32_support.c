@@ -1705,9 +1705,13 @@ u64 sh_enum_next(u64 *a)
     int want_files = (flags == 0) || ((flags & 0x40u) != 0); /* SHCONTF_NONFOLDERS */
     u32 got = 0;
     if (!dir[0]) {
-        static const char *const drives[2] = { "C:\\", "W:\\" };
-        while (got < want && cookie < 2) {
-            const char *drv = drives[cookie++];
+        u32 mask = (1u << ('C' - 'A')) |
+                   exfat_ro_drive_mask() |
+                   (ntfs_mounted() ? 1u << ('W' - 'A') : 0u);
+        while (got < want && cookie < 26) {
+            u64 idx = cookie++;
+            if (!(mask & (1u << idx))) continue;
+            char drv[4] = { (char)('A' + idx), ':', '\\', 0 };
             FsStat st;
             if (want_dirs && vfs_stat(drv, &st) == FS_OK) {
                 u64 pidl = sh_make_single_pidl(drv);

@@ -1641,6 +1641,7 @@ static void xhci_hotplug_thread(void *arg)
                             disk_probe_exfat();
                         else
                             disk_probe_bootstate();
+                        exfat_ro_probe();
                     }
                 }
             }

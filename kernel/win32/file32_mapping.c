@@ -338,7 +338,7 @@ static u64 create_mapping(u64 *a)
     limit_used(g_proc, LIM_MAPS, (u32)i + 1, MAX_MAP);
     if (a[0] != INVALID_HANDLE_VAL) {
         if ((f = file_of(a[0])) == NULL) return fail(ERROR_INVALID_HANDLE);
-        if (is_write && (!f->write || f->v.ram || f->v.ntfs)) return fail(ERROR_ACCESS_DENIED);
+        if (is_write && (!f->write || f->v.ram || f->v.ntfs || f->v.exro)) return fail(ERROR_ACCESS_DENIED);
         f->refs++;                              /* the mapping keeps the file open */
         u64 fsz = vsize(&f->v);
         if (!size) size = fsz;

@@ -2,6 +2,10 @@
 
 ## PetraOS 0.5.4-dev
 
+- External exFAT drives (USB sticks, external SSDs, and secondary drives) now
+  mount read-only as `D:` through `K:` so you can browse and copy files from
+  them in Files and the shell. Verified on an AMD Radeon 780M PC with a 1 TB
+  USB SSD and a USB flash drive.
 - Added a full-screen installer that erases a chosen internal drive, installs
   PetraOS and bundled firmware, checks every copied file, and makes the drive
   bootable. Verified on an AMD Radeon 780M PC installing from USB onto a 1 TB

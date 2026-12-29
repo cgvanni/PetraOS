@@ -76,6 +76,7 @@ void file32_inherit_handles(struct Process *parent, struct Process *child, int i
 u64  file32_map_dib_section(u64 hSection, u32 offset, u64 bytes, u64 *out_view_base, u8 *out_ro);
 void file32_unmap_dib_section(u64 view_base);
 int  file32_is_file(u64 h);
+char file32_handle_drive(u64 h);
 int  file32_is_pipe(u64 h);
 int  file32_pipe_set_iocp(u64 h, u64 port, u64 key);
 int  file32_pipe_set_notify(u64 h, u32 flags);
