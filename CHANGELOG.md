@@ -1,7 +1,14 @@
 # Changelog
 
-## PetraOS 0.5.4-dev
+## PetraOS 0.6.0
 
+- Added an Updates page in Settings (under System) that checks GitHub on click,
+  verifies the release signature and checksum before writing anything, installs
+  updates into the spare A/B system slot, and lets you roll back if needed.
+  Running from USB shows a notice instead of offering updates. Verified on an
+  AMD Radeon 780M PC updating over Wi-Fi into Slot B on a 1 TB internal NVMe
+  drive (using a local signed test feed); GitHub HTTPS download and
+  failure/rollback paths have only been tested in QEMU so far.
 - External exFAT drives (USB sticks, external SSDs, and secondary drives) now
   mount read-only as `D:` through `K:` so you can browse and copy files from
   them in Files and the shell. Verified on an AMD Radeon 780M PC with a 1 TB

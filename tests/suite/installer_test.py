@@ -262,7 +262,7 @@ def verify_installed_boot(target_img, bus, workdir, verbose):
         log = q.start()
         if "PETRA_INSTALL" in log:
             raise AssertionError(f"installed drive unexpectedly booted in installer mode:\n{log}")
-        if "bootstate: installed on " not in log or "slot A (0.5.4-dev, good, tries=0, seq=1)" not in log:
+        if "bootstate: installed on " not in log or "slot A (0.6.0, good, tries=0, seq=1)" not in log:
             raise AssertionError(f"installed drive missing GOOD slot A bootstate:\n{log}")
         dk = q.run("disk")
         if 'C: exFAT volume "PETRAOS"' not in dk:

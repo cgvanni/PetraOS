@@ -285,3 +285,15 @@ u32  install_read_blocks(u32 owner_pid, u64 lba, u64 count, void *kbuf);
 u32  install_write_blocks(u32 owner_pid, u64 lba, u64 count, const void *kbuf);
 u32  install_flush_drive(u32 owner_pid);
 u32  install_release_drive(u32 owner_pid);
+
+/* ------------------------------------------------------------------ */
+/* A/B Updater drive service (update_io.inl in exfat.c)               */
+/* ------------------------------------------------------------------ */
+struct PetraUpdateInfoAbi;
+void update_on_proc_exit(u32 pid);
+int  update_get_info(struct PetraUpdateInfoAbi *out);
+u32  update_write_spare(u32 owner_pid, u64 off_bytes, u64 len_bytes, const void *kbuf);
+u32  update_read_spare(u32 owner_pid, u64 off_bytes, u64 len_bytes, void *kbuf);
+u32  update_flush_spare(u32 owner_pid);
+u32  update_commit(u32 owner_pid, const char *new_version);
+u32  update_set_state(u32 action);

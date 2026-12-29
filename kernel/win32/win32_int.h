@@ -488,3 +488,12 @@ u64 PetraInstallRelease(u64 *a);
 u64 PetraInstallProbeFw(u64 *a);
 u64 PetraInstallPower(u64 *a);
 u64 PetraInstallDmesg(u64 *a);
+
+/* A/B Updater drive service (win32_system.c) */
+u64 PetraUpdateInfo(u64 *a);
+u64 PetraUpdateReadSpare(u64 *a);
+u64 PetraUpdateWriteSpare(u64 *a);
+u64 PetraUpdateFlushSpare(u64 *a);
+u64 PetraUpdateCommit(u64 *a);
+u64 PetraUpdateSetState(u64 *a);
+u64 PetraUpdateDmesg(u64 *a);

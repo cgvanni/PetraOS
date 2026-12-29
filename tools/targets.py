@@ -48,6 +48,7 @@ PROGRAMS = [
     window("paint"),
     program("settings", window=True, fast=True, libs=["gdi32.lib", "comdlg32.lib", "advapi32.lib"]),
     program("installer", "crt", window=True, libs=["gdi32.lib", "user32.lib", "advapi32.lib"]),
+    program("updater", "crt", sources=["tls_crypto.c", "tls.c"], libs=["ws2_32.lib", "bcrypt.lib"]),
     program("chat", "crt", window=True, libs=["gdi32.lib", "user32.lib", "advapi32.lib"]),
     program("cat"),
     program("cmd", "crt"),

@@ -8,7 +8,7 @@ Layout:
                pre-created with PetraOS\\firmware\\*, Apps, Home
 
 Usage:
-    python tools/mkusb_img.py local\\PetraOS-0.5.4-dev-usb.img --zip
+    python tools/mkusb_img.py local\\PetraOS-0.6.0-usb.img --zip
     python tools/mkusb_img.py out.img --esp-size 320M --data-size 3G
     python tools/mkusb_img.py out.img --add-dir local\\fw=\\PetraOS\\firmware
 
@@ -655,7 +655,7 @@ def build_system_image(out_path, esp_dir=DEFAULT_ESP, size_spec=None,
 def build_installed_image(out_path, system_img_a, system_img_b=None, bootsel_path=DEFAULT_BOOTSEL,
                           data_size="512M", slot_a_state=PETRA_SLOT_GOOD, slot_a_tries=0,
                           slot_b_state=PETRA_SLOT_EMPTY, slot_b_tries=0, active_slot=PETRA_SLOT_A,
-                          slot_a_ver="0.5.4-dev", slot_b_ver="", extra_adds=(), no_firmware=False):
+                          slot_a_ver="0.6.0", slot_b_ver="", extra_adds=(), no_firmware=False):
     """Build a 5-partition installed GPT disk image:
     Boot (260 MiB ESP with bootsel.efi) + State (1 MiB dual-copy) + System A (512 MiB) +
     System B (512 MiB) + C: exFAT PETRAOS (remainder)."""
@@ -937,7 +937,7 @@ def build_usb_image(args):
 
 def main():
     ap = argparse.ArgumentParser(description="Build PetraOS Live/Installer USB, system, or installed GPT images.")
-    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.5.4-dev-live.img)")
+    ap.add_argument("out", help="output .img path (e.g. local\\PetraOS-0.6.0-live.img)")
     ap.add_argument("--mode", choices=("live", "installer"), default="live",
                     help="USB image mode: live (boots desktop) or installer (PETRA_INSTALL marker + system image)")
     ap.add_argument("--system-img", action="store_true",

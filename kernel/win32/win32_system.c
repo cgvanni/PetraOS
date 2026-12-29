@@ -1279,3 +1279,130 @@ u64 PetraInstallDmesg(u64 *a)
     pages_free(kbuf, npages);
     return (u64)n;
 }
+
+/* ------------------------------------------------------------------ */
+/* A/B Updater drive service (updater.exe & settings.exe only)        */
+/* ------------------------------------------------------------------ */
+static int updater_worker_ok(void)
+{
+    return !g_installer_mode && g_proc && !g_proc->tx_id &&
+           proc_has_trust_cap(g_proc, TRUST_CAP_UPDATER);
+}
+
+static int updater_ui_or_worker_ok(void)
+{
+    return !g_installer_mode && g_proc && !g_proc->tx_id &&
+           (proc_has_trust_cap(g_proc, TRUST_CAP_UPDATER) ||
+            proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY));
+}
+
+/* PetraUpdateInfo(PetraUpdateInfoAbi *out, u32 sz) -> 1 on ok, 0 on error */
+u64 PetraUpdateInfo(u64 *a)
+{
+    if (!updater_ui_or_worker_ok()) return 0;
+    if (!a[0] || (u32)a[1] < sizeof(PetraUpdateInfoAbi)) return 0;
+    if (!uok(a[0], sizeof(PetraUpdateInfoAbi), 1)) return 0;
+    PetraUpdateInfoAbi info;
+    if (!update_get_info(&info)) return 0;
+    if (!uok(a[0], sizeof info, 1)) return 0;
+    memcpy((void *)a[0], &info, sizeof info);
+    return 1;
+}
+
+/* PetraUpdateReadSpare(u64 off_bytes, u64 len_bytes, void *buf) -> PETRA_UPD_* */
+u64 PetraUpdateReadSpare(u64 *a)
+{
+    if (!updater_worker_ok()) return PETRA_UPD_ERR_DENIED;
+    u64 off = a[0], len = a[1], ub = a[2];
+    if (!ub || len == 0 || len > PETRA_INSTALL_MAX_IO_BYTES) return PETRA_UPD_ERR_INVAL;
+    if ((off % PETRA_SYSTEM_SECTOR_SIZE) != 0 || (len % PETRA_SYSTEM_SECTOR_SIZE) != 0)
+        return PETRA_UPD_ERR_INVAL;
+    if (!uok(ub, len, 1)) return PETRA_UPD_ERR_INVAL;
+
+    u64 npages = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    void *kbuf = pages_alloc(npages, 1);
+    if (!kbuf) return PETRA_UPD_ERR_IO;
+    u32 rc = update_read_spare(g_proc->pid, off, len, kbuf);
+    if (rc == PETRA_UPD_OK) {
+        if (uok(ub, len, 1))
+            memcpy((void *)ub, kbuf, len);
+        else
+            rc = PETRA_UPD_ERR_INVAL;
+    }
+    pages_free(kbuf, npages);
+    return rc;
+}
+
+/* PetraUpdateWriteSpare(u64 off_bytes, u64 len_bytes, const void *buf) -> PETRA_UPD_* */
+u64 PetraUpdateWriteSpare(u64 *a)
+{
+    if (!updater_worker_ok()) return PETRA_UPD_ERR_DENIED;
+    u64 off = a[0], len = a[1], ub = a[2];
+    if (!ub || len == 0 || len > PETRA_INSTALL_MAX_IO_BYTES) return PETRA_UPD_ERR_INVAL;
+    if ((off % PETRA_SYSTEM_SECTOR_SIZE) != 0 || (len % PETRA_SYSTEM_SECTOR_SIZE) != 0)
+        return PETRA_UPD_ERR_INVAL;
+    if (!uok(ub, len, 0)) return PETRA_UPD_ERR_INVAL;
+
+    u64 npages = (len + PAGE_SIZE - 1) / PAGE_SIZE;
+    void *kbuf = pages_alloc(npages, 1);
+    if (!kbuf) return PETRA_UPD_ERR_IO;
+    memcpy(kbuf, (const void *)ub, len);
+    u32 rc = update_write_spare(g_proc->pid, off, len, kbuf);
+    pages_free(kbuf, npages);
+    return rc;
+}
+
+/* PetraUpdateFlushSpare(void) -> PETRA_UPD_* */
+u64 PetraUpdateFlushSpare(u64 *a)
+{
+    (void)a;
+    if (!updater_worker_ok()) return PETRA_UPD_ERR_DENIED;
+    return update_flush_spare(g_proc->pid);
+}
+
+/* PetraUpdateCommit(const char *new_version) -> PETRA_UPD_* */
+u64 PetraUpdateCommit(u64 *a)
+{
+    if (!updater_worker_ok()) return PETRA_UPD_ERR_DENIED;
+    if (!a[0]) return PETRA_UPD_ERR_INVAL;
+    char ver[32];
+    i64 n = w32_ucopy(a[0], 0, ver, sizeof ver);
+    if (n <= 0 || n >= (i64)sizeof(ver)) return PETRA_UPD_ERR_INVAL;
+    return update_commit(g_proc->pid, ver);
+}
+
+/* PetraUpdateSetState(u32 action) -> PETRA_UPD_* */
+u64 PetraUpdateSetState(u64 *a)
+{
+    if (!updater_ui_or_worker_ok()) return PETRA_UPD_ERR_DENIED;
+    u32 act = (u32)a[0];
+    if (act == PETRA_UPD_ACT_REBOOT) {
+        if (!proc_has_trust_cap(g_proc, TRUST_CAP_UPDATER) &&
+            (!g_gui || !wm_caller_has_hw_input(g_proc)))
+            return PETRA_UPD_ERR_DENIED;
+        fs_sync_freeze_timeout(5000);
+        acpi_reboot();
+        return PETRA_UPD_OK;
+    }
+    return update_set_state(act);
+}
+
+/* PetraUpdateDmesg(char *out, u32 cap) -> bytes written, or ~0ull on denied */
+u64 PetraUpdateDmesg(u64 *a)
+{
+    if (!updater_ui_or_worker_ok()) return (u64)-1;
+    u32 cap = (u32)a[1];
+    if (!a[0] || cap == 0) return 0;
+    if (cap > 65536u) cap = 65536u;
+    if (!uok(a[0], cap, 1)) return (u64)-1;
+    u64 npages = ((u64)cap + PAGE_SIZE - 1) / PAGE_SIZE;
+    char *kbuf = (char *)pages_alloc(npages, 0);
+    if (!kbuf) return 0;
+    usize n = dmesg_copy(kbuf, cap);
+    if (n > 0 && uok(a[0], n, 1))
+        memcpy((void *)a[0], kbuf, n);
+    else if (n > 0)
+        n = 0;
+    pages_free(kbuf, npages);
+    return (u64)n;
+}

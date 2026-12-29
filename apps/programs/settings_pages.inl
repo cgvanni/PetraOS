@@ -11,8 +11,9 @@
 #define WM_AI     (WM_APP + 1)          /* wParam: AIW_*, lParam: the answer, from HeapAlloc */
 #define WM_SHIM   (WM_APP + 2)          /* shimfix has run; wParam: its exit code, lParam: its output, from HeapAlloc */
 #define WM_WIFI   (WM_APP + 3)          /* wParam: WIFIW_*, lParam: result (1=ok, 0=fail) */
+#define WM_UPD    (WM_APP + 4)          /* wParam: 1 if worker exited, 0 on progress */
 
-enum { PG_HOME, PG_APPS, PG_TASKBAR, PG_DISPLAY, PG_SOUND, PG_WIFI, PG_NETWORK, PG_DEVICES, PG_AI, PG_INSTR, PG_PRIVACY, PG_SYSTEM, PG_COMPAT, PG_ADVANCED, PG_COUNT };
+enum { PG_HOME, PG_APPS, PG_TASKBAR, PG_DISPLAY, PG_SOUND, PG_WIFI, PG_NETWORK, PG_DEVICES, PG_AI, PG_INSTR, PG_PRIVACY, PG_SYSTEM, PG_UPDATES, PG_COMPAT, PG_ADVANCED, PG_COUNT };
 
 enum {
     ID_NONE, ID_PAGE, ID_SEARCH, ID_VOL, ID_MUTE, ID_TEST_SOUND, ID_OUT,
@@ -26,6 +27,8 @@ enum {
     ID_PRIV_W, ID_PRIV_C, ID_PRIV_TX, ID_PRIV_WIN_ON, ID_PRIV_WIN_OFF, ID_PRIV_ADD, ID_PRIV_EDIT, ID_PRIV_REMOVE, ID_PRIV_RESET,
     ID_MONITOR, ID_FILES, ID_SCOPE, ID_PATH_ROW, ID_PATH_ADD, ID_PATH_EDIT, ID_PATH_UP, ID_PATH_REMOVE, ID_VAR_ROW, ID_VAR_ADD, ID_VAR_EDIT, ID_VAR_REMOVE,
     ID_ENV_RESET, ID_CFG_FOLDER, ID_DLG_BROWSE, ID_DLG_SAVE, ID_DLG_CANCEL, ID_DLG_FIELD, ID_EDLG_SAVE, ID_EDLG_CANCEL, ID_EDLG_FIELD,
+    ID_UPD_CHECK, ID_UPD_INSTALL, ID_UPD_SKIP, ID_UPD_CANCEL_WORK, ID_UPD_LATER, ID_UPD_RESTART,
+    ID_UPD_CANCEL_STAGED, ID_UPD_GOBACK, ID_UPD_RETRY_FAILED, ID_UPD_REMOVE_FAILED, ID_UPD_SAVE_LOG, ID_UPD_OPEN_SITE,
     ID_AI_ALLOW_BASE                        /* reserves [ID_AI_ALLOW_BASE, ID_AI_ALLOW_BASE + AIP_COUNT) */
 };
 enum { AIW_STATUS, AIW_START, AIW_STOP, AIW_TEST };
@@ -1510,9 +1513,11 @@ static int page_advanced(HDC dc, int x, int y, int w)
 
 #include "settings_ai.inl"
 
+#include "settings_updates.inl"
+
 /* ----------------------------------------------------------- sidebar and search */
 
-static const char *const k_page_name[PG_COUNT] = { "Home", "Apps", "Taskbar", "Display", "Sound", "Wi-Fi", "Network", "Devices", "Petra AI", "Prompts", "Security", "System", "Compatibility", "Environment" };
+static const char *const k_page_name[PG_COUNT] = { "Home", "Apps", "Taskbar", "Display", "Sound", "Wi-Fi", "Network", "Devices", "Petra AI", "Prompts", "Security", "System", "Updates", "Compatibility", "Environment" };
 
 static const struct { const char *label; int page; } k_index[] = {
     { "CPU and RAM usage", PG_HOME }, { "Running processes", PG_HOME },
@@ -1530,6 +1535,7 @@ static const struct { const char *label; int page; } k_index[] = {
     { "Crash diagnostics", PG_COMPAT }, { "Win32 DLL shims", PG_COMPAT },
     { "Protected paths", PG_PRIVACY }, { "Windows NVMe (W:\\) protection", PG_PRIVACY }, { "Network taint and privacy isolation", PG_PRIVACY }, { "Transactional sandboxes (tx)", PG_PRIVACY },
     { "Volumes and disk space", PG_SYSTEM }, { "PetraOS version and Win32 compat", PG_SYSTEM },
+    { "Check for updates and rollback", PG_UPDATES }, { "System updates (A/B slots)", PG_UPDATES },
     { "PATH directories", PG_ADVANCED }, { "Environment variables", PG_ADVANCED }, { "Config directories", PG_ADVANCED }
 };
 
@@ -1662,6 +1668,14 @@ static void icon(HDC dc, int page, int x, int y, COLORREF c, COLORREF bg)
         fill_r(dc, x + 8, y + 4, x + 9, y + 6, c);
         fill_r(dc, x + 8, y + 7, x + 9, y + 12, c);
         break;
+    case PG_UPDATES: /* Download arrow to tray */
+        fill_r(dc, x + 8, y + 2, x + 9, y + 11, c);
+        for (i = 0; i < 4; i++) {
+            fill_r(dc, x + 5 + i, y + 8 + i, x + 6 + i, y + 9 + i, c);
+            fill_r(dc, x + 11 - i, y + 8 + i, x + 12 - i, y + 9 + i, c);
+        }
+        fill_r(dc, x + 2, y + 14, x + 15, y + 15, c);
+        break;
     default: /* Code brackets (Environment) */
         for (i = 0; i < 4; i++) {
             fill_r(dc, x + 5 - i, y + 5 + i, x + 6 - i, y + 6 + i, c);
@@ -1693,6 +1707,7 @@ static void draw_sidebar(HDC dc)
         { NULL,            PG_PRIVACY },
         { "System",        -1 },
         { NULL,            PG_SYSTEM },
+        { NULL,            PG_UPDATES },
         { NULL,            PG_COMPAT },
         { NULL,            PG_ADVANCED }
     };
@@ -1831,7 +1846,7 @@ static int dialog_open(void) { return g_dlg_open || g_edlg_open || g_sdlg_open |
 static void draw_window(HDC dc)
 {
     static int (*const k_pages[PG_COUNT])(HDC, int, int, int) = { page_home, page_apps, page_taskbar, page_display, page_sound,
-        page_wifi, page_network, page_devices, page_ai, page_instr, page_privacy, page_system, page_compat, page_advanced };
+        page_wifi, page_network, page_devices, page_ai, page_instr, page_privacy, page_system, page_updates, page_compat, page_advanced };
     int x = SIDE_W + 36, w = g_cw - x - 36, max, pass, y;
     if (w > PAGE_MAX) { x += (w - PAGE_MAX) / 2; w = PAGE_MAX; }
     if (w < 300) w = 300;
@@ -1902,6 +1917,7 @@ static void open_page(int p)
     case PG_COMPAT:   load_compat(); break;
     case PG_PRIVACY:  load_sec_config(); break;
     case PG_SYSTEM:   refresh_system_info(); break;
+    case PG_UPDATES:  refresh_system_info(); upd_refresh_info(); break;
     case PG_ADVANCED: load_env_configs(); break;
     }
     if (p == PG_HOME || p == PG_TASKBAR || p == PG_SOUND || p == PG_WIFI || p == PG_NETWORK || p == PG_DEVICES || p == PG_AI || p == PG_SYSTEM || p == PG_COMPAT)
@@ -2280,6 +2296,7 @@ static void act(int id, int arg)
     case ID_EDLG_SAVE:   commit_env_dialog(); break;
     case ID_EDLG_CANCEL: g_edlg_open = 0; break;
     case ID_EDLG_FIELD:  g_edlg_focus = arg; break;
+    default:             upd_act(id); break;
     }
     inv_all();
 }

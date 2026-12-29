@@ -342,7 +342,7 @@ def cmd_usb_img(args):
                 mode = args[i + 1]
             elif tok.startswith("--mode="):
                 mode = tok.split("=", 1)[1]
-        args = [os.path.join("local", f"PetraOS-0.5.4-dev-{mode}.img")] + list(args)
+        args = [os.path.join("local", f"PetraOS-0.6.0-{mode}.img")] + list(args)
     return run_script("tools/mkusb_img.py", args)
 
 

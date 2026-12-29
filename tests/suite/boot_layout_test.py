@@ -174,13 +174,13 @@ def test_installed_nvme_markgood(workdir, sys_a, verbose):
     info = mkusb_img.build_installed_image(
         img, sys_a, data_size="128M",
         slot_a_state=mkusb_img.PETRA_SLOT_TRIAL, slot_a_tries=3,
-        slot_a_ver="0.5.4-dev", no_firmware=False,
+        slot_a_ver="0.6.0", no_firmware=False,
     )
 
     q = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log = q.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, trial, tries=2, seq=2)" not in log:
+        if "bootstate: installed on nvme0 slot A (0.6.0, trial, tries=2, seq=2)" not in log:
             raise AssertionError(f"expected trial tries=2 seq=2 on first boot:\n{log}")
         bs1 = q.run("bootstate")
         if "running slot A, active=A, seq=2" not in bs1 or "slot A: trial  tries=2" not in bs1:
@@ -221,7 +221,7 @@ def test_installed_nvme_markgood(workdir, sys_a, verbose):
     q2 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log2 = q2.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, good, tries=0, seq=3)" not in log2:
+        if "bootstate: installed on nvme0 slot A (0.6.0, good, tries=0, seq=3)" not in log2:
             raise AssertionError(f"Corrupting Copy 0 after mark-good did not recover GOOD seq=3:\n{log2}")
     finally:
         q2.close()
@@ -233,7 +233,7 @@ def test_installed_sata(workdir, sys_a, verbose):
     mkusb_img.build_installed_image(
         img, sys_a, data_size="64M",
         slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0,
-        slot_a_ver="0.5.4-dev", no_firmware=True,
+        slot_a_ver="0.6.0", no_firmware=True,
     )
     q = QemuBoot(img, "sata", workdir, verbose=verbose)
     try:
@@ -253,7 +253,7 @@ def test_ab_tries_rollback(workdir, sys_a, sys_b, verbose):
     info = mkusb_img.build_installed_image(
         img, sys_a, system_img_b=sys_b, data_size="64M",
         slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.5.3",
-        slot_b_state=mkusb_img.PETRA_SLOT_TRIAL, slot_b_tries=2, slot_b_ver="0.5.4-bad",
+        slot_b_state=mkusb_img.PETRA_SLOT_TRIAL, slot_b_tries=2, slot_b_ver="0.6.0-bad",
         active_slot=mkusb_img.PETRA_SLOT_B, no_firmware=True,
     )
 
@@ -261,7 +261,7 @@ def test_ab_tries_rollback(workdir, sys_a, sys_b, verbose):
     q1 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log1 = q1.start()
-        if "slot B (0.5.4-bad, trial, tries=1" not in log1:
+        if "slot B (0.6.0-bad, trial, tries=1" not in log1:
             raise AssertionError(f"Boot 1 expected slot B tries=1:\n{log1}")
         m1 = q1.run("cat C:\\PetraOS\\system\\slot_b.txt")
         if "SLOT_B_MARKER" not in m1:
@@ -274,7 +274,7 @@ def test_ab_tries_rollback(workdir, sys_a, sys_b, verbose):
     q2 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log2 = q2.start()
-        if "slot B (0.5.4-bad, trial, tries=0" not in log2:
+        if "slot B (0.6.0-bad, trial, tries=0" not in log2:
             raise AssertionError(f"Boot 2 expected slot B tries=0:\n{log2}")
         q2.kill_hard()
     finally:
@@ -290,7 +290,7 @@ def test_ab_tries_rollback(workdir, sys_a, sys_b, verbose):
         if "SLOT_A_MARKER" not in m3:
             raise AssertionError(f"Boot 3 missing System A marker:\n{m3}")
         bs3 = q3.run("bootstate")
-        if 'slot B: failed' not in bs3 or 'last_failed: slot B ver="0.5.4-bad" reason=1' not in bs3:
+        if 'slot B: failed' not in bs3 or 'last_failed: slot B ver="0.6.0-bad" reason=1' not in bs3:
             raise AssertionError(f"Boot 3 missing failure record in bootstate:\n{bs3}")
     finally:
         q3.close()
@@ -309,7 +309,7 @@ def test_ab_corrupt_slot_fallback(workdir, sys_a, verbose):
     mkusb_img.build_installed_image(
         img, sys_a, system_img_b=None, data_size="64M",
         slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.5.3",
-        slot_b_state=mkusb_img.PETRA_SLOT_TRIAL, slot_b_tries=3, slot_b_ver="0.5.4-corrupt",
+        slot_b_state=mkusb_img.PETRA_SLOT_TRIAL, slot_b_tries=3, slot_b_ver="0.6.0-corrupt",
         active_slot=mkusb_img.PETRA_SLOT_B, no_firmware=True,
     )
     q = QemuBoot(img, "nvme", workdir, verbose=verbose)
@@ -318,7 +318,7 @@ def test_ab_corrupt_slot_fallback(workdir, sys_a, verbose):
         if "slot A (0.5.3, good" not in log:
             raise AssertionError(f"Corrupt Slot B did not fall back to Slot A:\n{log}")
         bs = q.run("bootstate")
-        if 'slot B: failed' not in bs or 'last_failed: slot B ver="0.5.4-corrupt" reason=2' not in bs:
+        if 'slot B: failed' not in bs or 'last_failed: slot B ver="0.6.0-corrupt" reason=2' not in bs:
             raise AssertionError(f"Expected reason=2 (load failure) in bootstate:\n{bs}")
     finally:
         q.close()
@@ -329,7 +329,7 @@ def test_state_powercut_dual_copy(workdir, sys_a, verbose):
     img = os.path.join(workdir, "state-dual.img")
     info = mkusb_img.build_installed_image(
         img, sys_a, data_size="64M",
-        slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.5.4-dev",
+        slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.6.0",
         no_firmware=True,
     )
     # 1. Corrupt Copy 0 completely -> must boot cleanly from Copy 1.
@@ -339,7 +339,7 @@ def test_state_powercut_dual_copy(workdir, sys_a, verbose):
     q1 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log1 = q1.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, good" not in log1:
+        if "bootstate: installed on nvme0 slot A (0.6.0, good" not in log1:
             raise AssertionError(f"Corrupt Copy 0 failed to recover from Copy 1:\n{log1}")
     finally:
         q1.close()
@@ -355,7 +355,7 @@ def test_state_powercut_dual_copy(workdir, sys_a, verbose):
     q2 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log2 = q2.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, good" not in log2:
+        if "bootstate: installed on nvme0 slot A (0.6.0, good" not in log2:
             raise AssertionError(f"Corrupt Copy 1 failed to recover from Copy 0:\n{log2}")
     finally:
         q2.close()
@@ -367,14 +367,14 @@ def test_ab_single_trial_no_brick(workdir, sys_a, verbose):
     img = os.path.join(workdir, "ab-single-no-brick.img")
     info = mkusb_img.build_installed_image(
         img, sys_a, system_img_b=None, data_size="64M",
-        slot_a_state=mkusb_img.PETRA_SLOT_TRIAL, slot_a_tries=0, slot_a_ver="0.5.4-dev",
+        slot_a_state=mkusb_img.PETRA_SLOT_TRIAL, slot_a_tries=0, slot_a_ver="0.6.0",
         slot_b_state=mkusb_img.PETRA_SLOT_EMPTY, slot_b_tries=0,
         active_slot=mkusb_img.PETRA_SLOT_A, no_firmware=True,
     )
     q = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log = q.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, trial, tries=0, seq=1)" not in log:
+        if "bootstate: installed on nvme0 slot A (0.6.0, trial, tries=0, seq=1)" not in log:
             raise AssertionError(f"Expected exhausted single TRIAL slot A to boot without demotion:\n{log}")
     finally:
         q.close()
@@ -390,7 +390,7 @@ def test_ab_good_load_error_no_demote(workdir, sys_a, verbose):
     # Build with A=GOOD, B=EMPTY, but leave System A partition empty/unbootable first.
     info = mkusb_img.build_installed_image(
         img, None, system_img_b=None, data_size="64M",
-        slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.5.4-dev",
+        slot_a_state=mkusb_img.PETRA_SLOT_GOOD, slot_a_tries=0, slot_a_ver="0.6.0",
         slot_b_state=mkusb_img.PETRA_SLOT_EMPTY, slot_b_tries=0,
         active_slot=mkusb_img.PETRA_SLOT_A, no_firmware=True,
     )
@@ -418,7 +418,7 @@ def test_ab_good_load_error_no_demote(workdir, sys_a, verbose):
     q2 = QemuBoot(img, "nvme", workdir, verbose=verbose)
     try:
         log2 = q2.start()
-        if "bootstate: installed on nvme0 slot A (0.5.4-dev, good" not in log2:
+        if "bootstate: installed on nvme0 slot A (0.6.0, good" not in log2:
             raise AssertionError(f"Restored GOOD slot A failed to boot after transient error:\n{log2}")
     finally:
         q2.close()

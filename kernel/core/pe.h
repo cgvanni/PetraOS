@@ -278,6 +278,7 @@ enum { LIM_FILES, LIM_FINDS, LIM_MAPS, LIM_VIEWS, LIM_PIPES, LIM_SYNC, LIM_THREA
 #define TRUST_CAP_AGENT    (1u << 3)           /* chat.exe: reads and drives the windows of other programs */
 #define TRUST_CAP_AICFG    (1u << 4)           /* ai.exe: reads ai.cfg, which holds the API key */
 #define TRUST_CAP_INSTALLER (1u << 5)          /* installer.exe (only when g_installer_mode != 0) */
+#define TRUST_CAP_UPDATER   (1u << 6)          /* updater.exe (only when installed A/B drive, !g_installer_mode) */
 
 typedef struct SysTraceEnt {
     u16 id;

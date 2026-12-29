@@ -131,7 +131,7 @@ static HFONT   g_f_title, g_f_head, g_f_body, g_f_bold, g_f_sm, g_f_sm_bold;
 
 static int     g_screen = SCR_DRIVE;
 static int     g_show_fw_step = 0;  /* 1 iff >= 1 firmware set was missing on probe */
-static char    g_petra_ver[32] = "0.5.4-dev";
+static char    g_petra_ver[32] = "0.6.0";
 
 static PetraInstallDriveAbi g_drives[PETRA_INSTALL_MAX_DRIVES];
 static int                  g_ndrives;
@@ -179,7 +179,7 @@ static void detect_petra_version(void)
         snprintf(g_petra_ver, sizeof g_petra_ver, "%s", v);
         return;
     }
-    snprintf(g_petra_ver, sizeof g_petra_ver, "0.5.4-dev");
+    snprintf(g_petra_ver, sizeof g_petra_ver, "0.6.0");
 }
 
 /* ----------------------------------------------------- Formatting Helpers */

@@ -26,3 +26,11 @@ __pycache__/
 
 # Third-party files fetched by "petra setup" (never committed)
 third_party/
+
+# Release signing private keys (never commit private keys)
+*.key
+*.pem
+*.p8
+*.priv
+release-signing*
+!certs.pem

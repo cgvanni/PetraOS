@@ -68,7 +68,7 @@ typedef struct PetraSlotInfo {
     bs_u8  tries_left;                 /* remaining attempts when state == PETRA_SLOT_TRIAL */
     bs_u8  pad[6];
     bs_u8  part_guid[16];              /* GPT UniquePartitionGUID of System A or System B */
-    char   version[32];                /* NUL-terminated version string (e.g. "0.5.4-dev") */
+    char   version[32];                /* NUL-terminated version string (e.g. "0.6.0") */
 } PetraSlotInfo;
 
 typedef struct PetraBootState {
@@ -253,3 +253,36 @@ typedef struct PetraInstallFwAbi {
     char   purpose[64];
     char   exact_file[48];          /* optional single required file under C:\PetraOS\firmware\ */
 } PetraInstallFwAbi;
+
+/* ------------------------------------------------------------------ */
+/* Updater drive service ABI (settings.exe / updater.exe <-> kernel)  */
+/* ------------------------------------------------------------------ */
+#define PETRA_UPD_OK                0u
+#define PETRA_UPD_ERR_DENIED        1u
+#define PETRA_UPD_ERR_NOT_INST      2u
+#define PETRA_UPD_ERR_BUSY          3u
+#define PETRA_UPD_ERR_RANGE         4u
+#define PETRA_UPD_ERR_IO            5u
+#define PETRA_UPD_ERR_INVAL         6u
+#define PETRA_UPD_ERR_STATE         7u
+
+#define PETRA_UPD_ACT_GO_BACK       1u /* switch active_slot to spare GOOD slot */
+#define PETRA_UPD_ACT_CANCEL        2u /* revert active_slot back to running slot */
+#define PETRA_UPD_ACT_RETRY_FAILED  3u /* re-arm failed spare slot as TRIAL */
+#define PETRA_UPD_ACT_CLEAR_FAILED  4u /* clear failed banner & mark failed slot EMPTY */
+#define PETRA_UPD_ACT_REBOOT        5u /* flush C: and reboot */
+
+typedef struct PetraUpdateInfoAbi {
+    bs_u32        installed;        /* 1 = installed A/B drive, 0 = USB / live */
+    bs_u32        block_size;       /* 512 */
+    bs_u8         running_slot;     /* PETRA_SLOT_A/B or PETRA_SLOT_NONE */
+    bs_u8         spare_slot;       /* PETRA_SLOT_A/B or PETRA_SLOT_NONE */
+    bs_u8         active_slot;      /* PETRA_SLOT_A/B or PETRA_SLOT_NONE */
+    bs_u8         last_failed_slot; /* PETRA_SLOT_A/B or PETRA_SLOT_NONE */
+    bs_u32        last_failed_reason;
+    bs_u64        seq;
+    bs_u64        spare_bytes;      /* exact byte size of spare system partition */
+    char          disk_name[16];
+    char          last_failed_ver[32];
+    PetraSlotInfo slot[2];
+} PetraUpdateInfoAbi;

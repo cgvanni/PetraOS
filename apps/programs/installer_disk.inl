@@ -290,7 +290,7 @@ static u32 write_and_verify_state(const InstallLayout *ly, const char *version, 
     st.slot[0].state = PETRA_SLOT_GOOD;
     st.slot[0].tries_left = 0;
     memcpy(st.slot[0].part_guid, ly->guid_sys_a, 16);
-    snprintf(st.slot[0].version, sizeof st.slot[0].version, "%s", version && version[0] ? version : "0.5.4-dev");
+    snprintf(st.slot[0].version, sizeof st.slot[0].version, "%s", version && version[0] ? version : "0.6.0");
 
     st.slot[1].state = PETRA_SLOT_EMPTY;
     st.slot[1].tries_left = 0;

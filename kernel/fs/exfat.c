@@ -2130,6 +2130,7 @@ static int exfat_try_mount_locked(const char **err_out)
 
 #include "bootstate_io.inl"
 #include "install_io.inl"
+#include "update_io.inl"
 
 void disk_mark_offline(int index)
 {
@@ -2148,6 +2149,7 @@ void disk_handle_detach(int index)
     kmutex_lock(&g_fs);
     bootstate_on_disk_detach_locked(index);
     install_on_disk_detach_locked(index);
+    update_on_disk_detach_locked(index);
     s_disk_gen[index] = s_next_disk_gen++;
     s_all_disks[index].dev.present = 0;
     if (index >= 0 && index < MAX_DISKS)

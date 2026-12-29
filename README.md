@@ -4,7 +4,7 @@
 
 **A bare-metal 64-bit operating system that runs unmodified Windows programs natively — with custom AMD & NVIDIA GPU drivers, Vulkan/Direct3D, Wi-Fi 6, and built-in local AI.**
 
-![Version 0.5.3](https://img.shields.io/badge/version-0.5.3-blue)
+![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-blue)
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
 ![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)
@@ -206,9 +206,9 @@ python tools\build_mesa.py --driver all --arch both
 
 ### Option A: Prebuilt USB Image (Fastest)
 
-The release image (`PetraOS-0.5.3-usb.img.zip`) comes pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`):
+The release images (`PetraOS-0.6.0-live.img.zip` to try from USB, or `PetraOS-0.6.0-installer.img.zip` to install onto an internal drive) come pre-partitioned with both the **FAT32** UEFI boot partition (`PETRABOOT`, including prebuilt 64-bit & 32-bit RADV and NVK Vulkan drivers) and the **exFAT** data partition (`PETRAOS`, mounted as `C:`, with bundled AMD GPU and MediaTek Wi-Fi firmware):
 
-1. Download `PetraOS-0.5.3-usb.img.zip` from **Releases** and extract `PetraOS-0.5.3-usb.img`.
+1. Download `PetraOS-0.6.0-live.img.zip` (or `PetraOS-0.6.0-installer.img.zip`) from **Releases** and extract the `.img` file.
 2. Flash the `.img` file to a USB drive (4 GB or larger) using [Rufus](https://rufus.ie/) (Windows), [balenaEtcher](https://etcher.balena.io/), or `dd`.
 3. *(Recommended)* Windows will mount the `PETRAOS` data partition (for example as `E:`). Run `tools\prep_baremetal.py` once to fetch your GPU firmware, Intel Wi-Fi 6 firmware, and official portable Brave and/or VS Code directly onto that partition:
    ```bat
@@ -227,13 +227,13 @@ The release image (`PetraOS-0.5.3-usb.img.zip`) comes pre-partitioned with both 
 1. Build PetraOS (`petra build`, plus `tools\build_mesa.py` if using a supported AMD or NVIDIA GPU).
 2. Either generate a flashable dual-partition `.img` (and optional `.zip`):
    ```bat
-   petra usb-img local\PetraOS-0.5.3-usb.img --zip
+   petra usb-img local\PetraOS-0.6.0-live.img --zip
    ```
    Or copy boot files directly onto an existing FAT32 boot partition (`D:`):
    ```bat
    petra usb D:
    ```
-   If partitioning manually, also create an **exFAT** partition labeled **`PETRAOS`** so PetraOS mounts it read/write as `C:`. (PetraOS ignores all other exFAT partitions; NTFS drives stay unmounted until explicitly turned on as read-only `W:` in Files or Settings.)
+   If partitioning manually, also create an **exFAT** partition labeled **`PETRAOS`** so PetraOS mounts it read/write as `C:`. (Other exFAT drives mount read-only on `D:`–`K:`; NTFS drives stay unmounted until explicitly turned on as read-only `W:` in Files or Settings.)
 
 ### Web Browsing & Development (Brave / VS Code)
 

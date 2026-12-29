@@ -17,6 +17,7 @@
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include "../../kernel/core/petra_dev_abi.h"
+#include "../../kernel/core/bootstate.h"
 #include <commdlg.h>
 
 typedef ULONGLONG (WINAPI *FnPetraAudioQuery)(PetraAudioStateAbi *, unsigned int);
@@ -30,6 +31,9 @@ typedef ULONGLONG (WINAPI *FnPetraWifiControl)(unsigned int, ULONGLONG, ULONGLON
 typedef ULONGLONG (WINAPI *FnPetraNtfsStatus)(void);
 typedef ULONGLONG (WINAPI *FnPetraNtfsPromptMount)(void);
 typedef ULONGLONG (WINAPI *FnPetraNtfsDisable)(void);
+typedef ULONGLONG (WINAPI *FnPetraUpdateInfo)(PetraUpdateInfoAbi *, unsigned int);
+typedef ULONGLONG (WINAPI *FnPetraUpdateSetState)(unsigned int);
+typedef ULONGLONG (WINAPI *FnPetraUpdateDmesg)(char *, unsigned int);
 
 #define MAX_APPS     64
 #define MAX_DRIVES   16
@@ -98,6 +102,9 @@ static FnPetraWifiControl    g_fn_wifi_ctl;
 static FnPetraNtfsStatus      g_fn_ntfs_status;
 static FnPetraNtfsPromptMount g_fn_ntfs_prompt;
 static FnPetraNtfsDisable     g_fn_ntfs_disable;
+static FnPetraUpdateInfo      g_fn_upd_info;
+static FnPetraUpdateSetState  g_fn_upd_set_state;
+static FnPetraUpdateDmesg     g_fn_upd_dmesg;
 
 /* Display tab state */
 static PetraDisplayStateAbi g_disp;
@@ -920,6 +927,10 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         on_wifi_done((int)wp, (int)lp);
         inv_all();
         return 0;
+    case WM_UPD:
+        on_upd_msg((int)wp);
+        inv_all();
+        return 0;
     case WM_TIMER:
         if (wp == 1) on_tick();
         else if (wp == 2 && g_disp_confirm_open) {
@@ -1022,6 +1033,9 @@ void entry(void)
         g_fn_ntfs_status  = (FnPetraNtfsStatus)GetProcAddress(k32, "PetraNtfsStatus");
         g_fn_ntfs_prompt  = (FnPetraNtfsPromptMount)GetProcAddress(k32, "PetraNtfsPromptMount");
         g_fn_ntfs_disable = (FnPetraNtfsDisable)GetProcAddress(k32, "PetraNtfsDisable");
+        g_fn_upd_info     = (FnPetraUpdateInfo)GetProcAddress(k32, "PetraUpdateInfo");
+        g_fn_upd_set_state = (FnPetraUpdateSetState)GetProcAddress(k32, "PetraUpdateSetState");
+        g_fn_upd_dmesg    = (FnPetraUpdateDmesg)GetProcAddress(k32, "PetraUpdateDmesg");
     }
 
     load_apps_config();
@@ -1045,7 +1059,7 @@ void entry(void)
         { "--home", PG_HOME }, { "--apps", PG_APPS }, { "--taskbar", PG_TASKBAR }, { "--display", PG_DISPLAY }, { "--sound", PG_SOUND },
         { "--wifi", PG_WIFI }, { "--network", PG_NETWORK }, { "--devices", PG_DEVICES }, { "--ai", PG_AI }, { "--prompts", PG_INSTR }, { "--instructions", PG_INSTR },
         { "--compatibility", PG_COMPAT }, { "--security", PG_PRIVACY }, { "--privacy", PG_PRIVACY },
-        { "--system", PG_SYSTEM }, { "--environment", PG_ADVANCED }, { "--advanced", PG_ADVANCED }
+        { "--system", PG_SYSTEM }, { "--updates", PG_UPDATES }, { "--environment", PG_ADVANCED }, { "--advanced", PG_ADVANCED }
     };
     const char *cl = GetCommandLineA();
     char arg[260];

@@ -48,6 +48,7 @@ static void proc_free(Process *p)
         }
     sync_proc_detach(pid);
     install_on_proc_exit(pid);
+    update_on_proc_exit(pid);
     limits_ended(p);
     perf_ended(p);
     pages_free(p, PROC_PAGES);
@@ -607,6 +608,8 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
             caps |= TRUST_CAP_AICFG;
         if (g_installer_mode && !kstricmp(exe->name, "installer.exe"))
             caps |= TRUST_CAP_INSTALLER;
+        if (!g_installer_mode && !kstricmp(exe->name, "updater.exe"))
+            caps |= TRUST_CAP_UPDATER;
         p->trust_caps = caps;
     } else {
         p->trusted_ramdisk = 0;
