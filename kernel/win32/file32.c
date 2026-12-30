@@ -446,7 +446,7 @@ static int dir_watch_cancel_proc(Process *p, int file_idx, u64 ov, int closing, 
                 g_thread->fill_len = 0;
                 if (switched) as_switch(p->as);
                 if (pipe_uok_proc(p, wov, 32, 1)) {
-                    *(u64 *)(wov + 0) = 0xC0000120ull; /* STATUS_CANCELLED */
+                    *(u64 *)(wov + 0) = STATUS_CANCELLED;
                     *(u64 *)(wov + 8) = 0;
                 }
                 if (switched) as_switch(saved_as);
@@ -621,7 +621,7 @@ u64 file32_read_dir_changes(u64 *a)
     if (ov) {
         u64 ev = *(const u64 *)(ov + 24);
         w->ev = ev;
-        *(u64 *)(ov + 0) = 0x103ull; /* STATUS_PENDING */
+        *(u64 *)(ov + 0) = STATUS_PENDING;
         *(u64 *)(ov + 8) = 0;
         if (ev & ~1ull) {
             u64 rb[1] = { ev & ~1ull };
@@ -640,7 +640,7 @@ u64 file32_read_dir_changes(u64 *a)
     if (w->gen == my_gen) w->active = 0;
     if (pret && w32_uok(pret, 4, 1)) *(u32 *)pret = bytes;
     if (done == 1) return 1;
-    return fail(995 /* ERROR_OPERATION_ABORTED */);
+    return fail(ERROR_OPERATION_ABORTED);
 }
 static u32 s_npipe_gen;
 static u64 g_ofile_serial;
@@ -712,7 +712,7 @@ static int pipe_pend_rd_cancel(KernelPipe *kp, Process *proc, const PipeEnd *pe,
     PendPipeRd pr = kp->pend_rd;
     kp->pend_rd.active = 0;
     if (pr.pe && pr.pe->used && pr.pe->serial == pr.pe_serial)
-        pipe_finish_ov(pr.proc, pr.pe, pr.ov, pr.ev, 0, 0xC0000120ull); /* STATUS_CANCELLED */
+        pipe_finish_ov(pr.proc, pr.pe, pr.ov, pr.ev, 0, STATUS_CANCELLED);
     sched_wake(&kp->ov_wait);
     return 1;
 }
@@ -733,7 +733,7 @@ static int npipe_cancel_ov_connect(NamedPipeInst *np, Process *proc, const PipeE
     np->ov_pe_serial = 0;
     np->ov_proc = NULL;
     PipeEnd *iocp_pe = (ov_pe && ov_pe->used && ov_pe->serial == ov_ser) ? ov_pe : NULL;
-    pipe_finish_ov(ov_proc, iocp_pe, ov_addr, ov_ev, 0, 0xC0000120ull); /* STATUS_CANCELLED */
+    pipe_finish_ov(ov_proc, iocp_pe, ov_addr, ov_ev, 0, STATUS_CANCELLED);
     sched_wake(&np->conn_wait);
     return 1;
 }
@@ -750,7 +750,7 @@ static int pipe_pend_wr_cancel(KernelPipe *kp, Process *proc, const PipeEnd *pe,
         for (u32 j = i + 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
         kp->pend_wr_cnt--;
         if (!silent && done_pw.pe && done_pw.pe->used && done_pw.pe->serial == done_pw.pe_serial)
-            pipe_finish_ov(done_pw.proc, done_pw.pe, done_pw.ov, done_pw.ev, done_pw.done, 0xC0000120ull);
+            pipe_finish_ov(done_pw.proc, done_pw.pe, done_pw.ov, done_pw.ev, done_pw.done, STATUS_CANCELLED);
         cancelled++;
     }
     if (cancelled) {
@@ -807,7 +807,7 @@ static void pipe_complete_pend_wr(KernelPipe *kp, int broken)
             for (u32 j = 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
             kp->pend_wr_cnt--;
             if (done_pw.ov && pipe_uok_proc(pw_proc, done_pw.ov, 32, 1)) {
-                *(u64 *)(done_pw.ov + 0) = broken ? 0xC000014Bull : (buf_ok ? 0ull : 0xC0000005ull);
+                *(u64 *)(done_pw.ov + 0) = broken ? STATUS_PIPE_BROKEN : (buf_ok ? 0ull : STATUS_ACCESS_VIOLATION);
                 *(u64 *)(done_pw.ov + 8) = done_pw.done;
             }
         }
@@ -869,7 +869,7 @@ static void pipe_complete_pend_rd(KernelPipe *kp, int broken)
         }
     }
     if (pr.ov && pipe_uok_proc(pr.proc, pr.ov, 32, 1)) {
-        *(u64 *)(pr.ov + 0) = broken ? 0xC000014Bull : (buf_ok ? 0ull : 0xC0000005ull);
+        *(u64 *)(pr.ov + 0) = broken ? STATUS_PIPE_BROKEN : (buf_ok ? 0ull : STATUS_ACCESS_VIOLATION);
         *(u64 *)(pr.ov + 8) = take;
     }
     if (switched) as_switch(saved_as);
@@ -1394,9 +1394,9 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
         if (mi < MAX_MAP && ss->maps[mi].used) {
             Map *m = &ss->maps[mi];
             u8 nw = m->write, ne = m->exec;
-            if (!(opts & 2u)) { /* !DUPLICATE_SAME_ACCESS */
-                int ww = (access & (0x02u | 0x40000000u | 0x10000000u)) != 0;
-                int we = (access & (0x20u | 0x20000000u)) != 0;
+            if (!(opts & DUPLICATE_SAME_ACCESS)) {
+                int ww = (access & (0x02u | GENERIC_WRITE | GENERIC_ALL)) != 0;
+                int we = (access & (0x20u | GENERIC_EXECUTE)) != 0;
                 if ((ww && !m->write) || (we && !m->exec)) {
                     if (opts & 1u) file32_close_in(src_p, src_h);
                     fail(ERROR_ACCESS_DENIED);
@@ -1635,7 +1635,7 @@ int file32_get_handle_info(u64 h, u32 *flags)
 
 int file32_cancel_sync_io(u64 hThread)
 {
-    w32_set_err(1168 /* ERROR_NOT_FOUND */);
+    w32_set_err(ERROR_NOT_FOUND);
     Thread *t = sync_thread_of(hThread);
     if (!t) return 0;
     if (!t->sync_io_chan) return 0;
@@ -1998,7 +1998,7 @@ static u64 pipe_broken(u64 pn, u64 ov, u32 done)
 {
     if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
     if (ov && w32_uok(ov, 32, 1)) {
-        *(u64 *)(ov + 0) = 0xC000014Bull;       /* STATUS_PIPE_BROKEN */
+        *(u64 *)(ov + 0) = STATUS_PIPE_BROKEN;
         *(u64 *)(ov + 8) = done;
     }
     return fail(ERROR_BROKEN_PIPE);
@@ -2043,10 +2043,10 @@ static u64 pipe_rw(u64 *a, int write)
                 kp->pend_rd.len = n;
                 kp->pend_rd.ov = ov;
                 kp->pend_rd.ev = ev;
-                *(u64 *)(ov + 0) = 0x103ull;          /* STATUS_PENDING */
+                *(u64 *)(ov + 0) = STATUS_PENDING;
                 *(u64 *)(ov + 8) = 0;
                 if (ev & ~1ull) { u64 eb[1] = { ev & ~1ull }; ResetEvent(eb); }
-                return fail(997);                     /* ERROR_IO_PENDING */
+                return fail(ERROR_IO_PENDING);
             }
         }
         g_thread->sync_io_cancel = 0;
@@ -2130,10 +2130,10 @@ static u64 pipe_rw(u64 *a, int write)
                 pw->done = done;
                 pw->ov = ov;
                 pw->ev = ev;
-                *(u64 *)(ov + 0) = 0x103ull;          /* STATUS_PENDING */
+                *(u64 *)(ov + 0) = STATUS_PENDING;
                 *(u64 *)(ov + 8) = 0;
                 if (ev & ~1ull) { u64 eb[1] = { ev & ~1ull }; ResetEvent(eb); }
-                return fail(997);                     /* ERROR_IO_PENDING */
+                return fail(ERROR_IO_PENDING);
             }
             g_thread->sync_io_chan = &kp->wr;
             sched_block(&kp->wr, 0);
@@ -2143,7 +2143,7 @@ static u64 pipe_rw(u64 *a, int write)
                 g_thread->sync_io_cancel = 0;
                 if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
                 if (ov && w32_uok(ov, 32, 1)) {
-                    *(u64 *)(ov + 0) = 0xC0000120ull; /* STATUS_CANCELLED */
+                    *(u64 *)(ov + 0) = STATUS_CANCELLED;
                     *(u64 *)(ov + 8) = done;
                 }
                 return fail(ERROR_OPERATION_ABORTED);
@@ -2300,7 +2300,7 @@ u64 GetNamedPipeInfo(u64 *a)
     if (a[1]) *(u32 *)a[1] = pe->is_server ? 1u : 0u; /* PIPE_SERVER_END / PIPE_CLIENT_END, PIPE_TYPE_BYTE */
     if (a[2]) *(u32 *)a[2] = PIPE_CAP;
     if (a[3]) *(u32 *)a[3] = PIPE_CAP;
-    if (a[4]) *(u32 *)a[4] = 255u;                    /* PIPE_UNLIMITED_INSTANCES */
+    if (a[4]) *(u32 *)a[4] = PIPE_UNLIMITED_INSTANCES;
     return 1;
 }
 
@@ -2527,12 +2527,12 @@ u64 ConnectNamedPipe(u64 *a)
     if (!np) return fail(ERROR_INVALID_HANDLE);
     if (np->connected) {
         pe->listening = 0;
-        return fail(535); /* ERROR_PIPE_CONNECTED */
+        return fail(ERROR_PIPE_CONNECTED);
     }
     if (a[1]) {
         if (!w32_uok(a[1], 32, 1)) return fail(ERROR_NOACCESS);
         u64 ev = *(const u64 *)(a[1] + 24);
-        *(u64 *)(a[1] + 0) = 0x103ull;   /* STATUS_PENDING */
+        *(u64 *)(a[1] + 0) = STATUS_PENDING;
         *(u64 *)(a[1] + 8) = 0;
         np->ov_addr = a[1];
         np->ov_event = ev;
@@ -2540,7 +2540,7 @@ u64 ConnectNamedPipe(u64 *a)
         np->ov_pe_serial = pe->serial;
         np->ov_proc = g_proc;
         if (ev & ~1ull) { u64 eb[1] = { ev & ~1ull }; ResetEvent(eb); }
-        return fail(997);                /* ERROR_IO_PENDING */
+        return fail(ERROR_IO_PENDING);
     }
     u32 ser = pe->serial;
     u32 gen = np->gen;
@@ -3419,13 +3419,13 @@ static u64 drive_type(u64 *a, int wide)
 {
     char full[VFS_PATH];
     if (!a[0]) kstrlcpy(full, vfs_cwd(), VFS_PATH);
-    else if (!upath(a[0], wide, full)) return 1;            /* DRIVE_NO_ROOT_DIR */
-    if (full[0] == 'W') return ntfs_mounted() ? 3 : 1;      /* DRIVE_FIXED */
+    else if (!upath(a[0], wide, full)) return DRIVE_NO_ROOT_DIR;
+    if (full[0] == 'W') return ntfs_mounted() ? DRIVE_FIXED : DRIVE_NO_ROOT_DIR;
     if (full[0] >= 'D' && full[0] <= 'K') {
-        if (!exfat_ro_is_mounted(full[0])) return 1;        /* DRIVE_NO_ROOT_DIR */
-        return exfat_ro_is_removable(full[0]) ? 2 : 3;      /* DRIVE_REMOVABLE or DRIVE_FIXED */
+        if (!exfat_ro_is_mounted(full[0])) return DRIVE_NO_ROOT_DIR;
+        return exfat_ro_is_removable(full[0]) ? DRIVE_REMOVABLE : DRIVE_FIXED;
     }
-    return fs_mounted() ? 3 : 6;                            /* DRIVE_FIXED or DRIVE_RAMDISK */
+    return fs_mounted() ? DRIVE_FIXED : DRIVE_RAMDISK;
 }
 
 u64 GetDriveTypeA(u64 *a) { return drive_type(a, 0); }
@@ -3444,7 +3444,7 @@ static u64 get_binary_type(u64 *a, int wide)
     if ((e = stat_full(full, &st)) != FS_OK) return fail(open_err(e, full));
     if (st.attr & FS_ATTR_DIR) return fail(ERROR_BAD_EXE_FORMAT);
     i64 got = vfs_read_file(full, hdr, sizeof hdr);
-    u32 btype = 6u;                             /* SCS_64BIT_BINARY */
+    u32 btype = SCS_64BIT_BINARY;
     int is_exe = 0;
     if (got >= 0x40 && hdr[0] == 'M' && hdr[1] == 'Z') {
         is_exe = 1;

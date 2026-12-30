@@ -648,7 +648,7 @@ static u64 virtual_free_impl(u64 *a, int kernel_ok)
     if (!kernel_ok && overlaps_loading_module(lo, hi))
         return fail(ERROR_ACCESS_DENIED);
     if (vm_range_pinned(lo, (hi - lo) / PAGE_SIZE))
-        return fail(170 /* ERROR_BUSY */);
+        return fail(ERROR_BUSY);
     if (!vm_unmap(lo, (hi - lo) / PAGE_SIZE)) return fail(ERROR_INVALID_ADDRESS);
     VadAux *v = vad_get();
     vad_ov_clear(v, lo, hi);
@@ -718,7 +718,7 @@ u64 VirtualFreeEx(u64 *a)
    memory now (the BKL may be released while it is zeroed). */
 u64 w32_valloc(u64 size)
 {
-    u64 a[4] = { 0, size, MEM_COMMIT | MEM_RESERVE, 0x04 /* PAGE_READWRITE */ };
+    u64 a[4] = { 0, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE };
     u64 base = virtual_alloc_impl(a, 1);
     if (base && !vm_user_fill(base, size, 1)) {
         w32_vfree(base);
@@ -819,11 +819,11 @@ u64 VirtualQuery(u64 *a)
         *(u64 *)(mbi + 24) = rsz;              /* RegionSize */
         *(u32 *)(mbi + 32) = pte ? MEM_COMMIT : MEM_RESERVE;
         *(u32 *)(mbi + 36) = pte ? pte_to_prot(pte, v, addr) : 0u;
-        *(u32 *)(mbi + 40) = 0x20000u;         /* MEM_PRIVATE */
+        *(u32 *)(mbi + 40) = MEM_PRIVATE;
     } else {
         u32 prot = pte ? pte_to_prot(pte, v, addr) : 0x01u;
         u64 abase = pte ? addr : 0;
-        u32 mtype = pte ? 0x20000u : 0;        /* MEM_PRIVATE */
+        u32 mtype = pte ? MEM_PRIVATE : 0;
         if (pte) {
             u64 tebs[MAX_PROC_THREADS];
             int nt = proc_thread_tebs(tebs, MAX_PROC_THREADS);
@@ -854,7 +854,7 @@ u64 VirtualQuery(u64 *a)
         *(u64 *)(mbi + 8)  = abase;            /* AllocationBase */
         *(u32 *)(mbi + 16) = pte ? prot : 0u;  /* AllocationProtect */
         *(u64 *)(mbi + 24) = rsz;              /* RegionSize */
-        *(u32 *)(mbi + 32) = pte ? MEM_COMMIT : 0x10000u;  /* MEM_FREE */
+        *(u32 *)(mbi + 32) = pte ? MEM_COMMIT : MEM_FREE;
         *(u32 *)(mbi + 36) = prot;             /* Protect */
         *(u32 *)(mbi + 40) = mtype;
     }

@@ -1161,7 +1161,7 @@ static u64 wsa_recv(u64 s, u64 lpbufs, u32 cnt, u64 lprecvd, u64 lpflags, u64 fr
         }
         es_arm(e, FD_READ);
         if (ov && (e->nonblock || ov_ev) && cnt <= MAX_OV_WSABUFS && !e->pend_rd.active) {
-            *(u64 *)(ov + 0) = 0x103ull;       /* STATUS_PENDING */
+            *(u64 *)(ov + 0) = STATUS_PENDING;
             *(u64 *)(ov + 8) = 0;
             if (ov_ev) {
                 u64 rb[1] = { ov_ev & ~1ull };
@@ -1992,12 +1992,12 @@ u64 WSALookupServiceBeginW(u64 *a)
     *(u64 *)a[2] = 0x64300ull;
     return 0;
 }
-u64 WSALookupServiceNextW(u64 *a)  { (void)a; return fail(10110); }
+u64 WSALookupServiceNextW(u64 *a)  { (void)a; return fail(WSA_E_NO_MORE); }
 u64 WSALookupServiceEnd(u64 *a)    { (void)a; return 0; }
 u64 WSANSPIoctl(u64 *a)
 {
     if (a[6] && w32_uok(a[6], 4, 1)) *(u32 *)a[6] = 0;
-    if (a[7]) return fail(997 /* WSA_IO_PENDING */);
+    if (a[7]) return fail(WSA_IO_PENDING);
     return fail(WSAEOPNOTSUPP);
 }
 u64 WSASetServiceW(u64 *a)         { (void)a; return fail(WSAEOPNOTSUPP); }
@@ -2180,7 +2180,7 @@ int sock_cancel_io(u64 h, u64 ov)
     u64 ov_ev = e->pend_rd.ov_ev;
     e->pend_rd.active = 0;
     if (ov_va && w32_uok(ov_va, sizeof(WsaOverlapped), 1)) {
-        *(u64 *)(ov_va + 0) = 0xC0000120ull;   /* STATUS_CANCELLED */
+        *(u64 *)(ov_va + 0) = STATUS_CANCELLED;
         *(u64 *)(ov_va + 8) = 0;
     }
     if (ov_ev) sync_event_set(g_proc, ov_ev & ~1ull);
@@ -2213,8 +2213,8 @@ int sock_ov_complete(u64 h, u64 ov_va, int wait, u32 *bytes_out, u32 *flags_out,
             }
             WsaOverlapped ov;
             memcpy(&ov, (const void *)ov_va, sizeof ov);
-            if (ov.Internal == 0xC0000120ull) { if (err_out) *err_out = WSA_OPERATION_ABORTED; return -1; }
-            if (ov.Internal == 0x103ull)      { if (err_out) *err_out = WSA_IO_INCOMPLETE; return -1; }
+            if (ov.Internal == STATUS_CANCELLED) { if (err_out) *err_out = WSA_OPERATION_ABORTED; return -1; }
+            if (ov.Internal == STATUS_PENDING)   { if (err_out) *err_out = WSA_IO_INCOMPLETE; return -1; }
             if (ov.Internal != 0)             { if (err_out) *err_out = WSAECONNABORTED; return -1; }
             if (bytes_out) *bytes_out = (u32)ov.InternalHigh;
             if (flags_out) *flags_out = 0;
@@ -2265,7 +2265,7 @@ int sock_ov_complete(u64 h, u64 ov_va, int wait, u32 *bytes_out, u32 *flags_out,
             e->pend_rd.active = 0;
             es_arm(e, FD_READ);
             if (w32_uok(ov_va, sizeof(WsaOverlapped), 1)) {
-                *(u64 *)(ov_va + 0) = 0xC0000001ull;
+                *(u64 *)(ov_va + 0) = STATUS_UNSUCCESSFUL;
                 *(u64 *)(ov_va + 8) = 0;
             }
             if (err_out) *err_out = (u32)wsa_err((int)r);
@@ -2309,8 +2309,8 @@ u64 WSAGetOverlappedResult(u64 *a)             /* (s, lpOverlapped, lpcbTransfer
     if (!w32_uok(a[1], sizeof ov, 0) || !w32_uok(a[2], 4, 1) || !w32_uok(a[4], 4, 1))
         return fail0(WSAEFAULT);
     memcpy(&ov, (const void *)a[1], sizeof ov);
-    if (ov.Internal == 0xC0000120ull) return fail0(WSA_OPERATION_ABORTED);
-    if (ov.Internal == 0x103ull)      return fail0(WSA_IO_INCOMPLETE);
+    if (ov.Internal == STATUS_CANCELLED) return fail0(WSA_OPERATION_ABORTED);
+    if (ov.Internal == STATUS_PENDING)   return fail0(WSA_IO_INCOMPLETE);
     *(u32 *)a[2] = (u32)ov.InternalHigh;
     *(u32 *)a[4] = 0;
     return 1;

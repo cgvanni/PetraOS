@@ -75,7 +75,7 @@ static u64 ver_query_value(u64 *a, int wide)
     }
     *(u64 *)a[2] = 0;
     *(u32 *)a[3] = 0;
-    return fail(1813 /* ERROR_RESOURCE_TYPE_NOT_FOUND */);
+    return fail(ERROR_RESOURCE_TYPE_NOT_FOUND);
 }
 
 u64 VerQueryValueA(u64 *a) { return ver_query_value(a, 0); }
@@ -84,17 +84,17 @@ u64 VerQueryValueW(u64 *a) { return ver_query_value(a, 1); }
 
 u64 SHStrDupW(u64 *a)                    /* (pszSource, ppwsz) */
 {
-    if (!a[1] || !uok(a[1], 8, 1)) return 0x80070057ull;
+    if (!a[1] || !uok(a[1], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[1] = 0;
-    if (!a[0]) return 0x80070057ull;
+    if (!a[0]) return E_INVALIDARG;
     i64 n = ulen(a[0], 1, MAX_STR);
-    if (n < 0) return 0x80070057ull;
+    if (n < 0) return E_INVALIDARG;
     u64 bytes = ((u64)n + 1) * 2ull;
     u64 p = heap_alloc(bytes, 0);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     memcpy((void *)p, (const void *)a[0], (usize)bytes);
     *(u64 *)a[1] = p;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 /* StrRetToBufW(pstr, pidl, pszBuf, cchBuf): STRRET uType at 0, union at 8. */
@@ -102,13 +102,13 @@ u64 StrRetToBufW(u64 *a)
 {
     u32 cap = (u32)a[3];
     if (!a[0] || !a[2] || !cap || !uok(a[0], 16, 0) || !uok(a[2], (u64)cap * 2ull, 1))
-        return 0x80070057ull;
+        return E_INVALIDARG;
     u32 utype = *(const u32 *)a[0];
     u16 *out = (u16 *)a[2];
     out[0] = 0;
     if (utype == 0u) {                          /* STRRET_WSTR */
         u64 p = *(const u64 *)(a[0] + 8);
-        if (!p) return 0x80070057ull;
+        if (!p) return E_INVALIDARG;
         i64 n = ulen(p, 1, cap - 1);
         if (n < 0) n = 0;
         if ((u64)n >= cap) n = (i64)cap - 1;
@@ -137,5 +137,5 @@ u64 StrRetToBufW(u64 *a)
         out[n] = 0;
         return 0;
     }
-    return 0x80070057ull;
+    return E_INVALIDARG;
 }

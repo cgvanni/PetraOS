@@ -265,7 +265,7 @@ static void fill_mix_format_ext(WfxExtensible *w)
     w->Format.nAvgBytesPerSec = AUDIO_MIX_RATE * 8u;
     w->Format.cbSize          = 22;
     w->wValidBitsPerSample    = 32;
-    w->dwChannelMask          = 0x3u; /* SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT */
+    w->dwChannelMask          = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
     memcpy(w->SubFormat, K_SUBTYPE_FLOAT, 16);
 }
 

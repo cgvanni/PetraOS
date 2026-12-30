@@ -961,7 +961,7 @@ void tx_cmd(const char *arg)
 
 static u64 tx_start_sandboxed(u64 ucmd)
 {
-    if (!privacy_tx_enabled()) return fail(1058u /* ERROR_SERVICE_DISABLED */);
+    if (!privacy_tx_enabled()) return fail(ERROR_SERVICE_DISABLED);
     if (!g_proc || g_proc->tx_id) return fail(ERROR_ACCESS_DENIED);    /* a child is in the sandbox already */
     char cmd[512], prog[260], resolved[VFS_PATH];
     if (w32_ucopy(ucmd, 0, cmd, sizeof cmd) <= 0) return fail(ERROR_INVALID_PARAMETER);

@@ -147,7 +147,7 @@ static u64 w64_create_process(const u32 *r, SysFn orig, const char *name)
     a[0] = w64_ptr_strict(r[0]);
     a[1] = w64_ptr_strict(r[1]);
     a[4] = r[4];
-    a[5] = r[5] & ~0x00080000u;                /* strip EXTENDED_STARTUPINFO_PRESENT (x64 attr list) */
+    a[5] = r[5] & ~EXTENDED_STARTUPINFO_PRESENT; /* strip x64 attr list */
     a[6] = w64_ptr_strict(r[6]);
     a[7] = w64_ptr_strict(r[7]);
     u64 si64 = w64_scratch(0, 104);
@@ -160,7 +160,7 @@ static u64 w64_create_process(const u32 *r, SysFn orig, const char *name)
         if (!uok(si32, 68, 0)) return fail(ERROR_NOACCESS);
         u32 flags = *(const u32 *)(si32 + 44);
         *(u32 *)(si64 + 60) = flags;
-        if (flags & 0x100u) {                  /* STARTF_USESTDHANDLES */
+        if (flags & STARTF_USESTDHANDLES) {
             *(u64 *)(si64 + 80) = w64_handle(*(const u32 *)(si32 + 56));
             *(u64 *)(si64 + 88) = w64_handle(*(const u32 *)(si32 + 60));
             *(u64 *)(si64 + 96) = w64_handle(*(const u32 *)(si32 + 64));
@@ -816,20 +816,20 @@ static int w64_msg_lparam_is_ptr(u32 msg)
 {
     /* Only messages whose lParam points to a string or x86/x64-identical struct. */
     switch (msg) {
-    case 0x000Cu: /* WM_SETTEXT */
-    case 0x000Du: /* WM_GETTEXT */
-    case 0x0024u: /* WM_GETMINMAXINFO (all POINT/LONG fields: identical 40 B layout) */
-    case 0x0046u: /* WM_WINDOWPOSCHANGING (WINDOWPOS32 handled via IS_WOW64) */
-    case 0x0047u: /* WM_WINDOWPOSCHANGED (WINDOWPOS32 handled via IS_WOW64) */
-    case 0x0083u: /* WM_NCCALCSIZE (leading RECT is identical 16 B layout) */
-    case 0x00B0u: /* EM_GETSEL */
-    case 0x00C2u: /* EM_REPLACESEL */
-    case 0x0180u: /* LB_ADDSTRING */
-    case 0x0181u: /* LB_INSERTSTRING */
-    case 0x0189u: /* LB_GETTEXT */
-    case 0x0143u: /* CB_ADDSTRING */
-    case 0x014Au: /* CB_INSERTSTRING */
-    case 0x0148u: /* CB_GETLBTEXT */
+    case WM_SETTEXT:
+    case WM_GETTEXT:
+    case WM_GETMINMAXINFO:    /* all POINT/LONG fields: identical 40 B layout */
+    case WM_WINDOWPOSCHANGING: /* WINDOWPOS32 handled via IS_WOW64 */
+    case WM_WINDOWPOSCHANGED:  /* WINDOWPOS32 handled via IS_WOW64 */
+    case WM_NCCALCSIZE:       /* leading RECT is identical 16 B layout */
+    case EM_GETSEL:
+    case EM_REPLACESEL:
+    case LB_ADDSTRING:
+    case LB_INSERTSTRING:
+    case LB_GETTEXT:
+    case CB_ADDSTRING:
+    case CB_INSERTSTRING:
+    case CB_GETLBTEXT:
         return 1;
     default:
         return 0;
@@ -840,7 +840,7 @@ static u64 w64_msg_call(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u32 msg = r[1];
-    u64 wp = (msg == 0x00B0u /* EM_GETSEL */) ? w64_ptr_strict(r[2]) : (u64)r[2];
+    u64 wp = (msg == EM_GETSEL) ? w64_ptr_strict(r[2]) : (u64)r[2];
     u64 lp = w64_msg_lparam_is_ptr(msg) ? w64_ptr_strict(r[3]) : (u64)(i64)(i32)r[3];
     u64 a[4] = { w64_handle(r[0]), (u64)msg, wp, lp };
     return orig(a);
@@ -850,7 +850,7 @@ static u64 w64_call_wndproc(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u32 msg = r[2];
-    u64 wp = (msg == 0x00B0u /* EM_GETSEL */) ? w64_ptr_strict(r[3]) : (u64)r[3];
+    u64 wp = (msg == EM_GETSEL) ? w64_ptr_strict(r[3]) : (u64)r[3];
     u64 lp = w64_msg_lparam_is_ptr(msg) ? w64_ptr_strict(r[4]) : (u64)(i64)(i32)r[4];
     u64 a[5] = { w64_ptr_strict(r[0]), w64_handle(r[1]), (u64)msg, wp, lp };
     return orig(a);
@@ -1048,16 +1048,16 @@ static u64 w64_co_create_instance(const u32 *r, SysFn orig, const char *name)
         if (win32_co_create_xaudio2(clsid, ppv32, &hr))
             return hr;
     }
-    return 0x80040154ull; /* REGDB_E_CLASSNOTREG */
+    return REGDB_E_CLASSNOTREG;
 }
 
 static u64 w64_get_thread_desc(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u64 out32 = w64_ptr_strict(r[1]);
-    if (!out32 || !uok(out32, 4, 1)) return 0x80070057ull;
+    if (!out32 || !uok(out32, 4, 1)) return E_INVALIDARG;
     u64 sc = w64_scratch(0, 8);
-    if (!sc) return 0x8007000Eull;
+    if (!sc) return E_OUTOFMEMORY;
     *(u64 *)sc = 0;
     u64 a[2] = { w64_handle(r[0]), sc };
     u64 ret = orig(a);
@@ -1074,16 +1074,16 @@ static u64 w64_wave_out_open(const u32 *r, SysFn orig, const char *name)
     u32 flags  = r[5];
     u64 sc = 0;
     if (!(flags & 0x0001u)) {                  /* !WAVE_FORMAT_QUERY */
-        if (!phwo32 || !uok(phwo32, 4, 1)) return 11u; /* MMSYSERR_INVALPARAM */
+        if (!phwo32 || !uok(phwo32, 4, 1)) return MMSYSERR_INVALPARAM;
         sc = w64_scratch(0, 8);
-        if (!sc) return 11u;
+        if (!sc) return MMSYSERR_INVALPARAM;
         *(u64 *)sc = 0;
     }
-    u32 cb_type = flags & 0x00070000u;         /* CALLBACK_TYPEMASK */
+    u32 cb_type = flags & CALLBACK_TYPEMASK;
     u64 cb_val  = (u64)r[3];
-    if (cb_type == 0x00030000u)                /* CALLBACK_FUNCTION */
+    if (cb_type == CALLBACK_FUNCTION)
         cb_val = w64_ptr_strict(r[3]);
-    else if (cb_type == 0x00050000u || cb_type == 0x00010000u) /* CALLBACK_EVENT / WINDOW */
+    else if (cb_type == CALLBACK_EVENT || cb_type == CALLBACK_WINDOW)
         cb_val = w64_handle(r[3]);
     u64 a[6] = { sc, (u64)r[1], w64_ptr_strict(r[2]), cb_val, (u64)r[4], (u64)flags };
     u64 ret = orig(a);
@@ -2352,7 +2352,7 @@ void wow64_syscall(TrapFrame *tf)
         const W64Desc *d = nr < W64_MAX_CACHE ? s_w64_cache[nr] : NULL;
         if (!d) {
             kprintf("*** %s (x86): no WoW64 thunk descriptor for %s\n", g_proc_name, g_syscalls[nr].name);
-            w32_set_err(120 /* ERROR_CALL_NOT_IMPLEMENTED */);
+            w32_set_err(ERROR_CALL_NOT_IMPLEMENTED);
             tf->rax = 0;
             return;
         }
@@ -2399,8 +2399,8 @@ void wow64_syscall(TrapFrame *tf)
     if (nr >= SYS_UNIMPL_BASE && nr - SYS_UNIMPL_BASE < g_nunimpl) {
         const Unimpl *u = &g_unimpl[nr - SYS_UNIMPL_BASE];
         kprintf("*** %s (x86): called unimplemented API %s!%s\n", g_proc_name, u->dll, u->fn);
-        proc_exit(0xC0000139);                 /* STATUS_ENTRYPOINT_NOT_FOUND */
+        proc_exit(STATUS_ENTRYPOINT_NOT_FOUND);
     }
     kprintf("*** %s (x86): invalid system call 0x%X\n", g_proc_name, nr);
-    proc_exit(0xC000001C);                     /* STATUS_INVALID_SYSTEM_SERVICE */
+    proc_exit(STATUS_INVALID_SYSTEM_SERVICE);
 }

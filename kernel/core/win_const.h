@@ -7,8 +7,8 @@
  * Known gaps:
  *   - GDI object type constants OBJ_PEN / OBJ_BRUSH / OBJ_FONT / OBJ_BITMAP
  *     are omitted because gui32_int.h defines an internal enum with those names.
- *   - Single-file local Win32 #defines (for example in file32.c and
- *     win32_memory.c) will move here as each folder's raw numbers are cleaned up.
+ *   - Single-file local Win32 #defines (for example in file32.c,
+ *     win32_memory.c, and win32_module.c) remain local for a follow-up pass.
  */
 #pragma once
 
@@ -31,6 +31,7 @@
 #define ERROR_INVALID_PARAMETER                    87
 #define ERROR_INVALID_WINDOW_HANDLE                1400
 #define ERROR_IO_DEVICE                            1117
+#define ERROR_IO_INCOMPLETE                        996
 #define ERROR_IO_PENDING                           997
 #define ERROR_MORE_DATA                            234
 #define ERROR_NEGATIVE_SEEK                        131
@@ -40,13 +41,16 @@
 #define ERROR_NOT_ENOUGH_MEMORY                    8
 #define ERROR_NOT_FOUND                            1168
 #define ERROR_NOT_SUPPORTED                        50
+#define ERROR_NO_DATA                              232
 #define ERROR_NO_MORE_FILES                        18
 #define ERROR_NO_MORE_ITEMS                        259
 #define ERROR_OPERATION_ABORTED                    995
 #define ERROR_PATH_NOT_FOUND                       3
+#define ERROR_PIPE_CONNECTED                       535
 #define ERROR_RESOURCE_TYPE_NOT_FOUND              1813
 #define ERROR_SERVICE_DISABLED                     1058
 #define ERROR_SUCCESS                              0
+#define ERROR_TIMEOUT                              1460
 #define ERROR_TOO_MANY_OPEN_FILES                  4
 #define NO_ERROR                                   0
 #define RPC_E_TIMEOUT                              0x8001011Full
@@ -106,6 +110,7 @@
 #define GAA_FLAG_INCLUDE_GATEWAYS                  0x80u
 #define GAA_FLAG_SKIP_DNS_SERVER                   0x8u
 #define GAA_FLAG_SKIP_UNICAST                      0x1u
+#define WSA_E_NO_MORE                              10110
 #define WSA_IO_PENDING                             997
 
 /* ------------------------------------------------------------------ */
@@ -241,8 +246,11 @@
 #define VK_DOWN                                    0x28
 #define VK_END                                     0x23
 #define VK_ESCAPE                                  0x1B
+#define VK_F11                                     0x7A
+#define VK_F12                                     0x7B
 #define VK_HOME                                    0x24
 #define VK_INSERT                                  0x2D
+#define VK_LBUTTON                                 0x01
 #define VK_LCONTROL                                0xA2
 #define VK_LEFT                                    0x25
 #define VK_LMENU                                   0xA4
@@ -251,6 +259,7 @@
 #define VK_MENU                                    0x12
 #define VK_MULTIPLY                                0x6A
 #define VK_NEXT                                    0x22
+#define VK_NUMLOCK                                 0x90
 #define VK_OEM_1                                   0xBA
 #define VK_OEM_2                                   0xBF
 #define VK_OEM_3                                   0xC0
@@ -270,6 +279,7 @@
 #define VK_RIGHT                                   0x27
 #define VK_RMENU                                   0xA5
 #define VK_RSHIFT                                  0xA1
+#define VK_SCROLL                                  0x91
 #define VK_SHIFT                                   0x10
 #define VK_SNAPSHOT                                0x2C
 #define VK_SPACE                                   0x20
@@ -352,6 +362,7 @@
 #define CALLBACK_EVENT                             0x50000u
 #define CALLBACK_FUNCTION                          0x30000u
 #define CALLBACK_TYPEMASK                          0x70000u
+#define CALLBACK_WINDOW                            0x10000u
 #define CREATE_ALWAYS                              2
 #define CREATE_NEW_PROCESS_GROUP                   0x200u
 #define CREATE_UNICODE_ENVIRONMENT                 0x400u
@@ -359,6 +370,7 @@
 #define CRYPT_STRING_NOCRLF                        0x40000000u
 #define CSTR_EQUAL                                 2
 #define CSTR_GREATER_THAN                          3
+#define CSTR_LESS_THAN                             1
 #define DIK_APOSTROPHE                             40
 #define DIK_BACK                                   14
 #define DIK_BACKSLASH                              43
@@ -369,6 +381,7 @@
 #define DIK_DOWN                                   208
 #define DIK_END                                    207
 #define DIK_EQUALS                                 13
+#define DIK_ESCAPE                                 1
 #define DIK_F11                                    87
 #define DIK_F12                                    88
 #define DIK_GRAVE                                  41
@@ -403,6 +416,7 @@
 #define DLL_THREAD_ATTACH                          2
 #define DLL_THREAD_DETACH                          3
 #define DRIVE_FIXED                                3
+#define DRIVE_NO_ROOT_DIR                          1
 #define DRIVE_RAMDISK                              6
 #define DRIVE_REMOVABLE                            2
 #define DUPLICATE_SAME_ACCESS                      2
@@ -414,12 +428,15 @@
 #define FILE_ACTION_REMOVED                        2u
 #define FILE_ATTRIBUTE_NORMAL                      0x80u
 #define FILE_TYPE_CHAR                             0x2u
+#define FILE_TYPE_DISK                             0x1u
 #define FILE_TYPE_PIPE                             0x3u
 #define FIND_ENDSWITH                              0x200000u
 #define FIND_FROMEND                               0x800000u
 #define FIND_STARTSWITH                            0x100000u
 #define FORMAT_MESSAGE_ALLOCATE_BUFFER             0x100u
 #define GENERIC_ALL                                0x10000000u
+#define GENERIC_EXECUTE                            0x20000000u
+#define GENERIC_READ                               0x80000000u
 #define GENERIC_WRITE                              0x40000000u
 #define HEAP_ZERO_MEMORY                           0x8u
 #define IS_TEXT_UNICODE_NULL_BYTES                 0x1000u
@@ -430,6 +447,7 @@
 #define LOCALE_IDEFAULTANSICODEPAGE                0x1004
 #define LOCALE_IDEFAULTCODEPAGE                    11
 #define LOCALE_IDIGITS                             0x11
+#define LOCALE_ILANGUAGE                           0x0001
 #define LOCALE_ILZERO                              0x12
 #define LOCALE_INEGCURR                            0x1C
 #define LOCALE_INEGSEPBYSPACE                      0x57
@@ -474,6 +492,7 @@
 #define OBJ_PAL                                    5
 #define MAX_PATH                                   260
 #define OBJ_REGION                                 8
+#define OF_CREATE                                  0x1000u
 #define OF_DELETE                                  0x200u
 #define OF_EXIST                                   0x4000u
 #define OPEN_ALWAYS                                4

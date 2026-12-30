@@ -446,8 +446,8 @@ static inline void heap_free(u64 p)        { u64 b[1] = { p }; LocalFree(b); }
 
 static inline u64 CoCreateGuid(u64 *a)
 {
-    if (!prng_fill(a[0], 16)) return 0x80004003ull;
-    return 0;
+    if (!prng_fill(a[0], 16)) return E_POINTER;
+    return S_OK;
 }
 
 static inline void sspi_proc_exit(struct Process *p)

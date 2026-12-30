@@ -35,7 +35,6 @@ int proc_thread_tebs(u64 *tebs, int max);      /* proc.c: TEBs of the live threa
 
 #define ERROR_NOT_OWNER          288
 #define ERROR_TOO_MANY_POSTS     298
-#define ERROR_TIMEOUT            1460
 
 #define INFINITE             0xFFFFFFFFu
 #define WAIT_OBJECT_0        0x000u
@@ -451,7 +450,7 @@ u64 sync_open_proc_handle_ex(u32 pid, u32 access)
     int idx = pwo_find_pid(pid);
     if (idx < 0 || s_pwo[idx].exited || !s_pwo[idx].proc || s_pwo[idx].proc->state != P_RUNNING)
         return 0;
-    if (access & 0x10000000u) access |= PROCESS_ALL_ACCESS; /* GENERIC_ALL */
+    if (access & GENERIC_ALL) access |= PROCESS_ALL_ACCESS;
     return proc_handle_alloc(idx, access);
 }
 
@@ -949,14 +948,14 @@ u64 CreateThread(u64 *a)
 
 u64 CreateRemoteThread(u64 *a)
 {
-    if (a[0] != H_PROCESS) return fail(50u /* ERROR_NOT_SUPPORTED */);
+    if (a[0] != H_PROCESS) return fail(ERROR_NOT_SUPPORTED);
     u64 ta[6] = { a[1], a[2], a[3], a[4], a[5], a[6] };
     return CreateThread(ta);
 }
 
 u64 CreateRemoteThreadEx(u64 *a)
 {
-    if (a[0] != H_PROCESS) return fail(50u /* ERROR_NOT_SUPPORTED */);
+    if (a[0] != H_PROCESS) return fail(ERROR_NOT_SUPPORTED);
     u64 ta[6] = { a[1], a[2], a[3], a[4], a[5], a[7] };
     return CreateThread(ta);
 }
@@ -1380,7 +1379,7 @@ u64 WaitOnAddress(u64 *a)
     for (;;) {
         if (!uok(addr, sz, 0)) return fail(ERROR_NOACCESS);
         if (addr_load_atomic(addr, sz) != cmp_val) return 1;
-        if (!block_until(uchan(addr), end)) { w32_set_err(1460); return 0; }
+        if (!block_until(uchan(addr), end)) { w32_set_err(ERROR_TIMEOUT); return 0; }
     }
 }
 

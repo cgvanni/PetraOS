@@ -89,17 +89,17 @@ static void encode_key_record(u8 rec[20], u8 ch, int wide)
     memset(rec, 0, 20);
     switch (ch) {
     case '\n':
-    case '\r': vk = 0x0D; uch = '\r'; break;    /* VK_RETURN */
-    case '\b': vk = 0x08; uch = '\b'; break;    /* VK_BACK   */
-    case '\t': vk = 0x09; uch = '\t'; break;    /* VK_TAB    */
-    case 0x1B: vk = 0x1B; uch = 0x1B; break;    /* VK_ESCAPE */
-    case 0x81: vk = 0x26; uch = 0;    break;    /* VK_UP     */
-    case 0x82: vk = 0x28; uch = 0;    break;    /* VK_DOWN   */
-    case 0x83: vk = 0x25; uch = 0;    break;    /* VK_LEFT   */
-    case 0x84: vk = 0x27; uch = 0;    break;    /* VK_RIGHT  */
-    case 0x85: vk = 0x24; uch = 0;    break;    /* VK_HOME   */
-    case 0x86: vk = 0x23; uch = 0;    break;    /* VK_END    */
-    case 0x87: vk = 0x2E; uch = 0;    break;    /* VK_DELETE */
+    case '\r': vk = VK_RETURN; uch = '\r'; break;
+    case '\b': vk = VK_BACK;   uch = '\b'; break;
+    case '\t': vk = VK_TAB;    uch = '\t'; break;
+    case 0x1B: vk = VK_ESCAPE; uch = 0x1B; break;
+    case 0x81: vk = VK_UP;     uch = 0;    break;
+    case 0x82: vk = VK_DOWN;   uch = 0;    break;
+    case 0x83: vk = VK_LEFT;   uch = 0;    break;
+    case 0x84: vk = VK_RIGHT;  uch = 0;    break;
+    case 0x85: vk = VK_HOME;   uch = 0;    break;
+    case 0x86: vk = VK_END;    uch = 0;    break;
+    case 0x87: vk = VK_DELETE; uch = 0;    break;
     default:
         uch = ch;
         if (ch >= 'a' && ch <= 'z') {
@@ -372,7 +372,7 @@ u64 GenerateConsoleCtrlEvent(u64 *a)
                 Process *leader = proc_by_pid(pgid);
                 if (!leader || !proc_is_ancestor_of(leader, p)) continue;
             }
-            proc_kill(p, 0xC000013Au /* STATUS_CONTROL_C_EXIT */);
+            proc_kill(p, STATUS_CONTROL_C_EXIT);
         }
     }
     return 1;
@@ -381,7 +381,7 @@ u64 GenerateConsoleCtrlEvent(u64 *a)
 /* CreateFile2(lpFileName, dwDesiredAccess, dwShareMode, dwCreationDisposition, pCreateExParams) */
 u64 CreateFile2(u64 *a)
 {
-    u32 flags_attr = 0x80u; /* FILE_ATTRIBUTE_NORMAL */
+    u32 flags_attr = FILE_ATTRIBUTE_NORMAL;
     if (a[4]) {
         if (!w32_uok(a[4], 12, 0)) return fail_h(ERROR_NOACCESS);
         u32 attr = *(const u32 *)(a[4] + 4);

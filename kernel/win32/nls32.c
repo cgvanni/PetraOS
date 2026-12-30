@@ -208,9 +208,9 @@ static u64 cmp_str_w(u32 flags, u64 s1, i32 c1, u64 s2, i32 c2)
     for (i64 i = 0; i < m; i++) {
         u16 a = ((const u16 *)s1)[i], b = ((const u16 *)s2)[i];
         if (ci) { a = to_lower_w(a); b = to_lower_w(b); }
-        if (a != b) return a < b ? 1 : 3;       /* CSTR_LESS_THAN / CSTR_GREATER_THAN */
+        if (a != b) return a < b ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
     }
-    return n1 < n2 ? 1 : n1 > n2 ? 3 : 2;       /* CSTR_EQUAL = 2 */
+    return n1 < n2 ? CSTR_LESS_THAN : n1 > n2 ? CSTR_GREATER_THAN : CSTR_EQUAL;
 }
 
 u64 CompareStringW(u64 *a)  { return cmp_str_w((u32)a[1], a[2], (i32)a[3], a[4], (i32)a[5]); }
@@ -232,18 +232,18 @@ u64 FindStringOrdinal(u64 *a)
     if (ns < 0 || nv < 0) { w32_set_err(ERROR_INVALID_PARAMETER); return (u64)(u32)-1; }
     if (nv == 0) {
         w32_set_err(0);
-        if (flags & 0x00200000u) return (u64)(u32)ns;       /* FIND_ENDSWITH */
-        if (flags & 0x00800000u) return (u64)(u32)ns;       /* FIND_FROMEND */
+        if (flags & FIND_ENDSWITH) return (u64)(u32)ns;
+        if (flags & FIND_FROMEND) return (u64)(u32)ns;
         return 0;
     }
     if (nv > ns) { w32_set_err(0); return (u64)(u32)-1; }
     const u16 *s = (const u16 *)a[1], *v = (const u16 *)a[3];
     i64 start = 0, end = ns - nv, step = 1;
-    if (flags & 0x00100000u) {                              /* FIND_STARTSWITH */
+    if (flags & FIND_STARTSWITH) {
         end = 0;
-    } else if (flags & 0x00200000u) {                       /* FIND_ENDSWITH */
+    } else if (flags & FIND_ENDSWITH) {
         start = ns - nv;
-    } else if (flags & 0x00800000u) {                       /* FIND_FROMEND */
+    } else if (flags & FIND_FROMEND) {
         start = ns - nv;
         end = 0;
         step = -1;
@@ -355,47 +355,47 @@ static const char *locale_str(u32 type, u32 *num_out)
     if (type >= 0x38 && type <= 0x43) return months[type - 0x38];
     if (type >= 0x44 && type <= 0x4F) return smonths[type - 0x44];
     switch (type) {
-    case 0x0001: *num_out = 0x0409; return "0409";         /* LOCALE_ILANGUAGE */
-    case 0x0002: return "English (United States)";         /* LOCALE_SLANGUAGE */
-    case 0x0003: return "ENU";                             /* LOCALE_SABBREVLANGNAME */
-    case 0x0006: return "United States";                   /* LOCALE_SCOUNTRY */
-    case 0x0007: return "USA";                             /* LOCALE_SABBREVCTRYNAME */
-    case 0x000B: *num_out = 437; return "437";             /* LOCALE_IDEFAULTCODEPAGE */
-    case 0x000E: return ".";                               /* LOCALE_SDECIMAL */
-    case 0x000F: return ",";                               /* LOCALE_STHOUSAND */
-    case 0x0010: return "3;0";                             /* LOCALE_SGROUPING */
-    case 0x0011: *num_out = 2; return "2";                 /* LOCALE_IDIGITS */
-    case 0x0012: *num_out = 1; return "1";                 /* LOCALE_ILZERO */
-    case 0x0014: return "$";                               /* LOCALE_SCURRENCY */
-    case 0x0015: return "USD";                             /* LOCALE_SINTLSYMBOL */
-    case 0x0016: return ".";                               /* LOCALE_SMONDECIMALSEP */
-    case 0x0017: return ",";                               /* LOCALE_SMONTHOUSANDSEP */
-    case 0x0018: return "3;0";                             /* LOCALE_SMONGROUPING */
-    case 0x0019: *num_out = 2; return "2";                 /* LOCALE_ICURRDIGITS */
-    case 0x001B: *num_out = 0; return "0";                 /* LOCALE_ICURRENCY */
-    case 0x001C: *num_out = 0; return "0";                 /* LOCALE_INEGCURR */
-    case 0x001D: return "/";                               /* LOCALE_SDATE */
-    case 0x001E: return ":";                               /* LOCALE_STIME */
-    case 0x001F: return "M/d/yyyy";                        /* LOCALE_SSHORTDATE */
-    case 0x0020: return "dddd, MMMM d, yyyy";              /* LOCALE_SLONGDATE */
-    case 0x0023: *num_out = 0; return "0";                 /* LOCALE_ITIME */
-    case 0x0028: return "AM";                              /* LOCALE_S1159 */
-    case 0x0029: return "PM";                              /* LOCALE_S2359 */
-    case 0x0050: return "";                                /* LOCALE_SPOSITIVESIGN */
-    case 0x0051: return "-";                               /* LOCALE_SNEGATIVESIGN */
-    case 0x0052: *num_out = 3; return "3";                 /* LOCALE_IPOSSIGNPOSN */
-    case 0x0053: *num_out = 0; return "0";                 /* LOCALE_INEGSIGNPOSN */
-    case 0x0054: *num_out = 1; return "1";                 /* LOCALE_IPOSSYMPRECEDES */
-    case 0x0055: *num_out = 0; return "0";                 /* LOCALE_IPOSSEPBYSPACE */
-    case 0x0056: *num_out = 1; return "1";                 /* LOCALE_INEGSYMPRECEDES */
-    case 0x0057: *num_out = 0; return "0";                 /* LOCALE_INEGSEPBYSPACE */
-    case 0x0059: return "en";                              /* LOCALE_SISO639LANGNAME */
-    case 0x005A: return "US";                              /* LOCALE_SISO3166CTRYNAME */
-    case 0x005C: return "en-US";                           /* LOCALE_SNAME */
-    case 0x1001: return "English";                         /* LOCALE_SENGLANGUAGE */
-    case 0x1002: return "United States";                   /* LOCALE_SENGCOUNTRY */
-    case 0x1003: return "h:mm:ss tt";                      /* LOCALE_STIMEFORMAT */
-    case 0x1004: *num_out = 1252; return "1252";           /* LOCALE_IDEFAULTANSICODEPAGE */
+    case LOCALE_ILANGUAGE:            *num_out = 0x0409; return "0409";
+    case LOCALE_SLANGUAGE:            return "English (United States)";
+    case LOCALE_SABBREVLANGNAME:      return "ENU";
+    case LOCALE_SCOUNTRY:             return "United States";
+    case LOCALE_SABBREVCTRYNAME:      return "USA";
+    case LOCALE_IDEFAULTCODEPAGE:     *num_out = 437; return "437";
+    case LOCALE_SDECIMAL:             return ".";
+    case LOCALE_STHOUSAND:            return ",";
+    case LOCALE_SGROUPING:            return "3;0";
+    case LOCALE_IDIGITS:              *num_out = 2; return "2";
+    case LOCALE_ILZERO:               *num_out = 1; return "1";
+    case LOCALE_SCURRENCY:            return "$";
+    case LOCALE_SINTLSYMBOL:          return "USD";
+    case LOCALE_SMONDECIMALSEP:       return ".";
+    case LOCALE_SMONTHOUSANDSEP:      return ",";
+    case LOCALE_SMONGROUPING:         return "3;0";
+    case LOCALE_ICURRDIGITS:          *num_out = 2; return "2";
+    case LOCALE_ICURRENCY:            *num_out = 0; return "0";
+    case LOCALE_INEGCURR:             *num_out = 0; return "0";
+    case LOCALE_SDATE:                return "/";
+    case LOCALE_STIME:                return ":";
+    case LOCALE_SSHORTDATE:           return "M/d/yyyy";
+    case LOCALE_SLONGDATE:            return "dddd, MMMM d, yyyy";
+    case LOCALE_ITIME:                *num_out = 0; return "0";
+    case LOCALE_S1159:                return "AM";
+    case LOCALE_S2359:                return "PM";
+    case LOCALE_SPOSITIVESIGN:        return "";
+    case LOCALE_SNEGATIVESIGN:        return "-";
+    case LOCALE_IPOSSIGNPOSN:         *num_out = 3; return "3";
+    case LOCALE_INEGSIGNPOSN:         *num_out = 0; return "0";
+    case LOCALE_IPOSSYMPRECEDES:      *num_out = 1; return "1";
+    case LOCALE_IPOSSEPBYSPACE:       *num_out = 0; return "0";
+    case LOCALE_INEGSYMPRECEDES:      *num_out = 1; return "1";
+    case LOCALE_INEGSEPBYSPACE:       *num_out = 0; return "0";
+    case LOCALE_SISO639LANGNAME:      return "en";
+    case LOCALE_SISO3166CTRYNAME:     return "US";
+    case LOCALE_SNAME:                return "en-US";
+    case LOCALE_SENGLANGUAGE:         return "English";
+    case LOCALE_SENGCOUNTRY:          return "United States";
+    case LOCALE_STIMEFORMAT:          return "h:mm:ss tt";
+    case LOCALE_IDEFAULTANSICODEPAGE: *num_out = 1252; return "1252";
     case 0x1005: return "en-US";                           /* LOCALE_SENGLISHLANGUAGENAME */
     }
     return "";
@@ -655,7 +655,7 @@ u64 LCIDToLocaleName(u64 *a)                    /* (Locale, lpName, cchName, dwF
     static const u16 en_us[6] = { 'e','n','-','U','S', 0 };
     u32 cch = (u32)a[2];
     if (!cch) return 6;
-    if (cch < 6) { w32_set_err(122); return 0; } /* ERROR_INSUFFICIENT_BUFFER */
+    if (cch < 6) { w32_set_err(ERROR_INSUFFICIENT_BUFFER); return 0; }
     if (!a[1] || !w32_uok(a[1], 12, 1)) return fail(ERROR_NOACCESS);
     memcpy((void *)a[1], en_us, sizeof en_us);
     return 6;

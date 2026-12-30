@@ -45,8 +45,8 @@ u64 PetraCaptureFrame(u64 *a);
 u64 PetraCaptureAudio(u64 *a);
 u64 PetraCaptureStop(u64 *a);
 u64 PetraCaptureSetState(u64 *a);
-static u64 stub_ret_not_supported(u64 *a) { (void)a; return 50; } /* ERROR_NOT_SUPPORTED */
-static u64 stub_status_not_impl(u64 *a) { (void)a; return 0xC0000002ull; } /* STATUS_NOT_IMPLEMENTED */
+static u64 stub_ret_not_supported(u64 *a) { (void)a; return ERROR_NOT_SUPPORTED; }
+static u64 stub_status_not_impl(u64 *a) { (void)a; return STATUS_NOT_IMPLEMENTED; }
 
 /* -------------------------------------------------------------- table */
 #define K(f)      { "kernel32.dll", #f, f }
@@ -105,21 +105,21 @@ static u64 OpenFile_w(u64 *a) /* (lpFileName, lpReOpenBuff, uStyle) */
         return (u64)(u32)-1;
     }
     kstrlcpy((char *)(a[1] + 8), path, 128);
-    if (style & 0x0200u) { /* OF_DELETE */
+    if (style & OF_DELETE) {
         u64 da[1] = { a[0] };
         return DeleteFileA(da) ? 0 : (u64)(u32)-1;
     }
     u32 rw = style & 3u;
-    u32 access = (rw == 1u) ? 0x40000000u : (rw == 2u ? 0xC0000000u : 0x80000000u);
-    u32 disp = (style & 0x1000u) ? 2u : 3u; /* CREATE_ALWAYS : OPEN_EXISTING */
-    u64 ca[7] = { a[0], access, 3u, 0, disp, 0x80u, 0 };
+    u32 access = (rw == 1u) ? GENERIC_WRITE : (rw == 2u ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ);
+    u32 disp = (style & OF_CREATE) ? CREATE_ALWAYS : OPEN_EXISTING;
+    u64 ca[7] = { a[0], access, 3u, 0, disp, FILE_ATTRIBUTE_NORMAL, 0 };
     u64 h = CreateFileA(ca);
     if (h == INVALID_HANDLE_VAL) {
-        u32 le = uok(proc_teb() + TEB_LAST_ERROR, 4, 0) ? *(const u32 *)(proc_teb() + TEB_LAST_ERROR) : 2u;
+        u32 le = uok(proc_teb() + TEB_LAST_ERROR, 4, 0) ? *(const u32 *)(proc_teb() + TEB_LAST_ERROR) : ERROR_FILE_NOT_FOUND;
         *(u16 *)(a[1] + 2) = (u16)le;
         return (u64)(u32)-1;
     }
-    if (style & 0x4000u) { /* OF_EXIST */
+    if (style & OF_EXIST) {
         u64 cl[1] = { h };
         CloseHandle(cl);
         return 0;
@@ -2004,8 +2004,8 @@ u64 syscall_dispatch(u64 nr, u64 *args)
         const Unimpl *u = &g_unimpl[nr - SYS_UNIMPL_BASE];
         proc_diag_record_unimpl(u->dll, u->fn, args);
         kprintf("*** %s: called unimplemented API %s!%s\n", g_proc_name, u->dll, u->fn);
-        proc_exit(0xC0000139);                 /* STATUS_ENTRYPOINT_NOT_FOUND */
+        proc_exit(STATUS_ENTRYPOINT_NOT_FOUND);
     }
     kprintf("*** %s: invalid system call 0x%llX\n", g_proc_name, nr);
-    proc_exit(0xC000001C);                     /* STATUS_INVALID_SYSTEM_SERVICE */
+    proc_exit(STATUS_INVALID_SYSTEM_SERVICE);
 }

@@ -145,7 +145,7 @@ u64 GetQueuedCompletionStatus(u64 *a)    /* (Port, &bytes, &key, &ov, dwMs) */
     while (q->used && q->owner == g_proc && q->gen == gen && !q->closing && q->count == 0) {
         if (ms == 0 || (ms != 0xFFFFFFFFu && g_ticks >= end)) {
             if (uok(a[3], 8, 1)) *(u64 *)a[3] = 0;
-            return fail(258 /* WAIT_TIMEOUT */);
+            return fail(WAIT_TIMEOUT);
         }
         sched_block(q, ms == 0xFFFFFFFFu ? 0 : end - g_ticks);
         proc_check_kill();
@@ -176,7 +176,7 @@ u64 GetQueuedCompletionStatusEx(u64 *a)  /* (Port, entries, ulCount, &ulRemoved,
     while (q->used && q->owner == g_proc && q->gen == gen && !q->closing && q->count == 0) {
         if (ms == 0 || (ms != 0xFFFFFFFFu && g_ticks >= end)) {
             if (uok(a[3], 4, 1)) *(u32 *)a[3] = 0;
-            return fail(258 /* WAIT_TIMEOUT */);
+            return fail(WAIT_TIMEOUT);
         }
         sched_block(q, ms == 0xFFFFFFFFu ? 0 : end - g_ticks);
         proc_check_kill();
@@ -267,7 +267,7 @@ u64 SetInformationJobObject(u64 *a)  { (void)a; return 1; }
 
 u64 HeapQueryInformation(u64 *a)     { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
 
-u64 HeapWalk(u64 *a)                 { (void)a; return fail(259); } /* ERROR_NO_MORE_ITEMS */
+u64 HeapWalk(u64 *a)                 { (void)a; return fail(ERROR_NO_MORE_ITEMS); }
 
 u64 K32EnumProcessModulesEx(u64 *a)  /* (hProc, lphModule, cb, lpcbNeeded, dwFilter) */
 {
@@ -320,7 +320,7 @@ u64 ProcessPrng(u64 *a) { return prng_fill(a[0], a[1]) ? 1 : fail(ERROR_NOACCESS
 /* bcrypt.dll / bcryptprimitives.dll: BCryptGenRandom(hAlg, pbBuffer, cbBuffer, dwFlags) -> NTSTATUS */
 u64 BCryptGenRandom(u64 *a)
 {
-    return prng_fill(a[1], (u32)a[2]) ? 0 : 0xC000000Dull; /* STATUS_SUCCESS / STATUS_INVALID_PARAMETER */
+    return prng_fill(a[1], (u32)a[2]) ? 0 : STATUS_INVALID_PARAMETER;
 }
 
 /* shell32.dll!CommandLineToArgvW(lpCmdLine, pNumArgs) */
@@ -501,7 +501,7 @@ u64 GetProductInfo(u64 *a)
 {
     /* (osMajor, osMinor, spMajor, spMinor, pdwReturnedProductType) */
     if (!uok(a[4], 4, 1)) return fail(ERROR_NOACCESS);
-    *(u32 *)a[4] = 0x00000030u;                 /* PRODUCT_PROFESSIONAL */
+    *(u32 *)a[4] = PRODUCT_PROFESSIONAL;
     return 1;
 }
 
@@ -732,7 +732,7 @@ u64 stub_ras_err(u64 *a) { (void)a; return 600; } /* ERROR_INVALID_PORT_HANDLE *
 u64 DWriteCreateFactory(u64 *a)
 {
     if (a[2] && uok(a[2], 8, 1)) *(u64 *)a[2] = 0;
-    return 0x80004001ull; /* E_NOTIMPL */
+    return E_NOTIMPL;
 }
 
 /* ConvertStringSecurityDescriptorToSecurityDescriptorW(StringSD, Rev, &SecurityDescriptor, &SDSize) */
@@ -742,7 +742,7 @@ u64 ConvertStringSecurityDescriptorToSecurityDescriptorW(u64 *a)
     u64 sd = heap_alloc(40, HEAP_ZERO_MEMORY);
     if (!sd) return fail(ERROR_NOT_ENOUGH_MEMORY);
     *(u8 *)(sd + 0) = 1;        /* Revision = SECURITY_DESCRIPTOR_REVISION */
-    *(u16 *)(sd + 2) = 0x8004u; /* SE_SELF_RELATIVE | SE_DACL_PRESENT */
+    *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
     *(u64 *)a[2] = sd;
     if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = 40;
     return 1;
@@ -757,7 +757,7 @@ u64 BuildSecurityDescriptorW(u64 *a)
     u64 sd = heap_alloc(40, HEAP_ZERO_MEMORY);
     if (!sd) return ERROR_NOT_ENOUGH_MEMORY;
     *(u8 *)(sd + 0) = 1;        /* Revision = SECURITY_DESCRIPTOR_REVISION */
-    *(u16 *)(sd + 2) = 0x8004u; /* SE_SELF_RELATIVE | SE_DACL_PRESENT */
+    *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
     *(u32 *)a[7] = 40;
     *(u64 *)a[8] = sd;
     return 0;                   /* ERROR_SUCCESS */
@@ -766,8 +766,8 @@ u64 BuildSecurityDescriptorW(u64 *a)
 /* setupapi.dll: return an empty device info set cleanly (0 devices, ERROR_NO_MORE_ITEMS). */
 u64 SetupDiGetClassDevsW(u64 *a)          { (void)a; set_err(0); return 0x64100ull; }
 u64 SetupDiCreateDeviceInfoList(u64 *a)   { (void)a; set_err(0); return 0x64100ull; }
-u64 SetupDiEnumDeviceInfo(u64 *a)         { (void)a; return fail(259u /* ERROR_NO_MORE_ITEMS */); }
-u64 SetupDiEnumDeviceInterfaces(u64 *a)   { (void)a; return fail(259u /* ERROR_NO_MORE_ITEMS */); }
+u64 SetupDiEnumDeviceInfo(u64 *a)         { (void)a; return fail(ERROR_NO_MORE_ITEMS); }
+u64 SetupDiEnumDeviceInterfaces(u64 *a)   { (void)a; return fail(ERROR_NO_MORE_ITEMS); }
 
 /* Brave / Chromium delay-load implementations */
 u64 SendMessageW(u64 *a);
@@ -811,7 +811,7 @@ u64 PowerDeterminePlatformRoleEx(u64 *a) { (void)a; return 1; } /* PlatformRoleD
 
 u64 GetScaleFactorForMonitor(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80070057ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_INVALIDARG;
     *(u32 *)a[1] = 100; /* DEVICE_SCALE_FACTOR = 100% */
     return 0;
 }
@@ -895,7 +895,7 @@ u64 PathMatchSpecW(u64 *a)
 
 u64 BCryptOpenAlgorithmProvider(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 8, 1)) return 0xC000000Dull;
+    if (!a[0] || !uok(a[0], 8, 1)) return STATUS_INVALID_PARAMETER;
     *(u64 *)a[0] = 0x66001ull;
     return 0;
 }
@@ -905,9 +905,9 @@ u64 BCryptCloseAlgorithmProvider(u64 *a) { (void)a; return 0; }
 u64 StringFromCLSID(u64 *a)
 {
     /* (REFCLSID rclsid, LPOLESTR *lplpsz) */
-    if (!a[0] || !a[1] || !uok(a[0], 16, 0) || !uok(a[1], 8, 1)) return 0x80070057ull;
+    if (!a[0] || !a[1] || !uok(a[0], 16, 0) || !uok(a[1], 8, 1)) return E_INVALIDARG;
     u64 mem = heap_alloc(40 * 2, HEAP_ZERO_MEMORY);
-    if (!mem) return 0x8007000Eull;
+    if (!mem) return E_OUTOFMEMORY;
     u64 b[3] = { a[0], mem, 40 };
     StringFromGUID2(b);
     *(u64 *)a[1] = mem;
@@ -953,6 +953,6 @@ u64 GetThreadDesktop(u64 *a)     { (void)a; return 0x65001ull; }
 u64 OpenInputDesktop(u64 *a)     { (void)a; return 0x65001ull; }
 u64 GetGuiResources(u64 *a)      { (void)a; return 16; }
 u64 GetClipboardSequenceNumber(u64 *a) { (void)a; return 1; }
-u64 stub_nt_notsup(u64 *a)       { (void)a; return 0xC00000BBull; } /* STATUS_NOT_SUPPORTED */
-u64 stub_nte_notsup(u64 *a)      { (void)a; return 0x80090029ull; } /* NTE_NOT_SUPPORTED */
+u64 stub_nt_notsup(u64 *a)       { (void)a; return STATUS_NOT_SUPPORTED; }
+u64 stub_nte_notsup(u64 *a)      { (void)a; return NTE_NOT_SUPPORTED; }
 u64 stub_esent_err(u64 *a)       { (void)a; return (u64)(i64)-1022; } /* JET_errDiskIO */

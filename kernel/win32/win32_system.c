@@ -97,7 +97,7 @@ static u64 LocalLock(u64 *a)   { return a[0]; }
 
 static u64 LocalUnlock(u64 *a) { (void)a; return 1; }
 
-u64 GetProcessMitigationPolicy(u64 *a) { (void)a; return fail(50 /* ERROR_NOT_SUPPORTED */); }
+u64 GetProcessMitigationPolicy(u64 *a) { (void)a; return fail(ERROR_NOT_SUPPORTED); }
 
 u64 RegisterApplicationRestart(u64 *a) { (void)a; return 0; /* S_OK */ }
 
@@ -201,8 +201,8 @@ u64 CoWaitForMultipleHandles(u64 *a)
 {
     u64 wm[4] = { a[2], a[3], 0, a[1] };
     u64 r = WaitForMultipleObjects(wm);
-    if (r == 0x102ull) return 0x8001011Full;
-    if (r == 0xFFFFFFFFull) return 0x80070057ull;
+    if (r == WAIT_TIMEOUT) return RPC_E_TIMEOUT;
+    if (r == WAIT_FAILED) return E_INVALIDARG;
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = (u32)r;
     return 0; /* S_OK */
 }
@@ -229,7 +229,7 @@ u64 GetVersionExA(u64 *a)
     *(u32 *)(p + 4)  = 10;                  /* dwMajorVersion */
     *(u32 *)(p + 8)  = 0;                   /* dwMinorVersion */
     *(u32 *)(p + 12) = 19045;               /* dwBuildNumber */
-    *(u32 *)(p + 16) = 2;                   /* VER_PLATFORM_WIN32_NT */
+    *(u32 *)(p + 16) = VER_PLATFORM_WIN32_NT;
     return 1;
 }
 
@@ -243,7 +243,7 @@ u64 GetVersionExW(u64 *a)
     *(u32 *)(p + 4)  = 10;                  /* dwMajorVersion */
     *(u32 *)(p + 8)  = 0;                   /* dwMinorVersion */
     *(u32 *)(p + 12) = 19045;               /* dwBuildNumber */
-    *(u32 *)(p + 16) = 2;                   /* VER_PLATFORM_WIN32_NT */
+    *(u32 *)(p + 16) = VER_PLATFORM_WIN32_NT;
     return 1;
 }
 
@@ -347,7 +347,7 @@ u64 GetVolumeInformationByHandleW(u64 *a) { return get_volume_info(a, 1, 1); }
 
 u64 RaiseFailFastException(u64 *a)
 {
-    u32 code = 0xC0000409u;
+    u32 code = STATUS_STACK_BUFFER_OVERRUN;
     if (a[0] && uok(a[0], 4, 0)) code = *(const u32 *)a[0];
     proc_exit(code);
 }
@@ -397,21 +397,21 @@ u64 GetOverlappedResult(u64 *a)          /* (hFile, lpOverlapped, lpTransferred,
         }
     }
     u64 st = *(const u64 *)(ov + 0);
-    if (st == 0x103ull) {                /* STATUS_PENDING */
+    if (st == STATUS_PENDING) {
         u32 dbytes = 0;
         int dr = file32_dir_ov_wait(a[0], ov, wait, &dbytes);
-        if (dr < 0) return fail(996);    /* ERROR_IO_INCOMPLETE */
+        if (dr < 0) return fail(ERROR_IO_INCOMPLETE);
         if (dr == 0) {
-            if (!wait) return fail(996); /* ERROR_IO_INCOMPLETE */
+            if (!wait) return fail(ERROR_IO_INCOMPLETE);
             file32_pipe_ov_wait(a[0], ov);
         }
         if (!uok(ov, 32, 0)) return fail(ERROR_NOACCESS);
         st = *(const u64 *)(ov + 0);
-        if (st == 0x103ull) return fail(996); /* never return TRUE while still pending */
+        if (st == STATUS_PENDING) return fail(ERROR_IO_INCOMPLETE); /* never return TRUE while still pending */
     }
     if (pn && uok(pn, 4, 1)) *(u32 *)pn = (u32)*(const u64 *)(ov + 8);
-    if (st == 0xC000014Bull) return fail(109);  /* ERROR_BROKEN_PIPE */
-    if (st == 0xC0000120ull) return fail(995);  /* ERROR_OPERATION_ABORTED */
+    if (st == STATUS_PIPE_BROKEN) return fail(ERROR_BROKEN_PIPE);
+    if (st == STATUS_CANCELLED) return fail(ERROR_OPERATION_ABORTED);
     return 1;
 }
 
@@ -438,7 +438,7 @@ u64 FindFirstChangeNotificationW(u64 *a)
         return h ? h : INVALID_HANDLE_VAL;
     }
     if (r != FS_OK) return fail_h(r == FS_ENOENT ? ERROR_FILE_NOT_FOUND : ERROR_ACCESS_DENIED);
-    if (!(st.attr & FS_ATTR_DIR)) return fail_h(267u /* ERROR_DIRECTORY */);
+    if (!(st.attr & FS_ATTR_DIR)) return fail_h(ERROR_DIRECTORY);
     u64 ea[4] = { 0, 1, 0, 0 }; /* manual-reset, initially unsignaled */
     u64 h = CreateEventW(ea);
     return h ? h : INVALID_HANDLE_VAL;
@@ -459,7 +459,7 @@ u64 WaitForSingleObjectEx(u64 *a);
 
 u64 SignalObjectAndWait(u64 *a)
 {
-    if (!sync_signal_object(a[0])) return 0xFFFFFFFFull; /* WAIT_FAILED */
+    if (!sync_signal_object(a[0])) return WAIT_FAILED;
     u64 w[3] = { a[1], a[2], a[3] };
     return WaitForSingleObjectEx(w);
 }
@@ -469,9 +469,9 @@ u64 SystemFunction036(u64 *a)            /* RtlGenRandom(buf, len) */
     return prng_fill(a[0], (u32)a[1]) ? 1 : fail(ERROR_NOACCESS);
 }
 
-u64 stub_reg_notfound(u64 *a) { (void)a; return 2; } /* ERROR_FILE_NOT_FOUND */
+u64 stub_reg_notfound(u64 *a) { (void)a; return ERROR_FILE_NOT_FOUND; }
 
-static u64 stub_reg_no_more(u64 *a)  { (void)a; return 259; } /* ERROR_NO_MORE_ITEMS */
+static u64 stub_reg_no_more(u64 *a)  { (void)a; return ERROR_NO_MORE_ITEMS; }
 
 u64 SysAllocString(u64 *a)
 {
@@ -522,11 +522,11 @@ u64 GetUserProfileDirectoryW(u64 *a)
 u64 WindowsCreateString(u64 *a)
 {
     u32 len = (u32)a[1];
-    if (!a[2] || !uok(a[2], 8, 1)) return 0x80070057ull;
+    if (!a[2] || !uok(a[2], 8, 1)) return E_INVALIDARG;
     if (!len) { *(u64 *)a[2] = 0; return 0; }
-    if (a[0] && !uok(a[0], (u64)len * 2, 0)) return 0x80070057ull;
+    if (a[0] && !uok(a[0], (u64)len * 2, 0)) return E_INVALIDARG;
     u64 p = heap_alloc(4ull + ((u64)len + 1) * 2ull, HEAP_ZERO_MEMORY);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     *(u32 *)p = len;
     if (a[0]) memcpy((void *)(p + 4), (const void *)a[0], (usize)len * 2);
     *(u64 *)a[2] = p;
@@ -587,15 +587,15 @@ u64 SetThreadLocale(u64 *a) { (void)a; return 1; }
 /* ApiSetQueryApiSetPresence(PCUNICODE_STRING Namespace, PBOOLEAN Present) -> NTSTATUS */
 u64 ApiSetQueryApiSetPresence(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 1, 1)) return 0xC000000Dull; /* STATUS_INVALID_PARAMETER */
+    if (!a[1] || !uok(a[1], 1, 1)) return STATUS_INVALID_PARAMETER;
     *(u8 *)a[1] = 0;
-    if (!a[0] || !uok(a[0], 16, 0)) return 0xC000000Dull;
+    if (!a[0] || !uok(a[0], 16, 0)) return STATUS_INVALID_PARAMETER;
     u16 byte_len = *(const u16 *)a[0];
     u64 buf = *(const u64 *)(a[0] + 8);
     if (!buf || !byte_len) return 0;
     u32 nch = byte_len / 2u;
     if (nch > 127) nch = 127;
-    if (!uok(buf, (u64)nch * 2ull, 0)) return 0xC0000005ull;
+    if (!uok(buf, (u64)nch * 2ull, 0)) return STATUS_ACCESS_VIOLATION;
     char name[128];
     for (u32 i = 0; i < nch; i++) {
         u16 c = ((const u16 *)buf)[i];

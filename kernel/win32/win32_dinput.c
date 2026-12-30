@@ -74,60 +74,60 @@ static u32       s_di_gen = 1;
 
 /* DirectInput DIK_* scancode (0..255) -> Win32 VK_* virtual key code */
 static const u8 k_dik_to_vk[256] = {
-    [0x01] = 0x1B, /* DIK_ESCAPE     -> VK_ESCAPE */
+    [DIK_ESCAPE] = VK_ESCAPE,
     [0x02] = '1',  [0x03] = '2',  [0x04] = '3',  [0x05] = '4',  [0x06] = '5',
     [0x07] = '6',  [0x08] = '7',  [0x09] = '8',  [0x0A] = '9',  [0x0B] = '0',
-    [0x0C] = 0xBD, /* DIK_MINUS      -> VK_OEM_MINUS */
-    [0x0D] = 0xBB, /* DIK_EQUALS     -> VK_OEM_PLUS */
-    [0x0E] = 0x08, /* DIK_BACK       -> VK_BACK */
-    [0x0F] = 0x09, /* DIK_TAB        -> VK_TAB */
+    [DIK_MINUS] = VK_OEM_MINUS,
+    [DIK_EQUALS] = VK_OEM_PLUS,
+    [DIK_BACK] = VK_BACK,
+    [DIK_TAB] = VK_TAB,
     [0x10] = 'Q',  [0x11] = 'W',  [0x12] = 'E',  [0x13] = 'R',  [0x14] = 'T',
     [0x15] = 'Y',  [0x16] = 'U',  [0x17] = 'I',  [0x18] = 'O',  [0x19] = 'P',
-    [0x1A] = 0xDB, /* DIK_LBRACKET   -> VK_OEM_4 */
-    [0x1B] = 0xDD, /* DIK_RBRACKET   -> VK_OEM_6 */
-    [0x1C] = 0x0D, /* DIK_RETURN     -> VK_RETURN */
-    [0x1D] = 0x11, /* DIK_LCONTROL   -> VK_CONTROL */
+    [DIK_LBRACKET] = VK_OEM_4,
+    [DIK_RBRACKET] = VK_OEM_6,
+    [DIK_RETURN] = VK_RETURN,
+    [DIK_LCONTROL] = VK_CONTROL,
     [0x1E] = 'A',  [0x1F] = 'S',  [0x20] = 'D',  [0x21] = 'F',  [0x22] = 'G',
     [0x23] = 'H',  [0x24] = 'J',  [0x25] = 'K',  [0x26] = 'L',
-    [0x27] = 0xBA, /* DIK_SEMICOLON  -> VK_OEM_1 */
-    [0x28] = 0xDE, /* DIK_APOSTROPHE -> VK_OEM_7 */
-    [0x29] = 0xC0, /* DIK_GRAVE      -> VK_OEM_3 */
-    [0x2A] = 0x10, /* DIK_LSHIFT     -> VK_SHIFT */
-    [0x2B] = 0xDC, /* DIK_BACKSLASH  -> VK_OEM_5 */
+    [DIK_SEMICOLON] = VK_OEM_1,
+    [DIK_APOSTROPHE] = VK_OEM_7,
+    [DIK_GRAVE] = VK_OEM_3,
+    [DIK_LSHIFT] = VK_SHIFT,
+    [DIK_BACKSLASH] = VK_OEM_5,
     [0x2C] = 'Z',  [0x2D] = 'X',  [0x2E] = 'C',  [0x2F] = 'V',  [0x30] = 'B',
     [0x31] = 'N',  [0x32] = 'M',
-    [0x33] = 0xBC, /* DIK_COMMA      -> VK_OEM_COMMA */
-    [0x34] = 0xBE, /* DIK_PERIOD     -> VK_OEM_PERIOD */
-    [0x35] = 0xBF, /* DIK_SLASH      -> VK_OEM_2 */
-    [0x36] = 0x10, /* DIK_RSHIFT     -> VK_SHIFT */
-    [0x37] = 0x6A, /* DIK_MULTIPLY   -> VK_MULTIPLY */
-    [0x38] = 0x12, /* DIK_LMENU      -> VK_MENU */
-    [0x39] = 0x20, /* DIK_SPACE      -> VK_SPACE */
-    [0x3A] = 0x14, /* DIK_CAPITAL    -> VK_CAPITAL */
+    [DIK_COMMA] = VK_OEM_COMMA,
+    [DIK_PERIOD] = VK_OEM_PERIOD,
+    [DIK_SLASH] = VK_OEM_2,
+    [DIK_RSHIFT] = VK_SHIFT,
+    [DIK_MULTIPLY] = VK_MULTIPLY,
+    [DIK_LMENU] = VK_MENU,
+    [DIK_SPACE] = VK_SPACE,
+    [DIK_CAPITAL] = VK_CAPITAL,
     [0x3B] = 0x70, [0x3C] = 0x71, [0x3D] = 0x72, [0x3E] = 0x73, [0x3F] = 0x74,
     [0x40] = 0x75, [0x41] = 0x76, [0x42] = 0x77, [0x43] = 0x78, [0x44] = 0x79,
-    [0x45] = 0x90, /* DIK_NUMLOCK */
-    [0x46] = 0x91, /* DIK_SCROLL */
+    [DIK_NUMLOCK] = VK_NUMLOCK,
+    [DIK_SCROLL] = VK_SCROLL,
     [0x47] = 0x67, [0x48] = 0x68, [0x49] = 0x69, [0x4A] = 0x6D,
     [0x4B] = 0x64, [0x4C] = 0x65, [0x4D] = 0x66, [0x4E] = 0x6B,
     [0x4F] = 0x61, [0x50] = 0x62, [0x51] = 0x63, [0x52] = 0x60, [0x53] = 0x6E,
-    [0x57] = 0x7A, /* DIK_F11 */
-    [0x58] = 0x7B, /* DIK_F12 */
-    [0x9C] = 0x0D, /* DIK_NUMPADENTER -> VK_RETURN */
-    [0x9D] = 0x11, /* DIK_RCONTROL    -> VK_CONTROL */
-    [0xB5] = 0x6F, /* DIK_DIVIDE      -> VK_DIVIDE */
-    [0xB8] = 0x12, /* DIK_RMENU       -> VK_MENU */
-    [0xC5] = 0x13, /* DIK_PAUSE       -> VK_PAUSE */
-    [0xC7] = 0x24, /* DIK_HOME        -> VK_HOME */
-    [0xC8] = 0x26, /* DIK_UP          -> VK_UP */
-    [0xC9] = 0x21, /* DIK_PRIOR       -> VK_PRIOR */
-    [0xCB] = 0x25, /* DIK_LEFT        -> VK_LEFT */
-    [0xCD] = 0x27, /* DIK_RIGHT       -> VK_RIGHT */
-    [0xCF] = 0x23, /* DIK_END         -> VK_END */
-    [0xD0] = 0x28, /* DIK_DOWN        -> VK_DOWN */
-    [0xD1] = 0x22, /* DIK_NEXT        -> VK_NEXT */
-    [0xD2] = 0x2D, /* DIK_INSERT      -> VK_INSERT */
-    [0xD3] = 0x2E, /* DIK_DELETE      -> VK_DELETE */
+    [DIK_F11] = VK_F11,
+    [DIK_F12] = VK_F12,
+    [DIK_NUMPADENTER] = VK_RETURN,
+    [DIK_RCONTROL] = VK_CONTROL,
+    [DIK_DIVIDE] = VK_DIVIDE,
+    [DIK_RMENU] = VK_MENU,
+    [DIK_PAUSE] = VK_PAUSE,
+    [DIK_HOME] = VK_HOME,
+    [DIK_UP] = VK_UP,
+    [DIK_PRIOR] = VK_PRIOR,
+    [DIK_LEFT] = VK_LEFT,
+    [DIK_RIGHT] = VK_RIGHT,
+    [DIK_END] = VK_END,
+    [DIK_DOWN] = VK_DOWN,
+    [DIK_NEXT] = VK_NEXT,
+    [DIK_INSERT] = VK_INSERT,
+    [DIK_DELETE] = VK_DELETE,
 };
 
 static void di_set_slot(u64 mem, int idx, u64 fn_va)
@@ -380,12 +380,12 @@ u64 di_get_device_state(u64 *a) /* (this, cbData, lpvData) */
         *(i32 *)(dst + 4)  = dy;
         *(i32 *)(dst + 8)  = dz;
         u8 *btn = (u8 *)(dst + 12);
-        btn[0] = (ks[0x01] & 0x80u) ? 0x80u : 0u; /* VK_LBUTTON */
-        btn[1] = (ks[0x02] & 0x80u) ? 0x80u : 0u; /* VK_RBUTTON */
-        btn[2] = (ks[0x04] & 0x80u) ? 0x80u : 0u; /* VK_MBUTTON */
-        btn[3] = (ks[0x05] & 0x80u) ? 0x80u : 0u; /* VK_XBUTTON1 */
+        btn[0] = (ks[VK_LBUTTON] & 0x80u) ? 0x80u : 0u;
+        btn[1] = (ks[VK_RBUTTON] & 0x80u) ? 0x80u : 0u;
+        btn[2] = (ks[VK_MBUTTON] & 0x80u) ? 0x80u : 0u;
+        btn[3] = (ks[VK_XBUTTON1] & 0x80u) ? 0x80u : 0u;
         if (cb >= 20u)                            /* DIMOUSESTATE2: eight buttons */
-            btn[4] = (ks[0x06] & 0x80u) ? 0x80u : 0u; /* VK_XBUTTON2 */
+            btn[4] = (ks[VK_XBUTTON2] & 0x80u) ? 0x80u : 0u;
         return DI_OK;
     }
 

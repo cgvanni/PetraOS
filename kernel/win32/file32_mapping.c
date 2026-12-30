@@ -266,12 +266,12 @@ int file32_dup_map(u64 h, u32 access, u32 opts, u64 *out_h)
         return 0;
     Map *m = &s->maps[mi];
     u8 new_write, new_exec;
-    if (opts & 2u) { /* DUPLICATE_SAME_ACCESS */
+    if (opts & DUPLICATE_SAME_ACCESS) {
         new_write = m->write;
         new_exec = m->exec;
     } else {
-        int want_write = (access & (0x02u | 0x40000000u | 0x10000000u)) != 0;
-        int want_exec  = (access & (0x20u | 0x20000000u)) != 0;
+        int want_write = (access & (0x02u | GENERIC_WRITE | GENERIC_ALL)) != 0;
+        int want_exec  = (access & (0x20u | GENERIC_EXECUTE)) != 0;
         if ((want_write && !m->write) || (want_exec && !m->exec)) {
             if (opts & 1u) file32_close(h);
             fail(ERROR_ACCESS_DENIED);
@@ -380,10 +380,10 @@ u64 _PetraQuerySection(u64 *a)
     u64 mi = (a[0] - H_MAP0) / 4;
     if (a[0] >= H_MAP0 && !(a[0] & 3) && mi < MAX_MAP && s->maps[mi].used) {
         if (a[1] && w32_uok(a[1], 8, 1)) *(u64 *)a[1] = s->maps[mi].size;
-        if (a[2] && w32_uok(a[2], 4, 1)) *(u32 *)a[2] = 0x08000000u; /* SEC_COMMIT */
+        if (a[2] && w32_uok(a[2], 4, 1)) *(u32 *)a[2] = SEC_COMMIT;
         if (a[3] && w32_uok(a[3], 4, 1)) {
             u32 acc = s->maps[mi].write ? 0x000F0017u : 0x00020005u; /* SECTION_MAP_READ (+WRITE/EXTEND) */
-            if (s->maps[mi].exec) acc |= 0x00000008u; /* SECTION_MAP_EXECUTE */
+            if (s->maps[mi].exec) acc |= SECTION_MAP_EXECUTE;
             *(u32 *)a[3] = acc;
         }
         return 1;
@@ -668,7 +668,7 @@ u64 FlushViewOfFile(u64 *a)
     }
     u32 err = view_io(s, &sub, 1);
     if (f) file_put(f);
-    if (!err && wpath[0]) file32_dir_watch_notify_ex(wpath, 3u /* FILE_ACTION_MODIFIED */, 0);
+    if (!err && wpath[0]) file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
     return err ? fail(err) : 1;
 }
 
@@ -691,7 +691,7 @@ u64 UnmapViewOfFile(u64 *a)
     if (c.custom_va) {
         if (!vm_unmap(c.base, npages)) {
             *v = c;
-            return fail(vm_range_pinned(c.base, npages) ? 170u /* ERROR_BUSY */ : ERROR_INVALID_ADDRESS);
+            return fail(vm_range_pinned(c.base, npages) ? ERROR_BUSY : ERROR_INVALID_ADDRESS);
         }
     } else {
         if (!w32_vfree(c.base)) {
@@ -709,7 +709,7 @@ u64 UnmapViewOfFile(u64 *a)
     v->file = -1;
     v->shm = -1;
     v->wback = 0;
-    if (wb_ok && wpath[0]) file32_dir_watch_notify_ex(wpath, 3u /* FILE_ACTION_MODIFIED */, 0);
+    if (wb_ok && wpath[0]) file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
     return 1;
 }
 

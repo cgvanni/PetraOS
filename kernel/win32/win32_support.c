@@ -123,7 +123,7 @@ u64 stub_s_ok(u64 *a)        { (void)a; return 0; }
 
 u64 stub_e_notimpl(u64 *a)   { (void)a; return E_NOTIMPL; }
 
-u64 stub_e_notfound(u64 *a)  { (void)a; return 0x80070490ull; } /* HRESULT_FROM_WIN32(ERROR_NOT_FOUND) */
+u64 stub_e_notfound(u64 *a)  { (void)a; return E_NOTFOUND; }
 
 u64 stub_zero(u64 *a)        { (void)a; return 0; }
 
@@ -141,7 +141,7 @@ u64 mm_qi(u64 *a)
 
 u64 mm_enum_endpoints(u64 *a)            /* (this, flow, mask, &ppDevices) */
 {
-    if (!a[3] || !uok(a[3], 8, 1)) return 0x80070057ull;
+    if (!a[3] || !uok(a[3], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[3] = INFO_MM_OBJS + 8;       /* dummy empty IMMDeviceCollection */
     return 0;
 }
@@ -149,7 +149,7 @@ u64 mm_enum_endpoints(u64 *a)            /* (this, flow, mask, &ppDevices) */
 u64 mm_get_default(u64 *a)               /* (this, flow, role, &ppEndpoint) */
 {
     if (a[3] && uok(a[3], 8, 1)) *(u64 *)a[3] = 0;
-    return 0x80070490ull;                       /* E_NOTFOUND (no audio devices) */
+    return E_NOTFOUND;                          /* no audio devices */
 }
 
 u64 mm_coll_count(u64 *a)                /* (this, &pcDevices) */
@@ -192,12 +192,12 @@ u64 CoCreateFreeThreadedMarshaler(u64 *a)
    for .NET CLR on startup and cleanly skips CLR hosting when unavailable. */
 u64 CLRCreateInstance(u64 *a)
 {
-    if (!a[2]) return 0x80004003ull; /* E_POINTER */
+    if (!a[2]) return E_POINTER;
     if (IS_WOW64) {
-        if (!uok(a[2], 4, 1)) return 0x80004003ull;
+        if (!uok(a[2], 4, 1)) return E_POINTER;
         *(u32 *)a[2] = 0;
     } else {
-        if (!uok(a[2], 8, 1)) return 0x80004003ull;
+        if (!uok(a[2], 8, 1)) return E_POINTER;
         *(u64 *)a[2] = 0;
     }
     return E_NOTIMPL;
@@ -294,7 +294,7 @@ static WinrtUisObj *winrt_uis_base(u64 self)
 u64 winrt_uis_qi(u64 *a)
 {
     u64 self = a[0], riid = a[1], ppv = a[2];
-    if (!ppv || !uok(ppv, 8, 1)) return 0x80004003ull; /* E_POINTER */
+    if (!ppv || !uok(ppv, 8, 1)) return E_POINTER;
     *(u64 *)ppv = 0;
     if (!riid || !uok(riid, 16, 0)) return E_INVALIDARG;
     WinrtUisObj *o = winrt_uis_base(self);
@@ -358,56 +358,56 @@ u64 winrt_uis_get_color(u64 *a)
 /* AUDIO-3: default property getters & event registration for IUISettings/2/3/4/5 */
 u64 winrt_uis_get_bool_true(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 1, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 1, 1)) return E_POINTER;
     *(u8 *)a[1] = 1u;
     return 0;
 }
 
 u64 winrt_uis_get_bool_false(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 1, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 1, 1)) return E_POINTER;
     *(u8 *)a[1] = 0u;
     return 0;
 }
 
 u64 winrt_uis_get_u32_1(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
     *(u32 *)a[1] = 1u;
     return 0;
 }
 
 u64 winrt_uis_get_msg_dur(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
     *(u32 *)a[1] = 5u;
     return 0;
 }
 
 u64 winrt_uis_get_caret_blink(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
     *(u32 *)a[1] = 530u;
     return 0;
 }
 
 u64 winrt_uis_get_dblclick(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
     *(u32 *)a[1] = 500u;
     return 0;
 }
 
 u64 winrt_uis_get_hover(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
     *(u32 *)a[1] = 400u;
     return 0;
 }
 
 u64 winrt_uis_get_size_32(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 8, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 8, 1)) return E_POINTER;
     ((u32 *)a[1])[0] = 0x42000000u; /* 32.0f */
     ((u32 *)a[1])[1] = 0x42000000u;
     return 0;
@@ -415,7 +415,7 @@ u64 winrt_uis_get_size_32(u64 *a)
 
 u64 winrt_uis_get_size_17(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 8, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 8, 1)) return E_POINTER;
     ((u32 *)a[1])[0] = 0x41880000u; /* 17.0f */
     ((u32 *)a[1])[1] = 0x41880000u;
     return 0;
@@ -423,7 +423,7 @@ u64 winrt_uis_get_size_17(u64 *a)
 
 u64 winrt_uis_get_elem_color(u64 *a)
 {
-    if (!a[2] || !uok(a[2], 4, 1)) return 0x80004003ull;
+    if (!a[2] || !uok(a[2], 4, 1)) return E_POINTER;
     static const u32 k_elem[13] = {
         0xD1B499FFu, 0x000000FFu, 0xF0F0F0FFu, 0x000000FFu,
         0x000000FFu, 0x6D6D6DFFu, 0xD77800FFu, 0xFFFFFFFFu,
@@ -437,14 +437,14 @@ u64 winrt_uis_get_elem_color(u64 *a)
 
 u64 winrt_uis_get_text_scale(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 8, 1)) return 0x80004003ull;
+    if (!a[1] || !uok(a[1], 8, 1)) return E_POINTER;
     *(u64 *)a[1] = 0x3FF0000000000000ull; /* IEEE-754 double 1.0 */
     return 0;
 }
 
 u64 winrt_uis_add_event(u64 *a)
 {
-    if (!a[2] || !uok(a[2], 8, 1)) return 0x80004003ull;
+    if (!a[2] || !uok(a[2], 8, 1)) return E_POINTER;
     *(u64 *)a[2] = 1ull;
     return 0;
 }
@@ -454,7 +454,7 @@ u64 winrt_uis_activate(u64 *a)
     if (!a[1] || !uok(a[1], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[1] = 0;
     u64 mem = heap_alloc(sizeof(WinrtUisObj), HEAP_ZERO_MEMORY);
-    if (!mem) return 0x8007000Eull;
+    if (!mem) return E_OUTOFMEMORY;
     WinrtUisObj *o = (WinrtUisObj *)mem;
     u64 f_qi  = builtin_fn(-1, "_PetraWinrtQI");
     u64 f_ar  = builtin_fn(-1, "_PetraWinrtAddRef");
@@ -575,7 +575,7 @@ u64 RoGetActivationFactory(u64 *a)
         memcpy(iid, (const void *)a[1], 16);
         if (!winrt_uis_iid_slot(1, iid)) return E_NOINTERFACE;
         u64 mem = heap_alloc(sizeof(WinrtUisObj), HEAP_ZERO_MEMORY);
-        if (!mem) return 0x8007000Eull;
+        if (!mem) return E_OUTOFMEMORY;
         WinrtUisObj *o = (WinrtUisObj *)mem;
         o->main_if.vtbl     = (u64)o->vt_main;
         o->main_if.magic    = WINRT_UIS_MAGIC;
@@ -626,7 +626,7 @@ u64 GetErrorInfo(u64 *a)
 
 u64 GetRestrictedErrorInfo(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 8, 1)) return 0x80004003ull; /* E_POINTER */
+    if (!a[0] || !uok(a[0], 8, 1)) return E_POINTER;
     *(u64 *)a[0] = 0;
     return 1;                                   /* S_FALSE */
 }
@@ -926,8 +926,8 @@ u64 IsTextUnicode(u64 *a)                /* (lpv, iSize, lpiResult) */
         return 0;
     }
     const u8 *b = (const u8 *)buf;
-    if (b[0] == 0xFF && b[1] == 0xFE) out |= 0x0008u; /* IS_TEXT_UNICODE_SIGNATURE */
-    if (b[0] == 0xFE && b[1] == 0xFF) out |= 0x0080u; /* IS_TEXT_UNICODE_REVERSE_SIGNATURE */
+    if (b[0] == 0xFF && b[1] == 0xFE) out |= IS_TEXT_UNICODE_SIGNATURE;
+    if (b[0] == 0xFE && b[1] == 0xFF) out |= IS_TEXT_UNICODE_REVERSE_SIGNATURE;
     u32 pairs = (u32)sz / 2u;
     if (pairs > 256) pairs = 256;
     u32 odd_zero = 0, even_ascii = 0, any_nul = 0;
@@ -939,7 +939,7 @@ u64 IsTextUnicode(u64 *a)                /* (lpv, iSize, lpiResult) */
             if ((lo >= 0x20 && lo < 0x7F) || lo == '\r' || lo == '\n' || lo == '\t') even_ascii++;
         }
     }
-    if (any_nul) out |= 0x1000u;                /* IS_TEXT_UNICODE_NULL_BYTES */
+    if (any_nul) out |= IS_TEXT_UNICODE_NULL_BYTES;
     if (pairs >= 2 && odd_zero == pairs && even_ascii == pairs)
         out |= 0x0001u | 0x0002u;               /* ASCII16 | STATISTICS */
     else if (pairs >= 4 && odd_zero * 4 >= pairs * 3 && even_ascii * 2 >= pairs)
@@ -1145,7 +1145,7 @@ u64 stub_inv_handle(u64 *a)    { (void)a; return fail(ERROR_INVALID_HANDLE); }
 
 u64 stub_err_unimpl(u64 *a)    { (void)a; return ERROR_CALL_NOT_IMPLEMENTED; }
 
-u64 stub_nte_bad_algid(u64 *a) { (void)a; return fail(0x80090008u); } /* NTE_BAD_ALGID */
+u64 stub_nte_bad_algid(u64 *a) { (void)a; return fail(NTE_BAD_ALGID); }
 
 void win32_ensure_dir(const char *path)
 {
@@ -1289,7 +1289,7 @@ static u64 sh_get_folder_path(u64 *a, int wide) /* (hwnd, csidl, hToken, dwFlags
 {
     const char *path = win32_csidl_path((u32)a[1]);
     usize len = kstrlen(path);
-    if (!a[4] || !uok(a[4], (len + 1) << wide, 1)) return 0x80070057ull;
+    if (!a[4] || !uok(a[4], (len + 1) << wide, 1)) return E_INVALIDARG;
     uwrite_chars(a[4], path, len + 1, wide);
     return 0;                                   /* S_OK */
 }
@@ -1316,7 +1316,7 @@ u64 SHGetKnownFolderPath(u64 *a)         /* (rfid, flags, token, &ppszPath) */
     const char *path = win32_known_folder_path(guid);
     usize len = kstrlen(path);
     u64 p = heap_alloc((len + 1) * 2ull, HEAP_ZERO_MEMORY);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     uwrite_chars(p, path, len + 1, 1);
     *(u64 *)a[3] = p;
     return 0;                                   /* S_OK */
@@ -1324,16 +1324,16 @@ u64 SHGetKnownFolderPath(u64 *a)         /* (rfid, flags, token, &ppszPath) */
 
 u64 SHQueryUserNotificationState(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 4, 1)) return 0x80070057ull;
+    if (!a[0] || !uok(a[0], 4, 1)) return E_INVALIDARG;
     *(u32 *)a[0] = 5;                           /* QUNS_ACCEPTS_NOTIFICATIONS */
     return 0;                                   /* S_OK */
 }
 
-u64 stub_mmsys_nodriver(u64 *a)  { (void)a; return 6u; }             /* MMSYSERR_NODRIVER */
+u64 stub_mmsys_nodriver(u64 *a)  { (void)a; return MMSYSERR_NODRIVER; }
 
-u64 stub_trust_nosig(u64 *a)     { (void)a; return 0x800B0100ull; }  /* TRUST_E_NOSIGNATURE */
+u64 stub_trust_nosig(u64 *a)     { (void)a; return TRUST_E_NOSIGNATURE; }
 
-u64 stub_iphlp_notsup(u64 *a)    { (void)a; return 50u; }            /* ERROR_NOT_SUPPORTED */
+u64 stub_iphlp_notsup(u64 *a)    { (void)a; return ERROR_NOT_SUPPORTED; }
 
 u64 RegisterTraceGuidsW(u64 *a)  { if (a[7] && uok(a[7], 8, 1)) *(u64 *)a[7] = 1; return 0; } /* Pale Moon */
 
@@ -1348,13 +1348,13 @@ u64 GetHandleInformation(u64 *a)
     return 1;
 }
 
-u64 GetPriorityClass(u64 *a)        { (void)a; return 0x20u; } /* NORMAL_PRIORITY_CLASS */
+u64 GetPriorityClass(u64 *a)        { (void)a; return NORMAL_PRIORITY_CLASS; }
 
-u64 SetThreadExecutionState(u64 *a) { (void)a; return 0x80000000u; } /* ES_CONTINUOUS */
+u64 SetThreadExecutionState(u64 *a) { (void)a; return ES_CONTINUOUS; }
 
 u64 CancelSynchronousIo(u64 *a)
 {
-    return file32_cancel_sync_io(a[0]) ? 1 : fail(1168 /* ERROR_NOT_FOUND */);
+    return file32_cancel_sync_io(a[0]) ? 1 : fail(ERROR_NOT_FOUND);
 }
 
 u64 SetThreadIdealProcessorEx(u64 *a)
@@ -1411,7 +1411,7 @@ static u64 get_imalloc(u64 pp)
 {
     if (!pp || !uok(pp, 8, 1)) return E_INVALIDARG;
     u64 mem = heap_alloc(88, HEAP_ZERO_MEMORY);
-    if (!mem) return 0x8007000Eull;
+    if (!mem) return E_OUTOFMEMORY;
     u64 *obj = (u64 *)mem;
     u64 *vt  = (u64 *)(mem + 8);
     vt[0] = builtin_fn(-1, "_PetraImallocQI");
@@ -1565,7 +1565,7 @@ static u64 sh_alloc_pidl(u32 csidl, u64 ppidl)
     u32 id = csidl & 0xFFu;
     const char *path = (id == 0x00u || id == 0x11u) ? "" : win32_csidl_path(csidl);
     u64 p = sh_make_pidl(path);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     *(u64 *)ppidl = p;
     return 0;                                   /* S_OK */
 }
@@ -1637,7 +1637,7 @@ static u64 sh_make_folder(const char *path, u64 pp)
     if (!pp || !uok(pp, 8, 1)) return E_INVALIDARG;
     /* Layout: [0]=vtable ptr, [8..111]=13-slot vtable, [112..371]=folder path */
     u64 mem = heap_alloc(384, HEAP_ZERO_MEMORY);
-    if (!mem) return 0x8007000Eull;
+    if (!mem) return E_OUTOFMEMORY;
     u64 *obj = (u64 *)mem;
     u64 *vt  = (u64 *)(mem + 8);
     vt[0]  = builtin_fn(-1, "_PetraImallocQI");
@@ -1673,7 +1673,7 @@ u64 sh_parse_display_name(u64 *a)
     if (g_thread->fill_len) return E_INVALIDARG;
     sh_join_path(base, name, full, sizeof full);
     u64 pidl = sh_make_pidl(full);
-    if (!pidl) return 0x8007000Eull;
+    if (!pidl) return E_OUTOFMEMORY;
     *(u64 *)a[5] = pidl;
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = (u32)kstrlen(name);
     if (a[6]) {
@@ -1746,7 +1746,7 @@ u64 sh_enum_objects(u64 *a)
 {
     if (!a[3] || !uok(a[3], 8, 1)) return E_INVALIDARG;
     u64 mem = heap_alloc(352, HEAP_ZERO_MEMORY);
-    if (!mem) { *(u64 *)a[3] = 0; return 0x8007000Eull; }
+    if (!mem) { *(u64 *)a[3] = 0; return E_OUTOFMEMORY; }
     u64 *obj = (u64 *)mem;
     u64 *vt  = (u64 *)(mem + 8);
     vt[0] = builtin_fn(-1, "_PetraImallocQI");
@@ -1824,7 +1824,7 @@ u64 sh_get_display_name(u64 *a)
     }
     usize len = kstrlen(disp);
     u64 ws = heap_alloc((len + 1) * 2ull, 0);
-    if (!ws) return 0x8007000Eull;
+    if (!ws) return E_OUTOFMEMORY;
     uwrite_chars(ws, disp, len + 1, 1);
     *(u32 *)(a[3] + 0) = 0;                     /* STRRET_WSTR */
     *(u64 *)(a[3] + 8) = ws;
@@ -1833,7 +1833,7 @@ u64 sh_get_display_name(u64 *a)
 
 u64 ShellExecuteExW(u64 *a)  { (void)a; return fail(ERROR_FILE_NOT_FOUND); }
 
-u64 FindExecutableW(u64 *a)  { (void)a; return 2; } /* SE_ERR_FNF */
+u64 FindExecutableW(u64 *a)  { (void)a; return SE_ERR_FNF; }
 
 /* advapi32.dll */
 u64 LsaNtStatusToWinError(u64 *a)        { return (u32)a[0] == 0 ? 0 : 317u; }
@@ -1852,7 +1852,7 @@ u64 CreateWellKnownSid(u64 *a)           /* (type, domainSid, pSid, cbSid) */
     return 1;
 }
 
-u64 LookupAccountNameW(u64 *a) { (void)a; return fail(1332 /* ERROR_NONE_MAPPED */); }
+u64 LookupAccountNameW(u64 *a) { (void)a; return fail(ERROR_NONE_MAPPED); }
 
 u64 GetAce(u64 *a)             { (void)a; return fail(ERROR_INVALID_PARAMETER); }
 
@@ -1864,7 +1864,7 @@ u64 AllocateLocallyUniqueId(u64 *a)
     return 1;
 }
 
-u64 CredReadW(u64 *a)          { (void)a; return fail(1168 /* ERROR_NOT_FOUND */); }
+u64 CredReadW(u64 *a)          { (void)a; return fail(ERROR_NOT_FOUND); }
 
 /* shlwapi.dll: numeric-aware case-insensitive UTF-16 comparison. */
 /* crypt32.dll: CryptBinaryToStringA/W (Base64 / Base64Header / HexRaw). */
@@ -1885,7 +1885,7 @@ static void crypt_emit_str(u64 dst, u32 cap, u32 *pos, const char *s, int wide)
 
 static void crypt_emit_nl(u64 dst, u32 cap, u32 *pos, u32 flags, int wide)
 {
-    if (flags & 0x40000000u) return;            /* CRYPT_STRING_NOCRLF */
+    if (flags & CRYPT_STRING_NOCRLF) return;
     if (!(flags & 0x80000000u)) crypt_emit_ch(dst, cap, pos, '\r', wide);
     crypt_emit_ch(dst, cap, pos, '\n', wide);
 }
@@ -1898,7 +1898,7 @@ static u32 crypt_bin_to_str_pass(const u8 *src, u32 cb, u32 flags, u64 dst, u32 
     u32 fmt = flags & 0x0FFFFFFFu;
     u32 pos = 0;
 
-    if (fmt == 12u) {                           /* CRYPT_STRING_HEXRAW */
+    if (fmt == CRYPT_STRING_HEXRAW) {
         for (u32 i = 0; i < cb; i++) {
             crypt_emit_ch(dst, cap, &pos, hex[src[i] >> 4], wide);
             crypt_emit_ch(dst, cap, &pos, hex[src[i] & 0x0F], wide);
@@ -1923,7 +1923,7 @@ static u32 crypt_bin_to_str_pass(const u8 *src, u32 cb, u32 flags, u64 dst, u32 
 
     if (hdr) {
         crypt_emit_str(dst, cap, &pos, hdr, wide);
-        crypt_emit_nl(dst, cap, &pos, flags & ~0x40000000u, wide);
+        crypt_emit_nl(dst, cap, &pos, flags & ~CRYPT_STRING_NOCRLF, wide);
     }
     u32 col = 0;
     for (u32 i = 0; i < cb; i += 3) {
@@ -1946,7 +1946,7 @@ static u32 crypt_bin_to_str_pass(const u8 *src, u32 cb, u32 flags, u64 dst, u32 
     if (col > 0) crypt_emit_nl(dst, cap, &pos, flags, wide);
     if (ftr) {
         crypt_emit_str(dst, cap, &pos, ftr, wide);
-        crypt_emit_nl(dst, cap, &pos, flags & ~0x40000000u, wide);
+        crypt_emit_nl(dst, cap, &pos, flags & ~CRYPT_STRING_NOCRLF, wide);
     }
     return pos;
 }
@@ -2041,7 +2041,7 @@ u64 GetNetworkParams(u64 *a)
     u32 cap = *(const u32 *)a[1];
     if (!a[0] || cap < need) {
         *(u32 *)a[1] = need;
-        return 111u; /* ERROR_BUFFER_OVERFLOW */
+        return ERROR_BUFFER_OVERFLOW;
     }
     if (!uok(a[0], need, 1)) return ERROR_NOACCESS;
     u8 *fi = (u8 *)a[0];
@@ -2063,7 +2063,7 @@ u64 GetNetworkParams(u64 *a)
 static void put_sockaddr_in(u8 *dst, u32 ip)
 {
     memset(dst, 0, 16);
-    *(u16 *)(dst + 0) = 2u;           /* AF_INET */
+    *(u16 *)(dst + 0) = AF_INET;
     dst[4] = (u8)(ip >> 24);
     dst[5] = (u8)(ip >> 16);
     dst[6] = (u8)(ip >> 8);
@@ -2093,19 +2093,19 @@ u64 GetAdaptersAddresses(u64 *a)
     u32 flags  = (u32)a[1];
     u64 buf_va = a[3], sz_va = a[4];
     if (!sz_va || !uok(sz_va, 4, 1)) return ERROR_INVALID_PARAMETER;
-    if (family == 23u) return 232u;   /* AF_INET6: ERROR_NO_DATA (IPv4-only stack) */
-    if (family != 0u && family != 2u) return ERROR_INVALID_PARAMETER;
+    if (family == AF_INET6) return ERROR_NO_DATA; /* IPv4-only stack */
+    if (family != 0u && family != AF_INET) return ERROR_INVALID_PARAMETER;
 
     NetSummary ns;
     memset(&ns, 0, sizeof ns);
     net_summary(&ns);
-    if (ns.state != NET_ST_UP || !ns.ip) return 232u; /* ERROR_NO_DATA */
+    if (ns.state != NET_ST_UP || !ns.ip) return ERROR_NO_DATA;
 
     u32 need = 784u;
     u32 cap = *(const u32 *)sz_va;
     if (!buf_va || cap < need) {
         *(u32 *)sz_va = need;
-        return 111u; /* ERROR_BUFFER_OVERFLOW */
+        return ERROR_BUFFER_OVERFLOW;
     }
     if (!uok(buf_va, need, 1)) return ERROR_NOACCESS;
 
@@ -2141,7 +2141,7 @@ u64 GetAdaptersAddresses(u64 *a)
     put_sockaddr_in(b + 560u, dns_ip);
 
     /* Gateway (32 B) + sockaddr_in (16 B), when present and requested. */
-    int has_gw = ns.gw != 0 && (flags & 0x80u /* GAA_FLAG_INCLUDE_GATEWAYS */);
+    int has_gw = ns.gw != 0 && (flags & GAA_FLAG_INCLUDE_GATEWAYS);
     if (has_gw) {
         *(u32 *)(b + 576u + 0u)  = 32u;
         *(u64 *)(b + 576u + 16u) = gw_sa;
@@ -2160,8 +2160,8 @@ u64 GetAdaptersAddresses(u64 *a)
     *(u32 *)(b + 4u)   = 1u;          /* IfIndex */
     *(u64 *)(b + 8u)   = 0u;          /* Next */
     *(u64 *)(b + 16u)  = name_va;     /* AdapterName */
-    *(u64 *)(b + 24u)  = (flags & 0x01u /* GAA_FLAG_SKIP_UNICAST */) ? 0u : uni_va;
-    *(u64 *)(b + 48u)  = (flags & 0x08u /* GAA_FLAG_SKIP_DNS_SERVER */) ? 0u : dns_va;
+    *(u64 *)(b + 24u)  = (flags & GAA_FLAG_SKIP_UNICAST) ? 0u : uni_va;
+    *(u64 *)(b + 48u)  = (flags & GAA_FLAG_SKIP_DNS_SERVER) ? 0u : dns_va;
     *(u64 *)(b + 56u)  = suf_va;      /* DnsSuffix */
     *(u64 *)(b + 64u)  = desc_va;     /* Description */
     *(u64 *)(b + 72u)  = frnd_va;     /* FriendlyName */
@@ -2205,7 +2205,7 @@ u64 SetProcessPriorityBoost(u64 *a)   { (void)a; return 1; }
 
 u64 WerGetFlags(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 4, 1)) return 0x80070057ull; /* E_INVALIDARG */
+    if (!a[1] || !uok(a[1], 4, 1)) return E_INVALIDARG;
     *(u32 *)a[1] = 0;
     return 0; /* S_OK */
 }
@@ -2335,9 +2335,9 @@ static u32 s_app_user_model_pid;
 
 u64 SetCurrentProcessExplicitAppUserModelID(u64 *a)
 {
-    if (!a[0]) return 0x80070057ull;
+    if (!a[0]) return E_INVALIDARG;
     i64 n = ulen(a[0], 1, 127);
-    if (n < 0) return 0x80070057ull;
+    if (n < 0) return E_INVALIDARG;
     if (n > 127) n = 127;
     if (n > 0) memcpy(s_app_user_model_id, (const void *)a[0], (usize)n * 2);
     s_app_user_model_id[n] = 0;
@@ -2347,15 +2347,15 @@ u64 SetCurrentProcessExplicitAppUserModelID(u64 *a)
 
 u64 GetCurrentProcessExplicitAppUserModelID(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 8, 1)) return 0x80070057ull;
+    if (!a[0] || !uok(a[0], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[0] = 0;
     if (!g_proc || s_app_user_model_pid != g_proc->pid || !s_app_user_model_id[0])
-        return 0x80004005ull; /* E_FAIL */
+        return E_FAIL;
     u32 n = 0;
     while (s_app_user_model_id[n] && n < 127) n++;
     u64 bytes = ((u64)n + 1) * 2ull;
     u64 p = heap_alloc(bytes, 0);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     memcpy((void *)p, s_app_user_model_id, (usize)bytes);
     *(u64 *)a[0] = p;
     return 0; /* S_OK */
@@ -2376,9 +2376,9 @@ u64 SetThreadDescription(u64 *a) { (void)a; return 0; /* S_OK */ }
 
 u64 GetThreadDescription(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 8, 1)) return 0x80070057ull;
+    if (!a[1] || !uok(a[1], 8, 1)) return E_INVALIDARG;
     u64 p = heap_alloc(2, HEAP_ZERO_MEMORY);
-    if (!p) return 0x8007000Eull;
+    if (!p) return E_OUTOFMEMORY;
     *(u64 *)a[1] = p;
     return 0; /* S_OK */
 }
@@ -2451,9 +2451,9 @@ u64 TaskDialogIndirect(u64 *a)
        +72 nDefaultButton, +76 cRadioButtons, +80 pRadioButtons,
        +88 nDefaultRadioButton. */
     u64 cfg = a[0];
-    if (!cfg || !uok(cfg, 76, 0)) return 0x80070057ull; /* E_INVALIDARG */
+    if (!cfg || !uok(cfg, 76, 0)) return E_INVALIDARG;
     u32 cb = *(const u32 *)(cfg + 0);
-    if (cb < 76 || cb > 256 || !uok(cfg, cb, 0)) return 0x80070057ull;
+    if (cb < 76 || cb > 256 || !uok(cfg, cb, 0)) return E_INVALIDARG;
 
     u32 flags  = *(const u32 *)(cfg + 20);
     /* Progress-bar and timer-driven task dialogs rely on pfCallback / TDM_CLICK_BUTTON
@@ -2468,7 +2468,7 @@ u64 TaskDialogIndirect(u64 *a)
     u64 pbtns  = *(const u64 *)(cfg + 64);
     i32 def_id = *(const i32 *)(cfg + 72);
     i32 def_rad = (cb >= 92) ? *(const i32 *)(cfg + 88) : 0;
-    if (def_rad == 0 && !(flags & 0x4000u /* TDF_NO_DEFAULT_RADIO_BUTTON */) && cb >= 88) {
+    if (def_rad == 0 && !(flags & TDF_NO_DEFAULT_RADIO_BUTTON) && cb >= 88) {
         u32 crads = *(const u32 *)(cfg + 76);
         u64 prads = *(const u64 *)(cfg + 80);
         if (crads > 0 && prads && uok(prads, 12, 0))
@@ -2529,12 +2529,12 @@ u64 TaskDialogIndirect(u64 *a)
     }
 
     if (!g_gui)
-        return 0x80004005ull; /* E_FAIL: desktop not active */
+        return E_FAIL; /* desktop not active */
 
     int allow_cancel = (flags & 0x0008u) != 0; /* TDF_ALLOW_DIALOG_CANCELLATION */
     int res = gui_msgbox_ex(title, body, ids, lbls, nbtn, def_id, allow_cancel, g_proc);
     if (!res)
-        return 0x80004005ull; /* E_FAIL: dialog could not be shown */
+        return E_FAIL; /* dialog could not be shown */
 
     if (a[1] && uok(a[1], 4, 1)) *(i32 *)a[1] = res;
     if (a[2] && uok(a[2], 4, 1)) *(i32 *)a[2] = def_rad;
@@ -2567,7 +2567,7 @@ static u64 sh_create_dir_ex(u64 ppath, int wide)
     if (!vfs_full(raw, full)) return 161; /* ERROR_BAD_PATHNAME */
     FsStat st;
     if (vfs_stat(full, &st) == FS_OK)
-        return (st.attr & 0x10u) ? ERROR_ALREADY_EXISTS : 183u;
+        return ERROR_ALREADY_EXISTS;
     usize len = kstrlen(full);
     char cur[VFS_PATH];
     kstrlcpy(cur, full, sizeof cur);
@@ -2575,13 +2575,13 @@ static u64 sh_create_dir_ex(u64 ppath, int wide)
         if (cur[i] == '\\') {
             cur[i] = 0;
             if (vfs_mkdir(cur) == FS_OK)
-                file32_dir_watch_notify(cur, 1u); /* FILE_ACTION_ADDED */
+                file32_dir_watch_notify(cur, FILE_ACTION_ADDED);
             cur[i] = '\\';
         }
     }
     int e = vfs_mkdir(full);
     if (e == FS_OK) {
-        file32_dir_watch_notify(full, 1u); /* FILE_ACTION_ADDED */
+        file32_dir_watch_notify(full, FILE_ACTION_ADDED);
         return 0; /* ERROR_SUCCESS */
     }
     if (e == FS_EEXIST) return ERROR_ALREADY_EXISTS;

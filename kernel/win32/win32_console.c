@@ -49,7 +49,7 @@ static void pcon_kill_attached(u64 pid_tag, u32 gen, struct Process *skip)
         Process *p = g_procs[i];
         if (p && p != skip && (p->state == P_RUNNING || p->state == P_LOADING) &&
             !p->exiting && p->w.pcon_id == pid_tag && p->w.pcon_gen == gen)
-            proc_kill(p, 0xC000013Au /* STATUS_CONTROL_C_EXIT */);
+            proc_kill(p, STATUS_CONTROL_C_EXIT);
     }
 }
 
@@ -70,7 +70,7 @@ int pcon_on_ctrl_c_write(int slot, u32 gen)
             continue;
         if (p->w.pcon_id != pid_tag || p->w.pcon_gen != gen) continue;
         if (kstricmp(p->name, "cmd.exe") == 0) continue;
-        if (!(p->w.mode_in & 0x01u /* ENABLE_PROCESSED_INPUT */)) continue;
+        if (!(p->w.mode_in & ENABLE_PROCESSED_INPUT)) continue;
         /* CON-4: skip any process that is an ancestor of another live attached process
            on this ConPTY (so non-cmd shells like bash/PowerShell/Python REPL stay alive
            while their foreground child is interrupted). */
@@ -83,7 +83,7 @@ int pcon_on_ctrl_c_write(int slot, u32 gen)
             if (pcon_is_ancestor(p, c)) { has_attached_desc = 1; break; }
         }
         if (has_attached_desc) continue;
-        proc_kill(p, 0xC000013Au /* STATUS_CONTROL_C_EXIT */);
+        proc_kill(p, STATUS_CONTROL_C_EXIT);
         killed = 1;
     }
     return killed;
@@ -99,13 +99,13 @@ static void pcon_handle_ctrl_c(u64 pid_tag, u32 gen)
         if (p && p != g_proc && (p->state == P_RUNNING || p->state == P_LOADING) && !p->exiting &&
             p->w.pcon_id == pid_tag && p->w.pcon_gen == gen &&
             kstricmp(p->name, "cmd.exe") != 0 && !pcon_is_ancestor(p, g_proc)) {
-            proc_kill(p, 0xC000013Au /* STATUS_CONTROL_C_EXIT */);
+            proc_kill(p, STATUS_CONTROL_C_EXIT);
             killed_child = 1;
         }
     }
     if (!killed_child) {
         if (kstricmp(g_proc->name, "cmd.exe") != 0) {
-            proc_kill(g_proc, 0xC000013Au /* STATUS_CONTROL_C_EXIT */);
+            proc_kill(g_proc, STATUS_CONTROL_C_EXIT);
             proc_check_kill();
         }
     }
@@ -151,10 +151,10 @@ u64 CreatePseudoConsole(u64 *a)
     u16 cols = (u16)(a[0] & 0xFFFFu);
     u16 rows = (u16)((a[0] >> 16) & 0xFFFFu);
     u64 h_in = a[1], h_out = a[2], phpc = a[4];
-    if (!phpc || !uok(phpc, 8, 1)) return 0x80070057ull; /* E_INVALIDARG */
+    if (!phpc || !uok(phpc, 8, 1)) return E_INVALIDARG;
     if (!cols) cols = 80;
     if (!rows) rows = 25;
-    if (!file32_is_pipe(h_in) || !file32_is_pipe(h_out)) return 0x80070057ull;
+    if (!file32_is_pipe(h_in) || !file32_is_pipe(h_out)) return E_INVALIDARG;
     int slot = -1;
     u32 proc_cnt = 0;
     for (int i = 0; i < MAX_PCON; i++) {
@@ -167,17 +167,17 @@ u64 CreatePseudoConsole(u64 *a)
     if (proc_cnt >= MAX_PCON_PER_PROC) {
         kprintf("conpty: per-process cap (%u) reached by %s (pid %u)\n",
                 MAX_PCON_PER_PROC, g_proc ? g_proc->name : "?", g_proc ? g_proc->pid : 0);
-        return 0x8007000Eull; /* E_OUTOFMEMORY */
+        return E_OUTOFMEMORY;
     }
     if (slot < 0) {
         kprintf("conpty: global table full (%u)\n", MAX_PCON);
-        return 0x8007000Eull; /* E_OUTOFMEMORY */
+        return E_OUTOFMEMORY;
     }
 
-    if (!file32_dup(h_in)) return 0x8007000Eull;
+    if (!file32_dup(h_in)) return E_OUTOFMEMORY;
     if (!file32_dup(h_out)) {
         file32_close(h_in);
-        return 0x8007000Eull;
+        return E_OUTOFMEMORY;
     }
     u32 gen = ++s_pcon_gen;
     if (!gen) gen = ++s_pcon_gen;
@@ -202,7 +202,7 @@ u64 CreatePseudoConsole(u64 *a)
 u64 ResizePseudoConsole(u64 *a)
 {
     int slot = pcon_slot(a[0]);
-    if (slot < 0 || s_pcons[slot].owner != g_proc) return 0x80070057ull;
+    if (slot < 0 || s_pcons[slot].owner != g_proc) return E_INVALIDARG;
     u16 cols = (u16)(a[1] & 0xFFFFu);
     u16 rows = (u16)((a[1] >> 16) & 0xFFFFu);
     if (cols) s_pcons[slot].cols = cols;
@@ -216,7 +216,7 @@ u64 ResizePseudoConsole(u64 *a)
 u64 ReleasePseudoConsole(u64 *a)
 {
     int slot = pcon_slot(a[0]);
-    if (slot < 0 || s_pcons[slot].owner != g_proc) return 0x80070057ull;
+    if (slot < 0 || s_pcons[slot].owner != g_proc) return E_INVALIDARG;
     u64 hin = s_pcons[slot].h_in_dup, hout = s_pcons[slot].h_out_dup;
     s_pcons[slot].h_in_dup = 0;
     s_pcons[slot].h_out_dup = 0;
@@ -323,7 +323,7 @@ static u32 utf16_encode_one_utf8(const u16 *w, u32 rem, u8 out[4], u32 *consumed
 u64 ReadConsoleA(u64 *a)
 {
     if (is_pcon_in(a[0])) {
-        if (g_mode_in & 0x01u /* ENABLE_PROCESSED_INPUT */) {
+        if (g_mode_in & ENABLE_PROCESSED_INPUT) {
             u64 buf = a[1], pn = a[3];
             u32 n = (u32)a[2];
             if ((n && !uok(buf, n, 1)) || !opt_ok(pn, 4)) return fail(ERROR_NOACCESS);
@@ -334,7 +334,7 @@ u64 ReadConsoleA(u64 *a)
             u8 tmp[256];
             u32 want = n < sizeof tmp ? n : (u32)sizeof tmp;
             u32 raw = 0;
-            if (!file32_pipe_read_kbuf(a[0], tmp, want, &raw)) return fail(109 /* ERROR_BROKEN_PIPE */);
+            if (!file32_pipe_read_kbuf(a[0], tmp, want, &raw)) return fail(ERROR_BROKEN_PIPE);
             int slot = file32_pipe_get_pcon(a[0]);
             u32 out_n = 0;
             int got_ctrl_c = 0;
@@ -349,7 +349,7 @@ u64 ReadConsoleA(u64 *a)
             }
             if (got_ctrl_c && out_n == 0) {
                 if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
-                return fail(995 /* ERROR_OPERATION_ABORTED */);
+                return fail(ERROR_OPERATION_ABORTED);
             }
             if (out_n && !uok(buf, out_n, 1)) return fail(ERROR_NOACCESS);
             if (out_n) memcpy((void *)buf, tmp, out_n);
@@ -483,7 +483,7 @@ u64 ReadConsoleW(u64 *a)
                 if (wgot > 0) break;
                 if (got_ctrl_c) {
                     if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
-                    return fail(995 /* ERROR_OPERATION_ABORTED */);
+                    return fail(ERROR_OPERATION_ABORTED);
                 }
             }
             u8 tmp[256];
@@ -512,10 +512,10 @@ u64 ReadConsoleW(u64 *a)
                     if (wgot > 0) break;
                     if (got_ctrl_c) {
                         if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
-                        return fail(995 /* ERROR_OPERATION_ABORTED */);
+                        return fail(ERROR_OPERATION_ABORTED);
                     }
                 }
-                return fail(109 /* ERROR_BROKEN_PIPE */);
+                return fail(ERROR_BROKEN_PIPE);
             }
             u32 cons = 0;
             u16 nsurr = 0;
@@ -532,7 +532,7 @@ u64 ReadConsoleW(u64 *a)
             }
             if (got_ctrl_c && wgot == 0) {
                 if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
-                return fail(995 /* ERROR_OPERATION_ABORTED */);
+                return fail(ERROR_OPERATION_ABORTED);
             }
         }
         if (!uok(buf, (u64)wgot * 2ull, 1)) return fail(ERROR_NOACCESS);
@@ -657,7 +657,7 @@ u64 WriteConsoleW(u64 *a)
             }
         }
         if (pn && uok(pn, 4, 1)) *(u32 *)pn = done;
-        if (broken && done == 0 && n > 0) return fail(109 /* ERROR_BROKEN_PIPE */);
+        if (broken && done == 0 && n > 0) return fail(ERROR_BROKEN_PIPE);
         return 1;
     }
     return write_console(a, 1);
@@ -772,9 +772,9 @@ u64 SetConsoleCursorPosition(u64 *a)
 
 u64 GetFileType(u64 *a)
 {
-    if (is_con(a[0]) || a[0] == H_NUL) return 2; /* FILE_TYPE_CHAR   */
-    if (file32_is_pipe(a[0])) return 3;          /* FILE_TYPE_PIPE   */
-    if (file32_is_file(a[0])) return 1;          /* FILE_TYPE_DISK   */
+    if (is_con(a[0]) || a[0] == H_NUL) return FILE_TYPE_CHAR;
+    if (file32_is_pipe(a[0])) return FILE_TYPE_PIPE;
+    if (file32_is_file(a[0])) return FILE_TYPE_DISK;
     return fail(ERROR_INVALID_HANDLE);           /* FILE_TYPE_UNKNOWN */
 }
 
@@ -782,7 +782,7 @@ u64 FlushFileBuffers(u64 *a)
 {
     if (is_con(a[0]) || a[0] == H_NUL || file32_is_pipe(a[0])) return 1;
     if (!file32_is_file(a[0])) return fail(ERROR_INVALID_HANDLE);
-    return fs_sync() == FS_OK || !fs_mounted() ? 1 : fail(1117 /* ERROR_IO_DEVICE */);
+    return fs_sync() == FS_OK || !fs_mounted() ? 1 : fail(ERROR_IO_DEVICE);
 }
 
 u64 CloseHandle(u64 *a)

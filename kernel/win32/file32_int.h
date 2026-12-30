@@ -246,8 +246,8 @@ static inline void file_put(OFile *f)
         /* FS-7: exFAT file delete-on-close ran by Node inside fs_close() above (no path lookup).
            Directory handles still unlink by path. */
         if (had_exfat_d)
-            file32_dir_watch_notify_ex(dpath, 2u /* FILE_ACTION_REMOVED */, 0);
+            file32_dir_watch_notify_ex(dpath, FILE_ACTION_REMOVED, 0);
         else if (vfs_remove(dpath, is_dir) == FS_OK)
-            file32_dir_watch_notify_ex(dpath, 2u /* FILE_ACTION_REMOVED */, is_dir);
+            file32_dir_watch_notify_ex(dpath, FILE_ACTION_REMOVED, is_dir);
     }
 }

@@ -144,7 +144,7 @@ static u64 format_message(u64 *a, int wide)
     char msg[128];
     ksnprintf(msg, sizeof msg, "Win32 error %u (0x%X)", msgid, msgid);
     u32 len = (u32)kstrlen(msg);
-    if (flags & 0x100u) {                       /* FORMAT_MESSAGE_ALLOCATE_BUFFER */
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
         if (!uok(buf_arg, 8, 1)) return fail(ERROR_NOACCESS);
         u64 need = ((u64)len + 1) << wide;
         u64 p = heap_alloc(need < nsize ? nsize : need, HEAP_ZERO_MEMORY);

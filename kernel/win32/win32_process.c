@@ -476,7 +476,7 @@ static u64 proc32_emit(u64 *a, int first)
         return fail(ERROR_INVALID_HANDLE);
     ProcSnap *s = &s_snaps[slot];
     if (first) s->idx = 0;
-    if (s->idx >= s->count) return fail(18 /* ERROR_NO_MORE_FILES */);
+    if (s->idx >= s->count) return fail(ERROR_NO_MORE_FILES);
     if (!uok(dst, 304, 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)dst;
     if (cb < 304) return fail(ERROR_INVALID_PARAMETER);
@@ -505,7 +505,7 @@ static u64 proc32_emit_w(u64 *a, int first)
         return fail(ERROR_INVALID_HANDLE);
     ProcSnap *s = &s_snaps[slot];
     if (first) s->idx = 0;
-    if (s->idx >= s->count) return fail(18 /* ERROR_NO_MORE_FILES */);
+    if (s->idx >= s->count) return fail(ERROR_NO_MORE_FILES);
     if (!uok(dst, 568, 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)dst;
     if (cb < 568) return fail(ERROR_INVALID_PARAMETER);
@@ -576,7 +576,7 @@ u64 GetExitCodeProcess(u64 *a)
 {
     u32 code = 0;
     if (!uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
-    if (a[0] == H_PROCESS) { *(u32 *)a[1] = 259; return 1; } /* STILL_ACTIVE */
+    if (a[0] == H_PROCESS) { *(u32 *)a[1] = STILL_ACTIVE; return 1; }
     if (sync_get_exit_code(a[0], &code)) { *(u32 *)a[1] = code; return 1; }
     return fail(ERROR_INVALID_HANDLE);
 }
@@ -635,7 +635,7 @@ static u64 create_process(u64 *a, int wide)
     opts.create_flags = (u32)a[5];
     if (a[7] && ucopy(a[7], wide, cwd, sizeof cwd) > 0) opts.cwd = cwd;
     if (a[6]) {
-        int ewide = ((u32)a[5] & 0x400u) != 0; /* CREATE_UNICODE_ENVIRONMENT */
+        int ewide = ((u32)a[5] & CREATE_UNICODE_ENVIRONMENT) != 0;
         env_copy = page_alloc();
         if (env_copy) {
             u64 ep = a[6];
@@ -653,13 +653,13 @@ static u64 create_process(u64 *a, int wide)
     }
     if (a[8] && uok(a[8], 104, 0)) {
         u32 flags = *(const u32 *)(a[8] + 60); /* STARTUPINFO.dwFlags */
-        if (flags & 0x100u) {                  /* STARTF_USESTDHANDLES */
+        if (flags & STARTF_USESTDHANDLES) {
             opts.use_std = 1;
             opts.h_in  = *(const u64 *)(a[8] + 80);
             opts.h_out = *(const u64 *)(a[8] + 88);
             opts.h_err = *(const u64 *)(a[8] + 96);
         }
-        if (((u32)a[5] & 0x00080000u) && uok(a[8], 112, 0)) { /* EXTENDED_STARTUPINFO_PRESENT */
+        if (((u32)a[5] & EXTENDED_STARTUPINFO_PRESENT) && uok(a[8], 112, 0)) {
             u64 al = *(const volatile u64 *)(a[8] + 104);     /* lpAttributeList */
             if (al && uok(al, 16, 0)) {
                 u32 cap = *(const volatile u32 *)(al + 0);
@@ -883,23 +883,27 @@ u64 IsProcessorFeaturePresent(u64 *a)
 {
     int r[4];
     switch ((u32)a[0]) {
-    case 6: case 8: case 9: case 10: case 23:  /* SSE, RDTSC, PAE, SSE2, fastfail */
+    case PF_XMMI_INSTRUCTIONS_AVAILABLE:
+    case PF_RDTSC_INSTRUCTION_AVAILABLE:
+    case PF_PAE_ENABLED:
+    case PF_XMMI64_INSTRUCTIONS_AVAILABLE:
+    case PF_FASTFAIL_AVAILABLE:
         return 1;
-    case 12:                                   /* NX: EFER.NXE */
+    case PF_NX_ENABLED:                        /* EFER.NXE */
         return (__readmsr(0xC0000080) >> 11) & 1;
-    case 13:                                   /* SSE3 */
+    case PF_SSE3_INSTRUCTIONS_AVAILABLE:
         __cpuid(r, 1);
         return (u32)r[2] & 1;
-    case 17:                                   /* XSAVE enabled */
+    case PF_XSAVE_ENABLED:
         return cpu_xcr0() != 0;
-    case 39:                                   /* AVX: the OS saves YMM (XCR0 bits 1, 2) */
+    case PF_AVX_INSTRUCTIONS_AVAILABLE:        /* the OS saves YMM (XCR0 bits 1, 2) */
         return (cpu_xcr0() & 6) == 6;
-    case 40:                                   /* AVX2: CPUID.7.0:EBX bit 5 */
-    case 41:                                   /* AVX-512F: bit 16, and XCR0 bits 5..7 */
+    case PF_AVX2_INSTRUCTIONS_AVAILABLE:       /* CPUID.7.0:EBX bit 5 */
+    case PF_AVX512F_INSTRUCTIONS_AVAILABLE:    /* bit 16, and XCR0 bits 5..7 */
         __cpuidex(r, 0, 0);
         if (r[0] < 7 || (cpu_xcr0() & 6) != 6) return 0;
         __cpuidex(r, 7, 0);
-        if ((u32)a[0] == 40) return ((u32)r[1] >> 5) & 1;
+        if ((u32)a[0] == PF_AVX2_INSTRUCTIONS_AVAILABLE) return ((u32)r[1] >> 5) & 1;
         return ((u32)r[1] >> 16 & 1) && (cpu_xcr0() & 0xE0) == 0xE0;
     }
     return 0;
@@ -915,13 +919,13 @@ u64 GetSystemInfo(u64 *a)               /* also GetNativeSystemInfo */
     int r[4];
     __cpuid(r, 1);
     memset(si, 0, sizeof si);
-    *(u16 *)(si + 0) = 9;                      /* PROCESSOR_ARCHITECTURE_AMD64 */
+    *(u16 *)(si + 0) = PROCESSOR_ARCHITECTURE_AMD64;
     *(u32 *)(si + 4) = PAGE_SIZE;
     *(u64 *)(si + 8) = USER_MIN;               /* lpMinimumApplicationAddress */
     *(u64 *)(si + 16) = USER_MAX - 1;
     *(u64 *)(si + 24) = cpu_count() >= 64 ? ~0ull : (1ull << cpu_count()) - 1;   /* dwActiveProcessorMask */
     *(u32 *)(si + 32) = (u32)cpu_count();
-    *(u32 *)(si + 36) = 8664;                  /* PROCESSOR_AMD_X8664 */
+    *(u32 *)(si + 36) = PROCESSOR_AMD_X8664;
     *(u32 *)(si + 40) = 0x10000;               /* dwAllocationGranularity */
     *(u16 *)(si + 44) = (u16)((r[0] >> 8) & 15);                                   /* wProcessorLevel: family */
     *(u16 *)(si + 46) = (u16)(((r[0] >> 4) & 15) << 8 | (r[0] & 15));             /* model, stepping */
