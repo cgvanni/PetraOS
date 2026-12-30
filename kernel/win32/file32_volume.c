@@ -662,6 +662,46 @@ static const BootFile *ram_at(const char *full)
     return ram_walk_rel(rel, &d, &f) == RAM_FILE ? f : NULL;
 }
 
+/* Virtual read-only alias so C:\Windows\{System32,Sysnative,SysWOW64}\cmd.exe
+   resolve to C:\PetraOS\system\cmd.exe for stat, open, and directory lookup. */
+static int is_win_sys_dir(const char *full)
+{
+    if (!full || up(full[0]) != 'C' || full[1] != ':' || full[2] != '\\') return 0;
+    return !kstricmp(full + 3, "Windows\\System32") ||
+           !kstricmp(full + 3, "Windows\\Sysnative") ||
+           !kstricmp(full + 3, "Windows\\SysWOW64");
+}
+
+static int is_win_cmd_alias(const char *full)
+{
+    if (!full || up(full[0]) != 'C' || full[1] != ':' || full[2] != '\\') return 0;
+    return !kstricmp(full + 3, "Windows\\System32\\cmd.exe") ||
+           !kstricmp(full + 3, "Windows\\Sysnative\\cmd.exe") ||
+           !kstricmp(full + 3, "Windows\\SysWOW64\\cmd.exe");
+}
+
+static int stat_win_cmd(FsStat *st)
+{
+    const BootFile *f = NULL;
+    u32 d = 0;
+    if (ram_walk_rel("cmd.exe", &d, &f) == RAM_FILE) {
+        memset(st, 0, sizeof *st);
+        st->size = f->size;
+        st->attr = FS_ATTR_READONLY;
+        kstrlcpy(st->name, f->name, sizeof st->name);
+        return FS_OK;
+    }
+    if (fs_mounted()) {
+        int e = fs_stat("\\PetraOS\\system\\cmd.exe", st);
+        if (e == FS_OK) {
+            st->attr |= FS_ATTR_READONLY;
+            kstrlcpy(st->name, "cmd.exe", sizeof st->name);
+            return FS_OK;
+        }
+    }
+    return FS_ENOENT;
+}
+
 int stat_full(const char *full, FsStat *st)
 {
     memset(st, 0, sizeof *st);
@@ -707,6 +747,8 @@ int stat_full(const char *full, FsStat *st)
         kstrlcpy(st->name, kind == RAM_FILE ? f->name : (d ? g_boot.dirs[d - 1].name : "system"), sizeof st->name);
         return FS_OK;
     }
+    if (is_win_cmd_alias(full) && stat_win_cmd(st) == FS_OK)
+        return FS_OK;
     return fs_mounted() ? FS_ENOENT : FS_ENODEV;
 }
 
@@ -767,6 +809,14 @@ int open_full(const char *full, u32 flags, int want_write, VFile *v)
         return FS_ENOENT;
     }
     if (!kstricmp(full, "C:\\PetraOS")) return FS_EISDIR;
+    if (is_win_cmd_alias(full)) {
+        u32 d = 0;
+        if (ram_walk_rel("cmd.exe", &d, &v->ram) == RAM_FILE)
+            return FS_OK;
+        v->ram = NULL;
+        if (fs_mounted())
+            return fs_open("\\PetraOS\\system\\cmd.exe", flags, &v->d);
+    }
     return fs_mounted() ? FS_ENOENT : FS_ENODEV;
 }
 
@@ -836,6 +886,16 @@ int readdir_full(const char *full, u64 *cookie, FsStat *st)
                 memset(st, 0, sizeof *st);
                 st->attr = FS_ATTR_DIR | FS_ATTR_READONLY;
                 kstrlcpy(st->name, "system", sizeof st->name);
+                *cookie = VIRT_COOKIE_BIT;
+                return 1;
+            }
+            return 0;
+        }
+        if (is_win_sys_dir(full)) {
+            char child[VFS_PATH];
+            FsStat tmp;
+            if ((!fs_mounted() || !join(full, "cmd.exe", child) || fs_stat(child + 2, &tmp) != FS_OK) &&
+                stat_win_cmd(st) == FS_OK) {
                 *cookie = VIRT_COOKIE_BIT;
                 return 1;
             }
@@ -1444,6 +1504,9 @@ int vfs_find_program(const char *name, char *out)
         if (is_sep(*p) || *p == ':') { has_path = 1; break; }
     ksnprintf(exe, sizeof exe, "%s.exe", name);
     if (has_path) {
+        if (vfs_full(name, out) && is_win_cmd_alias(out)) {
+            if (vfs_full("C:\\PetraOS\\system\\cmd.exe", out) && is_file(out)) return 1;
+        }
         if ((vfs_full(name, out) && is_file(out)) || (vfs_full(exe, out) && is_file(out)))
             return 1;
         /* Redirect hardcoded Windows cmd.exe paths (e.g. C:\Windows\System32\cmd.exe) to X:\cmd.exe. */
@@ -1516,6 +1579,8 @@ static const BootFile *img_at(const char *full)
 {
     VFile v;
     int slot = -1;
+    if (is_win_cmd_alias(full))
+        full = "C:\\PetraOS\\system\\cmd.exe";
     if (full[0] == 'C') {
         const BootFile *rf = ram_at(full);
         if (rf) return rf;

@@ -544,11 +544,22 @@ def _write_vscode_cmd(vscode_dir):
             f.write(VSCODE_CMD_DEFAULT.encode("utf-8"))
 
 
+def _seed_vscode_settings(vscode_data):
+    user_dir = os.path.join(vscode_data, "User")
+    os.makedirs(user_dir, exist_ok=True)
+    settings_path = os.path.join(user_dir, "settings.json")
+    if not os.path.exists(settings_path):
+        with open(settings_path, "w", encoding="utf-8") as f:
+            json.dump({"terminal.integrated.defaultProfile.windows": "Command Prompt"}, f, indent=4)
+            f.write("\n")
+
+
 def install_vscode(data_root, force=False):
     vscode_dir = os.path.join(data_root, "VSCode")
     vscode_data = os.path.join(data_root, "VSCodeData")
     vscode_exe = os.path.join(vscode_dir, "Code.exe")
     os.makedirs(os.path.join(vscode_data, "extensions"), exist_ok=True)
+    _seed_vscode_settings(vscode_data)
 
     if os.path.exists(vscode_exe) and not force:
         os.makedirs(vscode_dir, exist_ok=True)
