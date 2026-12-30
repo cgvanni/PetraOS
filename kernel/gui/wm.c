@@ -1445,13 +1445,13 @@ static void on_mouse(const InputEvent *in)
     int moved = s_mx != ox || s_my != oy;
     if ((in->dx || in->dy || pressed || released || in->wheel) && s_focus && !s_drag) {
         u32 bf = 0;
-        if (pressed & 1u)  bf |= 0x0001u;       /* RI_MOUSE_LEFT_BUTTON_DOWN */
-        if (released & 1u) bf |= 0x0002u;       /* RI_MOUSE_LEFT_BUTTON_UP */
-        if (pressed & 2u)  bf |= 0x0004u;       /* RI_MOUSE_RIGHT_BUTTON_DOWN */
-        if (released & 2u) bf |= 0x0008u;       /* RI_MOUSE_RIGHT_BUTTON_UP */
-        if (pressed & 4u)  bf |= 0x0010u;       /* RI_MOUSE_MIDDLE_BUTTON_DOWN */
-        if (released & 4u) bf |= 0x0020u;       /* RI_MOUSE_MIDDLE_BUTTON_UP */
-        if (in->wheel)     bf |= 0x0400u;       /* RI_MOUSE_WHEEL */
+        if (pressed & 1u)  bf |= RI_MOUSE_LEFT_BUTTON_DOWN;
+        if (released & 1u) bf |= RI_MOUSE_LEFT_BUTTON_UP;
+        if (pressed & 2u)  bf |= RI_MOUSE_RIGHT_BUTTON_DOWN;
+        if (released & 2u) bf |= RI_MOUSE_RIGHT_BUTTON_UP;
+        if (pressed & 4u)  bf |= RI_MOUSE_MIDDLE_BUTTON_DOWN;
+        if (released & 4u) bf |= RI_MOUSE_MIDDLE_BUTTON_UP;
+        if (in->wheel)     bf |= RI_MOUSE_WHEEL;
         WmEvent re = { WE_RAW_MOUSE };
         re.x = in->dx;
         re.y = in->dy;

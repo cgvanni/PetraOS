@@ -432,7 +432,7 @@ u64 dispatch_message(u64 *a, int wide)
        For child HWNDs (e.g. Chromium's Chrome_RenderWidgetHostHWND), query the child first and
        walk up to the custom-frame top-level ancestor on HTTRANSPARENT (-1). */
     GuiProc *gp = gp_cur();
-    if ((!gp || !gp->capture_hwnd) && msg >= WM_MOUSEMOVE && msg <= 0x0205u /* WM_RBUTTONUP */) {
+    if ((!gp || !gp->capture_hwnd) && msg >= WM_MOUSEMOVE && msg <= WM_RBUTTONUP) {
         Win *top = w->is_child ? win_root(w) : w;
         if (top && top->wm && (top->wm->flags & WF_CUSTOM_FRAME) && !IS_BUILTIN_PROC(top->wndproc)) {
             i32 ox = 0, oy = 0;
@@ -440,29 +440,29 @@ u64 dispatch_message(u64 *a, int wide)
             i32 sx = ox + (i16)(u16)lp, sy = oy + (i16)(u16)(lp >> 16);
             u64 slp = make_lp(sx, sy);
             u32 wser = w->serial, tser = top->serial;
-            i32 ht = 1;
+            i32 ht = HTCLIENT;
             if (w->is_child) {
                 if (!IS_BUILTIN_PROC(w->wndproc)) {
-                    i32 cht = (i32)win_call_proc(w, 0x0084 /* WM_NCHITTEST */, 0, slp, wide);
+                    i32 cht = (i32)win_call_proc(w, WM_NCHITTEST, 0, slp, wide);
                     if (!w->used || w->serial != wser || !top->used || top->serial != tser) return 0;
-                    if (cht == -1 /* HTTRANSPARENT */) {
-                        ht = (i32)win_call_proc(top, 0x0084 /* WM_NCHITTEST */, 0, slp, wide);
+                    if (cht == HTTRANSPARENT) {
+                        ht = (i32)win_call_proc(top, WM_NCHITTEST, 0, slp, wide);
                         if (!top->used || top->serial != tser) return 0;
                     } else {
                         ht = cht;
                     }
                 }
             } else {
-                ht = (i32)win_call_proc(top, 0x0084 /* WM_NCHITTEST */, 0, slp, wide);
+                ht = (i32)win_call_proc(top, WM_NCHITTEST, 0, slp, wide);
                 if (!top->used || top->serial != tser) return 0;
             }
-            if (ht > 1) {
-                u32 nc = 0x00A0u + (msg - WM_MOUSEMOVE);
+            if (ht > HTCLIENT) {
+                u32 nc = WM_NCMOUSEMOVE + (msg - WM_MOUSEMOVE);
                 return win_call_proc(top, nc, (u64)(u32)ht, slp, wide);
             }
         }
     }
-    if (msg == WM_LBUTTONDBLCLK && !(w->cls_style & 0x0008u /* CS_DBLCLKS */))
+    if (msg == WM_LBUTTONDBLCLK && !(w->cls_style & CS_DBLCLKS))
         msg = WM_LBUTTONDOWN;
     int is_hw_dispatch = (g_thread->last_hw_msg != 0u &&
                           g_thread->last_hw_hwnd == hwnd &&
@@ -520,7 +520,7 @@ static u64 post_message(u64 *a)
     /* DISP-2 / CAPGPU-4 (UIPI): refuse cross-process message posting to privileged
        system windows (Settings, Recorder, etc.). */
     if (w && w->owner != g_proc && w->owner->trust_caps != 0)
-        return fail(5u /* ERROR_ACCESS_DENIED */);
+        return fail(ERROR_ACCESS_DENIED);
     GuiProc *gp = w ? w->owner->gui_state : gp_get();
     u32 tid = w ? w->tid : g_thread->tid;
     if (!post_tid(gp, tid, a[0], (u32)a[1], a[2], a[3], 0, Q_BACK)) return fail(ERROR_NOT_ENOUGH_QUOTA);
@@ -533,7 +533,7 @@ u64 send_message(u64 *a, int wide)
     Win *w = win_get(a[0]);
     if (!w) return fail(ERROR_INVALID_WINDOW_HANDLE);
     if (w->owner != g_proc && w->owner->trust_caps != 0)
-        return fail(5u /* ERROR_ACCESS_DENIED */);
+        return fail(ERROR_ACCESS_DENIED);
     if (w->owner == g_proc && w->tid == g_thread->tid)
         return win_call_proc(w, (u32)a[1], a[2], a[3], wide);
     post_tid(w->owner->gui_state, w->tid, a[0], (u32)a[1], a[2], a[3], 0, Q_BACK);
@@ -680,7 +680,7 @@ u64 def_window_proc(u64 *a, int wide)
     switch ((u32)a[1]) {
     case WM_NCCREATE:
         return 1;
-    case 0x0083:                            /* WM_NCCALCSIZE */
+    case WM_NCCALCSIZE:
         if (w && !w->is_child && decorated(w->style) && a[3] && uok(a[3], 16, 1)) {
             Rect r;
             memcpy(&r, (const void *)a[3], 16);
@@ -693,54 +693,54 @@ u64 def_window_proc(u64 *a, int wide)
             memcpy((void *)a[3], &r, 16);
         }
         return 0;
-    case 0x0084:                            /* WM_NCHITTEST */
+    case WM_NCHITTEST:
         if (w && !w->is_child && w->wm) {
             i32 sx = (i16)(u16)a[3], sy = (i16)(u16)(a[3] >> 16);
-            return rect_has(w->wm->r, sx, sy) ? 1u /* HTCLIENT */ : 0u /* HTNOWHERE */;
+            return rect_has(w->wm->r, sx, sy) ? HTCLIENT : HTNOWHERE;
         }
-        return 1u;
-    case 0x0086:                            /* WM_NCACTIVATE */
+        return HTCLIENT;
+    case WM_NCACTIVATE:
         return 1;
-    case 0x00A1:                            /* WM_NCLBUTTONDOWN */
+    case WM_NCLBUTTONDOWN:
         if (w && !w->is_child && w->wm) {
             u32 ht = (u32)a[2];
-            if (ht == 2u /* HTCAPTION */)
-                return win_call_proc(w, 0x0112, 0xF012u, a[3], wide);
-            if (ht >= 10u && ht <= 17u /* HTLEFT..HTBOTTOMRIGHT */)
-                return win_call_proc(w, 0x0112, 0xF000u + (ht - 9u), a[3], wide);
+            if (ht == HTCAPTION)
+                return win_call_proc(w, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, a[3], wide);
+            if (ht >= HTLEFT && ht <= HTBOTTOMRIGHT)
+                return win_call_proc(w, WM_SYSCOMMAND, SC_SIZE + (ht - HTLEFT + WMSZ_LEFT), a[3], wide);
         }
         return 0;
-    case 0x00A2:                            /* WM_NCLBUTTONUP */
+    case WM_NCLBUTTONUP:
         if (w && !w->is_child && w->wm) {
             u32 ht = (u32)a[2];
-            if (ht == 8u /* HTMINBUTTON */)
-                return win_call_proc(w, 0x0112, 0xF020u, a[3], wide);
-            if (ht == 9u /* HTMAXBUTTON */)
-                return win_call_proc(w, 0x0112, w->wm->maximized ? 0xF120u : 0xF030u, a[3], wide);
-            if (ht == 20u /* HTCLOSE */)
-                return win_call_proc(w, 0x0112, 0xF060u, a[3], wide);
+            if (ht == HTMINBUTTON)
+                return win_call_proc(w, WM_SYSCOMMAND, SC_MINIMIZE, a[3], wide);
+            if (ht == HTMAXBUTTON)
+                return win_call_proc(w, WM_SYSCOMMAND, w->wm->maximized ? SC_RESTORE : SC_MAXIMIZE, a[3], wide);
+            if (ht == HTCLOSE)
+                return win_call_proc(w, WM_SYSCOMMAND, SC_CLOSE, a[3], wide);
         }
         return 0;
-    case 0x00A3:                            /* WM_NCLBUTTONDBLCLK */
-        if (w && !w->is_child && w->wm && (u32)a[2] == 2u && (w->wm->flags & WF_RESIZE))
-            return win_call_proc(w, 0x0112, w->wm->maximized ? 0xF120u : 0xF030u, a[3], wide);
+    case WM_NCLBUTTONDBLCLK:
+        if (w && !w->is_child && w->wm && (u32)a[2] == HTCAPTION && (w->wm->flags & WF_RESIZE))
+            return win_call_proc(w, WM_SYSCOMMAND, w->wm->maximized ? SC_RESTORE : SC_MAXIMIZE, a[3], wide);
         return 0;
-    case 0x0112:                            /* WM_SYSCOMMAND */
+    case WM_SYSCOMMAND:
         if (w && !w->is_child && w->wm) {
             u32 cmd = (u32)a[2] & 0xFFF0u, sub = (u32)a[2] & 0x0Fu;
-            if (cmd == 0xF010u /* SC_MOVE */) {
+            if (cmd == SC_MOVE) {
                 wm_begin_drag(w->wm, 0, 0);
-            } else if (cmd == 0xF000u /* SC_SIZE */) {
+            } else if (cmd == SC_SIZE) {
                 static const u8 emap[9] = { 0, 1, 2, 4, 5, 6, 8, 9, 10 };
                 if (sub >= 1u && sub <= 8u) wm_begin_drag(w->wm, 1, emap[sub]);
-            } else if (cmd == 0xF020u /* SC_MINIMIZE */) {
+            } else if (cmd == SC_MINIMIZE) {
                 wm_minimize(w->wm);
-            } else if (cmd == 0xF030u /* SC_MAXIMIZE */) {
+            } else if (cmd == SC_MAXIMIZE) {
                 if (!w->wm->maximized) {
                     wm_toggle_max(w->wm);
                     win_flush_pos_now(w);
                 }
-            } else if (cmd == 0xF120u /* SC_RESTORE */) {
+            } else if (cmd == SC_RESTORE) {
                 if (w->wm->minimized) {
                     wm_show(w->wm, 1);
                     wm_focus(w->wm);
@@ -748,7 +748,7 @@ u64 def_window_proc(u64 *a, int wide)
                     wm_toggle_max(w->wm);
                     win_flush_pos_now(w);
                 }
-            } else if (cmd == 0xF060u /* SC_CLOSE */) {
+            } else if (cmd == SC_CLOSE) {
                 post_tid(w->owner->gui_state, w->tid, hwnd_of(w), WM_CLOSE, 0, 0, 0, Q_BACK);
             }
         }
@@ -770,21 +770,22 @@ u64 def_window_proc(u64 *a, int wide)
     case WM_PAINT:                          /* BeginPaint + EndPaint: erase and validate */
         if (w) dc_release(paint_begin(w, &rc, &ne), 0);
         break;
-    case 0x0047:                            /* WM_WINDOWPOSCHANGED -> WM_MOVE + WM_SIZE */
+    case WM_WINDOWPOSCHANGED:               /* -> WM_MOVE + WM_SIZE */
         if (w && a[3]) {
             u64 wpsz = IS_WOW64 ? 28ull : 40ull;
             u64 foff = IS_WOW64 ? 24ull : 32ull;
             if (!uok(a[3], wpsz, 0)) break;
             u32 f = *(const u32 *)(a[3] + foff);
             u32 ser = w->serial;
-            if (!(f & 2u)) {                /* !SWP_NOMOVE */
+            if (!(f & SWP_NOMOVE)) {
                 i32 ox = 0, oy = 0;
                 win_screen_origin(w, &ox, &oy);
-                win_call_proc(w, 0x0003, 0, make_lp(ox, oy), wide);
+                win_call_proc(w, WM_MOVE, 0, make_lp(ox, oy), wide);
             }
-            if (!(f & 1u) && w->used && w->serial == ser) { /* !SWP_NOSIZE */
+            if (!(f & SWP_NOSIZE) && w->used && w->serial == ser) {
                 Rect cr = win_client(w);
-                u64 st = (w->wm && w->wm->maximized) ? 2 : (w->wm && w->wm->minimized) ? 1 : 0;
+                u64 st = (w->wm && w->wm->maximized) ? SIZE_MAXIMIZED
+                       : (w->wm && w->wm->minimized) ? SIZE_MINIMIZED : SIZE_RESTORED;
                 win_call_proc(w, WM_SIZE, st, make_lp(cr.x1, cr.y1), wide);
             }
         }
@@ -850,16 +851,16 @@ u64 KillTimer(u64 *a)
 u64 GetSystemMetrics(u64 *a)
 {
     switch ((u32)a[0]) {
-    case 0: case 16: case 61: case 78: return (u64)g_scr_w;    /* SM_CXSCREEN, CXFULLSCREEN, CXMAXIMIZED, CXVIRTUALSCREEN */
-    case 1: case 79: return (u64)g_scr_h;                       /* SM_CYSCREEN, CYVIRTUALSCREEN */
-    case 17: return (u64)(g_scr_h - PANEL_H - NC_TOP - NC_BOTTOM);     /* SM_CYFULLSCREEN */
-    case 62: return (u64)(g_scr_h - PANEL_H);                   /* SM_CYMAXIMIZED */
-    case 4: return NC_TOP - WM_BORDER;                          /* SM_CYCAPTION (the frame is the rest) */
-    case 5: case 6: case 32: case 33: return WM_BORDER;         /* SM_CXBORDER, CYBORDER, CXFRAME, CYFRAME */
-    case 2: case 3: return 16;                                  /* SM_CXVSCROLL, SM_CYHSCROLL */
-    case 11: case 12: case 13: case 14: return 32;              /* icon and cursor size */
-    case 19: case 75: case 80: return 1;                        /* SM_MOUSEPRESENT, MOUSEWHEELPRESENT, CMONITORS */
-    case 43: return 3;                                          /* SM_CMOUSEBUTTONS */
+    case SM_CXSCREEN: case SM_CXFULLSCREEN: case SM_CXMAXIMIZED: case SM_CXVIRTUALSCREEN: return (u64)g_scr_w;
+    case SM_CYSCREEN: case SM_CYVIRTUALSCREEN: return (u64)g_scr_h;
+    case SM_CYFULLSCREEN: return (u64)(g_scr_h - PANEL_H - NC_TOP - NC_BOTTOM);
+    case SM_CYMAXIMIZED: return (u64)(g_scr_h - PANEL_H);
+    case SM_CYCAPTION: return NC_TOP - WM_BORDER;               /* the frame is the rest */
+    case SM_CXBORDER: case SM_CYBORDER: case SM_CXFRAME: case SM_CYFRAME: return WM_BORDER;
+    case SM_CXVSCROLL: case SM_CYHSCROLL: return 16;
+    case SM_CXICON: case SM_CYICON: case SM_CXCURSOR: case SM_CYCURSOR: return 32;
+    case SM_MOUSEPRESENT: case SM_MOUSEWHEELPRESENT: case SM_CMONITORS: return 1;
+    case SM_CMOUSEBUTTONS: return 3;
     }
     return 0;
 }

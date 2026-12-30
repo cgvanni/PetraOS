@@ -549,7 +549,7 @@ u64 SetDIBitsToDevice(u64 *a)
 u64 ExtCreatePen(u64 *a)
 {
     u64 h = 0;
-    Obj *o = obj_alloc(OBJ_PEN, &h);
+    Obj *o = obj_alloc(GOBJ_PEN, &h);
     if (!o) return 0;
     o->null = ((u32)a[0] & 0xFu) == 5u;
     i32 w = (i32)a[1];
@@ -566,7 +566,7 @@ static u64 create_font_indirect(u64 p, int wide)
     i32 weight = *(const i32 *)(p + 16);
     u32 pitch = *(const u8 *)(p + 27);
     u64 h = 0;
-    Obj *o = obj_alloc(OBJ_FONT, &h);
+    Obj *o = obj_alloc(GOBJ_FONT, &h);
     if (!o) return 0;
     if (w32_ucopy(p + 28, wide, o->face, sizeof o->face) <= 0)
         o->face[0] = 0;
@@ -590,7 +590,7 @@ u64 ExtTextOutW(u64 *a)
     u32 opts = (u32)a[3];
     Rect rc;
     int has_rc = (a[4] && get_rect(a[4], &rc));
-    if ((opts & 2u) && has_rc) {            /* ETO_OPAQUE */
+    if ((opts & ETO_OPAQUE) && has_rc) {
         Rect drc = trect_of(dc, &t, rc);
         if (t.bpp == 8) {
             fill_target_8(&t, drc, dc->bk);
@@ -665,7 +665,7 @@ u64 GetOutlineTextMetricsW(u64 *a)
 static u64 get_text_face(u64 *a, int wide)
 {
     DC *dc = dc_get(a[0]);
-    Obj *o = dc ? obj_get(dc->font, OBJ_FONT) : NULL;
+    Obj *o = dc ? obj_get(dc->font, GOBJ_FONT) : NULL;
     const char *nm = (o && o->face[0]) ? o->face : "Consolas";
     i32 cap = (i32)a[1];
     i32 n = (i32)kstrlen(nm) + 1;
@@ -710,7 +710,7 @@ static u64 enum_fonts_impl(u64 cb, u64 lparam, int wide)
     *(i32 *)(tm_va + 20) = font_mono.advance;
     *(i32 *)(tm_va + 24) = font_mono.advance;
     *(i32 *)(tm_va + 28) = 400;
-    u64 r = call_user(cb, lf_va, tm_va, 4 /* TRUETYPE_FONTTYPE */, lparam);
+    u64 r = call_user(cb, lf_va, tm_va, TRUETYPE_FONTTYPE, lparam);
     w32_vfree(buf);
     return r;
 }
@@ -812,7 +812,7 @@ u64 GetObjectW(u64 *a)
 {
     Obj *o = obj_get(a[0], 0);
     if (!o) {
-        if (handle_type(a[0]) == OBJ_FONT) {
+        if (handle_type(a[0]) == GOBJ_FONT) {
             if (!a[2]) return 92;
             u32 cb = (u32)a[1];
             if (cb > 92) cb = 92;
@@ -824,7 +824,7 @@ u64 GetObjectW(u64 *a)
         }
         return 0;
     }
-    if (o->type == OBJ_FONT) {
+    if (o->type == GOBJ_FONT) {
         if (!a[2]) return 92;
         u32 cb = (u32)a[1];
         if (cb > 92) cb = 92;
@@ -835,14 +835,14 @@ u64 GetObjectW(u64 *a)
         memcpy((void *)a[2], lf, cb);
         return cb;
     }
-    if (o->type == OBJ_BITMAP) return GetObjectA(a);
+    if (o->type == GOBJ_BITMAP) return GetObjectA(a);
     return 0;
 }
 
 u64 GetDIBits(u64 *a)
 {
     /* GetDIBits(hdc, hbm, start, cLines, lpvBits, lpbmi, usage) */
-    Obj *o = obj_get(a[1], OBJ_BITMAP);
+    Obj *o = obj_get(a[1], GOBJ_BITMAP);
     if (!o || !uok(a[5], 40, 1)) return 0;
     u8 *bmi = (u8 *)a[5];
     u16 src_bpp = (o->dib_uva && o->dib_bpp) ? o->dib_bpp : 32u;
@@ -891,7 +891,7 @@ u64 GetDIBits(u64 *a)
 
 u64 GetBitmapBits(u64 *a)
 {
-    Obj *o = obj_get(a[0], OBJ_BITMAP);
+    Obj *o = obj_get(a[0], GOBJ_BITMAP);
     if (!o || !uok(a[2], (u32)a[1], 1)) return 0;
     u64 maxb = o->dib_bytes ? o->dib_bytes : (u64)o->surf.w * (u64)o->surf.h * 4ull;
     u64 n = (u32)a[1] < maxb ? (u32)a[1] : maxb;
@@ -1098,10 +1098,10 @@ u64 Pie(u64 *a)   { return draw_arc_shape(a, 2); }
 u64 CreatePatternBrush(u64 *a)
 {
     u64 h = 0;
-    Obj *o = obj_alloc(OBJ_BRUSH, &h);
+    Obj *o = obj_alloc(GOBJ_BRUSH, &h);
     if (!o) return 0;
     o->color = 0x808080;
-    Obj *bm = obj_get(a[0], OBJ_BITMAP);
+    Obj *bm = obj_get(a[0], GOBJ_BITMAP);
     if (bm && bm->surf.px && bm->surf.w > 0 && bm->surf.h > 0) {
         if (bm->dib_uva && bm->dib_bpp == 8) {
             if (uok(bm->dib_uva, 1, 0)) {
@@ -1123,9 +1123,9 @@ u64 CreateDIBitmap(u64 *a)
     i32 h = raw_h < 0 ? -raw_h : raw_h;
     if (w <= 0 || h <= 0 || w > MAX_BITMAP || h > MAX_BITMAP) return fail(ERROR_INVALID_PARAMETER);
     u64 hb = 0;
-    Obj *o = obj_alloc(OBJ_BITMAP, &hb);
+    Obj *o = obj_alloc(GOBJ_BITMAP, &hb);
     if (!o) return 0;
-    if (!gfx_alloc(&o->surf, w, h)) { o->type = OBJ_FREE; return fail(ERROR_NOT_ENOUGH_MEMORY); }
+    if (!gfx_alloc(&o->surf, w, h)) { o->type = GOBJ_FREE; return fail(ERROR_NOT_ENOUGH_MEMORY); }
     gfx_fill(&o->surf, NULL, rect(0, 0, w, h), 0);
     if (((u32)a[2] & 4u) && a[3] && a[4]) { /* CBM_INIT */
         Dib d;
@@ -1149,7 +1149,7 @@ u64 CreateDIBitmap(u64 *a)
 u64 CreatePalette(u64 *a)
 {
     u64 h = 0;
-    Obj *o = obj_alloc(OBJ_PALETTE, &h);
+    Obj *o = obj_alloc(GOBJ_PALETTE, &h);
     if (o && a[0] && uok(a[0], 4, 0)) o->width = (i32)*(const u16 *)(a[0] + 2);
     return h;
 }
@@ -1159,7 +1159,7 @@ u64 SelectPalette(u64 *a)
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
     u64 old = dc->palette;
-    if (handle_type(a[1]) == OBJ_PALETTE) dc->palette = a[1];
+    if (handle_type(a[1]) == GOBJ_PALETTE) dc->palette = a[1];
     return old;
 }
 
@@ -1268,10 +1268,10 @@ u64 GetNearestPaletteIndex(u64 *a) { (void)a; return 0; }
 
 u64 GetPaletteEntries(u64 *a)
 {
-    if (handle_type(a[0]) != OBJ_PALETTE) return 0;
+    if (handle_type(a[0]) != GOBJ_PALETTE) return 0;
     u32 start = (u32)a[1], cnt = (u32)a[2];
     if (!a[3]) {
-        Obj *o = obj_get(a[0], OBJ_PALETTE);
+        Obj *o = obj_get(a[0], GOBJ_PALETTE);
         return (o && o->width > 0) ? (u32)o->width : 20u;
     }
     if (start >= 256) return 0;
@@ -1312,7 +1312,7 @@ u64 SetPaletteEntries(u64 *a) { return (u32)a[2]; }
 
 u64 ResizePalette(u64 *a)
 {
-    Obj *o = obj_get(a[0], OBJ_PALETTE);
+    Obj *o = obj_get(a[0], GOBJ_PALETTE);
     if (o) o->width = (i32)(u32)a[1];
     return 1;
 }
@@ -1332,7 +1332,7 @@ u64 OffsetClipRgn(u64 *a)
 
 u64 RectInRegion(u64 *a)
 {
-    Obj *o = obj_get(a[0], OBJ_RGN);
+    Obj *o = obj_get(a[0], GOBJ_RGN);
     Rect r;
     if (!o || o->rgn_empty || !get_rect(a[1], &r)) return 0;
     r = sorted(r.x0, r.y0, r.x1, r.y1);
@@ -1377,11 +1377,11 @@ u64 GetCurrentObject(u64 *a)
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
     switch ((u32)a[1]) {
-    case 1: return dc->pen;                /* OBJ_PEN */
-    case 2: return dc->brush;              /* OBJ_BRUSH */
-    case 5: return dc->palette;            /* OBJ_PAL */
-    case 6: return dc->font;               /* OBJ_FONT */
-    case 7: return dc->bitmap;             /* OBJ_BITMAP */
+    case OBJ_PEN:    return dc->pen;
+    case OBJ_BRUSH:  return dc->brush;
+    case OBJ_PAL:    return dc->palette;
+    case OBJ_FONT:   return dc->font;
+    case OBJ_BITMAP: return dc->bitmap;
     default: return 0;
     }
 }
@@ -1398,7 +1398,7 @@ u64 WidenPath(u64 *a)         { (void)a; return 0; }
 
 u64 CreateICW(u64 *a)         { return CreateDCW(a); }
 
-u64 GetICMProfileW(u64 *a)    { (void)a; return fail(2); } /* ERROR_FILE_NOT_FOUND */
+u64 GetICMProfileW(u64 *a)    { (void)a; return fail(ERROR_FILE_NOT_FOUND); }
 
 u64 GetWorldTransform(u64 *a)              /* XFORM = 6 floats (24 bytes) */
 {
@@ -1413,7 +1413,7 @@ u64 ModifyWorldTransform(u64 *a) { return dc_get(a[0]) ? 1 : 0; }
 u64 GetClipRgn(u64 *a)
 {
     DC *dc = dc_get(a[0]);
-    Obj *o = obj_get(a[1], OBJ_RGN);
+    Obj *o = obj_get(a[1], GOBJ_RGN);
     if (!dc || !o) return (u64)(i64)-1;
     if (!dc->has_user_clip) return 0;
     rgn_set_rect(o, dc->user_clip);
@@ -1425,8 +1425,8 @@ u64 ExtSelectClipRgn(u64 *a)
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
     u32 mode = (u32)a[2];
-    if (mode == 5) return SelectClipRgn(a); /* RGN_COPY */
-    Obj *o = obj_get(a[1], OBJ_RGN);
+    if (mode == RGN_COPY) return SelectClipRgn(a);
+    Obj *o = obj_get(a[1], GOBJ_RGN);
     if (!o) return 0;
     Rect nr = o->rgn_empty ? rect(0, 0, 0, 0) : o->rgn;
     if (!dc->has_user_clip) {
@@ -1434,10 +1434,10 @@ u64 ExtSelectClipRgn(u64 *a)
         dc->user_clip = nr;
     } else {
         switch (mode) {
-        case 1: dc->user_clip = rect_and(dc->user_clip, nr); break;
-        case 2: dc->user_clip = rect_or(dc->user_clip, nr); break;
-        case 3: dc->user_clip = (memcmp(&dc->user_clip, &nr, 16) == 0) ? rect(0, 0, 0, 0) : rect_or(dc->user_clip, nr); break;
-        case 4: dc->user_clip = rect_diff_box(dc->user_clip, nr); break;
+        case RGN_AND:  dc->user_clip = rect_and(dc->user_clip, nr); break;
+        case RGN_OR:   dc->user_clip = rect_or(dc->user_clip, nr); break;
+        case RGN_XOR:  dc->user_clip = (memcmp(&dc->user_clip, &nr, 16) == 0) ? rect(0, 0, 0, 0) : rect_or(dc->user_clip, nr); break;
+        case RGN_DIFF: dc->user_clip = rect_diff_box(dc->user_clip, nr); break;
         default: return 0;
         }
     }
@@ -1447,7 +1447,7 @@ u64 ExtSelectClipRgn(u64 *a)
 u64 GetRandomRgn(u64 *a)
 {
     DC *dc = dc_get(a[0]);
-    Obj *o = obj_get(a[1], OBJ_RGN);
+    Obj *o = obj_get(a[1], GOBJ_RGN);
     if (!dc || !o) return (u64)(i64)-1;
     u32 num = (u32)a[2];
     if (num == 1) return GetClipRgn(a);     /* CLIPRGN */
@@ -1467,7 +1467,7 @@ u64 GetRandomRgn(u64 *a)
 
 u64 GetRegionData(u64 *a)                  /* RGNDATAHEADER (32 B) + N RECTs */
 {
-    Obj *o = obj_get(a[0], OBJ_RGN);
+    Obj *o = obj_get(a[0], GOBJ_RGN);
     if (!o) return 0;
     const Rect *rs = NULL;
     u32 cnt = rgn_rects_of(o, &rs);

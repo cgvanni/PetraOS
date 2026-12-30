@@ -805,11 +805,11 @@ static void fdlg_do_confirm(FileDlg *d)
         char msg[VFS_PATH + 64];
         ksnprintf(msg, sizeof msg, "%s already exists.\nDo you want to replace it?", cand);
         d->confirming = 1;
-        int ans = gui_msgbox("Confirm Save As", msg, 4 /* MB_YESNO */, d->owner);
+        int ans = gui_msgbox("Confirm Save As", msg, MB_YESNO, d->owner);
         d->confirming = 0;
         d->confirm_pending = 0;
         if (!d->w || d->done) return;
-        if (ans != 6 /* IDYES */) {
+        if (ans != IDYES) {
             wm_focus(d->w);
             return;
         }

@@ -347,7 +347,7 @@ void win_event(Window *wm, const WmEvent *e)
             re->btn_flags = (u16)e->buttons;
             re->btn_data = (u16)e->button;
             gp->raw_unread_seq = e->buttons ? 0 : seq;
-            post_tid(gp, tid, target, WM_INPUT, 0 /* RIM_INPUT */, 0x70000ull + (u64)seq, 0, Q_BACK);
+            post_tid(gp, tid, target, WM_INPUT, RIM_INPUT, 0x70000ull + (u64)seq, 0, Q_BACK);
         }
         break;
     case WE_DESTROY:
@@ -357,11 +357,11 @@ void win_event(Window *wm, const WmEvent *e)
         if (gp && gp->capture_hwnd) {
             u64 old = gp->capture_hwnd;
             gp->capture_hwnd = 0;
-            post(gp, old, 0x0215 /* WM_CAPTURECHANGED */, 0, 0);
+            post(gp, old, WM_CAPTURECHANGED, 0, 0);
         }
         break;
     case WE_CANCEL_MODE:
-        post(gp, h, 0x001F /* WM_CANCELMODE */, 0, 0);
+        post(gp, h, WM_CANCELMODE, 0, 0);
         break;
     }
 }
@@ -435,13 +435,13 @@ void gui_proc_exit(struct Process *p)
     if (gp->cur_cnt < 0) wm_set_cursor_visible(1);
     if (gp->has_clip) wm_set_clip(NULL);
     for (int i = 0; i < MAX_OBJ; i++) {
-        if (gp->objs[i].type == OBJ_BITMAP) {
+        if (gp->objs[i].type == GOBJ_BITMAP) {
             if (gp->objs[i].dib_pin > 0) {
                 vm_unpin(gp->objs[i].dib_pin);
                 gp->objs[i].dib_pin = 0;
             }
             if (!gp->objs[i].dib_uva) gfx_free(&gp->objs[i].surf);
-        } else if (gp->objs[i].type == OBJ_RGN) {
+        } else if (gp->objs[i].type == GOBJ_RGN) {
             rgn_free_buf(&gp->objs[i]);
         }
     }
@@ -547,8 +547,8 @@ void ctrl_init_state(Win *w, const char *init_text)
         if (w->ctrl_pages) {
             w->ctrl_npages = EDIT_PAGES;
             EditState *es = (EditState *)w->ctrl_pages;
-            es->multiline = (w->style & 0x0004u) != 0;  /* ES_MULTILINE */
-            es->readonly  = (w->style & 0x0800u) != 0;  /* ES_READONLY */
+            es->multiline = (w->style & ES_MULTILINE) != 0;
+            es->readonly  = (w->style & ES_READONLY) != 0;
             if (init_text && init_text[0]) {
                 es->len = (u32)kstrlcpy(es->buf, init_text, EDIT_CAP + 1);
                 es->caret = es->sel_start = es->sel_end = es->len;
@@ -592,9 +592,9 @@ static void win_send_pos_changed(Win *w, int move, int size)
             d[3] = (u32)m->r.y0;
             d[4] = (u32)(m->r.x1 - m->r.x0);
             d[5] = (u32)(m->r.y1 - m->r.y0);
-            d[6] = (move ? 0u : 2u) | (size ? 0u : 1u) | 4u;
+            d[6] = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
             g_thread->user_rsp = wp;
-            win_call_proc(w, 0x0047, 0, (u32)wp, 1); /* WM_WINDOWPOSCHANGED */
+            win_call_proc(w, WM_WINDOWPOSCHANGED, 0, (u32)wp, 1);
             g_thread->user_rsp = old_rsp;
         }
     } else if (uok(wp, 40, 1)) {
@@ -606,9 +606,9 @@ static void win_send_pos_changed(Win *w, int move, int size)
         d[5] = m->r.y0;
         d[6] = m->r.x1 - m->r.x0;
         d[7] = m->r.y1 - m->r.y0;
-        *(u32 *)(wp + 32) = (move ? 0u : 2u) | (size ? 0u : 1u) | 4u;
+        *(u32 *)(wp + 32) = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
         g_thread->user_rsp = wp;
-        win_call_proc(w, 0x0047, 0, wp, 1); /* WM_WINDOWPOSCHANGED */
+        win_call_proc(w, WM_WINDOWPOSCHANGED, 0, wp, 1);
         g_thread->user_rsp = old_rsp;
     }
 }
@@ -683,9 +683,9 @@ int win_probe_nccalcsize(Win *w)
         *(i32 *)(wp + 12) = orig.y0;
         *(i32 *)(wp + 16) = orig.x1 - orig.x0;
         *(i32 *)(wp + 20) = orig.y1 - orig.y0;
-        *(u32 *)(wp + 24) = 0x0024u;        /* SWP_FRAMECHANGED | SWP_NOZORDER */
+        *(u32 *)(wp + 24) = SWP_FRAMECHANGED | SWP_NOZORDER;
         g_thread->user_rsp = sp;
-        win_call_proc(w, 0x0083 /* WM_NCCALCSIZE */, 1, (u32)sp, 1);
+        win_call_proc(w, WM_NCCALCSIZE, 1, (u32)sp, 1);
     } else {
         *(u64 *)(sp + 48) = wp;
         *(u64 *)(wp + 0)  = hwnd_of(w);
@@ -694,9 +694,9 @@ int win_probe_nccalcsize(Win *w)
         *(i32 *)(wp + 20) = orig.y0;
         *(i32 *)(wp + 24) = orig.x1 - orig.x0;
         *(i32 *)(wp + 28) = orig.y1 - orig.y0;
-        *(u32 *)(wp + 32) = 0x0024u;        /* SWP_FRAMECHANGED | SWP_NOZORDER */
+        *(u32 *)(wp + 32) = SWP_FRAMECHANGED | SWP_NOZORDER;
         g_thread->user_rsp = sp;
-        win_call_proc(w, 0x0083 /* WM_NCCALCSIZE */, 1, sp, 1);
+        win_call_proc(w, WM_NCCALCSIZE, 1, sp, 1);
     }
     g_thread->user_rsp = old_rsp;
     if (!w->used || w->serial != serial || !w->wm) return 0;
@@ -900,7 +900,7 @@ u64 create_window(u64 *a, int wide)
             wm_toggle_max(w->wm);
         w->pos_dirty = 0;
         Rect cr = win_client(w);
-        u64 sz_type = (w->wm && w->wm->maximized) ? 2u : 0u; /* SIZE_MAXIMIZED : SIZE_RESTORED */
+        u64 sz_type = (w->wm && w->wm->maximized) ? SIZE_MAXIMIZED : SIZE_RESTORED;
         win_call_proc(w, WM_SIZE, sz_type, make_lp(cr.x1, cr.y1), wide);
         if (!w->used || w->serial != serial) return h;
         invalidate(w, cr, 1);
@@ -943,16 +943,16 @@ u64 ShowWindow(u64 *a)
         return (u64)was;
     }
     int was = w->wm->visible;
-    if (cmd == 0) {                         /* SW_HIDE */
+    if (cmd == SW_HIDE) {
         wm_show(w->wm, 0);
-    } else if (cmd == 2 || cmd == 6 || cmd == 7) {      /* SW_SHOWMINIMIZED, SW_MINIMIZE, SW_SHOWMINNOACTIVE */
+    } else if (cmd == SW_SHOWMINIMIZED || cmd == SW_MINIMIZE || cmd == SW_SHOWMINNOACTIVE) {
         wm_show(w->wm, 1);
         wm_minimize(w->wm);
     } else {
         wm_show(w->wm, 1);
-        if (cmd == 3 && !w->wm->maximized) wm_toggle_max(w->wm);        /* SW_MAXIMIZE */
-        else if ((cmd == 1 || cmd == 9) && w->wm->maximized) wm_toggle_max(w->wm); /* SW_SHOWNORMAL / SW_RESTORE */
-        if (cmd != 4 && cmd != 8 && !(w->wm->flags & WF_NOFOCUS)) wm_focus(w->wm); /* not SW_SHOWNOACTIVATE, SW_SHOWNA */
+        if (cmd == SW_MAXIMIZE && !w->wm->maximized) wm_toggle_max(w->wm);
+        else if ((cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) && w->wm->maximized) wm_toggle_max(w->wm);
+        if (cmd != SW_SHOWNOACTIVATE && cmd != SW_SHOWNA && !(w->wm->flags & WF_NOFOCUS)) wm_focus(w->wm);
         win_mark_dirty(w);
         if (w->pos_dirty && w->owner == g_proc && w->tid == g_thread->tid) {
             u8 d = w->pos_dirty;
@@ -1019,20 +1019,20 @@ u64 SetWindowPos(u64 *a)
     u32 f = (u32)a[6];
     if (!w) return 0;
     int frame_changed = 0;
-    if ((f & 0x20u) && !w->is_child) frame_changed = win_probe_nccalcsize(w); /* SWP_FRAMECHANGED */
+    if ((f & SWP_FRAMECHANGED) && !w->is_child) frame_changed = win_probe_nccalcsize(w);
     if (!w->used) return 0;
-    win_place(w, A32(2), A32(3), A32(4), A32(5), !(f & 2), !(f & 1));  /* SWP_NOMOVE, SWP_NOSIZE */
-    if (frame_changed && (f & 1)) {
+    win_place(w, A32(2), A32(3), A32(4), A32(5), !(f & SWP_NOMOVE), !(f & SWP_NOSIZE));
+    if (frame_changed && (f & SWP_NOSIZE)) {
         w->pos_dirty = 0;
         win_send_pos_changed(w, 0, 1);
     }
-    if (!(f & 4) && !w->is_child && (a[1] == 0 || a[1] == (u64)(i64)-1) && w->wm) wm_raise(w->wm); /* !SWP_NOZORDER & HWND_TOP/HWND_TOPMOST */
-    if (f & 0x80) {                         /* SWP_HIDEWINDOW */
-        if (w->is_child) { u64 b[2] = { a[0], 0 }; ShowWindow(b); }
+    if (!(f & SWP_NOZORDER) && !w->is_child && (a[1] == 0 || a[1] == (u64)(i64)-1) && w->wm) wm_raise(w->wm); /* HWND_TOP/HWND_TOPMOST */
+    if (f & SWP_HIDEWINDOW) {
+        if (w->is_child) { u64 b[2] = { a[0], SW_HIDE }; ShowWindow(b); }
         else if (w->wm) wm_show(w->wm, 0);
     }
-    if (f & 0x40) {                         /* SWP_SHOWWINDOW */
-        if (w->is_child) { u64 b[2] = { a[0], 5 }; ShowWindow(b); }
+    if (f & SWP_SHOWWINDOW) {
+        if (w->is_child) { u64 b[2] = { a[0], SW_SHOW }; ShowWindow(b); }
         else if (w->wm) {
             wm_show(w->wm, 1);
             win_mark_dirty(w);
@@ -1290,7 +1290,7 @@ u64 SetWindowPlacement(u64 *a)
     Rect r;
     memcpy(&r, wp + 28, 16);
     if (!w->is_child && w->wm) {
-        if (show == 3u) {                   /* SW_SHOWMAXIMIZED */
+        if (show == SW_SHOWMAXIMIZED) {
             if (r.x1 > r.x0 && r.y1 > r.y0) w->wm->restore = r;
             if (!w->wm->maximized) wm_toggle_max(w->wm);
             if (w->pos_dirty && w->owner == g_proc && w->tid == g_thread->tid) {
@@ -1306,7 +1306,7 @@ u64 SetWindowPlacement(u64 *a)
         }
         if (r.x1 > r.x0 && r.y1 > r.y0)
             win_place(w, crd(r.x0), crd(r.y0), crd(r.x1 - r.x0), crd(r.y1 - r.y0), 1, 1);
-        if (show == 2u || show == 6u || show == 7u) wm_minimize(w->wm);
+        if (show == SW_SHOWMINIMIZED || show == SW_MINIMIZE || show == SW_SHOWMINNOACTIVE) wm_minimize(w->wm);
         return 1;
     }
     if (r.x1 > r.x0 && r.y1 > r.y0)
@@ -1395,7 +1395,7 @@ u64 GetSystemMetricsForDpi(u64 *a)   { return GetSystemMetrics(a); }
 
 u64 SetCursorPos(u64 *a)
 {
-    if (desktop_secure_prompt_active()) return fail(5u /* ERROR_ACCESS_DENIED */);
+    if (desktop_secure_prompt_active()) return fail(ERROR_ACCESS_DENIED);
     wm_set_cursor_pos(A32(0), A32(1));
     return 1;
 }
@@ -1412,7 +1412,7 @@ u64 ShowCursor(u64 *a)
 
 u64 ClipCursor(u64 *a)
 {
-    if (desktop_secure_prompt_active()) return fail(5u /* ERROR_ACCESS_DENIED */);
+    if (desktop_secure_prompt_active()) return fail(ERROR_ACCESS_DENIED);
     GuiProc *gp = gp_get();
     if (!a[0]) {
         if (gp) gp->has_clip = 0;
@@ -1615,7 +1615,7 @@ void win32_broadcast_display_change(u32 w, u32 h)
         if (!win->used || win->destroying || win->is_child || !win->owner) continue;
         GuiProc *gp = (GuiProc *)win->owner->gui_state;
         if (!gp) continue;
-        post_tid(gp, win->tid, hwnd_of(win), 0x007Eu /* WM_DISPLAYCHANGE */, 32u, lp, 0, Q_BACK);
+        post_tid(gp, win->tid, hwnd_of(win), WM_DISPLAYCHANGE, 32u, lp, 0, Q_BACK);
     }
 }
 
@@ -1633,26 +1633,26 @@ void fill_logfontw(u8 *lf, i32 height, i32 weight)
 static u64 sys_params_info(u64 *a)
 {
     u32 action = (u32)a[0];
-    if (action == 0x0030u) {                /* SPI_GETWORKAREA */
+    if (action == SPI_GETWORKAREA) {
         Rect wr = rect(0, 0, g_scr_w, g_scr_h > PANEL_H ? g_scr_h - PANEL_H : g_scr_h);
         return put_rect(a[2], wr) ? 1 : fail(ERROR_NOACCESS);
     }
-    if (action == 0x0068u) {                /* SPI_GETWHEELSCROLLLINES */
+    if (action == SPI_GETWHEELSCROLLLINES) {
         if (!uok(a[2], 4, 1)) return fail(ERROR_NOACCESS);
         *(u32 *)a[2] = 3;
         return 1;
     }
-    if (action == 0x004Au) {                /* SPI_GETFONTSMOOTHING */
+    if (action == SPI_GETFONTSMOOTHING) {
         if (!uok(a[2], 4, 1)) return fail(ERROR_NOACCESS);
         *(u32 *)a[2] = 1;
         return 1;
     }
-    if (action == 0x001Fu) {                /* SPI_GETICONTITLELOGFONT */
+    if (action == SPI_GETICONTITLELOGFONT) {
         if (!uok(a[2], 92, 1)) return fail(ERROR_NOACCESS);
         fill_logfontw((u8 *)a[2], -14, 400);
         return 1;
     }
-    if (action == 0x0029u) {                /* SPI_GETNONCLIENTMETRICS (500 or 504 bytes) */
+    if (action == SPI_GETNONCLIENTMETRICS) { /* 500 or 504 bytes */
         if (!uok(a[2], 500, 1)) return fail(ERROR_NOACCESS);
         u32 cb = *(const u32 *)a[2];
         if (cb < 500 || cb > 504 || !uok(a[2], cb, 1)) cb = 500;
@@ -1692,32 +1692,32 @@ u64 MsgWaitForMultipleObjectsEx(u64 *a)
     u32 n = (u32)a[0], ms = (u32)a[2];
     GuiProc *gp = gp_get();
     Msg dm;
-    u64 hs[64];                             /* MAXIMUM_WAIT_OBJECTS */
-    if (n > 64) {
+    u64 hs[MAXIMUM_WAIT_OBJECTS];
+    if (n > MAXIMUM_WAIT_OBJECTS) {
         w32_set_err(ERROR_INVALID_PARAMETER);
-        return 0xFFFFFFFFu;                 /* WAIT_FAILED */
+        return WAIT_FAILED;
     }
     if (n > 0) {
         if (!uok(a[1], 8ull * n, 0)) {
             w32_set_err(ERROR_NOACCESS);
-            return 0xFFFFFFFFu;
+            return WAIT_FAILED;
         }
         memcpy(hs, (const void *)a[1], 8ull * n);
         u64 wr = sync_poll_any(hs, n);
-        if (wr != 0x102u) return wr;
+        if (wr != WAIT_TIMEOUT) return wr;
     }
     if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) return n;
-    if (!ms) return 0x102u;                 /* WAIT_TIMEOUT */
+    if (!ms) return WAIT_TIMEOUT;
     u64 tick_us = 1000000ull / HZ;
     u64 end_us = (ms == 0xFFFFFFFFu) ? ~0ull : (time_us() + (u64)ms * 1000ull);
     for (;;) {
         if (n > 0) {
             u64 wr = sync_poll_any(hs, n);
-            if (wr != 0x102u) return wr;
+            if (wr != WAIT_TIMEOUT) return wr;
         }
         if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) return n;
         u64 now = time_us();
-        if (now >= end_us) return 0x102u;
+        if (now >= end_us) return WAIT_TIMEOUT;
         u64 tw = gp ? timer_wait(gp) : 0;
         u64 rem = (end_us == ~0ull) ? tw : ((end_us - now + tick_us - 1) / tick_us);
         if (tw && (!rem || tw < rem)) rem = tw;
@@ -1804,7 +1804,7 @@ u64 SetCapture(u64 *a)
     if (old && old != nh) {
         Win *ow = win_mine(old);
         if (ow && !IS_BUILTIN_PROC(ow->wndproc))
-            win_call_proc(ow, 0x0215 /* WM_CAPTURECHANGED */, 0, nh, 1);
+            win_call_proc(ow, WM_CAPTURECHANGED, 0, nh, 1);
     }
     return old;
 }

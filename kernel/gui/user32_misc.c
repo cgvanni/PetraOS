@@ -37,30 +37,30 @@ u64 CreateCursor(u64 *a) { (void)a; return H_CURSOR; }
 
 u64 CreateIcon(u64 *a) { (void)a; return H_ICON; }
 
-u64 LoadImageW(u64 *a) { return ((u32)a[2] == 2u) ? H_CURSOR : H_ICON; }
+u64 LoadImageW(u64 *a) { return ((u32)a[2] == IMAGE_CURSOR) ? H_CURSOR : H_ICON; }
 
 static int icon_alloc_bitmaps(u64 *hmask_out, u64 *hcolor_out)
 {
     u64 hm = 0, hc = 0;
-    Obj *om = obj_alloc(OBJ_BITMAP, &hm);
+    Obj *om = obj_alloc(GOBJ_BITMAP, &hm);
     if (!om) return 0;
     if (!gfx_alloc(&om->surf, 16, 16)) {
-        om->type = OBJ_FREE;
+        om->type = GOBJ_FREE;
         w32_set_err(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
     gfx_fill(&om->surf, NULL, rect(0, 0, 16, 16), 0);
 
-    Obj *oc = obj_alloc(OBJ_BITMAP, &hc);
+    Obj *oc = obj_alloc(GOBJ_BITMAP, &hc);
     if (!oc) {
         gfx_free(&om->surf);
-        om->type = OBJ_FREE;
+        om->type = GOBJ_FREE;
         return 0;
     }
     if (!gfx_alloc(&oc->surf, 16, 16)) {
-        oc->type = OBJ_FREE;
+        oc->type = GOBJ_FREE;
         gfx_free(&om->surf);
-        om->type = OBJ_FREE;
+        om->type = GOBJ_FREE;
         w32_set_err(ERROR_NOT_ENOUGH_MEMORY);
         return 0;
     }
@@ -120,10 +120,10 @@ u64 CopyImage(u64 *a)
 {
     u32 type = (u32)a[1];
     if (!a[0]) return 0;
-    if (type == 1u) return H_ICON;          /* IMAGE_ICON */
-    if (type == 2u) return H_CURSOR;        /* IMAGE_CURSOR */
-    if (type == 0u) {                       /* IMAGE_BITMAP */
-        Obj *src = obj_get(a[0], OBJ_BITMAP);
+    if (type == IMAGE_ICON) return H_ICON;
+    if (type == IMAGE_CURSOR) return H_CURSOR;
+    if (type == IMAGE_BITMAP) {
+        Obj *src = obj_get(a[0], GOBJ_BITMAP);
         if (!src || !src->surf.px || src->surf.w <= 0 || src->surf.h <= 0) return a[0];
         if (src->dib_uva && !uok(src->dib_uva, (u64)src->surf.w * (u64)src->surf.h * 4ull, 0))
             return fail(ERROR_NOACCESS);
@@ -132,17 +132,17 @@ u64 CopyImage(u64 *a)
         if (w > MAX_BITMAP) w = MAX_BITMAP;
         if (h > MAX_BITMAP) h = MAX_BITMAP;
         u64 hb = 0;
-        Obj *dst = obj_alloc(OBJ_BITMAP, &hb);
+        Obj *dst = obj_alloc(GOBJ_BITMAP, &hb);
         if (!dst) return 0;
         if (!gfx_alloc(&dst->surf, w, h)) {
-            dst->type = OBJ_FREE;
+            dst->type = GOBJ_FREE;
             return fail(ERROR_NOT_ENOUGH_MEMORY);
         }
         gfx_fill(&dst->surf, NULL, rect(0, 0, w, h), 0);
         i32 cw = w < src->surf.w ? w : src->surf.w;
         i32 ch = h < src->surf.h ? h : src->surf.h;
         gfx_blit(&dst->surf, NULL, 0, 0, &src->surf, rect(0, 0, cw, ch));
-        if ((u32)a[4] & 0x0008u) {          /* LR_COPYDELETEORG */
+        if ((u32)a[4] & LR_COPYDELETEORG) {
             u64 d[1] = { a[0] };
             DeleteObject(d);
         }
@@ -241,29 +241,29 @@ u64 GetWindow(u64 *a)
     if (!w) return 0;
     int idx = (int)(w - g_wins);
     switch (cmd) {
-    case 0: /* GW_HWNDFIRST */
+    case GW_HWNDFIRST:
         for (int i = 0; i < MAX_GUI_WIN; i++)
             if (g_wins[i].used && g_wins[i].owner == w->owner && g_wins[i].parent == w->parent &&
                 g_wins[i].is_child == w->is_child) return hwnd_of(&g_wins[i]);
         return 0;
-    case 1: /* GW_HWNDLAST */
+    case GW_HWNDLAST:
         for (int i = MAX_GUI_WIN - 1; i >= 0; i--)
             if (g_wins[i].used && g_wins[i].owner == w->owner && g_wins[i].parent == w->parent &&
                 g_wins[i].is_child == w->is_child) return hwnd_of(&g_wins[i]);
         return 0;
-    case 2: /* GW_HWNDNEXT */
+    case GW_HWNDNEXT:
         for (int i = idx + 1; i < MAX_GUI_WIN; i++)
             if (g_wins[i].used && g_wins[i].owner == w->owner && g_wins[i].parent == w->parent &&
                 g_wins[i].is_child == w->is_child) return hwnd_of(&g_wins[i]);
         return 0;
-    case 3: /* GW_HWNDPREV */
+    case GW_HWNDPREV:
         for (int i = idx - 1; i >= 0; i--)
             if (g_wins[i].used && g_wins[i].owner == w->owner && g_wins[i].parent == w->parent &&
                 g_wins[i].is_child == w->is_child) return hwnd_of(&g_wins[i]);
         return 0;
-    case 4: /* GW_OWNER */
+    case GW_OWNER:
         return w->is_child ? 0 : w->parent;
-    case 5: /* GW_CHILD */
+    case GW_CHILD:
         for (int i = 0; i < MAX_GUI_WIN; i++)
             if (g_wins[i].used && g_wins[i].is_child && g_wins[i].parent == a[0])
                 return hwnd_of(&g_wins[i]);
@@ -279,7 +279,7 @@ u64 GetTopWindow(u64 *a)
             if (g_wins[i].used && !g_wins[i].is_child && g_wins[i].wm) return hwnd_of(&g_wins[i]);
         return 0;
     }
-    u64 b[2] = { a[0], 5 /* GW_CHILD */ };
+    u64 b[2] = { a[0], GW_CHILD };
     return GetWindow(b);
 }
 
@@ -350,9 +350,9 @@ static u64 child_win_from_pt(u64 hwnd_par, u64 pt_val, u32 flags)
     for (int i = MAX_GUI_WIN - 1; i >= 0; i--) {
         Win *c = &g_wins[i];
         if (!c->used || !c->is_child || c->parent != hwnd_par) continue;
-        if ((flags & 1u) && !c->visible) continue;     /* CWP_SKIPINVISIBLE */
-        if ((flags & 2u) && c->disabled) continue;     /* CWP_SKIPDISABLED */
-        if ((flags & 4u) && (c->exstyle & 0x20u)) continue; /* CWP_SKIPTRANSPARENT */
+        if ((flags & CWP_SKIPINVISIBLE) && !c->visible) continue;
+        if ((flags & CWP_SKIPDISABLED) && c->disabled) continue;
+        if ((flags & CWP_SKIPTRANSPARENT) && (c->exstyle & WS_EX_TRANSPARENT)) continue;
         if (rect_has(c->child_rc, x, y)) return hwnd_of(c);
     }
     return hwnd_par;
@@ -736,9 +736,9 @@ u64 OemToCharBuffW(u64 *a) { return char_oem_copy(a[0], a[1], (u32)a[2], 0, 1); 
 
 static ScrollState *win_scroll_slot(Win *w, i32 bar)
 {
-    if (bar == 0) return &w->sb[0];         /* SB_HORZ */
-    if (bar == 1) return &w->sb[1];         /* SB_VERT */
-    if (bar == 2) return &w->sb[(w->style & 1u) ? 1 : 0]; /* SB_CTL */
+    if (bar == SB_HORZ) return &w->sb[0];
+    if (bar == SB_VERT) return &w->sb[1];
+    if (bar == SB_CTL) return &w->sb[(w->style & SBS_VERT) ? 1 : 0];
     return NULL;
 }
 
@@ -750,9 +750,9 @@ u64 SetScrollInfo(u64 *a)
     u32 si[7];
     memcpy(si, (const void *)a[2], 28);
     u32 mask = si[1];
-    if (mask & 1u) { sb->min = (i32)si[2]; sb->max = (i32)si[3]; } /* SIF_RANGE */
-    if (mask & 2u) { sb->page = (i32)si[4]; }                      /* SIF_PAGE */
-    if (mask & 4u) { sb->pos = (i32)si[5]; sb->track_pos = sb->pos; } /* SIF_POS */
+    if (mask & SIF_RANGE) { sb->min = (i32)si[2]; sb->max = (i32)si[3]; }
+    if (mask & SIF_PAGE) { sb->page = (i32)si[4]; }
+    if (mask & SIF_POS) { sb->pos = (i32)si[5]; sb->track_pos = sb->pos; }
     i32 max_pos = sb->max - (sb->page > 1 ? sb->page - 1 : 0);
     if (max_pos < sb->min) max_pos = sb->min;
     if (sb->pos < sb->min) sb->pos = sb->min;
@@ -768,10 +768,10 @@ u64 GetScrollInfo(u64 *a)
     if (!sb || !uok(a[2], 28, 1)) return 0;
     u32 *si = (u32 *)a[2];
     u32 mask = si[1];
-    if (mask & 1u) { si[2] = (u32)sb->min; si[3] = (u32)sb->max; }
-    if (mask & 2u) { si[4] = (u32)sb->page; }
-    if (mask & 4u) { si[5] = (u32)sb->pos; }
-    if (mask & 16u) { si[6] = (u32)sb->track_pos; }
+    if (mask & SIF_RANGE) { si[2] = (u32)sb->min; si[3] = (u32)sb->max; }
+    if (mask & SIF_PAGE) { si[4] = (u32)sb->page; }
+    if (mask & SIF_POS) { si[5] = (u32)sb->pos; }
+    if (mask & SIF_TRACKPOS) { si[6] = (u32)sb->track_pos; }
     return 1;
 }
 
@@ -880,7 +880,7 @@ u64 CheckRadioButton(u64 *a)
         }
     }
     for (int i = 0; i < n; i++) {
-        u64 sm[4] = { hs[i], 0x00F1 /* BM_SETCHECK */, chk[i], 0 };
+        u64 sm[4] = { hs[i], BM_SETCHECK, chk[i], 0 };
         send_message(sm, 1);
     }
     return 1;
@@ -923,10 +923,10 @@ static void draw_edge_rect(Target *t, Rect r, u32 edge, u32 flags,
                            i32 *dl_out, i32 *dt_out, i32 *dr_out, i32 *db_out)
 {
     i32 dl = 0, dt = 0, dr = 0, db = 0;
-    u32 sides = flags & 0x0Fu;              /* BF_LEFT|BF_TOP|BF_RIGHT|BF_BOTTOM */
-    int soft = (flags & 0x1000u) != 0;      /* BF_SOFT */
-    int flat = (flags & 0x4000u) != 0;      /* BF_FLAT */
-    int mono = (flags & 0x8000u) != 0;      /* BF_MONO */
+    u32 sides = flags & (BF_LEFT | BF_TOP | BF_RIGHT | BF_BOTTOM);
+    int soft = (flags & BF_SOFT) != 0;
+    int flat = (flags & BF_FLAT) != 0;
+    int mono = (flags & BF_MONO) != 0;
     u32 hi = g_syscolor[20], lt = g_syscolor[22], face = g_syscolor[15];
     u32 sh = g_syscolor[16], dk = g_syscolor[21];
 
@@ -945,16 +945,16 @@ static void draw_edge_rect(Target *t, Rect r, u32 edge, u32 flags,
             if (bits & 1u) { tl = soft ? lt : hi; br = sh; }
             else           { tl = soft ? sh : dk; br = lt; }
         }
-        if (sides & 2u) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x1, r.y0 + 1), tl);
-        if (sides & 1u) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x0 + 1, r.y1), tl);
-        if (sides & 8u) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y1 - 1, r.x1, r.y1), br);
-        if (sides & 4u) gfx_fill(&t->s, &t->clip, rect(r.x1 - 1, r.y0, r.x1, r.y1), br);
-        if (sides & 2u) { r.y0++; dt++; }
-        if (sides & 1u) { r.x0++; dl++; }
-        if (sides & 8u) { r.y1--; db++; }
-        if (sides & 4u) { r.x1--; dr++; }
+        if (sides & BF_TOP) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x1, r.y0 + 1), tl);
+        if (sides & BF_LEFT) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x0 + 1, r.y1), tl);
+        if (sides & BF_BOTTOM) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y1 - 1, r.x1, r.y1), br);
+        if (sides & BF_RIGHT) gfx_fill(&t->s, &t->clip, rect(r.x1 - 1, r.y0, r.x1, r.y1), br);
+        if (sides & BF_TOP) { r.y0++; dt++; }
+        if (sides & BF_LEFT) { r.x0++; dl++; }
+        if (sides & BF_BOTTOM) { r.y1--; db++; }
+        if (sides & BF_RIGHT) { r.x1--; dr++; }
     }
-    if ((flags & 0x0800u) && !rect_empty(r))    /* BF_MIDDLE */
+    if ((flags & BF_MIDDLE) && !rect_empty(r))
         gfx_fill(&t->s, &t->clip, r, face);
     if (dl_out) *dl_out = dl;
     if (dt_out) *dt_out = dt;
@@ -972,7 +972,7 @@ u64 DrawEdge(u64 *a)
     Rect dr = trect_of(dc, &t, rc);
     i32 dl = 0, dt = 0, dr_in = 0, db = 0;
     draw_edge_rect(&t, dr, edge, flags, &dl, &dt, &dr_in, &db);
-    if (flags & 0x2000u) {                  /* BF_ADJUST */
+    if (flags & BF_ADJUST) {
         rc.x0 += dl; rc.y0 += dt; rc.x1 -= dr_in; rc.y1 -= db;
         if (!put_rect(a[1], rc)) return fail(ERROR_NOACCESS);
     }
@@ -989,68 +989,68 @@ u64 DrawFrameControl(u64 *a)
     u32 type = (u32)a[2], state = (u32)a[3];
     Rect r = trect_of(dc, &t, rc);
     if (rect_empty(r)) return 1;
-    int inactive = (state & 0x0100u) != 0;  /* DFCS_INACTIVE */
-    int pushed   = (state & 0x0200u) != 0;  /* DFCS_PUSHED */
-    int checked  = (state & 0x0400u) != 0;  /* DFCS_CHECKED */
-    u32 eflags   = 0x0Fu | ((state & 0x4000u) ? 0x4000u : 0u) | ((state & 0x8000u) ? 0x8000u : 0u);
+    int inactive = (state & DFCS_INACTIVE) != 0;
+    int pushed   = (state & DFCS_PUSHED) != 0;
+    int checked  = (state & DFCS_CHECKED) != 0;
+    u32 eflags   = (BF_LEFT | BF_TOP | BF_RIGHT | BF_BOTTOM) | ((state & DFCS_FLAT) ? BF_FLAT : 0u) | ((state & DFCS_MONO) ? BF_MONO : 0u);
     u32 fg = inactive ? 0x6C7086 : 0x000000;
     i32 cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
     i32 w = r.x1 - r.x0, h = r.y1 - r.y0;
     i32 d = (w < h ? w : h) / 4;
     if (d < 2) d = 2;
 
-    if (type == 4u) {                       /* DFC_BUTTON */
+    if (type == DFC_BUTTON) {
         u32 sub = state & 0x1Fu;
-        if (sub == 0x10u) {                 /* DFCS_BUTTONPUSH */
+        if (sub == DFCS_BUTTONPUSH) {
             gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
-            draw_edge_rect(&t, r, pushed ? 0x0Au : 0x05u, eflags, NULL, NULL, NULL, NULL);
-        } else if (sub == 0x04u || sub == 0x02u) { /* DFCS_BUTTONRADIO */
+            draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
+        } else if (sub == DFCS_BUTTONRADIO || sub == DFCS_BUTTONRADIOMASK) {
             gfx_ellipse(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[15] : 0xFFFFFF, 1, 0x5C5F77, 1);
             if (checked && w > 6 && h > 6)
                 gfx_ellipse(&t.s, &t.clip, rect_grow(r, -3), fg, 1, 0, 0);
         } else {                            /* DFCS_BUTTONCHECK / 3STATE */
             gfx_fill(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[15] : 0xFFFFFF);
-            draw_edge_rect(&t, r, 0x0Au /* EDGE_SUNKEN */, eflags, NULL, NULL, NULL, NULL);
+            draw_edge_rect(&t, r, EDGE_SUNKEN, eflags, NULL, NULL, NULL, NULL);
             if (checked) {
                 gfx_line(&t.s, &t.clip, r.x0 + 3, cy, cx - 1, r.y1 - 4, 2, fg);
                 gfx_line(&t.s, &t.clip, cx - 1, r.y1 - 4, r.x1 - 4, r.y0 + 3, 2, fg);
             }
         }
-    } else if (type == 3u) {                /* DFC_SCROLL */
+    } else if (type == DFC_SCROLL) {
         gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
-        draw_edge_rect(&t, r, pushed ? 0x0Au : 0x05u, eflags, NULL, NULL, NULL, NULL);
+        draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
         u32 sub = state & 0x1Fu;
         i32 ox = pushed ? 1 : 0, oy = pushed ? 1 : 0;
-        if (sub == 0u) {                    /* DFCS_SCROLLUP */
+        if (sub == DFCS_SCROLLUP) {
             gfx_line(&t.s, &t.clip, cx - d + ox, cy + d / 2 + oy, cx + ox, cy - d / 2 + oy, 1, fg);
             gfx_line(&t.s, &t.clip, cx + ox, cy - d / 2 + oy, cx + d + ox, cy + d / 2 + oy, 1, fg);
-        } else if (sub == 1u) {             /* DFCS_SCROLLDOWN */
+        } else if (sub == DFCS_SCROLLDOWN) {
             gfx_line(&t.s, &t.clip, cx - d + ox, cy - d / 2 + oy, cx + ox, cy + d / 2 + oy, 1, fg);
             gfx_line(&t.s, &t.clip, cx + ox, cy + d / 2 + oy, cx + d + ox, cy - d / 2 + oy, 1, fg);
-        } else if (sub == 2u) {             /* DFCS_SCROLLLEFT */
+        } else if (sub == DFCS_SCROLLLEFT) {
             gfx_line(&t.s, &t.clip, cx + d / 2 + ox, cy - d + oy, cx - d / 2 + ox, cy + oy, 1, fg);
             gfx_line(&t.s, &t.clip, cx - d / 2 + ox, cy + oy, cx + d / 2 + ox, cy + d + oy, 1, fg);
-        } else if (sub == 3u) {             /* DFCS_SCROLLRIGHT */
+        } else if (sub == DFCS_SCROLLRIGHT) {
             gfx_line(&t.s, &t.clip, cx - d / 2 + ox, cy - d + oy, cx + d / 2 + ox, cy + oy, 1, fg);
             gfx_line(&t.s, &t.clip, cx + d / 2 + ox, cy + oy, cx - d / 2 + ox, cy + d + oy, 1, fg);
         }
-    } else if (type == 1u) {                /* DFC_CAPTION */
+    } else if (type == DFC_CAPTION) {
         gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
-        draw_edge_rect(&t, r, pushed ? 0x0Au : 0x05u, eflags, NULL, NULL, NULL, NULL);
+        draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
         u32 sub = state & 0x0Fu;
-        if (sub == 0u) {                    /* DFCS_CAPTIONCLOSE */
+        if (sub == DFCS_CAPTIONCLOSE) {
             gfx_line(&t.s, &t.clip, cx - d, cy - d, cx + d, cy + d, 1, fg);
             gfx_line(&t.s, &t.clip, cx + d, cy - d, cx - d, cy + d, 1, fg);
-        } else if (sub == 1u) {             /* DFCS_CAPTIONMIN */
+        } else if (sub == DFCS_CAPTIONMIN) {
             gfx_fill(&t.s, &t.clip, rect(cx - d, cy + d - 1, cx + d + 1, cy + d + 1), fg);
-        } else if (sub == 2u || sub == 3u) {/* DFCS_CAPTIONMAX / RESTORE */
+        } else if (sub == DFCS_CAPTIONMAX || sub == DFCS_CAPTIONRESTORE) {
             gfx_frame(&t.s, &t.clip, rect(cx - d, cy - d, cx + d + 1, cy + d + 1), fg);
         }
     } else {
         gfx_fill(&t.s, &t.clip, r, g_syscolor[15]);
-        draw_edge_rect(&t, r, pushed ? 0x0Au : 0x05u, eflags, NULL, NULL, NULL, NULL);
+        draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
     }
-    if (state & 0x2000u) {                  /* DFCS_ADJUSTRECT */
+    if (state & DFCS_ADJUSTRECT) {
         rc = rect_grow(rc, -2);
         if (!put_rect(a[1], rc)) return fail(ERROR_NOACCESS);
     }
@@ -1154,7 +1154,7 @@ u64 ScrollWindowEx(u64 *a)
     if (!rect_empty(upd)) invalidate(w, upd, 1);
     if (a[6]) put_rect(a[6], upd);
     if (a[5]) {
-        Obj *o = obj_get(a[5], OBJ_RGN);
+        Obj *o = obj_get(a[5], GOBJ_RGN);
         if (o) rgn_set_rect(o, upd);
     }
     return 2;                               /* SIMPLEREGION */
@@ -1318,9 +1318,9 @@ u64 EnumDisplaySettingsA(u64 *a)           /* DEVMODEA = 156 bytes */
 u64 DwmGetCompositionTimingInfo(u64 *a)
 {
     u64 p = a[1];
-    if (!p || !uok(p, 4, 0)) return 0x80070057ull; /* E_INVALIDARG */
+    if (!p || !uok(p, 4, 0)) return E_INVALIDARG;
     u32 cb = *(const u32 *)p;
-    if (cb < 292u || !uok(p, 292, 1)) return 0x80070057ull;
+    if (cb < 292u || !uok(p, 292, 1)) return E_INVALIDARG;
     u32 hz = gpudev_display()->hz();
     if (!hz) hz = 60u;
     u64 period = (1000000ull + (u64)hz / 2ull) / (u64)hz; /* QPC freq = 1 MHz */
@@ -1343,7 +1343,7 @@ u64 DwmGetCompositionTimingInfo(u64 *a)
     *(u32 *)(ti + 64) = (u32)cref;         /* cDXPresent */
     memcpy(ti + 68, &cref, 8);             /* cRefreshFrame */
     memcpy((void *)p, ti, sizeof ti);
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 GetGUIThreadInfo(u64 *a)               /* (idThread, GUITHREADINFO * = 72 B on x64) */
@@ -1492,17 +1492,17 @@ u32 win_vk_to_scancode(u32 vk)
 static u32 scancode_to_vk(u32 sc, int ex)
 {
     if (!ex) {
-        if (sc == 0x002A || sc == 0x0036) return 0x10; /* VK_SHIFT */
-        if (sc == 0x001D || sc == 0xE01D) return 0x11; /* VK_CONTROL */
-        if (sc == 0x0038 || sc == 0xE038) return 0x12; /* VK_MENU */
+        if (sc == 0x002A || sc == 0x0036) return VK_SHIFT;
+        if (sc == 0x001D || sc == 0xE01D) return VK_CONTROL;
+        if (sc == 0x0038 || sc == 0xE038) return VK_MENU;
         sc &= 0xFFu;
     } else {
-        if (sc == 0x002A) return 0xA0; /* VK_LSHIFT */
-        if (sc == 0x0036) return 0xA1; /* VK_RSHIFT */
-        if (sc == 0x001D) return 0xA2; /* VK_LCONTROL */
-        if (sc == 0xE01D) return 0xA3; /* VK_RCONTROL */
-        if (sc == 0x0038) return 0xA4; /* VK_LMENU */
-        if (sc == 0xE038) return 0xA5; /* VK_RMENU */
+        if (sc == 0x002A) return VK_LSHIFT;
+        if (sc == 0x0036) return VK_RSHIFT;
+        if (sc == 0x001D) return VK_LCONTROL;
+        if (sc == 0xE01D) return VK_RCONTROL;
+        if (sc == 0x0038) return VK_LMENU;
+        if (sc == 0xE038) return VK_RMENU;
     }
     for (usize i = 0; i < sizeof s_vk_sc / sizeof s_vk_sc[0]; i++)
         if (s_vk_sc[i].sc == sc) return s_vk_sc[i].vk;
@@ -1512,18 +1512,18 @@ static u32 scancode_to_vk(u32 sc, int ex)
 static u64 map_virtual_key(u32 code, u32 map_type)
 {
     switch (map_type) {
-    case 0: /* MAPVK_VK_TO_VSC */
+    case MAPVK_VK_TO_VSC:
         return win_vk_to_scancode(code) & 0xFFu;
-    case 1: /* MAPVK_VSC_TO_VK */
+    case MAPVK_VSC_TO_VK:
         return scancode_to_vk(code, 0);
-    case 2: { /* MAPVK_VK_TO_CHAR (unshifted uppercase ASCII) */
+    case MAPVK_VK_TO_CHAR: { /* unshifted uppercase ASCII */
         char ch = vk_to_ascii_us(code, 0);
         if (ch >= 'a' && ch <= 'z') ch -= 32;
         return (u8)ch;
     }
-    case 3: /* MAPVK_VSC_TO_VK_EX */
+    case MAPVK_VSC_TO_VK_EX:
         return scancode_to_vk(code, 1);
-    case 4: /* MAPVK_VK_TO_VSC_EX */
+    case MAPVK_VK_TO_VSC_EX:
         return win_vk_to_scancode(code);
     }
     return 0;
@@ -1545,7 +1545,7 @@ u64 RegisterRawInputDevices(u64 *a) /* (pRawInputDevices, uiNumDevices, cbSize) 
         u32 flags = *(const u32 *)(d + 4);
         u64 target = *(const u64 *)(d + 8);
         if (page == 1 && usage == 2) {          /* HID Generic Desktop Mouse */
-            if (flags & 1u /* RIDEV_REMOVE */) {
+            if (flags & RIDEV_REMOVE) {
                 gp->raw_mouse_en = 0;
                 gp->raw_mouse_hwnd = 0;
             } else {
@@ -1566,7 +1566,7 @@ u64 GetRawInputData(u64 *a) /* (hRawInput, uiCommand, pData, pcbSize, cbSizeHead
     u32 seq = (u32)(h - 0x70000ull);
     const RawEv *re = &gp->raw[seq % MAX_RAW];
     if (re->seq != seq) return 0xFFFFFFFFu;
-    u32 need = (cmd == 0x10000005u /* RID_HEADER */) ? 24u : 48u;
+    u32 need = (cmd == RID_HEADER) ? 24u : 48u;
     if (!a[2]) {
         *(u32 *)a[3] = need;
         return 0;
@@ -1606,7 +1606,7 @@ u64 GetRawInputDeviceList(u64 *a) /* (pRawInputDeviceList, puiNumDevices, cbSize
     u32 cap = *(const u32 *)a[1];
     if (cap < 2) {
         *(u32 *)a[1] = 2;
-        w32_set_err(122 /* ERROR_INSUFFICIENT_BUFFER */);
+        w32_set_err(ERROR_INSUFFICIENT_BUFFER);
         return 0xFFFFFFFFu;
     }
     if (!uok(a[0], 2ull * cb, 1)) return 0xFFFFFFFFu;
@@ -1625,7 +1625,7 @@ u64 GetRawInputDeviceInfoW(u64 *a) /* (hDevice, uiCommand, pData, pcbSize) */
     u64 hdev = a[0];
     u32 cmd = (u32)a[1];
     if ((hdev != 1 && hdev != 2) || !a[3] || !uok(a[3], 4, 1)) return 0xFFFFFFFFu;
-    if (cmd == 0x20000007u /* RIDI_DEVICENAME */) {
+    if (cmd == RIDI_DEVICENAME) {
         const char *name = (hdev == 1)
             ? "\\\\?\\ROOT#MOUSE#0000#{378de44c-56ef-11d1-bc8c-00a0c91405dd}"
             : "\\\\?\\ROOT#KEYBOARD#0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
@@ -1645,7 +1645,7 @@ u64 GetRawInputDeviceInfoW(u64 *a) /* (hDevice, uiCommand, pData, pcbSize) */
         *(u32 *)a[3] = chars;
         return chars;
     }
-    if (cmd == 0x2000000Bu /* RIDI_DEVICEINFO */) {
+    if (cmd == RIDI_DEVICEINFO) {
         if (!a[2]) {
             *(u32 *)a[3] = 32;
             return 0;
@@ -1676,7 +1676,7 @@ u64 GetRawInputDeviceInfoW(u64 *a) /* (hDevice, uiCommand, pData, pcbSize) */
         *(u32 *)a[3] = 32;
         return 32;
     }
-    if (cmd == 0x20000005u /* RIDI_PREPARSEDDATA */) {
+    if (cmd == RIDI_PREPARSEDDATA) {
         *(u32 *)a[3] = 0;
         return 0;
     }
@@ -1897,7 +1897,7 @@ static u64 ui_dialog_input(u64 h, u32 kind, i64 p1, i64 p2)
     WmEvent e;
     Window *w = ui_dialog_get(h);
     if (!w) return fail(ERROR_INVALID_WINDOW_HANDLE);
-    if (!ui_dialog_allowed(w) || (g_proc && g_proc->tx_id && w->owner != g_proc)) return fail(5 /* ERROR_ACCESS_DENIED */);
+    if (!ui_dialog_allowed(w) || (g_proc && g_proc->tx_id && w->owner != g_proc)) return fail(ERROR_ACCESS_DENIED);
     memset(&e, 0, sizeof e);
     e.injected = 1;
     if (kind == UI_IN_CLICK || kind == UI_IN_DBLCLICK) {
@@ -1981,7 +1981,7 @@ static usize ui_tree_serialize(u32 flags, char *dst, usize cap)
             i32 cw = c->child_rc.x1 - c->child_rc.x0;
             i32 ch = c->child_rc.y1 - c->child_rc.y0;
             const char *ctext = c->text;
-            if (c->builtin_ctrl == CTRL_EDIT && (c->style & 0x0020u /* ES_PASSWORD */))
+            if (c->builtin_ctrl == CTRL_EDIT && (c->style & ES_PASSWORD))
                 ctext = "****";
             else if (c->builtin_ctrl == CTRL_EDIT && c->ctrl_pages)
                 ctext = ((const EditState *)c->ctrl_pages)->buf;
@@ -2115,9 +2115,9 @@ u64 PetraUiSendInput(u64 *a)
         int cid = (int)target_h;
         u32 len = (u32)p2;
         if (g_proc && g_proc->tx_id != 0)
-            return fail(5 /* ERROR_ACCESS_DENIED */);
+            return fail(ERROR_ACCESS_DENIED);
         if (!g_agent_ui_enabled && !dev_allow_hw())
-            return fail(5 /* ERROR_ACCESS_DENIED */);
+            return fail(ERROR_ACCESS_DENIED);
         if (!con_is_open(cid) || len == 0 || len > 1024u || !uok((u64)p1, len, 0))
             return fail(ERROR_INVALID_PARAMETER);
         dev_note_inject();
@@ -2135,9 +2135,9 @@ u64 PetraUiSendInput(u64 *a)
     /* Strict UIPI: never allow synthetic automation against privileged/system windows,
        and never let a sandboxed tx process drive another process's window. */
     if (ui_win_is_privileged(w))
-        return fail(5 /* ERROR_ACCESS_DENIED */);
+        return fail(ERROR_ACCESS_DENIED);
     if (w->owner != g_proc && ((g_proc && g_proc->tx_id != 0) || !ui_caller_may_cross_proc()))
-        return fail(5 /* ERROR_ACCESS_DENIED */);
+        return fail(ERROR_ACCESS_DENIED);
 
     GuiProc *tgp = (GuiProc *)w->owner->gui_state;
     if (!tgp) return fail(ERROR_INVALID_WINDOW_HANDLE);
@@ -2185,7 +2185,7 @@ u64 PetraUiSendInput(u64 *a)
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
-        post_tid(tgp, dst->tid, dh, (dst->cls_style & 0x0008u /* CS_DBLCLKS */) || dst->builtin_ctrl == CTRL_LISTBOX ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, (dst->cls_style & CS_DBLCLKS) || dst->builtin_ctrl == CTRL_LISTBOX ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_CLOSE:
@@ -2194,7 +2194,7 @@ u64 PetraUiSendInput(u64 *a)
     case UI_IN_RCLICK:
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
         post_tid(tgp, dst->tid, dh, WM_RBUTTONDOWN, 2u, lp, 0, Q_BACK);
-        post_tid(tgp, dst->tid, dh, 0x205u /* WM_RBUTTONUP */, 0, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_RBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_KEYDOWN:
         post_tid(tgp, dst->tid, dh, WM_KEYDOWN, (u64)(u8)p1, 1ull, (u8)p2, Q_BACK);
@@ -2209,7 +2209,7 @@ u64 PetraUiSendInput(u64 *a)
         post_tid(tgp, dst->tid, dh, WM_KEYUP, (u64)(u8)p1, 0xC0000001ull, 0, Q_BACK | Q_HW);
         break;
     case UI_IN_CHAR:
-        post_tid(tgp, dst->tid, dh, 0x102u /* WM_CHAR */, (u64)(u32)p1, 1ull, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_CHAR, (u64)(u32)p1, 1ull, 0, Q_BACK);
         break;
     default:
         return fail(ERROR_INVALID_PARAMETER);

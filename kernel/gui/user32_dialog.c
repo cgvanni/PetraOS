@@ -121,14 +121,14 @@ u64 SendDlgItemMessageW(u64 *a)
 
 u64 CheckDlgButton(u64 *a)
 {
-    u64 sm[5] = { a[0], a[1], 0x00F1 /* BM_SETCHECK */, a[2], 0 };
+    u64 sm[5] = { a[0], a[1], BM_SETCHECK, a[2], 0 };
     SendDlgItemMessageW(sm);
     return 1;
 }
 
 u64 IsDlgButtonChecked(u64 *a)
 {
-    u64 sm[5] = { a[0], a[1], 0x00F0 /* BM_GETCHECK */, 0, 0 };
+    u64 sm[5] = { a[0], a[1], BM_GETCHECK, 0, 0 };
     return SendDlgItemMessageW(sm);
 }
 
@@ -166,20 +166,20 @@ static u64 is_dialog_msg(u64 *a, int wide)
     u32 msg = (u32)m[1];
     if (msg == WM_KEYDOWN) {
         u32 vk = (u32)m[2];
-        if (vk == 0x09) {                   /* VK_TAB */
-            u64 nt[3] = { a[0], GetFocus(a), g_keydown[0x10] ? 1 : 0 };
+        if (vk == VK_TAB) {
+            u64 nt[3] = { a[0], GetFocus(a), g_keydown[VK_SHIFT] ? 1 : 0 };
             u64 next = GetNextDlgTabItem(nt);
             if (next) { u64 sf[1] = { next }; SetFocus(sf); }
             return 1;
         }
-        if (vk == 0x1B) {                   /* VK_ESCAPE -> IDCANCEL */
-            win_call_proc(dlg, WM_COMMAND, 2 /* IDCANCEL */, 0, wide);
+        if (vk == VK_ESCAPE) {
+            win_call_proc(dlg, WM_COMMAND, IDCANCEL, 0, wide);
             return 1;
         }
-        if (vk == 0x0D) {                   /* VK_RETURN -> IDOK unless multiline EDIT */
-            int multi_edit = mw && mw->builtin_ctrl == CTRL_EDIT && (mw->style & 0x0004u);
+        if (vk == VK_RETURN) {              /* IDOK unless multiline EDIT */
+            int multi_edit = mw && mw->builtin_ctrl == CTRL_EDIT && (mw->style & ES_MULTILINE);
             if (!multi_edit) {
-                win_call_proc(dlg, WM_COMMAND, 1 /* IDOK */, 0, wide);
+                win_call_proc(dlg, WM_COMMAND, IDOK, 0, wide);
                 return 1;
             }
         }
@@ -388,7 +388,7 @@ static u64 create_dlg_param(u64 *a, int wide, int force_show)
     int is_name = tmpl_id >= 0x10000;
     char name[64] = "";
     if (is_name && w32_ucopy(tmpl_id, wide, name, sizeof name) < 0) return 0;
-    if (!pe_find_rsrc(hinst, 5u /* RT_DIALOG */, is_name, name, (u32)tmpl_id, &data_va, &data_sz))
+    if (!pe_find_rsrc(hinst, RT_DIALOG, is_name, name, (u32)tmpl_id, &data_va, &data_sz))
         return 0;
     return dlg_create_from_template(hinst, data_va, a[2], a[3], a[4], force_show);
 }

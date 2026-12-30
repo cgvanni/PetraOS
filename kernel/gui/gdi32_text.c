@@ -318,7 +318,7 @@ static void win_log_text(DC *dc, const Target *t, Rect r, const char *s, i32 n)
     if (!l) return;
     const Win *w = dc_win(dc);
     r = rect_move(r, -t->ox, -t->oy);
-    if (w && w->builtin_ctrl == CTRL_EDIT && (w->style & 0x0020u /* ES_PASSWORD */)) text_log_put(l, r, "****", 4);
+    if (w && w->builtin_ctrl == CTRL_EDIT && (w->style & ES_PASSWORD)) text_log_put(l, r, "****", 4);
     else text_log_put(l, r, s, n);
 }
 
@@ -359,10 +359,10 @@ u64 text_out_ex(u64 hdc, i32 x, i32 y, u64 p, i32 n, int wide, const Rect *clip_
     const Font *f = font_of(dc->font);
     i64 bg = dc->opaque ? (i64)dc->bk : -1;
     /* Apply vertical & horizontal SetTextAlign (Qt5 uses TA_BASELINE=0x18 for glyph DIBs!). */
-    u32 va = dc->text_align & 0x18u;
-    if (va == 0x18u)      y -= f->ascent;               /* TA_BASELINE */
-    else if (va == 0x08u) y -= f->height;               /* TA_BOTTOM   */
-    u32 ha = dc->text_align & 0x06u;
+    u32 va = dc->text_align & TA_BASELINE;
+    if (va == TA_BASELINE)      y -= f->ascent;
+    else if (va == TA_BOTTOM)   y -= f->height;
+    u32 ha = dc->text_align & TA_CENTER;
     i32 total_w = 0;
     if (!wide) {
         total_w = gfx_text_w(f, (const char *)p, n);
@@ -374,10 +374,10 @@ u64 text_out_ex(u64 hdc, i32 x, i32 y, u64 p, i32 n, int wide, const Rect *clip_
             total_w += gfx_cp_w(f, cp);
         }
     }
-    if (ha == 0x02u)      x -= total_w;                 /* TA_RIGHT    */
-    else if (ha == 0x06u) x -= total_w / 2;             /* TA_CENTER   */
+    if (ha == TA_RIGHT)      x -= total_w;
+    else if (ha == TA_CENTER) x -= total_w / 2;
     Rect clip = clip_rc ? rect_and(t.clip, trect_of(dc, &t, *clip_rc)) : t.clip;
-    int pdy = (opts & 0x2000u) != 0;                    /* ETO_PDY: pairs of (dx, dy) */
+    int pdy = (opts & ETO_PDY) != 0;                    /* ETO_PDY: pairs of (dx, dy) */
     if (lpDx && uok(lpDx, (u64)n * (pdy ? 8ull : 4ull), 0)) {
         const i32 *dx = (const i32 *)lpDx;
         i32 x0 = x, y0 = y, x1 = x, y1 = y;

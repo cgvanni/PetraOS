@@ -174,7 +174,7 @@ typedef struct DC {
     DCState saves[MAX_DC_SAVE];
 } DC;
 
-enum { OBJ_FREE, OBJ_PEN, OBJ_BRUSH, OBJ_FONT, OBJ_BITMAP, OBJ_RGN, OBJ_PALETTE };
+enum { GOBJ_FREE, GOBJ_PEN, GOBJ_BRUSH, GOBJ_FONT, GOBJ_BITMAP, GOBJ_RGN, GOBJ_PALETTE };
 typedef struct Obj {
     int         type, null, rgn_empty;      /* null: PS_NULL pen */
     u32         color;
@@ -534,7 +534,7 @@ static inline Obj *obj_get(u64 h, int type)        /* type 0 = any */
 
 static inline int pen_of(u64 h, u32 *color, i32 *width)    /* 0 = PS_NULL */
 {
-    Obj *o = obj_get(h, OBJ_PEN);
+    Obj *o = obj_get(h, GOBJ_PEN);
     *color = o ? o->color : h == STOCK(6) ? 0xFFFFFF : 0;
     *width = o ? o->width : 1;
     return o ? !o->null : h != STOCK(8);
@@ -542,7 +542,7 @@ static inline int pen_of(u64 h, u32 *color, i32 *width)    /* 0 = PS_NULL */
 
 static inline const Font *font_of(u64 h)
 {
-    Obj *o = obj_get(h, OBJ_FONT);
+    Obj *o = obj_get(h, GOBJ_FONT);
     return o ? o->font : &font_mono;
 }
 

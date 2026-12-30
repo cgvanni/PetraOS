@@ -94,7 +94,7 @@ static u64 load_string(u64 *a, int wide)
     i32 cap = (i32)a[3];
     u64 data_va = 0;
     u32 data_sz = 0;
-    if (!pe_find_rsrc(hinst, 6u /* RT_STRING */, 0, NULL, (uid >> 4) + 1u, &data_va, &data_sz))
+    if (!pe_find_rsrc(hinst, RT_STRING, 0, NULL, (uid >> 4) + 1u, &data_va, &data_sz))
         return 0;
     u32 idx = uid & 15u;
     u64 pos = 0;
@@ -292,8 +292,8 @@ u64 SetLayeredWindowAttributes(u64 *a)
     if (!(w->exstyle & WS_EX_LAYERED)) return fail(ERROR_INVALID_PARAMETER);
     u32 flags = (u32)a[3];
     w->wm->flags &= ~WF_ALPHA;
-    w->wm->alpha = (flags & 2u /* LWA_ALPHA */) ? (u8)a[2] : 255u;
-    w->wm->has_colorkey = (flags & 1u /* LWA_COLORKEY */) != 0;
+    w->wm->alpha = (flags & LWA_ALPHA) ? (u8)a[2] : 255u;
+    w->wm->has_colorkey = (flags & LWA_COLORKEY) != 0;
     w->wm->colorkey = rgb((u32)a[1]);
     wm_damage_all(w->wm);
     return 1;
@@ -308,7 +308,7 @@ static u64 update_layered_impl(u64 hwnd, u64 pptDst, u64 psize, u64 hdcSrc, u64 
 {
     Win *w = win_live(hwnd);
     if (!w || w->is_child || !w->wm) return fail(ERROR_INVALID_WINDOW_HANDLE);
-    if (!(w->exstyle & 0x00080000u /* WS_EX_LAYERED */)) return fail(ERROR_INVALID_PARAMETER);
+    if (!(w->exstyle & WS_EX_LAYERED)) return fail(ERROR_INVALID_PARAMETER);
 
     i32 dst_x = 0, dst_y = 0, has_dst = 0;
     i32 new_w = 0, new_h = 0, has_size = 0;
@@ -356,7 +356,7 @@ static u64 update_layered_impl(u64 hwnd, u64 pptDst, u64 psize, u64 hdcSrc, u64 
 
     Window *m = w->wm;
     i32 cur_w = m->r.x1 - m->r.x0, cur_h = m->r.y1 - m->r.y0;
-    if (has_size && (flags & 8u /* ULW_EX_NORESIZE */) && (new_w != cur_w || new_h != cur_h))
+    if (has_size && (flags & ULW_EX_NORESIZE) && (new_w != cur_w || new_h != cur_h))
         return fail(ERROR_INVALID_PARAMETER);
 
     if (has_dst) wm_move(m, dst_x, dst_y);
@@ -385,8 +385,8 @@ static u64 update_layered_impl(u64 hwnd, u64 pptDst, u64 psize, u64 hdcSrc, u64 
         i32 sx0 = tx_of(sdc, &src, src_x);
         i32 sy0 = ty_of(sdc, &src, src_y);
         Rect ur = has_dirty ? rect_and(dirty, rect(0, 0, dst.w, dst.h)) : rect(0, 0, dst.w, dst.h);
-        int use_alpha = (flags & 2u /* ULW_ALPHA */) != 0;
-        int use_key   = (flags & 1u /* ULW_COLORKEY */) != 0;
+        int use_alpha = (flags & ULW_ALPHA) != 0;
+        int use_key   = (flags & ULW_COLORKEY) != 0;
         u32 key = rgb(crKey);
 
         for (i32 y = ur.y0; y < ur.y1; y++) {
@@ -443,7 +443,7 @@ static u64 update_layered_impl(u64 hwnd, u64 pptDst, u64 psize, u64 hdcSrc, u64 
         w->erase = 0;
         if (gained_alpha || !has_dirty || (m->flags & WF_DECOR)) wm_damage_all(m);
         else wm_damage(m, ur);
-    } else if (pblend && (flags & 2u /* ULW_ALPHA */)) {
+    } else if (pblend && (flags & ULW_ALPHA)) {
         m->alpha = (u8)sca;
         wm_damage_all(m);
     }

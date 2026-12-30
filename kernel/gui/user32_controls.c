@@ -117,7 +117,7 @@ static void edit_paint(Win *w, u64 hdc)
     Rect inner = rect_and(t.clip, rect(r.x0 + 3, r.y0 + 3, r.x1 - 3, r.y1 - 3));
     if (rect_empty(inner)) { damage(&t, r); return; }
     const Font *f = &font_mono;
-    int pass = (w->style & 0x0020u) != 0;   /* ES_PASSWORD */
+    int pass = (w->style & ES_PASSWORD) != 0;
     u32 s0 = es->sel_start < es->sel_end ? es->sel_start : es->sel_end;
     u32 s1 = es->sel_start < es->sel_end ? es->sel_end : es->sel_start;
     i32 row = 0, col = 0;
@@ -211,18 +211,18 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         } else return 0;
         edit_ensure_caret(es, w);
         invalidate(w, win_client(w), 1);
-        notify_parent(w, 0x0300u /* EN_CHANGE */);
+        notify_parent(w, EN_CHANGE);
         return 0;
     }
     case WM_KEYDOWN: {
-        int shift = g_keydown[0x10] != 0;
+        int shift = g_keydown[VK_SHIFT] != 0;
         u32 old_c = es->caret;
         switch ((u32)wp) {
-        case 0x25: if (es->caret > 0) es->caret--; break;                                /* VK_LEFT */
-        case 0x27: if (es->caret < es->len) es->caret++; break;                          /* VK_RIGHT */
-        case 0x24: while (es->caret > 0 && es->buf[es->caret - 1] != '\n') es->caret--; break; /* VK_HOME */
-        case 0x23: while (es->caret < es->len && es->buf[es->caret] != '\n' && es->buf[es->caret] != '\r') es->caret++; break; /* VK_END */
-        case 0x26: {                                                                     /* VK_UP */
+        case VK_LEFT: if (es->caret > 0) es->caret--; break;
+        case VK_RIGHT: if (es->caret < es->len) es->caret++; break;
+        case VK_HOME: while (es->caret > 0 && es->buf[es->caret - 1] != '\n') es->caret--; break;
+        case VK_END: while (es->caret < es->len && es->buf[es->caret] != '\n' && es->buf[es->caret] != '\r') es->caret++; break;
+        case VK_UP: {
             u32 ls = es->caret; while (ls > 0 && es->buf[ls - 1] != '\n') ls--;
             u32 col = es->caret - ls;
             if (ls > 0) {
@@ -232,7 +232,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             }
             break;
         }
-        case 0x28: {                                                                     /* VK_DOWN */
+        case VK_DOWN: {
             u32 ls = es->caret; while (ls > 0 && es->buf[ls - 1] != '\n') ls--;
             u32 col = es->caret - ls;
             u32 le = es->caret; while (le < es->len && es->buf[le] != '\n') le++;
@@ -243,7 +243,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             }
             break;
         }
-        case 0x2E:                                                                       /* VK_DELETE */
+        case VK_DELETE:
             if (!es->readonly) {
                 if (es->sel_start != es->sel_end) edit_del_range(es, es->sel_start, es->sel_end);
                 else if (es->caret < es->len) {
@@ -252,7 +252,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 }
                 es->modified = 1;
                 invalidate(w, win_client(w), 1);
-                notify_parent(w, 0x0300u);
+                notify_parent(w, EN_CHANGE);
             }
             return 0;
         default: return 0;
@@ -271,7 +271,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 edit_del_range(es, a, b);
                 es->modified = 1;
                 invalidate(w, win_client(w), 1);
-                notify_parent(w, 0x0300u);
+                notify_parent(w, EN_CHANGE);
             }
         }
         return 0;
@@ -281,7 +281,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             edit_insert_str(es, (const char *)s_clip_text, s_clip_text_len);
             edit_ensure_caret(es, w);
             invalidate(w, win_client(w), 1);
-            notify_parent(w, 0x0300u);
+            notify_parent(w, EN_CHANGE);
         }
         return 0;
     case WM_CLEAR:
@@ -289,17 +289,17 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             edit_del_range(es, es->sel_start, es->sel_end);
             es->modified = 1;
             invalidate(w, win_client(w), 1);
-            notify_parent(w, 0x0300u);
+            notify_parent(w, EN_CHANGE);
         }
         return 0;
-    case 0x00B0: {                          /* EM_GETSEL */
+    case EM_GETSEL: {
         u32 a = es->sel_start < es->sel_end ? es->sel_start : es->sel_end;
         u32 b = es->sel_start < es->sel_end ? es->sel_end : es->sel_start;
         if (wp && uok(wp, 4, 1)) *(u32 *)wp = a;
         if (lp && uok(lp, 4, 1)) *(u32 *)lp = b;
         return (a & 0xFFFFu) | ((u64)(b & 0xFFFFu) << 16);
     }
-    case 0x00B1: {                          /* EM_SETSEL */
+    case EM_SETSEL: {
         i32 s = (i32)wp, e = (i32)lp;
         if (s == -1) { es->sel_start = es->sel_end = es->caret; }
         else {
@@ -312,13 +312,13 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         invalidate(w, win_client(w), 1);
         return 0;
     }
-    case 0x00B7: edit_ensure_caret(es, w); invalidate(w, win_client(w), 1); return 1; /* EM_SCROLLCARET */
-    case 0x00B8: return (u64)es->modified;  /* EM_GETMODIFY */
-    case 0x00B9: es->modified = (u32)wp != 0; return 0; /* EM_SETMODIFY */
-    case 0x00BA: return edit_line_count(es); /* EM_GETLINECOUNT */
-    case 0x00BB: return (u64)(i64)edit_line_index(es, (i32)wp); /* EM_LINEINDEX */
-    case 0x00C1: return edit_line_len(es, (i32)wp); /* EM_LINELENGTH */
-    case 0x00C2: {                          /* EM_REPLACESEL */
+    case EM_SCROLLCARET: edit_ensure_caret(es, w); invalidate(w, win_client(w), 1); return 1;
+    case EM_GETMODIFY: return (u64)es->modified;
+    case EM_SETMODIFY: es->modified = (u32)wp != 0; return 0;
+    case EM_GETLINECOUNT: return edit_line_count(es);
+    case EM_LINEINDEX: return (u64)(i64)edit_line_index(es, (i32)wp);
+    case EM_LINELENGTH: return edit_line_len(es, (i32)wp);
+    case EM_REPLACESEL: {
         char tmp[512];
         if (!lp) return 0;
         i64 k = w32_ucopy(lp, wide, tmp, sizeof tmp);
@@ -326,10 +326,10 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         edit_insert_str(es, tmp, (u32)k);
         edit_ensure_caret(es, w);
         invalidate(w, win_client(w), 1);
-        notify_parent(w, 0x0300u);
+        notify_parent(w, EN_CHANGE);
         return 0;
     }
-    case 0x00C4: {                          /* EM_GETLINE */
+    case EM_GETLINE: {
         if (!lp || !uok(lp, 2, 0)) return 0;
         u16 maxc = *(const u16 *)lp;
         i32 off = edit_line_index(es, (i32)wp);
@@ -341,13 +341,13 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         else memcpy((void *)lp, es->buf + off, llen);
         return llen;
     }
-    case 0x00CF:                            /* EM_SETREADONLY */
+    case EM_SETREADONLY:
         es->readonly = (u32)wp != 0;
-        if (es->readonly) w->style |= 0x0800u; else w->style &= ~0x0800u;
+        if (es->readonly) w->style |= ES_READONLY; else w->style &= ~ES_READONLY;
         invalidate(w, win_client(w), 1);
         return 1;
-    case 0x00CE: return (u64)(i64)es->scroll_y; /* EM_GETFIRSTVISIBLELINE */
-    case 0x00C5: case 0x00C6: case 0x00CD: return 0;
+    case EM_GETFIRSTVISIBLELINE: return (u64)(i64)es->scroll_y;
+    case EM_LIMITTEXT: case EM_CANUNDO: case EM_EMPTYUNDOBUFFER: return 0;
     }
     u64 da[4] = { h, msg, wp, lp };
     return def_window_proc(da, wide);
@@ -430,7 +430,7 @@ static void button_do_click(Win *w)
         w->btn_check = 1;
     }
     invalidate(w, win_client(w), 1);
-    notify_parent(w, 0 /* BN_CLICKED */);
+    notify_parent(w, BN_CLICKED);
 }
 
 static u64 ctrl_button_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
@@ -460,11 +460,11 @@ static u64 ctrl_button_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         return 0;
     }
     case WM_KEYDOWN:
-        if ((u32)wp == 0x20u) { button_do_click(w); return 0; }
+        if ((u32)wp == VK_SPACE) { button_do_click(w); return 0; }
         return 0;
-    case 0x00F0: return w->btn_check;       /* BM_GETCHECK */
-    case 0x00F1: w->btn_check = (u32)wp; invalidate(w, win_client(w), 1); return 0; /* BM_SETCHECK */
-    case 0x00F5: button_do_click(w); return 0; /* BM_CLICK */
+    case BM_GETCHECK: return w->btn_check;
+    case BM_SETCHECK: w->btn_check = (u32)wp; invalidate(w, win_client(w), 1); return 0;
+    case BM_CLICK: button_do_click(w); return 0;
     }
     u64 da[4] = { h, msg, wp, lp };
     return def_window_proc(da, wide);
@@ -538,18 +538,18 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         if (idx >= 0 && idx < (i32)ls->count) {
             ls->cursel = idx;
             invalidate(w, win_client(w), 1);
-            notify_parent(w, msg == WM_LBUTTONDBLCLK ? 2u /* LBN_DBLCLK */ : 1u /* LBN_SELCHANGE */);
+            notify_parent(w, msg == WM_LBUTTONDBLCLK ? LBN_DBLCLK : LBN_SELCHANGE);
         }
         return 0;
     }
-    case 0x0180: {                          /* LB_ADDSTRING */
+    case LB_ADDSTRING: {
         if (ls->count >= LIST_MAX || !lp) return ~0ull;
         if (w32_ucopy(lp, wide, ls->items[ls->count], sizeof ls->items[0]) == -1) return ~0ull;
         u32 idx = ls->count++;
         invalidate(w, win_client(w), 1);
         return idx;
     }
-    case 0x0181: {                          /* LB_INSERTSTRING */
+    case LB_INSERTSTRING: {
         if (ls->count >= LIST_MAX || !lp) return ~0ull;
         i32 idx = (i32)wp;
         if (idx < 0 || (u32)idx > ls->count) idx = (i32)ls->count;
@@ -560,7 +560,7 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         invalidate(w, win_client(w), 1);
         return (u64)idx;
     }
-    case 0x0182: {                          /* LB_DELETESTRING */
+    case LB_DELETESTRING: {
         u32 idx = (u32)wp;
         if (idx >= ls->count) return ~0ull;
         if (idx + 1 < ls->count)
@@ -571,8 +571,8 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         invalidate(w, win_client(w), 1);
         return ls->count;
     }
-    case 0x0184: ls->count = 0; ls->cursel = -1; ls->top_idx = 0; invalidate(w, win_client(w), 1); return 0; /* LB_RESETCONTENT */
-    case 0x0186: {                          /* LB_SETCURSEL */
+    case LB_RESETCONTENT: ls->count = 0; ls->cursel = -1; ls->top_idx = 0; invalidate(w, win_client(w), 1); return 0;
+    case LB_SETCURSEL: {
         i32 idx = (i32)wp;
         if (idx < 0) { ls->cursel = -1; invalidate(w, win_client(w), 1); return ~0ull; }
         if ((u32)idx >= ls->count) return ~0ull;
@@ -580,8 +580,8 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         invalidate(w, win_client(w), 1);
         return (u64)idx;
     }
-    case 0x0188: return (u64)(i64)ls->cursel; /* LB_GETCURSEL */
-    case 0x0189: {                          /* LB_GETTEXT */
+    case LB_GETCURSEL: return (u64)(i64)ls->cursel;
+    case LB_GETTEXT: {
         u32 idx = (u32)wp;
         if (idx >= ls->count || !lp) return ~0ull;
         u64 n = kstrlen(ls->items[idx]);
@@ -590,10 +590,10 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         else { memcpy((void *)lp, ls->items[idx], (usize)n + 1); }
         return n;
     }
-    case 0x018A: return (u32)wp < ls->count ? kstrlen(ls->items[(u32)wp]) : ~0ull; /* LB_GETTEXTLEN */
-    case 0x018B: return ls->count;          /* LB_GETCOUNT */
-    case 0x018E: return (u64)(i64)ls->top_idx; /* LB_GETTOPINDEX */
-    case 0x0197: if ((i32)wp >= 0 && (u32)wp < ls->count) { ls->top_idx = (i32)wp; invalidate(w, win_client(w), 1); } return 0;
+    case LB_GETTEXTLEN: return (u32)wp < ls->count ? kstrlen(ls->items[(u32)wp]) : ~0ull;
+    case LB_GETCOUNT: return ls->count;
+    case LB_GETTOPINDEX: return (u64)(i64)ls->top_idx;
+    case LB_SETTOPINDEX: if ((i32)wp >= 0 && (u32)wp < ls->count) { ls->top_idx = (i32)wp; invalidate(w, win_client(w), 1); } return 0;
     }
     u64 da[4] = { h, msg, wp, lp };
     return def_window_proc(da, wide);
@@ -602,7 +602,7 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 static u64 ctrl_scrollbar_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 {
     u64 h = hwnd_of(w);
-    int vert = (w->style & 1u) != 0;
+    int vert = (w->style & SBS_VERT) != 0;
     ScrollState *sb = &w->sb[vert ? 1 : 0];
     if (msg == WM_PAINT) {
         Rect rc; int ne;
@@ -659,7 +659,7 @@ u64 def_dlg_proc_impl(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         if (r) return w->dlg_msgresult;
     }
     if (msg == WM_CLOSE) {
-        if (w->is_dlg) { w->dlg_ended = 1; w->dlg_result = 2 /* IDCANCEL */; sched_wake(w->owner->gui_state); }
+        if (w->is_dlg) { w->dlg_ended = 1; w->dlg_result = IDCANCEL; sched_wake(w->owner->gui_state); }
         else win_destroy(w);
         return 0;
     }
