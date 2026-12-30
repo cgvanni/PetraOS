@@ -4,13 +4,34 @@
 
 - Hardened kernel memory below 4 GB so kernel code is read-only and kernel data
   cannot be executed, and turned on SMEP on CPUs that support it (including
-  across hot reloads).
+  across hot reloads). Verified on an AMD Radeon 780M PC and in QEMU.
 - Encrypted saved secrets and protected memory buffers using a per-installation
   key that programs cannot read directly, while continuing to read older
   unencrypted profiles from Brave and VS Code.
+- Implemented real byte-range file locking so two programs cannot overwrite the
+  same locked range in shared files (such as SQLite databases), releasing locks
+  automatically when handles close or programs exit.
+- Fixed data loss when a program exits without unmapping a modified
+  memory-mapped file larger than 16 MB; all dirty views are now written back on
+  exit.
+- Implemented real `.ini` file reading and writing so program settings stored in
+  `.ini` files are saved instead of lost.
+- Blocked renaming a parent folder that contains a privacy-protected subfolder
+  so folder protection cannot be stripped by moving an ancestor directory.
+- Fixed a hang when programs pass complex multi-wildcard patterns to Windows
+  filename matching.
+- Fixed Windows security identity and validation checks: named-pipe peer process
+  IDs now report the real process at the other end, well-known SID lookups
+  return the requested group instead of Everyone, privilege and authorization
+  checks no longer claim every access is granted, pipe impersonation reports
+  unsupported instead of succeeding, and certificate validity dates are now
+  checked against the current date.
 - Added real Ctrl+C / Ctrl+Break handler support for console programs so apps
   can catch interrupts and clean up before exiting, and wired `cmd.exe` to use
   it instead of a kernel special case.
+- Made VS Code's integrated terminal work out of the box by routing
+  `C:\Windows\System32\cmd.exe` (and `Sysnative`/`SysWOW64`) to PetraOS
+  `cmd.exe` and configuring it in `prep_baremetal.py --vscode`.
 - Added real thread suspension/resumption and alertable user-APC delivery.
 - Moved Windows security descriptor and access-list handling to real ring-3
   implementations in both 64-bit and 32-bit `ntdll.dll`.
@@ -18,7 +39,8 @@
   process mitigation policies as enabled.
 - Added real 32-bit C++ `dynamic_cast`, `typeid`, and exception handling for
   32-bit Windows programs.
-- Added logging of Win32 stub API calls (once per program and function in the boot log) and a `stubs` shell command to view them.
+- Added logging of Win32 stub API calls (once per program and function in the
+  boot log) and a `stubs` shell command to view them.
 
 ## PetraOS 0.6.0
 
