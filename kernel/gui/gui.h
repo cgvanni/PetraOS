@@ -344,8 +344,9 @@ Window *gui_filedlg_ui(int slot, u32 *serial, UiItemFn item, void *ctx);
 extern u32 g_ui_dialog_serial;
 
 /* ------------------------------------------------- user32_*.c, gdi32_*.c */
-/* The user32.dll and gdi32.dll exports implemented by these files. */
-#define USER32_LIST(X, XS) \
+/* The user32.dll and gdi32.dll exports implemented by these files.
+   X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
+#define USER32_LIST(X, XS, XSU) \
     X(RegisterClassA) X(RegisterClassExA) X(RegisterClassW) X(RegisterClassExW) \
     X(CreateWindowExA) X(CreateWindowExW) X(DestroyWindow) X(ShowWindow) X(UpdateWindow) \
     X(GetMessageA) X(GetMessageW) X(PeekMessageA) X(PeekMessageW) X(WaitMessage) X(TranslateMessage) \
@@ -357,10 +358,10 @@ extern u32 g_ui_dialog_serial;
     X(GetClientRect) X(GetWindowRect) X(SetWindowTextA) X(SetWindowTextW) X(GetWindowTextA) X(GetWindowTextW) \
     X(GetWindowTextLengthA) X(GetWindowTextLengthW) X(EnableWindow) X(BringWindowToTop) \
     X(GetWindowPlacement) X(SetWindowPlacement) X(GetPropW) X(SetPropW) X(RemovePropW) \
-    X(SetTimer) X(KillTimer) XS(LoadCursorA) XS(LoadCursorW) XS(LoadIconA) XS(LoadIconW) XS(LoadImageW) \
-    XS(SetCursor) XS(GetCursor) X(GetCursorInfo) XS(CreateCursor) X(GetIconInfo) XS(DrawIconEx) \
+    X(SetTimer) X(KillTimer) XSU(LoadCursorA) XSU(LoadCursorW) XSU(LoadIconA) XSU(LoadIconW) XSU(LoadImageW) \
+    XSU(SetCursor) XSU(GetCursor) X(GetCursorInfo) XSU(CreateCursor) X(GetIconInfo) XSU(DrawIconEx) \
     X(SetCursorPos) X(ShowCursor) X(ClipCursor) X(GetClipCursor) \
-    XS(DestroyCursor) XS(DestroyIcon) XS(CreateIconIndirect) XS(TrackMouseEvent) \
+    XSU(DestroyCursor) XSU(DestroyIcon) XSU(CreateIconIndirect) XSU(TrackMouseEvent) \
     X(GetSystemMetrics) X(GetSystemMetricsForDpi) X(GetDpiForWindow) X(IsProcessDPIAware) \
     X(GetSysColor) X(GetSysColorBrush) X(FillRect) \
     X(FrameRect) X(DrawTextA) X(DrawTextW) X(GetWindowLongPtrA) X(SetWindowLongPtrA) X(GetWindowLongPtrW) \
@@ -377,22 +378,22 @@ extern u32 g_ui_dialog_serial;
     X(SetScrollRange) X(GetScrollRange) X(ShowScrollBar) \
     X(AdjustWindowRect) X(AdjustWindowRectEx) X(MessageBoxA) X(MessageBoxW) X(SetFocus) \
     X(GetFocus) X(IsWindow) X(IsWindowVisible) X(IsWindowEnabled) X(IsIconic) X(IsZoomed) \
-    X(IsChild) XS(IsHungAppWindow) X(IsWindowUnicode) \
+    X(IsChild) XSU(IsHungAppWindow) X(IsWindowUnicode) \
     X(GetForegroundWindow) X(SetForegroundWindow) X(GetActiveWindow) X(GetDesktopWindow) \
     X(GetParent) X(SetParent) X(GetAncestor) X(GetWindow) X(GetWindowThreadProcessId) \
     X(WindowFromPoint) X(ChildWindowFromPointEx) X(FindWindowA) X(EnumWindows) X(EnumChildWindows) \
     X(RealGetWindowClassW) X(GetClassNameA) X(GetClassNameW) \
     X(GetClassLongPtrA) X(GetClassLongPtrW) X(SetClassLongPtrA) X(SetClassLongPtrW) \
-    X(GetClassInfoW) X(GetClassInfoExW) X(UnregisterClassW) X(GetUpdateRect) XS(SetWindowRgn) \
+    X(GetClassInfoW) X(GetClassInfoExW) X(UnregisterClassW) X(GetUpdateRect) XSU(SetWindowRgn) \
     X(SetLayeredWindowAttributes) X(UpdateLayeredWindow) X(UpdateLayeredWindowIndirect) \
-    XS(FlashWindowEx) XS(AttachThreadInput) X(GetQueueStatus) XS(GetMessageExtraInfo) \
-    X(PostThreadMessageW) XS(ChangeWindowMessageFilterEx) \
+    XSU(FlashWindowEx) XSU(AttachThreadInput) X(GetQueueStatus) XSU(GetMessageExtraInfo) \
+    X(PostThreadMessageW) XSU(ChangeWindowMessageFilterEx) \
     X(GetDoubleClickTime) X(GetCaretBlinkTime) \
-    XS(CreateCaret) XS(DestroyCaret) XS(ShowCaret) XS(HideCaret) XS(SetCaretPos) \
+    XSU(CreateCaret) XSU(DestroyCaret) XSU(ShowCaret) XSU(HideCaret) XSU(SetCaretPos) \
     X(OpenClipboard) X(CloseClipboard) X(EmptyClipboard) X(GetClipboardData) X(SetClipboardData) \
     X(IsClipboardFormatAvailable) X(EnumClipboardFormats) X(CountClipboardFormats) X(GetClipboardOwner) \
     X(RegisterClipboardFormatA) X(RegisterClipboardFormatW) \
-    X(GetClipboardFormatNameA) X(GetClipboardFormatNameW) XS(SetClipboardViewer) XS(ChangeClipboardChain) \
+    X(GetClipboardFormatNameA) X(GetClipboardFormatNameW) XSU(SetClipboardViewer) XSU(ChangeClipboardChain) \
     X(GetDlgCtrlID) X(GetDlgItem) X(SetDlgItemTextA) X(SetDlgItemTextW) \
     X(GetDlgItemTextA) X(GetDlgItemTextW) X(SetDlgItemInt) X(GetDlgItemInt) \
     X(SendDlgItemMessageA) X(SendDlgItemMessageW) X(CheckDlgButton) X(IsDlgButtonChecked) \
@@ -400,54 +401,54 @@ extern u32 g_ui_dialog_serial;
     X(DialogBoxParamA) X(DialogBoxParamW) X(DialogBoxIndirectParamA) X(DialogBoxIndirectParamW) \
     X(CreateDialogParamA) X(CreateDialogParamW) X(CreateDialogIndirectParamA) X(CreateDialogIndirectParamW) \
     X(EndDialog) X(GetDialogBaseUnits) \
-    XS(GetMenu) XS(SetMenu) XS(CreateMenu) XS(CreatePopupMenu) XS(DestroyMenu) XS(DrawMenuBar) \
-    XS(GetSystemMenu) XS(EnableMenuItem) XS(AppendMenuW) XS(InsertMenuW) XS(ModifyMenuW) XS(RemoveMenu) \
-    XS(GetMenuItemInfoW) XS(SetMenuItemInfoW) XS(TrackPopupMenu) XS(TrackPopupMenuEx) \
-    XS(SetWindowDisplayAffinity) \
+    XSU(GetMenu) XSU(SetMenu) XSU(CreateMenu) XSU(CreatePopupMenu) XSU(DestroyMenu) XSU(DrawMenuBar) \
+    XSU(GetSystemMenu) XSU(EnableMenuItem) XSU(AppendMenuW) XSU(InsertMenuW) XSU(ModifyMenuW) XSU(RemoveMenu) \
+    XSU(GetMenuItemInfoW) XSU(SetMenuItemInfoW) XSU(TrackPopupMenu) XSU(TrackPopupMenuEx) \
+    XSU(SetWindowDisplayAffinity) \
     X(RegisterWindowMessageA) X(RegisterWindowMessageW) \
     X(MonitorFromWindow) X(MonitorFromPoint) X(MonitorFromRect) \
     X(GetMonitorInfoA) X(GetMonitorInfoW) X(EnumDisplayMonitors) X(EnumDisplayDevicesW) \
-    X(EnumDisplaySettingsExW) XS(ChangeDisplaySettingsExW) \
+    X(EnumDisplaySettingsExW) XSU(ChangeDisplaySettingsExW) \
     X(SystemParametersInfoA) X(SystemParametersInfoW) \
-    XS(SendInput) X(RegisterRawInputDevices) X(GetRawInputData) X(GetRawInputDeviceList) X(GetRawInputDeviceInfoW) \
-    XS(RegisterTouchWindow) XS(UnregisterTouchWindow) XS(IsTouchWindow) XS(CloseTouchInputHandle) XS(GetTouchInputInfo) \
-    XS(GetProcessWindowStation) XS(GetUserObjectInformationW) \
-    XS(SetWindowsHookExW) XS(UnhookWindowsHookEx) XS(CallNextHookEx) \
-    XS(RegisterDeviceNotificationW) XS(UnregisterDeviceNotification) \
-    XS(RegisterPowerSettingNotification) XS(UnregisterPowerSettingNotification) \
-    X(MsgWaitForMultipleObjects) X(MsgWaitForMultipleObjectsEx) XS(MessageBeep) \
+    XSU(SendInput) X(RegisterRawInputDevices) X(GetRawInputData) X(GetRawInputDeviceList) X(GetRawInputDeviceInfoW) \
+    XSU(RegisterTouchWindow) XSU(UnregisterTouchWindow) XSU(IsTouchWindow) XSU(CloseTouchInputHandle) XSU(GetTouchInputInfo) \
+    XSU(GetProcessWindowStation) XSU(GetUserObjectInformationW) \
+    XSU(SetWindowsHookExW) XSU(UnhookWindowsHookEx) XSU(CallNextHookEx) \
+    XSU(RegisterDeviceNotificationW) XSU(UnregisterDeviceNotification) \
+    XSU(RegisterPowerSettingNotification) XSU(UnregisterPowerSettingNotification) \
+    X(MsgWaitForMultipleObjects) X(MsgWaitForMultipleObjectsEx) XSU(MessageBeep) \
     X(CharToOemA) X(CharToOemW) X(OemToCharA) X(OemToCharW) \
     X(CharToOemBuffA) X(CharToOemBuffW) X(OemToCharBuffA) X(OemToCharBuffW) \
     X(CharNextA) X(CharNextW) X(CharPrevA) X(CharPrevW) \
-    XS(CheckMenuItem) X(CheckRadioButton) XS(GetSubMenu) XS(GetMenuItemCount) \
+    XSU(CheckMenuItem) X(CheckRadioButton) XSU(GetSubMenu) XSU(GetMenuItemCount) \
     X(DrawFocusRect) X(DrawTextExA) X(DrawTextExW) X(DrawEdge) X(DrawFrameControl) \
-    XS(LoadAcceleratorsA) XS(LoadAcceleratorsW) XS(TranslateAcceleratorA) XS(TranslateAcceleratorW) \
-    X(SetActiveWindow) XS(SetThreadDpiAwarenessContext) X(SystemParametersInfoForDpi) \
-    XS(NotifyWinEvent) XS(SetWinEventHook) XS(UnhookWinEvent) \
-    XS(CreateIconFromResource) XS(CreateIconFromResourceEx) \
-    XS(LoadBitmapA) XS(LoadBitmapW) XS(LoadCursorFromFileA) XS(LoadCursorFromFileW) \
+    XSU(LoadAcceleratorsA) XSU(LoadAcceleratorsW) XSU(TranslateAcceleratorA) XSU(TranslateAcceleratorW) \
+    X(SetActiveWindow) XSU(SetThreadDpiAwarenessContext) X(SystemParametersInfoForDpi) \
+    XSU(NotifyWinEvent) XSU(SetWinEventHook) XSU(UnhookWinEvent) \
+    XSU(CreateIconFromResource) XSU(CreateIconFromResourceEx) \
+    XSU(LoadBitmapA) XSU(LoadBitmapW) XSU(LoadCursorFromFileA) XSU(LoadCursorFromFileW) \
     X(GetLastInputInfo) X(GetMessagePos) X(ScrollWindowEx) X(VkKeyScanA) X(VkKeyScanW) \
-    X(GetIconInfoExA) X(GetIconInfoExW) XS(CreateIcon) X(CopyImage) \
-    XS(ExitWindowsEx) \
+    X(GetIconInfoExA) X(GetIconInfoExW) XSU(CreateIcon) X(CopyImage) \
+    XSU(ExitWindowsEx) \
     X(IsCharAlphaA) X(IsCharAlphaW) X(IsCharAlphaNumericA) X(IsCharAlphaNumericW) \
     X(FindWindowW) X(FindWindowExA) X(FindWindowExW) \
-    XS(FlashWindow) XS(GetLastActivePopup) XS(GetComboBoxInfo) \
-    XS(LoadMenuA) XS(LoadMenuW) XS(DeleteMenu) XS(GetMenuItemID) XS(GetMenuState) XS(InsertMenuItemW) \
+    XSU(FlashWindow) XSU(GetLastActivePopup) XSU(GetComboBoxInfo) \
+    XSU(LoadMenuA) XSU(LoadMenuW) XSU(DeleteMenu) XSU(GetMenuItemID) XSU(GetMenuState) XSU(InsertMenuItemW) \
     X(MessageBoxIndirectA) X(MessageBoxIndirectW) \
-    XS(SetProcessDefaultLayout) XS(WaitForInputIdle) XS(keybd_event) \
-    X(GetMessageTime) XS(InSendMessage) XS(InSendMessageEx) XS(ReplyMessage) X(SendNotifyMessageW) \
+    XSU(SetProcessDefaultLayout) XSU(WaitForInputIdle) XSU(keybd_event) \
+    X(GetMessageTime) XSU(InSendMessage) XSU(InSendMessageEx) XSU(ReplyMessage) X(SendNotifyMessageW) \
     X(WindowFromDC) X(EnumThreadWindows) X(EnumDisplayDevicesA) X(EnumDisplaySettingsA) \
     X(DwmGetCompositionTimingInfo) \
-    X(GetGUIThreadInfo) X(GetKeyboardLayoutNameW) X(GetKeyboardLayoutNameA) XS(CopyIcon) X(SetKeyboardState) \
-    XS(ActivateKeyboardLayout) XS(LoadKeyboardLayoutA) XS(UnloadKeyboardLayout) \
-    X(GetClassLongA) X(SetClassLongA) X(GetWindowInfo) XS(GetWindowRgn) XS(GetWindowRgnBox) XS(AnimateWindow) XS(SetSysColors) \
+    X(GetGUIThreadInfo) X(GetKeyboardLayoutNameW) X(GetKeyboardLayoutNameA) XSU(CopyIcon) X(SetKeyboardState) \
+    XSU(ActivateKeyboardLayout) XSU(LoadKeyboardLayoutA) XSU(UnloadKeyboardLayout) \
+    X(GetClassLongA) X(SetClassLongA) X(GetWindowInfo) XSU(GetWindowRgn) XSU(GetWindowRgnBox) XSU(AnimateWindow) XSU(SetSysColors) \
     X(GetPropA) X(SetPropA) X(RemovePropA) \
-    XS(DdeInitializeW) XS(DdeUninitialize) XS(DdeCreateStringHandleA) XS(DdeFreeStringHandle) \
-    XS(DdeCmpStringHandles) XS(DdeNameService) XS(DdeQueryStringW) \
-    XS(DdeCreateDataHandle) XS(DdeAccessData) XS(DdeUnaccessData) \
+    XSU(DdeInitializeW) XSU(DdeUninitialize) XSU(DdeCreateStringHandleA) XSU(DdeFreeStringHandle) \
+    XSU(DdeCmpStringHandles) XSU(DdeNameService) XSU(DdeQueryStringW) \
+    XSU(DdeCreateDataHandle) XSU(DdeAccessData) XSU(DdeUnaccessData) \
     X(PackDDElParam) X(UnpackDDElParam) X(ReuseDDElParam) X(FreeDDElParam) \
     X(PetraUiTreeQuery) X(PetraUiSendInput)
-#define GDI32_LIST(X, XS) \
+#define GDI32_LIST(X, XS, XSU) \
     X(GetStockObject) X(CreateSolidBrush) X(CreatePatternBrush) X(CreatePen) X(ExtCreatePen) \
     X(CreateFontA) X(CreateFontW) X(CreateFontIndirectA) X(CreateFontIndirectW) X(SelectObject) \
     X(DeleteObject) X(SetTextColor) X(SetBkColor) X(GetBkColor) X(SetBkMode) X(GetBkMode) \
@@ -456,37 +457,37 @@ extern u32 g_ui_dialog_serial;
     X(GetOutlineTextMetricsW) X(GetTextFaceA) X(GetTextFaceW) \
     X(EnumFontsA) X(EnumFontsW) X(EnumFontFamiliesExA) X(EnumFontFamiliesExW) \
     X(GetCharABCWidthsW) X(GetCharABCWidthsI) X(GetCharABCWidthsFloatW) \
-    X(GetGlyphOutlineW) XS(GetFontData) \
-    XS(AddFontMemResourceEx) XS(RemoveFontMemResourceEx) XS(AddFontResourceExW) XS(RemoveFontResourceExW) \
+    X(GetGlyphOutlineW) XSU(GetFontData) \
+    XSU(AddFontMemResourceEx) XSU(RemoveFontMemResourceEx) XSU(AddFontResourceExW) XSU(RemoveFontResourceExW) \
     X(MoveToEx) X(LineTo) X(Rectangle) X(RoundRect) X(Ellipse) \
-    X(Polygon) X(Polyline) X(PolyPolyline) X(Arc) X(Chord) X(Pie) XS(PolyBezierTo) \
-    XS(BeginPath) XS(EndPath) XS(CloseFigure) XS(FillPath) XS(StrokePath) XS(SelectClipPath) \
-    X(SetPixel) X(SetPixelV) X(GetPixel) X(CreateCompatibleDC) X(CreateDCW) XS(ResetDCW) X(DeleteDC) \
+    X(Polygon) X(Polyline) X(PolyPolyline) X(Arc) X(Chord) X(Pie) XSU(PolyBezierTo) \
+    XSU(BeginPath) XSU(EndPath) XSU(CloseFigure) XSU(FillPath) XSU(StrokePath) XSU(SelectClipPath) \
+    X(SetPixel) X(SetPixelV) X(GetPixel) X(CreateCompatibleDC) X(CreateDCW) XSU(ResetDCW) X(DeleteDC) \
     X(SaveDC) X(RestoreDC) X(GdiFlush) \
     X(SetMapMode) X(GetMapMode) X(SetViewportOrgEx) X(OffsetViewportOrgEx) X(GetViewportOrgEx) \
-    X(GetDeviceGammaRamp) XS(SetDeviceGammaRamp) XS(FillRgn) \
+    X(GetDeviceGammaRamp) XSU(SetDeviceGammaRamp) XSU(FillRgn) \
     X(SetViewportExtEx) X(GetViewportExtEx) X(SetWindowOrgEx) X(GetWindowOrgEx) \
     X(SetWindowExtEx) X(GetWindowExtEx) X(LPtoDP) X(DPtoLP) \
-    X(SetTextAlign) XS(SetGraphicsMode) XS(SetLayout) X(SetPolyFillMode) XS(SetWorldTransform) \
-    X(CreateCompatibleBitmap) X(CreateBitmap) X(CreateDIBitmap) XS(SetBitmapBits) X(GetBitmapBits) \
-    X(CreatePalette) X(SelectPalette) XS(RealizePalette) X(GetSystemPaletteEntries) \
+    X(SetTextAlign) XSU(SetGraphicsMode) XSU(SetLayout) X(SetPolyFillMode) XSU(SetWorldTransform) \
+    X(CreateCompatibleBitmap) X(CreateBitmap) X(CreateDIBitmap) XSU(SetBitmapBits) X(GetBitmapBits) \
+    X(CreatePalette) X(SelectPalette) XSU(RealizePalette) X(GetSystemPaletteEntries) \
     X(GetDeviceCaps) X(CreateRectRgn) X(CreateRectRgnIndirect) X(SetRectRgn) \
     X(SelectClipRgn) X(CombineRgn) X(IntersectClipRect) X(ExcludeClipRect) \
     X(GetClipBox) X(OffsetRgn) X(PtInRegion) X(EqualRgn) X(GetRgnBox) \
     X(CreateDIBSection) X(GetDIBits) X(StretchBlt) X(GetObjectA) X(GetObjectW) \
     X(BitBlt) X(PatBlt) X(StretchDIBits) X(SetDIBitsToDevice) \
-    XS(ChoosePixelFormat) XS(DescribePixelFormat) XS(GetPixelFormat) XS(SetPixelFormat) XS(SwapBuffers) \
-    XS(SetAbortProc) XS(StartDocW) XS(EndDoc) XS(StartPage) XS(EndPage) XS(AbortDoc) XS(ExtEscape) \
+    XSU(ChoosePixelFormat) XSU(DescribePixelFormat) XSU(GetPixelFormat) XSU(SetPixelFormat) XSU(SwapBuffers) \
+    XSU(SetAbortProc) XSU(StartDocW) XSU(EndDoc) XSU(StartPage) XSU(EndPage) XSU(AbortDoc) XSU(ExtEscape) \
     X(EnumFontFamiliesA) X(EnumFontFamiliesW) \
     X(GetCharWidthA) X(GetCharWidthW) X(GetCharWidth32A) X(GetCharWidth32W) \
-    X(GetTextExtentPointA) X(GetTextExtentPointW) XS(GetTextCharset) \
-    X(GetNearestColor) XS(GetNearestPaletteIndex) \
-    X(GetPaletteEntries) XS(SetPaletteEntries) X(ResizePalette) X(UpdateColors) \
-    X(OffsetClipRgn) X(RectInRegion) XS(SetBrushOrgEx) XS(SetROP2) \
-    XS(StrokeAndFillPath) X(TranslateCharsetInfo) \
-    X(GetCurrentObject) XS(SetStretchBltMode) X(GetGraphicsMode) XS(UnrealizeObject) \
-    XS(SetMiterLimit) XS(WidenPath) X(CreateICW) XS(GetICMProfileW) \
-    X(GetWorldTransform) XS(ModifyWorldTransform) X(GetClipRgn) X(ExtSelectClipRgn) \
+    X(GetTextExtentPointA) X(GetTextExtentPointW) XSU(GetTextCharset) \
+    X(GetNearestColor) XSU(GetNearestPaletteIndex) \
+    X(GetPaletteEntries) XSU(SetPaletteEntries) X(ResizePalette) X(UpdateColors) \
+    X(OffsetClipRgn) X(RectInRegion) XSU(SetBrushOrgEx) XSU(SetROP2) \
+    XSU(StrokeAndFillPath) X(TranslateCharsetInfo) \
+    X(GetCurrentObject) XSU(SetStretchBltMode) X(GetGraphicsMode) XSU(UnrealizeObject) \
+    XSU(SetMiterLimit) XSU(WidenPath) X(CreateICW) XSU(GetICMProfileW) \
+    X(GetWorldTransform) XSU(ModifyWorldTransform) X(GetClipRgn) X(ExtSelectClipRgn) \
     X(GetRandomRgn) X(GetRegionData) X(ExtCreateRegion) \
     X(GetGlyphIndicesW) X(GetTextExtentPointI) X(GetCharWidthI) \
     X(GetFontUnicodeRanges) X(GetOutlineTextMetricsA)

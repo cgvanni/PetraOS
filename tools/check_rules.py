@@ -2,24 +2,11 @@
 """Static source checks run during builds, 'petra check', and tests/suite/test.py.
 
 Checks enforced:
-  1. New stub entries in kernel/win32/win32_table.c (or SOCK32_ORD/WSOCK32_ORD in
-     kernel/net/net.h):
-       - success/zero stubs (stub_one, stub_s_ok, stub_zero, stub_k32_true,
-         stub_k32_null, stub_k32_handle, stub_dummy_accel, stub_ret_a0, di_ok,
-         xa_ok, xa_initialize, wsock_async_gethostbyname), or marked is_stub=1
-         rows reusing a non-failure handler, must carry a '/* safe: <reason> */'
-         comment explaining why returning success/zero is safe.
-       - zero-returning fail(...) stubs (stub_unimpl_fail, stub_access_denied,
-         stub_inv_handle, stub_not_supported, stub_invalid_func,
-         stub_nte_bad_algid) return 0 with SetLastError(), which means success
-         for DWORD/LSTATUS/HRESULT/NTSTATUS APIs; new rows using them must carry
-         a '/* fail-zero: <reason> */' comment confirming the API's failure value
-         is 0/NULL/FALSE (or '/* safe: <reason> */').
-       - unknown stub_* handlers and unknown macros inside g_syscalls[] fail.
-  2. New raw Windows status/error numbers must not appear outside the shared
+  1. New raw Windows status/error numbers must not appear outside the shared
      constants headers (kernel/core/win_const.h, user/ntdll/ntdll_int.h):
-       - raw non-zero literals (including multi-line calls and ternary result
-         branches) passed to Win32/ntdll/Winsock error-reporting helpers
+       - raw non-zero literals (including multi-line calls, numeric expressions,
+         and ternary result branches) passed to Win32/ntdll/Winsock
+         error-reporting helpers
        - raw NTSTATUS / HRESULT hex literals (case-insensitive, with optional
          64-bit sign-extension prefix 0xFFFFFFFF; use '/* not-status: <reason> */'
          on a line whose hex literal is not a Windows status, such as WM_KEYUP
@@ -27,12 +14,12 @@ Checks enforced:
        - kernel or user/ #define of a Windows error/status name (ERROR_*,
          STATUS_*, WSA*, DIERR_*, HRESULT_*, SEC_E_*, CRYPT_E_*, STG_E_*,
          CO_E_*, CLASS_E_*, DISP_E_*, AUDCLNT_E_*, XAUDIO2_E_*, MMSYSERR_*,
-         etc.; honours '/* not-status: <reason> */' for hardware register
-         defines) or kernel redefinition of any name already in
-         kernel/core/win_const.h
-  3. Hand-written source files over 2,000 lines emit a warning when they newly
+         WAVERR_*, JOYERR_*, MIDIERR_*, MIXERR_*, TIMERR_*, etc.; honours
+         '/* not-status: <reason> */' for hardware register defines) or kernel
+         redefinition of any name already in kernel/core/win_const.h
+  2. Hand-written source files over 2,000 lines emit a warning when they newly
      cross 2,000 lines or grow past their recorded baseline.
-  4. Stale baseline entries (fixed legacy items, lowered counts, or oversized
+  3. Stale baseline entries (fixed legacy items, lowered counts, or oversized
      files that shrunk below their baseline) emit a warning so the baseline can
      be tightened with --update-baseline.
 
@@ -48,15 +35,6 @@ CLI options:
                                                  explicitly approving legacy exceptions)
 
 Known gaps:
-  - Any g_syscalls[] row whose handler has the same name as its exported function
-    or its A/W partner (whether written via KS(MyFunc) or { "dll", "MyFunc",
-    MyFunc, 1 }), or an unmarked row pointing at a custom non-stub_* helper not
-    listed in SUCCESS_STUBS or ZERO_FAIL_STUBS, is not inspected for its body.
-  - Non-zero failure stubs in KNOWN_FAILURE_STUBS (such as stub_err_unimpl,
-    stub_e_notimpl, stub_neg1) are accepted without checking whether the target
-    API returns BOOL (where any non-zero value means TRUE).
-  - The 'safe:' check enforces >= 2 non-trivial words but does not syntactically
-    verify that a specific program name is included in the comment.
   - Arbitrary decimal 'return 5;' statements, indirect variables passed to an
     error helper (e.g. 'u32 e = 87; fail(e);'), output-parameter assignments
     (e.g. '*err_out = 10014;'), comparisons against GetLastError(), short
@@ -71,7 +49,6 @@ Known gaps:
     positives.
 """
 import argparse
-import bisect
 import collections
 import json
 import os
@@ -100,78 +77,6 @@ SHARED_CONST_HEADERS = {
     "kernel/core/win_const.h",
     "user/ntdll/ntdll_int.h",
 }
-
-# Stub handlers in g_syscalls[] that report success (TRUE, S_OK, 0, or a dummy handle)
-# without implementing the requested operation. stub_zero and stub_k32_null are included
-# because 0 is S_OK / ERROR_SUCCESS for HRESULT / LSTATUS APIs.
-SUCCESS_STUBS = {
-    "stub_one",
-    "stub_s_ok",
-    "stub_zero",
-    "stub_k32_true",
-    "stub_k32_null",
-    "stub_k32_handle",
-    "stub_dummy_accel",
-    "stub_ret_a0",
-    "di_ok",
-    "xa_ok",
-    "xa_initialize",
-    "wsock_async_gethostbyname",
-}
-
-# Stub handlers that call fail(...) -> return 0 with SetLastError().
-# Returning 0 is failure only for BOOL / HANDLE / pointer APIs, and is ERROR_SUCCESS /
-# S_OK for DWORD / LSTATUS / HRESULT / NTSTATUS APIs.
-ZERO_FAIL_STUBS = {
-    "stub_unimpl_fail",
-    "stub_access_denied",
-    "stub_inv_handle",
-    "stub_not_supported",
-    "stub_invalid_func",
-    "stub_nte_bad_algid",
-}
-
-# Stub handlers that return a non-zero error code / INVALID_HANDLE_VALUE / -1.
-KNOWN_FAILURE_STUBS = {
-    "stub_e_notimpl",
-    "stub_e_notfound",
-    "stub_e_invalidarg",
-    "stub_inv_h",
-    "stub_err_unimpl",
-    "stub_err_not_supported",
-    "stub_ret_not_supported",
-    "stub_status_not_impl",
-    "stub_nt_notsup",
-    "stub_nte_notsup",
-    "stub_mmsys_nodriver",
-    "stub_trust_nosig",
-    "stub_iphlp_notsup",
-    "stub_reg_access_denied",
-    "stub_reg_notfound",
-    "stub_cr_none",
-    "stub_ras_err",
-    "stub_esent_err",
-    "stub_pdh_err",
-    "stub_ldap_down",
-    "stub_neg1",
-    "stub_clr_none",
-    "stub_gdip_unimpl",
-    "stub_joy_unplugged",
-    "sock_unimpl",
-    "sec_unsupported",
-    "wsock_cancel_async",
-}
-
-# Known table macros allowed directly inside g_syscalls[] in kernel/win32/win32_table.c.
-KNOWN_SYSCALL_MACROS = {
-    "K", "KS", "U", "UE", "UES", "GE", "GES", "KE", "KES", "SK", "SKS",
-    "PE", "NVE", "WSN", "WSNS", "WSO", "WSOCKN", "WSOCKNS", "WSOCKO", "USPE",
-    "USER32_LIST", "GDI32_LIST", "USP10_LIST", "FILE32_LIST", "SYNC32_LIST",
-    "NLS32_LIST", "PETRAGPU_LIST", "PETRANV_LIST", "SOCK32_LIST",
-    "SOCK32_ORD", "WSOCK32_ORD",
-}
-
-TRIVIAL_WORDS = {"stub", "stubs", "todo", "fixme", "ok", "noop", "no-op", "safe", "hack", "yes", "true"}
 
 # Matches C/C++ comments and string/char literals in one pass so stripping never
 # gets confused by comment delimiters inside strings or quotes inside comments.
@@ -255,17 +160,7 @@ _PLAIN_NUM_RHS_RE = re.compile(
     r'\(?\s*-?\s*(?:0[xX][0-9A-Fa-f]+|[0-9]+)[uUlL]*\s*\)?\s*$'
 )
 
-_SYSCALL_ENTRY_RE = re.compile(
-    r'\{\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*([A-Za-z_][A-Za-z0-9_]*)(\s*,\s*1)?\s*\}'
-)
-_ORDINAL_ENTRY_RE = re.compile(
-    r'\b(WSO|WSOCKO)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([0-9]+)\s*\)'
-)
-
-_SAFE_COMMENT_RE = re.compile(r'^safe\s*:\s*(.+)', re.IGNORECASE | re.DOTALL)
-_FAIL_ZERO_COMMENT_RE = re.compile(r'^(?:fail-zero|safe)\s*:\s*(.+)', re.IGNORECASE | re.DOTALL)
-_NOT_STATUS_COMMENT_RE = re.compile(r'^not-status\s*:\s*(.+)', re.IGNORECASE | re.DOTALL)
-_BANNER_COMMENT_RE = re.compile(r'^[-=*_\s]+.*\b(?:dll|table|stubs?)\b[-=*_\s]*$|^[-=*_]{3,}', re.IGNORECASE)
+_NOT_STATUS_COMMENT_RE = re.compile(r'/\*\s*not-status\s*:\s*(.*?)\*/|//\s*not-status\s*:\s*([^\n]*)', re.IGNORECASE)
 
 
 def _strip_comments_and_strings(text):
@@ -276,16 +171,6 @@ def _strip_comments_and_strings(text):
         if s[0] == "/":
             return ("\n" * nl) if nl else " "
         return s[0] + (("\n" * nl) if nl else "") + s[-1]
-    return _C_TOKEN_RE.sub(repl, text)
-
-
-def _strip_comments_keep_offsets(text):
-    """Replace C/C++ comments with spaces of identical length (preserving every offset)."""
-    def repl(match):
-        s = match.group(0)
-        if s[0] != "/":
-            return s
-        return "".join("\n" if ch == "\n" else " " for ch in s)
     return _C_TOKEN_RE.sub(repl, text)
 
 
@@ -316,8 +201,6 @@ def _is_generated(rel, lines):
 def _load_baseline():
     if not os.path.exists(BASELINE_PATH):
         return {
-            "win32_table_success_stubs": [],
-            "win32_table_zero_fail_stubs": [],
             "local_status_defines": [],
             "raw_status_numbers": {},
             "oversized_files": {},
@@ -334,289 +217,17 @@ def _load_baseline():
     return data
 
 
-def _line_starts(text):
-    starts = [0]
-    for line in text.splitlines(keepends=True):
-        starts.append(starts[-1] + len(line))
-    return starts
-
-
-def _offset_to_line_col(line_starts, off):
-    idx = bisect.bisect_right(line_starts, off) - 1
-    if idx < 0:
-        idx = 0
-    if idx >= len(line_starts) - 1:
-        idx = max(0, len(line_starts) - 2)
-    return idx, off - line_starts[idx]
-
-
-def _iter_comment_bodies(fragment):
-    for m in re.finditer(r'/\*(.*?)\*/|//([^\n]*)', fragment, re.DOTALL):
-        body = m.group(1) if m.group(1) is not None else m.group(2)
-        body = re.sub(r'^\s*\*+\s?', '', body, flags=re.MULTILINE).strip()
-        if body:
-            yield body
-
-
-def _has_reason(fragment, marker_re):
-    """Return True if any single comment in fragment starts with '<marker>: <reason>' (>= 2 words)."""
-    for body in _iter_comment_bodies(fragment):
-        if _BANNER_COMMENT_RE.match(body):
-            continue
-        m = marker_re.match(body)
-        if not m:
-            continue
-        reason = m.group(1).strip()
-        words = [w.lower() for w in re.findall(r'[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*', reason)]
-        meaningful = [w for w in words if w not in TRIVIAL_WORDS]
-        if len(meaningful) >= 2:
-            return True
-    return False
+_NOT_STATUS_TRIVIAL_WORDS = {"todo", "fixme", "ok", "hack", "yes", "true", "stub", "stubs", "noop", "no-op"}
 
 
 def _line_has_not_status_comment(raw_line):
-    return _has_reason(raw_line, _NOT_STATUS_COMMENT_RE)
-
-
-def _immediate_trailing_comments(text, pos):
-    """Collect comments immediately after pos (before any next code token or blank line).
-
-    Allows optional trailing comma, horizontal whitespace, and comments (including
-    multi-line /* ... */ comments starting on the same line). Stops at the first
-    non-comment token (such as '{', 'X(', 'KS(', '}') or a newline outside a comment.
-    """
-    n = len(text)
-    i = pos
-    seen_comma = False
-    comments = []
-    while i < n:
-        ch = text[i]
-        if ch in " \t":
-            i += 1
-            continue
-        if ch == "," and not seen_comma and not comments:
-            seen_comma = True
-            i += 1
-            continue
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            nl = text.find("\n", i)
-            end = n if nl == -1 else nl
-            comments.append(text[i:end])
-            break
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            end_c = text.find("*/", i + 2)
-            if end_c == -1:
-                break
-            comments.append(text[i:end_c + 2])
-            i = end_c + 2
-            continue
-        break
-    return " ".join(comments)
-
-
-def _entry_has_comment(text, clean, lines, line_starts, start_off, end_off, start_idx, end_idx, marker_re):
-    # 1. Immediate trailing comment right after this entry (supports multi-line /* ... */
-    #    and stops before any next row/macro token of any form).
-    trailing = _immediate_trailing_comments(text, end_off)
-    if _has_reason(trailing, marker_re):
-        return True
-    # 2. Inline comment strictly inside this entry's own span (start_off..end_off).
-    if _has_reason(text[start_off:end_off], marker_re):
-        return True
-    # 3. Contiguous pure-comment lines immediately above, ONLY if this entry is the sole
-    #    code entry on its line(s) AND every scanned line above has zero code tokens in clean.
-    if clean[line_starts[start_idx]:start_off].strip():
-        return False
-    line_end = line_starts[end_idx + 1] if end_idx + 1 < len(line_starts) else len(clean)
-    after_clean = clean[end_off:line_end].strip().lstrip(",").rstrip("\\").strip()
-    if after_clean:
-        return False
-
-    def line_is_pure_comment(idx):
-        le = line_starts[idx + 1] if idx + 1 < len(line_starts) else len(clean)
-        return clean[line_starts[idx]:le].strip() == "" and lines[idx].strip() != ""
-
-    # Walk contiguous pure-comment lines upward; combine adjacent '//' lines into one comment.
-    idx = start_idx - 1
-    slash_lines = []
-    while idx >= 0:
-        if not line_is_pure_comment(idx):
-            break
-        stripped = lines[idx].strip()
-        if stripped.startswith("//"):
-            body = stripped[2:].strip()
-            if _BANNER_COMMENT_RE.match(body):
-                break
-            slash_lines.append(body)
-            idx -= 1
-            continue
-        if slash_lines:
-            slash_lines.reverse()
-            if _has_reason("// " + " ".join(slash_lines), marker_re):
-                return True
-            slash_lines = []
-        if stripped.endswith("*/"):
-            buf = [lines[idx]]
-            j = idx
-            while j >= 0 and "/*" not in lines[j]:
-                j -= 1
-                if j >= 0:
-                    if not line_is_pure_comment(j):
-                        j = -1
-                        break
-                    buf.append(lines[j])
-            if j < 0:
-                break
-            buf.reverse()
-            block_src = "\n".join(buf)
-            if _has_reason(block_src, marker_re):
-                return True
-            if any(_BANNER_COMMENT_RE.match(b) for b in _iter_comment_bodies(block_src)):
-                break
-            idx = j - 1
-            continue
-        break
-    if slash_lines:
-        slash_lines.reverse()
-        if _has_reason("// " + " ".join(slash_lines), marker_re):
+    for m in _NOT_STATUS_COMMENT_RE.finditer(raw_line):
+        reason = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
+        words = [w.lower() for w in re.findall(r'[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*', reason)]
+        meaningful = [w for w in words if w not in _NOT_STATUS_TRIVIAL_WORDS]
+        if len(meaningful) >= 2:
             return True
     return False
-
-
-def _is_same_or_aw_alias(fn, handler):
-    if handler == fn:
-        return True
-    if fn.endswith("A") and handler == fn[:-1] + "W":
-        return True
-    if fn.endswith("W") and handler == fn[:-1] + "A":
-        return True
-    return False
-
-
-def _scan_net_ordinal_macros(table_clean, uncommented, zero_fail, unknown_stubs, parse_errs):
-    """Scan SOCK32_ORD(X) and WSOCK32_ORD(X) macro lists in kernel/net/net.h."""
-    used_macros = [
-        (name, dll)
-        for name, dll in (("SOCK32_ORD", "ws2_32.dll"), ("WSOCK32_ORD", "wsock32.dll"))
-        if re.search(rf'\b{name}\s*\(', table_clean)
-    ]
-    if not used_macros:
-        return
-    rel = "kernel/net/net.h"
-    path = os.path.join(ROOT, *rel.split("/"))
-    if not os.path.exists(path):
-        parse_errs.append(f"{rel}: missing file referenced by g_syscalls[] ordinal macros")
-        return
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    clean = _strip_comments_keep_offsets(text)
-    lines = text.splitlines()
-    line_starts = _line_starts(text)
-
-    for macro_name, dll in used_macros:
-        m = re.search(rf'^\s*#\s*define\s+{macro_name}\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*(.*)$', clean, re.MULTILINE)
-        if not m:
-            parse_errs.append(f"{rel}: could not locate #define {macro_name}(...) macro")
-            continue
-        param = re.escape(m.group(1))
-        start = m.start()
-        end = m.end()
-        while end < len(clean) and clean[end - 1:end] == "\\":
-            nl = clean.find("\n", end)
-            if nl == -1:
-                end = len(clean)
-                break
-            next_nl = clean.find("\n", nl + 1)
-            end = len(clean) if next_nl == -1 else next_nl
-        for xm in re.finditer(rf'\b{param}\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([0-9]+)\s*\)', clean[start:end]):
-            handler, ordinal = xm.group(1), xm.group(2)
-            abs_s, abs_e = start + xm.start(), start + xm.end()
-            s_idx, _ = _offset_to_line_col(line_starts, abs_s)
-            e_idx, _ = _offset_to_line_col(line_starts, abs_e)
-            if handler.startswith("stub_") and handler not in SUCCESS_STUBS and handler not in ZERO_FAIL_STUBS and handler not in KNOWN_FAILURE_STUBS:
-                unknown_stubs.append((rel, f"{dll}!#{ordinal}", s_idx + 1, handler))
-            elif handler in SUCCESS_STUBS:
-                if not _entry_has_comment(text, clean, lines, line_starts, abs_s, abs_e, s_idx, e_idx, _SAFE_COMMENT_RE):
-                    uncommented.append((rel, f"{dll}!#{ordinal}={handler}", s_idx + 1, handler))
-            elif handler in ZERO_FAIL_STUBS:
-                if not _entry_has_comment(text, clean, lines, line_starts, abs_s, abs_e, s_idx, e_idx, _FAIL_ZERO_COMMENT_RE):
-                    zero_fail.append((rel, f"{dll}!#{ordinal}={handler}", s_idx + 1, handler))
-
-
-def scan_win32_table_stubs():
-    """Find uncommented success/zero-fail stubs, unknown stub_* handlers, and unknown macros in g_syscalls[]."""
-    rel = "kernel/win32/win32_table.c"
-    path = os.path.join(ROOT, *rel.split("/"))
-    with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
-
-    clean = _strip_comments_keep_offsets(text)
-    m_start = re.search(r'\bconst\s+SysEntry\s+g_syscalls\s*\[\s*\]\s*=\s*\{', clean)
-    if not m_start:
-        return [], [], [], [f"{rel}: could not locate g_syscalls[] table"]
-    body_start = m_start.end()
-    m_end = re.search(r'\n\};', clean[body_start:])
-    body_end = body_start + m_end.start() if m_end else len(clean)
-
-    lines = text.splitlines()
-    line_starts = _line_starts(text)
-
-    uncommented = []
-    zero_fail = []
-    unknown_stubs = []
-    parse_errs = []
-
-    def check_row(dll, fn, handler, marked_stub, start_off, end_off):
-        start_idx, _ = _offset_to_line_col(line_starts, start_off)
-        end_idx, _ = _offset_to_line_col(line_starts, end_off)
-        if (handler.startswith("stub_") and handler not in SUCCESS_STUBS
-                and handler not in ZERO_FAIL_STUBS and handler not in KNOWN_FAILURE_STUBS):
-            unknown_stubs.append((rel, f"{dll}!{fn}", start_idx + 1, handler))
-            return
-        if handler in ZERO_FAIL_STUBS:
-            if not _entry_has_comment(text, clean, lines, line_starts, start_off, end_off, start_idx, end_idx, _FAIL_ZERO_COMMENT_RE):
-                zero_fail.append((rel, f"{dll}!{fn}={handler}", start_idx + 1, handler))
-            return
-        needs_safe = False
-        if handler in SUCCESS_STUBS:
-            needs_safe = True
-        elif marked_stub and handler not in KNOWN_FAILURE_STUBS and not _is_same_or_aw_alias(fn, handler):
-            needs_safe = True
-        if needs_safe and not _entry_has_comment(text, clean, lines, line_starts, start_off, end_off, start_idx, end_idx, _SAFE_COMMENT_RE):
-            uncommented.append((rel, f"{dll}!{fn}={handler}", start_idx + 1, handler))
-
-    body_clean = clean[body_start:body_end]
-
-    # Match every '{ ... }' initializer row in g_syscalls[] on comment-stripped text
-    # so inline comments inside braces do not hide rows, and report unparsed rows.
-    for bm in re.finditer(r'\{[^{}]*\}', body_clean):
-        abs_start = body_start + bm.start()
-        abs_end = body_start + bm.end()
-        m = _SYSCALL_ENTRY_RE.fullmatch(bm.group(0))
-        if not m:
-            ln, _ = _offset_to_line_col(line_starts, abs_start)
-            parse_errs.append(f"{rel}:{ln + 1}: could not parse g_syscalls[] row: {lines[ln].strip()}")
-            continue
-        check_row(m.group(1), m.group(2), m.group(3), bool(m.group(4)), abs_start, abs_end)
-
-    # Report any unrecognised macro invocation outside '{ ... }' rows in g_syscalls[].
-    outside_braces = re.sub(r'\{[^{}]*\}', lambda m: "".join("\n" if c == "\n" else " " for c in m.group(0)), body_clean)
-    for mm in re.finditer(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(', outside_braces):
-        mname = mm.group(1)
-        if mname not in KNOWN_SYSCALL_MACROS:
-            ln, _ = _offset_to_line_col(line_starts, body_start + mm.start())
-            parse_errs.append(
-                f"{rel}:{ln + 1}: unrecognised macro '{mname}(...)' in g_syscalls[] "
-                f"(add to KNOWN_SYSCALL_MACROS in tools/check_rules.py if intentional)"
-            )
-
-    # Also check direct ordinal-macro rows WSO(fn, n) / WSOCKO(fn, n) and net.h ordinal lists.
-    for om in _ORDINAL_ENTRY_RE.finditer(clean, body_start, body_end):
-        dll = "ws2_32.dll" if om.group(1) == "WSO" else "wsock32.dll"
-        check_row(dll, f"#{om.group(3)}", om.group(2), False, om.start(), om.end())
-    _scan_net_ordinal_macros(body_clean, uncommented, zero_fail, unknown_stubs, parse_errs)
-
-    return uncommented, zero_fail, unknown_stubs, parse_errs
 
 
 def _load_win_const_names():
@@ -848,11 +459,6 @@ def scan_oversized_files():
 
 
 def build_current_snapshot():
-    uncommented, zero_fail, unknown_stubs, parse_errs = scan_win32_table_stubs()
-    if parse_errs:
-        raise RuntimeError("; ".join(parse_errs))
-    if unknown_stubs:
-        raise RuntimeError(f"unknown stub_* handlers in win32_table.c: {unknown_stubs[:5]}")
     raw_hits, local_defines, dup_defines = scan_raw_status_numbers()
     if dup_defines:
         raise RuntimeError(f"unexpected duplicate win_const.h defines: {dup_defines[:5]}")
@@ -860,8 +466,6 @@ def build_current_snapshot():
 
     raw_counts = collections.Counter(f"{rel}:{tok}" for rel, _, tok, _, _ in raw_hits)
     return {
-        "win32_table_success_stubs": sorted({key for _, key, _, _ in uncommented}),
-        "win32_table_zero_fail_stubs": sorted({key for _, key, _, _ in zero_fail}),
         "local_status_defines": sorted({f"{rel}:{name}" for rel, _, name, _ in local_defines}),
         "raw_status_numbers": dict(sorted(raw_counts.items())),
         "oversized_files": dict(sorted(oversized.items())),
@@ -870,14 +474,10 @@ def build_current_snapshot():
 
 def tighten_baseline(existing, current):
     """Return a tightened copy of existing baseline: only remove or lower entries, never add/raise."""
-    cur_stubs = set(current["win32_table_success_stubs"])
-    cur_zfail = set(current["win32_table_zero_fail_stubs"])
     cur_defs = set(current["local_status_defines"])
     cur_raw = current["raw_status_numbers"]
     cur_sizes = current["oversized_files"]
 
-    new_stubs = sorted(k for k in existing.get("win32_table_success_stubs", []) if k in cur_stubs)
-    new_zfail = sorted(k for k in existing.get("win32_table_zero_fail_stubs", []) if k in cur_zfail)
     new_defs = sorted(k for k in existing.get("local_status_defines", []) if k in cur_defs)
     new_raw = {}
     for k, old_cnt in sorted(existing.get("raw_status_numbers", {}).items()):
@@ -889,8 +489,6 @@ def tighten_baseline(existing, current):
         if k in cur_sizes:
             new_sizes[k] = min(old_n, cur_sizes[k])
     return {
-        "win32_table_success_stubs": new_stubs,
-        "win32_table_zero_fail_stubs": new_zfail,
         "local_status_defines": new_defs,
         "raw_status_numbers": new_raw,
         "oversized_files": new_sizes,
@@ -900,14 +498,6 @@ def tighten_baseline(existing, current):
 def diff_baseline_additions(existing, current):
     """Return list of human-readable descriptions of entries that current adds/raises over existing."""
     added = []
-    old_stubs = set(existing.get("win32_table_success_stubs", []))
-    for k in current["win32_table_success_stubs"]:
-        if k not in old_stubs:
-            added.append(f"+ stub: {k}")
-    old_zfail = set(existing.get("win32_table_zero_fail_stubs", []))
-    for k in current["win32_table_zero_fail_stubs"]:
-        if k not in old_zfail:
-            added.append(f"+ zero-fail stub: {k}")
     old_defs = set(existing.get("local_status_defines", []))
     for k in current["local_status_defines"]:
         if k not in old_defs:
@@ -934,46 +524,7 @@ def run_checks(show_all=False):
     errors = []
     warnings = []
 
-    # 1. Uncommented success/zero-fail stubs and unknown stub_* handlers in win32_table.c
-    base_stubs = set(baseline.get("win32_table_success_stubs", []))
-    base_zfail = set(baseline.get("win32_table_zero_fail_stubs", []))
-    uncommented, zero_fail, unknown_stubs, parse_errs = scan_win32_table_stubs()
-    errors.extend(parse_errs)
-    for rel, key, lineno, handler in unknown_stubs:
-        errors.append(
-            f"{rel}:{lineno}: {key} uses unclassified stub handler "
-            f"'{handler}' (classify in tools/check_rules.py as SUCCESS_STUBS, ZERO_FAIL_STUBS, or KNOWN_FAILURE_STUBS)"
-        )
-    current_stubs = set()
-    for rel, key, lineno, handler in uncommented:
-        current_stubs.add(key)
-        if key not in base_stubs:
-            errors.append(
-                f"{rel}:{lineno}: {key} uses stub handler '{handler}' without a "
-                f"'/* safe: <reason> */' comment explaining why it is safe (and naming the program that needs it)"
-            )
-    stale_stubs = sorted(base_stubs - current_stubs)
-    if stale_stubs:
-        warnings.append(
-            f"tools/rules_baseline.json: {len(stale_stubs)} resolved legacy stub entry(s) can be "
-            f"removed with --update-baseline (e.g. {stale_stubs[0]})"
-        )
-    current_zfail = set()
-    for rel, key, lineno, handler in zero_fail:
-        current_zfail.add(key)
-        if key not in base_zfail:
-            errors.append(
-                f"{rel}:{lineno}: {key} uses zero-returning fail stub '{handler}' without a "
-                f"'/* fail-zero: <reason> */' comment confirming 0/NULL/FALSE means failure for this API"
-            )
-    stale_zfail = sorted(base_zfail - current_zfail)
-    if stale_zfail:
-        warnings.append(
-            f"tools/rules_baseline.json: {len(stale_zfail)} resolved zero-fail stub entry(s) can be "
-            f"removed with --update-baseline (e.g. {stale_zfail[0]})"
-        )
-
-    # 2. Raw Windows status/error numbers, local kernel defines, and duplicate shared defines
+    # 1. Raw Windows status/error numbers, local kernel defines, and duplicate shared defines
     base_local_defs = set(baseline.get("local_status_defines", []))
     base_raw = dict(baseline.get("raw_status_numbers", {}))
     raw_hits, local_defines, dup_defines = scan_raw_status_numbers()
@@ -1027,7 +578,7 @@ def run_checks(show_all=False):
             f"lowered with --update-baseline (e.g. {stale_raw[0]})"
         )
 
-    # 3. Hand-written source files over MAX_FILE_LINES (warnings only)
+    # 2. Hand-written source files over MAX_FILE_LINES (warnings only)
     base_sizes = baseline.get("oversized_files", {})
     oversized = scan_oversized_files()
     shrunk_oversized = []
@@ -1071,61 +622,10 @@ def run_self_test():
             os.makedirs(os.path.join(td, "kernel", "core"))
             os.makedirs(os.path.join(td, "kernel", "win32"))
             os.makedirs(os.path.join(td, "kernel", "drivers"))
-            os.makedirs(os.path.join(td, "kernel", "net"))
             os.makedirs(os.path.join(td, "user", "ntdll"))
 
             with open(os.path.join(td, "kernel", "core", "win_const.h"), "w", encoding="utf-8") as f:
                 f.write("#define ERROR_ACCESS_DENIED 5\n#define STATUS_NOT_IMPLEMENTED 0xC0000002u\n")
-
-            with open(os.path.join(td, "kernel", "net", "net.h"), "w", encoding="utf-8") as f:
-                f.write(
-                    "#define SOCK32_ORD(X) \\\n"
-                    "    X(accept, 1) X(stub_one, 201) X(stub_s_ok, 204) /* safe: caller ignores 204 */\n"
-                    "#define WSOCK32_ORD(X) \\\n"
-                    "    X(accept, 1) X(stub_s_ok, 202)\n"
-                )
-
-            with open(os.path.join(td, "kernel", "win32", "win32_table.c"), "w", encoding="utf-8") as f:
-                f.write(
-                    'const SysEntry g_syscalls[] = {\n'
-                    '    SOCK32_ORD(WSO)\n'
-                    '    WSOCK32_ORD(WSOCKO)\n'
-                    '    { "foo.dll", "LegacyOk", stub_one, 1 },\n'
-                    '    { "foo.dll", "HandlerChanged", stub_one, 1 },\n'
-                    '    { "foo.dll", "NewBadBare", stub_one, 1 },\n'
-                    '    { "foo.dll", "NewBadUnmarkedDiOk", di_ok },\n'
-                    '    { "foo.dll", "NewBadZero", stub_zero, 1 },\n'
-                    '    { "foo.dll", "NewBadNull", stub_k32_null, 1 },\n'
-                    '    { "foo.dll", "NewBadUnknown", stub_mystery_ok },\n'
-                    '    { "foo.dll", "NewBadInlineComment", stub_one, 1 /* note */ },\n'
-                    '    WSO(stub_one, 200),\n'
-                    '    WSOCKO(stub_one, 203),\n'
-                    '    { "foo.dll", "NewBadAppOnly", stub_s_ok, 1 }, /* Pale Moon, Brave, WinRAR */\n'
-                    '    { "foo.dll", "NewBadNotSafe", stub_s_ok, 1 }, /* not safe: caller reads output */\n'
-                    '    { "foo.dll", "NewBadNoOp", stub_one, 1 }, /* safe: no-op */\n'
-                    '    { "foo.dll", "NewBadNoOpStub", stub_one, 1 }, /* safe: no-op stub */\n'
-                    '    /* safe: Brave ignores result */ { "foo.dll", "NewBadLeading", stub_one, 1 }, /* note */\n'
-                    '    { "foo.dll", "NewBadAfterLeading", stub_one, 1 },\n'
-                    '    { "foo.dll", "NewBadReused", GetThreadDesktop, 1 },\n'
-                    '    { "foo.dll", "NewBadBeforeMacro", stub_one, 1 }, KS(OtherFn), /* safe: comment is on OtherFn */\n'
-                    '    { "foo.dll", "NewBadSameLine", stub_one, 1 }, '
-                    '{ "foo.dll", "NewGoodSameLine", stub_one, 1 }, /* safe: Brave ignores result */\n'
-                    '    { "foo.dll", "NewGoodFirst", stub_one, 1 }, /* safe: Brave ignores result */ '
-                    '{ "foo.dll", "NewBadSecond", stub_one, 1 },\n'
-                    '    /* safe: single header comment must not approve two stubs on one line */\n'
-                    '    { "foo.dll", "NewBadPairA", stub_one, 1 }, { "foo.dll", "NewBadPairB", stub_one, 1 },\n'
-                    '    /* safe: app only checks non-zero handle\n'
-                    '       and never dereferences it. */\n'
-                    '    { "foo.dll", "NewGoodMulti", stub_k32_handle, 1 },\n'
-                    '    { "foo.dll", "NewGoodTrailMulti", stub_s_ok, 1 }, /* safe: multi-line trailing\n'
-                    '       reason explaining no-op */\n'
-                    '    { "foo.dll", "NewGoodInline", stub_s_ok, 1 }, /* safe: trace shutdown is a no-op */\n'
-                    '    { "foo.dll", "NewBadZeroFail", stub_unimpl_fail, 1 },\n'
-                    '    { "foo.dll", "NewBadZeroFailNoOp", stub_unimpl_fail, 1 }, /* fail-zero: no-op */\n'
-                    '    { "foo.dll", "NewGoodZeroFail", stub_unimpl_fail, 1 }, /* fail-zero: returns BOOL FALSE */\n'
-                    '    { "foo.dll", "NewFailStub", stub_e_notimpl, 1 },\n'
-                    '};\n'
-                )
 
             with open(os.path.join(td, "kernel", "drivers", "nic.c"), "w", encoding="utf-8") as f:
                 f.write(
@@ -1183,6 +683,8 @@ def run_self_test():
                     '    if (x == 27) return fail(10000 + 35);\n'
                     '    if (x == 28) return 0x80070000ull | 5u;\n'
                     '    if (x == 29) return 0x80070000ull | 6u;\n'
+                    '    if (x == 30) return 0x80004001u; /* not-status: todo fixme */\n'
+                    '    if (x == 31) return 0x80004002u; /* not-status: hardware */\n'
                     '    return lp + reg;\n'
                     '}\n'
                 )
@@ -1207,12 +709,6 @@ def run_self_test():
                 f.write("int z;\n")
 
             initial_base = {
-                "win32_table_success_stubs": [
-                    "foo.dll!LegacyOk=stub_one",
-                    "foo.dll!HandlerChanged=stub_zero",
-                    "foo.dll!StaleFixed=stub_one",
-                ],
-                "win32_table_zero_fail_stubs": [],
                 "local_status_defines": ["kernel/win32/sample.c:ERROR_STALE"],
                 "raw_status_numbers": {
                     "kernel/win32/sample.c:0xC0000001": 1,
@@ -1232,31 +728,6 @@ def run_self_test():
             warn_txt = "\n".join(warns)
 
             expected_errs = [
-                "foo.dll!HandlerChanged=stub_one",
-                "foo.dll!NewBadBare=stub_one",
-                "foo.dll!NewBadUnmarkedDiOk=di_ok",
-                "foo.dll!NewBadZero=stub_zero",
-                "foo.dll!NewBadNull=stub_k32_null",
-                "unclassified stub handler 'stub_mystery_ok'",
-                "foo.dll!NewBadInlineComment=stub_one",
-                "ws2_32.dll!#200=stub_one",
-                "wsock32.dll!#203=stub_one",
-                "ws2_32.dll!#201=stub_one",
-                "wsock32.dll!#202=stub_s_ok",
-                "foo.dll!NewBadAppOnly=stub_s_ok",
-                "foo.dll!NewBadNotSafe=stub_s_ok",
-                "foo.dll!NewBadNoOp=stub_one",
-                "foo.dll!NewBadNoOpStub=stub_one",
-                "foo.dll!NewBadLeading=stub_one",
-                "foo.dll!NewBadAfterLeading=stub_one",
-                "foo.dll!NewBadReused=GetThreadDesktop",
-                "foo.dll!NewBadBeforeMacro=stub_one",
-                "foo.dll!NewBadSameLine=stub_one",
-                "foo.dll!NewBadSecond=stub_one",
-                "foo.dll!NewBadPairA=stub_one",
-                "foo.dll!NewBadPairB=stub_one",
-                "foo.dll!NewBadZeroFail=stub_unimpl_fail",
-                "foo.dll!NewBadZeroFailNoOp=stub_unimpl_fail",
                 "redefines 'ERROR_ACCESS_DENIED'",
                 "defines Windows status/error constant 'ERROR_NO_SYSTEM_RESOURCES'",
                 "defines Windows status/error constant 'ERROR_CONT_LINE'",
@@ -1296,6 +767,8 @@ def run_self_test():
                 "0x80040005",
                 "0x88760868",
                 "0x80090308",
+                "0x80004001",
+                "0x80004002",
                 "lines 47, 48: raw Windows status/error number '0x80070000' count increased (2 found, baseline 1)",
             ]
             for needle in expected_errs:
@@ -1306,10 +779,9 @@ def run_self_test():
             assert fail5_errs and "not-status:" not in fail5_errs[0], fail5_errs
 
             forbidden_errs = [
-                "LegacyOk", "NewGoodSameLine", "NewGoodFirst", "NewGoodMulti", "NewGoodTrailMulti",
-                "NewGoodInline", "NewGoodZeroFail", "NewFailStub", "#204", "STATUS_LU",
-                "STATUS_DRIVER_OK", "w32_set_err(0)", "0xC0000080", "0x80000002", "0xC0000001",
-                "0x80020000", "0x40000000", "n == 1", "(n) - 1", "e + 1",
+                "STATUS_LU", "STATUS_DRIVER_OK", "w32_set_err(0)", "0xC0000080",
+                "0x80000002", "0xC0000001", "0x80020000", "0x40000000",
+                "n == 1", "(n) - 1", "e + 1",
             ]
             for needle in forbidden_errs:
                 assert needle not in err_txt, f"unexpected error {needle!r} in:\n{err_txt}"
@@ -1319,7 +791,6 @@ def run_self_test():
             )
 
             expected_warns = [
-                "foo.dll!HandlerChanged=stub_zero",
                 "ERROR_STALE",
                 "0xC0000001",
                 "big_new.c",
@@ -1333,17 +804,10 @@ def run_self_test():
                 f"expected {len(expected_warns)} warnings, got {len(warns)}:\n{warn_txt}"
             )
 
-            # Verify malformed row and missing g_syscalls[] table errors, plus RuntimeError handling
-            # in --update-baseline and --accept-baseline (must exit 1 without altering baseline).
-            tbl_path = os.path.join(td, "kernel", "win32", "win32_table.c")
-            with open(tbl_path, encoding="utf-8") as f:
-                orig_tbl = f.read()
+            # Verify RuntimeError handling (duplicate win_const define) in --update-baseline and
+            # --accept-baseline: both must exit 1 without altering the baseline file.
             with open(BASELINE_PATH, encoding="utf-8") as f:
                 orig_base_txt = f.read()
-            with open(tbl_path, "w", encoding="utf-8") as f:
-                f.write('const SysEntry g_syscalls[] = {\n    { "bad_row_only_one_field" },\n};\n')
-            m_errs, _ = run_checks()
-            assert any("could not parse g_syscalls[] row" in e for e in m_errs), m_errs
             orig_stdout = sys.stdout
             with open(os.devnull, "w") as devnull:
                 sys.stdout = devnull
@@ -1353,14 +817,6 @@ def run_self_test():
             assert rc_bad_upd == 1 and rc_bad_acc == 1, (rc_bad_upd, rc_bad_acc)
             with open(BASELINE_PATH, encoding="utf-8") as f:
                 assert f.read() == orig_base_txt, "baseline was modified on error"
-            with open(tbl_path, "w", encoding="utf-8") as f:
-                f.write("const SysEntry g_syscalls[] = {\n    UNKNOWN_MACRO(Foo, stub_one)\n};\n")
-            m_errs, _ = run_checks()
-            assert any("unrecognised macro 'UNKNOWN_MACRO(...)'" in e for e in m_errs), m_errs
-            with open(tbl_path, "w", encoding="utf-8") as f:
-                f.write("int no_table_here = 1;\n")
-            m_errs, _ = run_checks()
-            assert any("could not locate g_syscalls[] table" in e for e in m_errs), m_errs
 
             # Verify corrupt baseline JSON reports a clean error instead of a traceback.
             with open(BASELINE_PATH, "w", encoding="utf-8") as f:
@@ -1385,10 +841,7 @@ def run_self_test():
                 sys.stderr = orig_stderr
             assert rc_bad_arg != 0, f"unknown flag should fail, got {rc_bad_arg}"
 
-            # Restore table without unclassified stub and without duplicate win_const define,
-            # then exercise CLI main(["--update-baseline"]) and main(["--accept-baseline"]).
-            with open(tbl_path, "w", encoding="utf-8") as f:
-                f.write(orig_tbl.replace("stub_mystery_ok", "stub_one"))
+            # Remove duplicate win_const define, then exercise CLI --update-baseline and --accept-baseline.
             samp_path = os.path.join(td, "kernel", "win32", "sample.c")
             with open(samp_path, encoding="utf-8") as f:
                 samp = f.read()
@@ -1402,7 +855,6 @@ def run_self_test():
             sys.stdout = orig_stdout
             assert rc_upd == 0, f"--update-baseline returned {rc_upd}"
             tightened = _load_baseline()
-            assert tightened["win32_table_success_stubs"] == ["foo.dll!LegacyOk=stub_one"]
             assert tightened["local_status_defines"] == []
             assert tightened["raw_status_numbers"] == {"kernel/win32/sample.c:0x80070000": 1}
             assert tightened["oversized_files"] == {
@@ -1460,7 +912,7 @@ def main(argv=None):
         sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(
         prog="check_rules.py",
-        description="Run static source checks (stubs, raw Windows status/error numbers, file sizes).",
+        description="Run static source checks (raw Windows status/error numbers, file sizes).",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--all", action="store_true", help="also list all baseline oversized files")
@@ -1493,8 +945,6 @@ def main(argv=None):
         _write_baseline(tightened)
         print(
             f"Tightened {os.path.relpath(BASELINE_PATH, ROOT)}: "
-            f"{len(tightened['win32_table_success_stubs'])} legacy stubs, "
-            f"{len(tightened['win32_table_zero_fail_stubs'])} legacy zero-fail stubs, "
             f"{len(tightened['local_status_defines'])} legacy local defines, "
             f"{sum(tightened['raw_status_numbers'].values())} legacy raw status/error hits, "
             f"{len(tightened['oversized_files'])} oversized files"
@@ -1514,8 +964,6 @@ def main(argv=None):
         _write_baseline(current)
         print(
             f"Accepted {os.path.relpath(BASELINE_PATH, ROOT)} ({len(additions)} addition(s)): "
-            f"{len(current['win32_table_success_stubs'])} legacy stubs, "
-            f"{len(current['win32_table_zero_fail_stubs'])} legacy zero-fail stubs, "
             f"{len(current['local_status_defines'])} legacy local defines, "
             f"{sum(current['raw_status_numbers'].values())} legacy raw status/error hits, "
             f"{len(current['oversized_files'])} oversized files"

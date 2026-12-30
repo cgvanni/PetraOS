@@ -19,7 +19,7 @@ petra run
 
 - `petra setup` checks your toolchain and downloads third-party packages into `third_party/`.
 - `petra build` (or `build.cmd`) runs static source checks (`tools\check_rules.py`) and builds the kernel, system DLLs, and built-in apps into `build\esp\`.
-- `petra check` runs the static source checks standalone (`--all`, `--self-test`, `--update-baseline` to tighten resolved entries, or `--accept-baseline` to record explicitly approved new exceptions). New success/zero-returning stub rows in `win32_table.c` require `/* safe: <reason and program that needs it> */` or `/* fail-zero: <reason> */`, and non-status hex literals or hardware register defines that collide with Windows status ranges can opt out with `/* not-status: <reason> */`.
+- `petra check` runs the static source checks standalone (`--all`, `--self-test`, `--update-baseline` to tighten resolved entries, or `--accept-baseline` to record explicitly approved new exceptions). It checks for new raw Windows status/error numbers outside shared headers (`/* not-status: <reason> */` opt-out for non-status hex literals or hardware register defines) and warns on hand-written files over 2,000 lines. Reviewed Win32 stubs in `kernel/win32/win32_table.c` use `STUB(dll, name, handler, reason)` (reason required at compile time), while unreviewed legacy stubs use `STUB_UNREVIEWED(dll, name, handler)`.
 - `petra run` (or `run.cmd`) boots PetraOS in QEMU with an 8 GB sparse exFAT disk image (`local\disk.img`).
 - `petra test` runs the headless QEMU regression suite and RDNA 2 Wave32 shader simulator.
 - `petra help` lists all commands and environment options (`PETRA_CPUS`, `PETRA_MEM`, `QEMU_DIR`, etc.).

@@ -31,7 +31,8 @@
 #include "sync.h"
 
 #define SDECL(f) u64 f(u64 *a);
-SYNC32_LIST(SDECL, SDECL)
+#define SDECL_STUB(f, reason) SDECL(f)
+SYNC32_LIST(SDECL, SDECL_STUB, SDECL)
 
 #define SOCK_STREAM      1
 #define SOCK_DGRAM       2

@@ -118,12 +118,13 @@ int  tx_discard(u32 id);
 int  tx_desktop_summary(TxDesktopItem *items, int max_items);
 int  tx_format_diff_text(u32 id, char *out, usize cap);
 
-/* kernel32 functions implemented by file32*.c: u64 Name(u64 *a). */
-#define FILE32_LIST(X, XS) \
+/* kernel32 functions implemented by file32*.c: u64 Name(u64 *a).
+   X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
+#define FILE32_LIST(X, XS, XSU) \
     X(CreateFileA) X(CreateFileW) X(CreateFile2) X(ReOpenFile) X(GetFileSize) X(GetFileSizeEx) X(SetFilePointer) \
     X(SetFilePointerEx) X(SetEndOfFile) X(GetFileInformationByHandle) \
     X(GetFileInformationByHandleEx) X(SetFileInformationByHandle) \
-    X(GetFileTime) XS(SetFileTime) XS(LockFile) XS(UnlockFile) XS(LockFileEx) XS(UnlockFileEx) \
+    X(GetFileTime) XSU(SetFileTime) XSU(LockFile) XSU(UnlockFile) XSU(LockFileEx) XSU(UnlockFileEx) \
     X(GetFileAttributesA) X(GetFileAttributesW) X(GetFileAttributesExA) X(GetFileAttributesExW) \
     X(SetFileAttributesA) X(SetFileAttributesW) \
     X(GetCompressedFileSizeA) X(GetCompressedFileSizeW) \
@@ -133,7 +134,7 @@ int  tx_format_diff_text(u32 id, char *out, usize cap);
     X(WaitNamedPipeA) X(WaitNamedPipeW) \
     X(FindFirstFileA) X(FindFirstFileW) X(FindFirstFileExA) X(FindFirstFileExW) \
     X(FindNextFileA) X(FindNextFileW) X(FindClose) \
-    XS(FindFirstVolumeW) XS(FindNextVolumeW) XS(FindVolumeClose) \
+    XSU(FindFirstVolumeW) XSU(FindNextVolumeW) XSU(FindVolumeClose) \
     X(DeleteFileA) X(DeleteFileW) X(CreateDirectoryA) X(CreateDirectoryW) \
     X(RemoveDirectoryA) X(RemoveDirectoryW) X(MoveFileA) X(MoveFileW) X(MoveFileExA) X(MoveFileExW) X(ReplaceFileW) \
     X(CopyFileA) X(CopyFileW) X(CopyFileExA) X(CopyFileExW) X(CopyFile2) \
@@ -148,11 +149,11 @@ int  tx_format_diff_text(u32 id, char *out, usize cap);
     X(SetDllDirectoryA) X(SetDllDirectoryW) X(GetDllDirectoryA) X(GetDllDirectoryW) \
     X(AddDllDirectory) X(RemoveDllDirectory) \
     X(ReadConsoleInputA) X(ReadConsoleInputW) X(PeekConsoleInputA) X(PeekConsoleInputW) \
-    XS(WriteConsoleInputA) XS(WriteConsoleInputW) X(GetConsoleProcessList) \
+    XSU(WriteConsoleInputA) XSU(WriteConsoleInputW) X(GetConsoleProcessList) \
     X(GetNumberOfConsoleInputEvents) X(FlushConsoleInputBuffer) \
     X(FillConsoleOutputCharacterA) X(FillConsoleOutputCharacterW) X(FillConsoleOutputAttribute) \
     X(GetConsoleCursorInfo) X(SetConsoleCursorInfo) X(GetConsoleTitleA) X(GetConsoleTitleW) \
-    X(SetConsoleScreenBufferSize) XS(SetConsoleWindowInfo) \
+    X(SetConsoleScreenBufferSize) XSU(SetConsoleWindowInfo) \
     X(ScrollConsoleScreenBufferA) X(ScrollConsoleScreenBufferW) X(GetLargestConsoleWindowSize) \
     X(GenerateConsoleCtrlEvent) \
     X(PetraPrivacyQuery) X(PetraPipePeerPrivacy) X(PetraTxOp) \

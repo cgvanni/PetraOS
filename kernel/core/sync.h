@@ -106,13 +106,14 @@ int  sync_terminate_proc(u64 h, u32 code);
 u32  sync_get_proc_id(u64 h);
 
 /* Handles of sync32.c's objects (threads, events, semaphores, mutexes) are
-   SYNC_HANDLE0 + 4*i (range defined in handles.h). */
+   SYNC_HANDLE0 + 4*i (range defined in handles.h).
+   X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
 
-#define SYNC32_LIST(X, XS) \
-    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) XS(SuspendThread) \
+#define SYNC32_LIST(X, XS, XSU) \
+    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) XSU(SuspendThread) \
     X(SwitchToThread) X(GetThreadPriority) X(SetThreadPriority) X(SetThreadAffinityMask) \
-    X(GetThreadId) XS(SetThreadIdealProcessor) X(GetThreadContext) XS(SetThreadContext) \
-    XS(QueueUserAPC) \
+    X(GetThreadId) XSU(SetThreadIdealProcessor) X(GetThreadContext) XSU(SetThreadContext) \
+    XSU(QueueUserAPC) \
     X(WaitForSingleObject) X(WaitForSingleObjectEx) X(WaitForMultipleObjects) X(WaitForMultipleObjectsEx) X(SleepEx) \
     X(CreateEventA) X(CreateEventW) X(CreateEventExA) X(CreateEventExW) X(OpenEventA) X(OpenEventW) X(SetEvent) X(ResetEvent) \
     X(CreateSemaphoreA) X(CreateSemaphoreW) X(CreateSemaphoreExA) X(CreateSemaphoreExW) X(OpenSemaphoreA) X(ReleaseSemaphore) \
