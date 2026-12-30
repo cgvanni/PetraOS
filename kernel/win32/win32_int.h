@@ -233,6 +233,7 @@ W32API(TzSpecificLocalTimeToSystemTime) W32API(GetLongPathNameW) W32API(GetVolum
 W32API(GetVolumeInformationW) W32API(GetVolumeInformationByHandleW) W32API(RaiseFailFastException)
 W32API(GetVolumeNameForVolumeMountPointW) W32API(GetVolumePathNamesForVolumeNameW)
 W32API(OpenFileMappingW) W32API(CreateHardLinkW) W32API(CreateSymbolicLinkW)
+u64 win32_get_overlapped_result_w64(u64 h, u64 ov32_va, u64 pn_va, int wait);
 W32API(DeviceIoControl) W32API(CancelIo) W32API(CancelIoEx) W32API(GetOverlappedResult) W32API(ReadFileEx)
 W32API(WriteFileEx) W32API(FindFirstChangeNotificationW) W32API(FindNextChangeNotification)
 W32API(FindCloseChangeNotification) W32API(stub_k32_null) W32API(stub_k32_true)

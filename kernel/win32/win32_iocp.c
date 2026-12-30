@@ -5,6 +5,16 @@
  *   - CertVerifyTimeValidity compares NotBefore/NotAfter against the supplied
  *     FILETIME or current UTC wall clock, without parsing X.509 certificate
  *     chains or revocation lists.
+ *   - `IocpPkt` does not store an NTSTATUS field (preexisting limitation shared
+ *     with async pipes): cancelled overlapped locks/pipes dequeue as TRUE from
+ *     `GetQueuedCompletionStatus`, with `STATUS_CANCELLED` in `OVERLAPPED.Internal`.
+ *   - GetPrivateProfileStringW/WritePrivateProfileStringW cap INI files at
+ *     64 KB (both on-disk and after UTF-8 conversion, refusing larger files
+ *     with ERROR_NOT_ENOUGH_MEMORY rather than truncating), section/key names
+ *     at 511 UTF-8 bytes (ASCII case-folding only), and written values at
+ *     16 KB UTF-8, while preserving UTF-8 and UTF-16LE BOM encoding;
+ *     UTF-16BE BOM files are refused, and GetPrivateProfileStringA,
+ *     WritePrivateProfileStringA, and GetPrivateProfileIntW are not exported.
  *   - DPAPI helpers (CryptProtectData/CryptUnprotectData) pass blobs through
  *     without per-user key encryption.
  */
@@ -606,20 +616,566 @@ u64 GetPackagesByPackageFamily(u64 *a)
     return 0; /* ERROR_SUCCESS */
 }
 
-u64 GetPrivateProfileStringW(u64 *a)
+#define INI_PAGES     16u
+#define INI_MAX_BYTES (INI_PAGES * PAGE_SIZE)
+
+static KMutex s_ini_mu;
+
+static int ini_utf8_put(char *dst, usize *pos, usize cap, u32 cp)
 {
-    /* (app, key, lpDefault, lpReturnedString, nSize, lpFileName) */
-    char def[256];
-    def[0] = 0;
-    if (a[2]) ucopy(a[2], 1, def, sizeof def);
-    u32 cap = (u32)a[4];
-    if (!cap || !a[3]) return 0;
-    if (!uok(a[3], (u64)cap * 2ull, 1)) return 0;
-    u64 n = copy_out_str(a[3], cap, def, 1, 0);
-    return n > 0 ? n : 0;
+    if (cp < 0x80u) {
+        if (*pos + 1 >= cap) return 0;
+        dst[(*pos)++] = (char)cp;
+    } else if (cp < 0x800u) {
+        if (*pos + 2 >= cap) return 0;
+        dst[(*pos)++] = (char)(0xC0u | (cp >> 6));
+        dst[(*pos)++] = (char)(0x80u | (cp & 0x3Fu));
+    } else if (cp < 0x10000u) {
+        if (*pos + 3 >= cap) return 0;
+        dst[(*pos)++] = (char)(0xE0u | (cp >> 12));
+        dst[(*pos)++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        dst[(*pos)++] = (char)(0x80u | (cp & 0x3Fu));
+    } else {
+        if (*pos + 4 >= cap) return 0;
+        dst[(*pos)++] = (char)(0xF0u | (cp >> 18));
+        dst[(*pos)++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+        dst[(*pos)++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+        dst[(*pos)++] = (char)(0x80u | (cp & 0x3Fu));
+    }
+    return 1;
 }
 
-u64 WritePrivateProfileStringW(u64 *a) { (void)a; return 1; }
+/* Copy a ring-3 UTF-16 string to UTF-8. Returns byte count, -1 on bad ptr, -2 on overflow. */
+static i64 ini_ucopy_utf8(u64 p, char *dst, usize cap)
+{
+    usize pos = 0;
+    for (u64 i = 0; i < MAX_STR; i++) {
+        u64 a = p + i * 2ull;
+        if ((i == 0 || ((a + 1ull) & (PAGE_SIZE - 1)) < 2) && !uok(a, 2, 0)) return -1;
+        u32 c = *(const u16 *)a;
+        if (!c) {
+            dst[pos] = 0;
+            return (i64)pos;
+        }
+        if (c >= 0xD800u && c <= 0xDBFFu) {
+            u64 a2 = p + (i + 1) * 2ull;
+            if ((((a2 + 1ull) & (PAGE_SIZE - 1)) < 2) && !uok(a2, 2, 0)) return -1;
+            u32 c2 = *(const u16 *)a2;
+            if (c2 >= 0xDC00u && c2 <= 0xDFFFu) {
+                c = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+                i++;
+            }
+        }
+        if (!ini_utf8_put(dst, &pos, cap, c)) {
+            dst[pos] = 0;
+            return -2;
+        }
+    }
+    return -1;
+}
+
+/* Decode UTF-8 slice [src, src+len) into UTF-16 out[0..cap), returning code units written. */
+static u32 ini_utf8_to_u16(const char *src, usize len, u16 *out, u32 max_units, int *trunc_out)
+{
+    u32 pos = 0;
+    if (trunc_out) *trunc_out = 0;
+    for (usize i = 0; i < len;) {
+        u32 cp;
+        u8 b0 = (u8)src[i++];
+        if (b0 < 0x80u) {
+            cp = b0;
+        } else if ((b0 & 0xE0u) == 0xC0u && i < len && ((u8)src[i] & 0xC0u) == 0x80u) {
+            cp = ((u32)(b0 & 0x1Fu) << 6) | ((u8)src[i++] & 0x3Fu);
+        } else if ((b0 & 0xF0u) == 0xE0u && i + 1 < len &&
+                   ((u8)src[i] & 0xC0u) == 0x80u && ((u8)src[i + 1] & 0xC0u) == 0x80u) {
+            cp = ((u32)(b0 & 0x0Fu) << 12) | ((u32)((u8)src[i] & 0x3Fu) << 6) | ((u8)src[i + 1] & 0x3Fu);
+            i += 2;
+        } else if ((b0 & 0xF8u) == 0xF0u && i + 2 < len &&
+                   ((u8)src[i] & 0xC0u) == 0x80u && ((u8)src[i + 1] & 0xC0u) == 0x80u &&
+                   ((u8)src[i + 2] & 0xC0u) == 0x80u) {
+            cp = ((u32)(b0 & 0x07u) << 18) | ((u32)((u8)src[i] & 0x3Fu) << 12) |
+                 ((u32)((u8)src[i + 1] & 0x3Fu) << 6) | ((u8)src[i + 2] & 0x3Fu);
+            i += 3;
+        } else {
+            cp = b0;
+        }
+        if (cp > 0xFFFFu) {
+            if (pos + 2u > max_units) { if (trunc_out) *trunc_out = 1; break; }
+            cp -= 0x10000u;
+            out[pos++] = (u16)(0xD800u + (cp >> 10));
+            out[pos++] = (u16)(0xDC00u + (cp & 0x3FFu));
+        } else {
+            if (pos + 1u > max_units) { if (trunc_out) *trunc_out = 1; break; }
+            out[pos++] = (u16)cp;
+        }
+    }
+    return pos;
+}
+
+static int ini_resolve_path(u64 pfile, char out[VFS_PATH], int *is_win_dir)
+{
+    if (is_win_dir) *is_win_dir = 0;
+    if (!pfile) {
+        if (is_win_dir) *is_win_dir = 1;
+        return vfs_full("C:\\Windows\\win.ini", out);
+    }
+    char raw[MAX_PATH];
+    if (ucopy(pfile, 1, raw, sizeof raw) <= 0) return 0;
+    int has_sep = 0;
+    for (const char *p = raw; *p; p++) {
+        if (*p == '\\' || *p == '/' || *p == ':') { has_sep = 1; break; }
+    }
+    if (!has_sep) {
+        if (is_win_dir) *is_win_dir = 1;
+        char tmp[MAX_PATH];
+        ksnprintf(tmp, sizeof tmp, "C:\\Windows\\%s", raw);
+        return vfs_full(tmp, out);
+    }
+    return vfs_full(raw, out);
+}
+
+#define INI_ENC_PLAIN    0
+#define INI_ENC_UTF8_BOM 1
+#define INI_ENC_UTF16LE  2
+
+/* Read an INI file into UTF-8 buf[0..cap), refusing files > INI_MAX_BYTES - 1
+   so callers never silently truncate oversized files. Sets *enc_out to preserve
+   UTF-8 or UTF-16LE BOM on rewrite. */
+static int ini_read_text(const char *full, char *buf, usize cap, usize *len_out, int *enc_out)
+{
+    *len_out = 0;
+    if (enc_out) *enc_out = INI_ENC_PLAIN;
+    buf[0] = 0;
+    FsStat st;
+    int se = vfs_stat(full, &st);
+    if (se != FS_OK) return se;
+    if (st.attr & FS_ATTR_DIR) return FS_EISDIR;
+    if (st.size >= cap) return FS_ENOMEM;
+    i64 got = vfs_read_file(full, buf, cap - 1);
+    if (got < 0) return (int)got;
+    usize n = (usize)got;
+    if (n >= 3 && (u8)buf[0] == 0xEF && (u8)buf[1] == 0xBB && (u8)buf[2] == 0xBF) {
+        if (enc_out) *enc_out = INI_ENC_UTF8_BOM;
+        memmove(buf, buf + 3, n - 3);
+        n -= 3;
+    } else if (n >= 2 && (u8)buf[0] == 0xFF && (u8)buf[1] == 0xFE) {
+        if (enc_out) *enc_out = INI_ENC_UTF16LE;
+        char *tmp = (char *)pages_alloc(INI_PAGES, 0);
+        if (!tmp) return FS_ENOMEM;
+        usize chars = (n - 2) / 2;
+        usize out_pos = 0;
+        int ok = 1;
+        for (usize i = 0; i < chars; i++) {
+            u32 c = (u16)((u8)buf[2 + i * 2] | ((u16)(u8)buf[3 + i * 2] << 8));
+            if (c >= 0xD800u && c <= 0xDBFFu && i + 1 < chars) {
+                u32 c2 = (u16)((u8)buf[2 + (i + 1) * 2] | ((u16)(u8)buf[3 + (i + 1) * 2] << 8));
+                if (c2 >= 0xDC00u && c2 <= 0xDFFFu) {
+                    c = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+                    i++;
+                }
+            }
+            if (!ini_utf8_put(tmp, &out_pos, cap, c)) { ok = 0; break; }
+        }
+        if (!ok) {
+            pages_free(tmp, INI_PAGES);
+            return FS_ENOMEM;
+        }
+        memcpy(buf, tmp, out_pos);
+        pages_free(tmp, INI_PAGES);
+        n = out_pos;
+    } else if (n >= 2 && (u8)buf[0] == 0xFE && (u8)buf[1] == 0xFF) {
+        /* UTF-16BE BOM not supported for lossless rewrite. */
+        return FS_EINVAL;
+    }
+    buf[n] = 0;
+    *len_out = n;
+    return 0;
+}
+
+static void ini_trim(const char *s, usize n, const char **out_s, usize *out_n)
+{
+    while (n && (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')) { s++; n--; }
+    while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
+    *out_s = s;
+    *out_n = n;
+}
+
+static int ini_ieq(const char *a, usize alen, const char *b, usize blen)
+{
+    if (alen != blen) return 0;
+    for (usize i = 0; i < alen; i++) {
+        char ca = (a[i] >= 'a' && a[i] <= 'z') ? (char)(a[i] - 32) : a[i];
+        char cb = (b[i] >= 'a' && b[i] <= 'z') ? (char)(b[i] - 32) : b[i];
+        if (ca != cb) return 0;
+    }
+    return 1;
+}
+
+static int ini_parse_section(const char *line, usize len, const char **name, usize *nlen)
+{
+    const char *s;
+    usize n;
+    ini_trim(line, len, &s, &n);
+    if (n < 2 || s[0] != '[') return 0;
+    const char *rb = NULL;
+    for (usize i = 1; i < n; i++) {
+        if (s[i] == ']') { rb = s + i; break; }
+    }
+    if (!rb) return 0;
+    ini_trim(s + 1, (usize)(rb - (s + 1)), name, nlen);
+    return 1;
+}
+
+static int ini_parse_kv(const char *line, usize len,
+                        const char **k, usize *klen, const char **v, usize *vlen)
+{
+    const char *s;
+    usize n;
+    ini_trim(line, len, &s, &n);
+    if (!n || s[0] == ';' || s[0] == '[') return 0;
+    const char *eq = NULL;
+    for (usize i = 0; i < n; i++) {
+        if (s[i] == '=') { eq = s + i; break; }
+    }
+    if (!eq) return 0;
+    ini_trim(s, (usize)(eq - s), k, klen);
+    ini_trim(eq + 1, (usize)((s + n) - (eq + 1)), v, vlen);
+    return *klen > 0;
+}
+
+static int ini_buf_append(char *dst, usize *pos, usize cap, const char *src, usize n)
+{
+    if (*pos + n > cap) return 0;
+    memcpy(dst + *pos, src, n);
+    *pos += n;
+    return 1;
+}
+
+u64 GetPrivateProfileStringW(u64 *a)
+{
+    /* (lpAppName, lpKeyName, lpDefault, lpReturnedString, nSize, lpFileName) */
+    u32 cap = (u32)a[4];
+    if (!cap || !a[3]) return 0;
+    if (!uok(a[3], (u64)cap * 2ull, 1)) return fail(ERROR_NOACCESS);
+
+    char app[512], key[512], full[VFS_PATH];
+    app[0] = key[0] = 0;
+    if (a[0]) {
+        i64 r = ini_ucopy_utf8(a[0], app, sizeof app);
+        if (r < 0) return fail(r == -2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_NOACCESS);
+    }
+    if (a[1]) {
+        i64 r = ini_ucopy_utf8(a[1], key, sizeof key);
+        if (r < 0) return fail(r == -2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_NOACCESS);
+    }
+
+    char *buf = (char *)pages_alloc(INI_PAGES, 0);
+    if (!buf) return fail(ERROR_NOT_ENOUGH_MEMORY);
+    usize flen = 0;
+    int rerr = FS_ENOENT;
+    if (ini_resolve_path(a[5], full, NULL)) {
+        kmutex_lock(&s_ini_mu);
+        rerr = ini_read_text(full, buf, INI_MAX_BYTES, &flen, NULL);
+        kmutex_unlock(&s_ini_mu);
+    }
+    /* Re-validate user output buffer after blocking disk read. */
+    if (!uok(a[3], (u64)cap * 2ull, 1)) {
+        pages_free(buf, INI_PAGES);
+        return fail(ERROR_NOACCESS);
+    }
+    int have_file = (rerr == 0);
+    if (rerr != 0) {
+        u32 e = (rerr == FS_ENOENT) ? ERROR_FILE_NOT_FOUND
+              : (rerr == FS_ENOMEM) ? ERROR_NOT_ENOUGH_MEMORY
+              : (rerr == FS_EINVAL) ? ERROR_NOT_SUPPORTED
+              : (rerr == VFS_EROFS || rerr == FS_EISDIR) ? ERROR_ACCESS_DENIED
+              : ERROR_IO_DEVICE;
+        set_err(e);
+    }
+
+    u16 *out = (u16 *)a[3];
+    if (!a[0] || !a[1]) {
+        if (cap == 1) {
+            out[0] = 0;
+            pages_free(buf, INI_PAGES);
+            return 0;
+        }
+        u32 pos = 0;
+        int trunc = 0;
+        int in_sec = 0;
+        usize app_len = kstrlen(app);
+        const char *p = buf, *end = buf + flen;
+        while (have_file && p < end) {
+            const char *nl = p;
+            while (nl < end && *nl != '\n') nl++;
+            usize llen = (usize)(nl - p);
+            const char *sn, *kn, *vn;
+            usize slen, klen, vlen;
+            if (ini_parse_section(p, llen, &sn, &slen)) {
+                if (!a[0]) {
+                    if (slen > 0) {
+                        if (pos >= cap - 1u) { trunc = 1; break; }
+                        int t = 0;
+                        u32 copy = ini_utf8_to_u16(sn, slen, out + pos, cap - 2u - pos, &t);
+                        pos += copy;
+                        if (t) { trunc = 1; break; }
+                        out[pos++] = 0;
+                    }
+                } else {
+                    in_sec = ini_ieq(sn, slen, app, app_len);
+                }
+            } else if (a[0] && in_sec && ini_parse_kv(p, llen, &kn, &klen, &vn, &vlen)) {
+                if (pos >= cap - 1u) { trunc = 1; break; }
+                int t = 0;
+                u32 copy = ini_utf8_to_u16(kn, klen, out + pos, cap - 2u - pos, &t);
+                pos += copy;
+                if (t) { trunc = 1; break; }
+                out[pos++] = 0;
+            }
+            p = (nl < end) ? nl + 1 : end;
+        }
+        if (trunc) {
+            out[cap - 2u] = 0;
+            out[cap - 1u] = 0;
+            pages_free(buf, INI_PAGES);
+            return cap - 2u;
+        }
+        out[pos] = 0;
+        if (pos + 1u < cap) out[pos + 1u] = 0;
+        pages_free(buf, INI_PAGES);
+        return pos;
+    }
+
+    const char *found = NULL;
+    usize found_len = 0;
+    if (have_file) {
+        int in_sec = 0;
+        usize app_len = kstrlen(app), key_len = kstrlen(key);
+        const char *p = buf, *end = buf + flen;
+        while (p < end) {
+            const char *nl = p;
+            while (nl < end && *nl != '\n') nl++;
+            usize llen = (usize)(nl - p);
+            const char *sn, *kn, *vn;
+            usize slen, klen, vlen;
+            if (ini_parse_section(p, llen, &sn, &slen)) {
+                in_sec = ini_ieq(sn, slen, app, app_len);
+            } else if (in_sec && ini_parse_kv(p, llen, &kn, &klen, &vn, &vlen)) {
+                if (ini_ieq(kn, klen, key, key_len)) {
+                    if (vlen >= 2 && ((vn[0] == '"' && vn[vlen - 1] == '"') ||
+                                      (vn[0] == '\'' && vn[vlen - 1] == '\''))) {
+                        vn++;
+                        vlen -= 2;
+                    }
+                    found = vn;
+                    found_len = vlen;
+                    break;
+                }
+            }
+            p = (nl < end) ? nl + 1 : end;
+        }
+    }
+
+    u32 copy = 0;
+    if (found) {
+        copy = ini_utf8_to_u16(found, found_len, out, cap - 1u, NULL);
+    } else if (a[2]) {
+        /* Copy lpDefault directly from user memory with trailing spaces trimmed (no fixed length cap). */
+        i64 dlen = ulen(a[2], 1, MAX_STR);
+        if (dlen < 0) {
+            pages_free(buf, INI_PAGES);
+            return fail(ERROR_NOACCESS);
+        }
+        const u16 *du = (const u16 *)a[2];
+        while (dlen > 0 && du[dlen - 1] == (u16)' ') dlen--;
+        copy = (u64)dlen < (u64)(cap - 1u) ? (u32)dlen : (cap - 1u);
+        for (u32 i = 0; i < copy; i++) out[i] = du[i];
+    }
+    out[copy] = 0;
+    pages_free(buf, INI_PAGES);
+    return copy;
+}
+
+#define INI_VAL_PAGES 4u
+#define INI_VAL_CAP   (INI_VAL_PAGES * PAGE_SIZE)
+
+u64 WritePrivateProfileStringW(u64 *a)
+{
+    /* (lpAppName, lpKeyName, lpString, lpFileName) */
+    if (!a[0] && !a[1] && !a[2]) return 1;      /* flush INI cache */
+    if (!a[0]) return fail(ERROR_INVALID_PARAMETER);
+
+    char app[512], key[512], full[VFS_PATH];
+    int is_win_dir = 0;
+    {
+        i64 r = ini_ucopy_utf8(a[0], app, sizeof app);
+        if (r < 0) return fail(r == -2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_NOACCESS);
+    }
+    key[0] = 0;
+    if (a[1]) {
+        i64 r = ini_ucopy_utf8(a[1], key, sizeof key);
+        if (r < 0) return fail(r == -2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_NOACCESS);
+    }
+    if (!ini_resolve_path(a[3], full, &is_win_dir)) return fail(ERROR_INVALID_NAME);
+
+    char *val = NULL;
+    if (a[2]) {
+        val = (char *)pages_alloc(INI_VAL_PAGES, 0);
+        if (!val) return fail(ERROR_NOT_ENOUGH_MEMORY);
+        i64 r = ini_ucopy_utf8(a[2], val, INI_VAL_CAP);
+        if (r < 0) {
+            pages_free(val, INI_VAL_PAGES);
+            return fail(r == -2 ? ERROR_NOT_ENOUGH_MEMORY : ERROR_NOACCESS);
+        }
+    }
+
+    char *in_buf = (char *)pages_alloc(INI_PAGES, 0);
+    char *out_buf = (char *)pages_alloc(INI_PAGES, 0);
+    if (!in_buf || !out_buf) {
+        if (in_buf) pages_free(in_buf, INI_PAGES);
+        if (out_buf) pages_free(out_buf, INI_PAGES);
+        if (val) pages_free(val, INI_VAL_PAGES);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    kmutex_lock(&s_ini_mu);
+    usize flen = 0;
+    int enc = INI_ENC_PLAIN;
+    int rerr = ini_read_text(full, in_buf, INI_MAX_BYTES, &flen, &enc);
+    if (rerr != 0 && rerr != FS_ENOENT) {
+        kmutex_unlock(&s_ini_mu);
+        pages_free(in_buf, INI_PAGES);
+        pages_free(out_buf, INI_PAGES);
+        if (val) pages_free(val, INI_VAL_PAGES);
+        u32 err = (rerr == VFS_EROFS || rerr == FS_EISDIR) ? ERROR_ACCESS_DENIED
+                : (rerr == FS_ENOMEM) ? ERROR_NOT_ENOUGH_MEMORY
+                : (rerr == FS_EINVAL) ? ERROR_NOT_SUPPORTED
+                : ERROR_IO_DEVICE;
+        return fail(err);
+    }
+    if (rerr == FS_ENOENT && (!a[1] || !a[2])) {
+        kmutex_unlock(&s_ini_mu);
+        pages_free(in_buf, INI_PAGES);
+        pages_free(out_buf, INI_PAGES);
+        if (val) pages_free(val, INI_VAL_PAGES);
+        return 1;
+    }
+
+    usize out_pos = 0;
+    usize app_len = kstrlen(app), key_len = kstrlen(key), val_len = val ? kstrlen(val) : 0;
+    int ok = 1, in_sec = 0, sec_seen = 0, key_done = 0;
+    const char *p = in_buf, *end = in_buf + flen;
+    while (ok && p < end) {
+        const char *nl = p;
+        while (nl < end && *nl != '\n') nl++;
+        const char *next = (nl < end) ? nl + 1 : end;
+        usize raw_len = (usize)(next - p);
+        usize llen = (usize)(nl - p);
+        const char *sn, *kn, *vn;
+        usize slen, klen, vlen;
+
+        if (ini_parse_section(p, llen, &sn, &slen)) {
+            if (in_sec && a[1] && a[2] && !key_done) {
+                if (out_pos > 0 && out_buf[out_pos - 1] != '\n')
+                    ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
+                ok = ok && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, key, key_len)
+                        && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "=", 1)
+                        && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, val, val_len)
+                        && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
+                key_done = 1;
+            }
+            in_sec = ini_ieq(sn, slen, app, app_len);
+            if (in_sec) {
+                sec_seen = 1;
+                if (!a[1]) { p = next; continue; }
+            }
+            ok = ok && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, p, raw_len);
+        } else if (in_sec) {
+            if (!a[1]) {
+                /* Delete section body line. */
+            } else if (ini_parse_kv(p, llen, &kn, &klen, &vn, &vlen) && ini_ieq(kn, klen, key, key_len)) {
+                if (!key_done) {
+                    if (a[2]) {
+                        ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, key, key_len)
+                          && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "=", 1)
+                          && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, val, val_len)
+                          && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
+                    }
+                    key_done = 1;
+                } else {
+                    /* Preserve subsequent duplicate-key lines unchanged, matching Windows. */
+                    ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, p, raw_len);
+                }
+            } else {
+                ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, p, raw_len);
+            }
+        } else {
+            ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, p, raw_len);
+        }
+        p = next;
+    }
+
+    if (ok && a[1] && a[2] && !key_done) {
+        if (out_pos > 0 && out_buf[out_pos - 1] != '\n')
+            ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
+        if (!sec_seen) {
+            ok = ok && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "[", 1)
+                    && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, app, app_len)
+                    && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "]\r\n", 3);
+        }
+        ok = ok && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, key, key_len)
+                && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "=", 1)
+                && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, val, val_len)
+                && ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
+    }
+
+    const void *write_ptr = out_buf;
+    usize write_len = out_pos;
+    if (ok && enc == INI_ENC_UTF16LE) {
+        /* Re-encode UTF-8 back to UTF-16LE with BOM inside in_buf so original encoding is preserved,
+           keeping total size < INI_MAX_BYTES so ini_read_text can always read back what we wrote. */
+        u16 *w16 = (u16 *)in_buf;
+        w16[0] = 0xFEFFu;
+        int trunc = 0;
+        u32 units = ini_utf8_to_u16(out_buf, out_pos, w16 + 1, (u32)((INI_MAX_BYTES - 2u) / 2u - 1u), &trunc);
+        if (trunc) {
+            ok = 0;
+        } else {
+            write_ptr = in_buf;
+            write_len = (usize)(units + 1u) * 2u;
+        }
+    } else if (ok && enc == INI_ENC_UTF8_BOM) {
+        if (out_pos + 3u >= INI_MAX_BYTES) {
+            ok = 0;
+        } else {
+            in_buf[0] = (char)0xEF;
+            in_buf[1] = (char)0xBB;
+            in_buf[2] = (char)0xBF;
+            memcpy(in_buf + 3, out_buf, out_pos);
+            write_ptr = in_buf;
+            write_len = out_pos + 3u;
+        }
+    } else if (ok && write_len >= INI_MAX_BYTES) {
+        ok = 0;
+    }
+
+    if (ok && is_win_dir)
+        vfs_mkdir("C:\\Windows");
+
+    int werr = ok ? vfs_write_file(full, write_ptr, write_len) : FS_ENOMEM;
+    kmutex_unlock(&s_ini_mu);
+    pages_free(in_buf, INI_PAGES);
+    pages_free(out_buf, INI_PAGES);
+    if (val) pages_free(val, INI_VAL_PAGES);
+    if (werr != FS_OK) {
+        u32 err = (werr == VFS_EROFS || werr == FS_EISDIR || werr == FS_EBUSY) ? ERROR_ACCESS_DENIED
+                : (werr == FS_ENOENT || werr == FS_ENOTDIR) ? ERROR_PATH_NOT_FOUND
+                : (werr == FS_ENOMEM) ? ERROR_NOT_ENOUGH_MEMORY
+                : ERROR_IO_DEVICE;
+        return fail(err);
+    }
+    return 1;
+}
 
 u64 K32GetModuleFileNameExA(u64 *a)
 {

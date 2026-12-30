@@ -1600,7 +1600,7 @@ int vm_map_phys(u64 va, u64 phys, u64 npages, u64 flags)
 
 int vm_protect(u64 va, u64 npages, u64 flags)
 {
-    const u64 keep = ADDR_MASK | PTE_DEV | PTE_PCD | PTE_PWT;
+    const u64 keep = ADDR_MASK | PTE_DEV | PTE_PCD | PTE_PWT | PTE_D;
     u64 f = pte_flags(flags);
     int any = 0;
     /* all-or-nothing: check first; a split changes no mapping */
@@ -1628,7 +1628,13 @@ int vm_protect(u64 va, u64 npages, u64 flags)
         x = *d;
         if (x & PTE_PS) {
             if (x & PTE_P) {
-                *d = (x & keep) | PTE_PS | f;
+                u64 cur = x;
+                while (cur & PTE_P) {
+                    u64 nxt = (cur & keep) | PTE_PS | f;
+                    u64 prev = (u64)_InterlockedCompareExchange64((volatile long long *)d, (long long)nxt, (long long)cur);
+                    if (prev == cur) break;
+                    cur = prev;
+                }
                 any = 1;
             } else {
                 *d = (x & (PTE_DZ | PTE_LZ | PTE_PS)) | (f & NP_KEEP);
@@ -1639,7 +1645,13 @@ int vm_protect(u64 va, u64 npages, u64 flags)
         for (u64 j = 0; j < span; j++) {
             x = e[j];
             if (x & PTE_P) {
-                e[j] = (x & keep) | f;
+                u64 cur = x;
+                while (cur & PTE_P) {
+                    u64 nxt = (cur & keep) | f;
+                    u64 prev = (u64)_InterlockedCompareExchange64((volatile long long *)&e[j], (long long)nxt, (long long)cur);
+                    if (prev == cur) break;
+                    cur = prev;
+                }
                 any = 1;
             } else {
                 e[j] = (x & (PTE_DZ | PTE_LZ)) | (f & NP_KEEP);
@@ -1649,6 +1661,73 @@ int vm_protect(u64 va, u64 npages, u64 flags)
     if (any)
         flush_range(va, npages);        /* a stale read-only entry elsewhere would fault */
     return 1;
+}
+
+void vm_clear_dirty(u64 va, u64 npages)
+{
+    int any = 0;
+    if (!range_ok(va, npages))
+        return;
+    for (u64 i = 0, span; i < npages; i += span) {
+        u64 a = va + i * PAGE_SIZE, *d = pd_entry(g_pml4, a, &span);
+        if (span > npages - i)
+            span = npages - i;
+        if (!d || !(*d & PTE_P))
+            continue;
+        if (*d & PTE_PS) {
+            if (!split_large(d)) {
+                /* Leave PTE_D intact if we only cover part of the 2 MB page. */
+                if (span == PAGES_2M && (*d & PTE_D)) {
+                    _InterlockedAnd64((volatile long long *)d, (long long)~PTE_D);
+                    any = 1;
+                }
+                continue;
+            }
+        }
+        u64 *e = pt_entry(*d, a);
+        for (u64 j = 0; j < span; j++) {
+            if ((e[j] & (PTE_P | PTE_D)) == (PTE_P | PTE_D)) {
+                _InterlockedAnd64((volatile long long *)&e[j], (long long)~PTE_D);
+                any = 1;
+            }
+        }
+    }
+    if (any)
+        flush_range(va, npages);
+}
+
+void vm_mark_dirty(u64 va, u64 npages)
+{
+    if (!range_ok(va, npages))
+        return;
+    for (u64 i = 0, span; i < npages; i += span) {
+        u64 a = va + i * PAGE_SIZE, *d = pd_entry(g_pml4, a, &span);
+        if (span > npages - i)
+            span = npages - i;
+        if (!d || !(*d & PTE_P))
+            continue;
+        if (*d & PTE_PS) {
+            _InterlockedOr64((volatile long long *)d, (long long)PTE_D);
+            continue;
+        }
+        u64 *e = pt_entry(*d, a);
+        for (u64 j = 0; j < span; j++) {
+            if (e[j] & PTE_P)
+                _InterlockedOr64((volatile long long *)&e[j], (long long)PTE_D);
+        }
+    }
+}
+
+int vm_page_dirty(u64 va)
+{
+    u64 span, *d;
+    if (va < USER_MIN || va >= USER_MAX)
+        return 0;
+    d = pd_entry(g_pml4, va, &span);
+    if (!d || !(*d & PTE_P))
+        return 0;
+    u64 e = (*d & PTE_PS) ? *d : *pt_entry(*d, va);
+    return (e & (PTE_P | PTE_D)) == (PTE_P | PTE_D);
 }
 
 u64 vm_query(u64 va)

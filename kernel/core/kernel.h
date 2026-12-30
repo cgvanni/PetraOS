@@ -371,6 +371,7 @@ i64  input_readline_app(char *buf, usize cap, u32 owner_id);
 #define PTE_U   0x004ull
 #define PTE_PWT 0x008ull            /* with our PAT: write-combining    */
 #define PTE_PCD 0x010ull            /* with PWT: uncacheable (PAT 3)    */
+#define PTE_D   0x040ull            /* hardware dirty bit               */
 #define PTE_PS  0x080ull
 #define PTE_G   0x100ull            /* global page (survives CR3 reload when CR4.PGE is set) */
 #define PTE_DEV 0x200ull            /* sw bit 9: device phys mapping (not freed on unmap) */
@@ -458,6 +459,9 @@ int   vm_fault(u64 va, u64 err);
    (not freed by vm_unmap or as_destroy). flags: PTE_W | PTE_NX | VM_CACHE_*. */
 int   vm_map_phys(u64 va, u64 phys, u64 npages, u64 flags);
 int   vm_protect(u64 va, u64 npages, u64 flags);   /* change W/NX; 1 = ok, 0 = not all mapped or out of memory */
+void  vm_clear_dirty(u64 va, u64 npages);          /* split 2 MB pages and clear PTE_D on [va, va+npages*4K) */
+void  vm_mark_dirty(u64 va, u64 npages);           /* set PTE_D on present leaf PTEs in [va, va+npages*4K) */
+int   vm_page_dirty(u64 va);                       /* 1 if present leaf PTE at va has PTE_D set */
 int   vm_range_free(u64 va, u64 npages);           /* 1 if no page is mapped */
 /* 1 if [va, va+len) is entirely committed user memory (and writable if
    write) and every page of it has its memory, which committed pages get

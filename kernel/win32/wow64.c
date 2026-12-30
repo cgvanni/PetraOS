@@ -1175,6 +1175,46 @@ static u64 w64_cert_verify_time_validity(const u32 *r, SysFn orig, const char *n
     return orig(a);
 }
 
+static u64 w64_lock_file_ex(const u32 *r, SysFn orig, const char *name)
+{
+    (void)orig;
+    (void)name;
+    /* Pass the real 32-bit OVERLAPPED address so async ERROR_IO_PENDING
+       completions write directly into the caller's WinOverlapped32. */
+    return file32_lock_file_ex_w64(w64_handle(r[0]), r[1], r[2], r[3], r[4], w64_ptr_strict(r[5]));
+}
+
+static u64 w64_unlock_file_ex(const u32 *r, SysFn orig, const char *name)
+{
+    (void)name;
+    /* UnlockFileEx(hFile, dwReserved, nLow, nHigh, lpOverlapped32) */
+    u64 dst = 0;
+    if (r[4]) {
+        u64 src = w64_ptr_strict(r[4]);
+        if (!uok(src, sizeof(WinOverlapped32), 0)) return fail(ERROR_NOACCESS);
+        dst = w64_scratch(0, sizeof(WinOverlapped));
+        if (!dst) return fail(ERROR_NOACCESS);
+        const WinOverlapped32 *o32 = (const WinOverlapped32 *)src;
+        WinOverlapped *o64 = (WinOverlapped *)dst;
+        o64->internal = o32->internal;
+        o64->internal_high = o32->internal_high;
+        o64->offset = o32->offset;
+        o64->offset_high = o32->offset_high;
+        o64->event = w64_handle(o32->event);
+    }
+    u64 a[5] = { w64_handle(r[0]), r[1], r[2], r[3], dst };
+    return orig(a);
+}
+
+static u64 w64_get_overlapped_result(const u32 *r, SysFn orig, const char *name)
+{
+    (void)orig;
+    (void)name;
+    /* GetOverlappedResult(hFile, lpOverlapped32, lpNumberOfBytesTransferred, bWait) */
+    return win32_get_overlapped_result_w64(w64_handle(r[0]), w64_ptr_strict(r[1]),
+                                           r[2] ? w64_ptr_strict(r[2]) : 0, r[3] != 0);
+}
+
 /* --------------------------------------------------- Win32 API descriptor table */
 /* Bit helpers for concise, readable pointer/handle masks: */
 #define P0 (1u << 0)
@@ -1446,9 +1486,9 @@ static const W64Desc k_w64_descs[] = {
     { "GetShortPathNameW",              3, 0, P0 | P1, 0, NULL },
     { "GetLongPathNameW",               3, 0, P0 | P1, 0, NULL },
     { "LockFile",                       5, 0, 0, P0, NULL },
-    { "LockFileEx",                     6, 0, P5, P0, NULL },
+    { "LockFileEx",                     6, 0, 0, 0, w64_lock_file_ex },
     { "UnlockFile",                     5, 0, 0, P0, NULL },
-    { "UnlockFileEx",                   5, 0, P4, P0, NULL },
+    { "UnlockFileEx",                   5, 0, 0, 0, w64_unlock_file_ex },
     { "SearchPathA",                    6, 0, 0, 0, w64_search_path },
     { "SearchPathW",                    6, 0, 0, 0, w64_search_path },
     { "SetDllDirectoryA",               1, 0, P0, 0, NULL },
@@ -2297,6 +2337,11 @@ static const W64Desc k_w64_descs[] = {
     { "PrivilegeCheck",                 3, 0, P1|P2, P0, NULL },
     { "ImpersonateNamedPipeClient",     1, 0, 0, P0, NULL },
     { "AuthzAccessCheck",               9, 0, P2|P4|P5|P7|P8, 0, NULL },
+    { "GetPrivateProfileStringW",       6, 0, P0|P1|P2|P3|P5, 0, NULL },
+    { "WritePrivateProfileStringW",     4, 0, P0|P1|P2|P3, 0, NULL },
+    { "GetOverlappedResult",            4, 0, 0, 0, w64_get_overlapped_result },
+    { "CancelIo",                       1, 0, 0, P0, NULL },
+    { "CancelIoEx",                     2, 0, P1, P0, NULL },
 };
 
 static const W64Desc *s_w64_cache[W64_MAX_CACHE];

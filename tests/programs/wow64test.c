@@ -394,6 +394,93 @@ int main(int argc, char **argv)
         }
     }
 
+    /* 8c. 32-bit LockFileEx/UnlockFileEx (x86 OVERLAPPED layout) and PrivateProfileStringW. */
+    {
+        const char *lpath = "C:\\wow64_lock.tmp";
+        HANDLE h1 = CreateFileA(lpath, GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, 0, NULL);
+        CHECK(h1 != INVALID_HANDLE_VALUE, "32-bit lock create h1 failed");
+        if (h1 != INVALID_HANDLE_VALUE) {
+            DWORD nw = 0, nr = 0;
+            WriteFile(h1, "0123456789abcdefghij", 20, &nw, NULL);
+            HANDLE h2 = CreateFileA(lpath, GENERIC_READ | GENERIC_WRITE,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            CHECK(h2 != INVALID_HANDLE_VALUE, "32-bit lock open h2 failed");
+            if (h2 != INVALID_HANDLE_VALUE) {
+                OVERLAPPED ov;
+                memset(&ov, 0, sizeof ov);
+                ov.Offset = 8;
+                CHECK(LockFileEx(h1, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 8, 0, &ov),
+                      "32-bit LockFileEx [8..16) failed");
+                char b[8] = { 0 };
+                SetFilePointer(h2, 8, NULL, FILE_BEGIN);
+                SetLastError(0);
+                CHECK(!ReadFile(h2, b, 4, &nr, NULL) && GetLastError() == ERROR_LOCK_VIOLATION,
+                      "32-bit locked ReadFile did not fail with ERROR_LOCK_VIOLATION");
+                SetFilePointer(h2, 0, NULL, FILE_BEGIN);
+                CHECK(ReadFile(h2, b, 4, &nr, NULL) && nr == 4 && memcmp(b, "0123", 4) == 0,
+                      "32-bit unlocked ReadFile [0..4) failed");
+                CHECK(UnlockFileEx(h1, 0, 8, 0, &ov), "32-bit UnlockFileEx [8..16) failed");
+                SetFilePointer(h2, 8, NULL, FILE_BEGIN);
+                CHECK(ReadFile(h2, b, 4, &nr, NULL) && nr == 4 && memcmp(b, "89ab", 4) == 0,
+                      "32-bit ReadFile after unlock failed");
+
+                /* 32-bit pending overlapped LockFileEx + GetOverlappedResult + CancelIoEx. */
+                HANDLE hov = CreateFileA(lpath, GENERIC_READ | GENERIC_WRITE,
+                                         FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                                         FILE_FLAG_OVERLAPPED, NULL);
+                CHECK(hov != INVALID_HANDLE_VALUE, "32-bit open overlapped handle failed");
+                if (hov != INVALID_HANDLE_VALUE) {
+                    HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+                    CHECK(LockFile(h1, 0, 0, 8, 0), "32-bit LockFile before overlapped test failed");
+                    OVERLAPPED aov;
+                    memset(&aov, 0, sizeof aov);
+                    aov.Offset = 0;
+                    aov.hEvent = ev;
+                    SetLastError(0);
+                    CHECK(!LockFileEx(hov, LOCKFILE_EXCLUSIVE_LOCK, 0, 8, 0, &aov) &&
+                          GetLastError() == ERROR_IO_PENDING,
+                          "32-bit overlapped LockFileEx did not return ERROR_IO_PENDING");
+                    DWORD tr = 0;
+                    SetLastError(0);
+                    CHECK(!GetOverlappedResult(hov, &aov, &tr, FALSE) && GetLastError() == ERROR_IO_INCOMPLETE,
+                          "32-bit GetOverlappedResult(FALSE) while pending failed");
+                    CHECK(UnlockFile(h1, 0, 0, 8, 0), "32-bit UnlockFile to complete pending lock failed");
+                    CHECK(GetOverlappedResult(hov, &aov, &tr, TRUE), "32-bit GetOverlappedResult after unlock failed");
+                    CHECK(UnlockFileEx(hov, 0, 8, 0, &aov), "32-bit UnlockFileEx hov failed");
+
+                    CHECK(LockFile(h1, 0, 0, 8, 0), "32-bit LockFile before CancelIoEx failed");
+                    memset(&aov, 0, sizeof aov);
+                    aov.Offset = 0;
+                    aov.hEvent = ev;
+                    SetLastError(0);
+                    CHECK(!LockFileEx(hov, LOCKFILE_EXCLUSIVE_LOCK, 0, 8, 0, &aov) &&
+                          GetLastError() == ERROR_IO_PENDING,
+                          "32-bit overlapped LockFileEx before CancelIoEx failed");
+                    CHECK(CancelIoEx(hov, &aov), "32-bit CancelIoEx failed");
+                    SetLastError(0);
+                    CHECK(!GetOverlappedResult(hov, &aov, &tr, FALSE) && GetLastError() == ERROR_OPERATION_ABORTED,
+                          "32-bit cancelled overlapped lock did not report ERROR_OPERATION_ABORTED");
+                    UnlockFile(h1, 0, 0, 8, 0);
+                    if (ev) CloseHandle(ev);
+                    CloseHandle(hov);
+                }
+                CloseHandle(h2);
+            }
+            CloseHandle(h1);
+            DeleteFileA(lpath);
+        }
+
+        const WCHAR *ipath = L"C:\\wow64_cfg.ini";
+        DeleteFileW(ipath);
+        WCHAR ibuf[64] = { 0 };
+        CHECK(WritePrivateProfileStringW(L"App", L"Key", L"Val32", ipath),
+              "32-bit WritePrivateProfileStringW failed");
+        DWORD n = GetPrivateProfileStringW(L"app", L"KEY", L"bad", ibuf, 64, ipath);
+        CHECK(n == 5 && wcscmp(ibuf, L"Val32") == 0, "32-bit GetPrivateProfileStringW mismatch");
+        DeleteFileW(ipath);
+    }
+
     /* Call a shared stub (Beep), a named placeholder (SetConsoleCtrlHandler),
        a marked stub without a WoW64 descriptor (SetFileApisToOEM), and real
        non-stubs twice each so the harness verifies 32-bit stub logging. */

@@ -368,6 +368,7 @@ u64 DeviceIoControl(u64 *a) { (void)a; return fail(ERROR_INVALID_PARAMETER); }
 u64 CancelIo(u64 *a)
 {
     file32_pipe_cancel_io(a[0], 0);
+    file32_flock_cancel_io(a[0], 0);
     file32_dir_watch_cancel(a[0], 0);
     sock_cancel_io(a[0], 0);
     return 1;
@@ -376,43 +377,61 @@ u64 CancelIo(u64 *a)
 u64 CancelIoEx(u64 *a)
 {
     if (file32_pipe_cancel_io(a[0], a[1])) return 1;
+    if (file32_flock_cancel_io(a[0], a[1])) return 1;
     if (file32_dir_watch_cancel(a[0], a[1])) return 1;
     if (sock_cancel_io(a[0], a[1])) return 1;
     return fail(ERROR_NOT_FOUND);
 }
 
-u64 GetOverlappedResult(u64 *a)          /* (hFile, lpOverlapped, lpTransferred, bWait) */
+static u64 get_overlapped_result_impl(u64 h, u64 ov, u64 pn, int wait, int is_w64)
 {
-    u64 ov = a[1], pn = a[2];
-    int wait = (u32)a[3] != 0;
+    u64 ov_sz = is_w64 ? sizeof(WinOverlapped32) : sizeof(WinOverlapped);
     if (!ov) return fail(ERROR_INVALID_PARAMETER);
-    if (!uok(ov, 32, 0) || (pn && !uok(pn, 4, 1))) return fail(ERROR_NOACCESS);
+    if (!uok(ov, ov_sz, 0) || (pn && !uok(pn, sizeof(u32), 1))) return fail(ERROR_NOACCESS);
     {
         u32 sbytes = 0, serr = 0;
-        int sr = sock_ov_complete(a[0], ov, wait, &sbytes, NULL, &serr);
+        int sr = sock_ov_complete(h, ov, wait, &sbytes, NULL, &serr);
         if (sr < 0) return fail(serr);
         if (sr > 0) {
-            if (pn && uok(pn, 4, 1)) *(u32 *)pn = sbytes;
+            if (pn && uok(pn, sizeof(u32), 1)) *(u32 *)pn = sbytes;
             return 1;
         }
     }
-    u64 st = *(const u64 *)(ov + 0);
+    u64 st = is_w64 ? (u64)((const WinOverlapped32 *)ov)->internal
+                    : ((const WinOverlapped *)ov)->internal;
     if (st == STATUS_PENDING) {
         u32 dbytes = 0;
-        int dr = file32_dir_ov_wait(a[0], ov, wait, &dbytes);
+        int dr = file32_dir_ov_wait(h, ov, wait, &dbytes);
         if (dr < 0) return fail(ERROR_IO_INCOMPLETE);
         if (dr == 0) {
             if (!wait) return fail(ERROR_IO_INCOMPLETE);
-            file32_pipe_ov_wait(a[0], ov);
+            if (!file32_flock_ov_wait(h, ov))
+                file32_pipe_ov_wait(h, ov);
         }
-        if (!uok(ov, 32, 0)) return fail(ERROR_NOACCESS);
-        st = *(const u64 *)(ov + 0);
+        if (!uok(ov, ov_sz, 0)) return fail(ERROR_NOACCESS);
+        st = is_w64 ? (u64)((const WinOverlapped32 *)ov)->internal
+                    : ((const WinOverlapped *)ov)->internal;
         if (st == STATUS_PENDING) return fail(ERROR_IO_INCOMPLETE); /* never return TRUE while still pending */
     }
-    if (pn && uok(pn, 4, 1)) *(u32 *)pn = (u32)*(const u64 *)(ov + 8);
+    if (pn && uok(pn, sizeof(u32), 1))
+        *(u32 *)pn = is_w64 ? ((const WinOverlapped32 *)ov)->internal_high
+                            : (u32)((const WinOverlapped *)ov)->internal_high;
     if (st == STATUS_PIPE_BROKEN) return fail(ERROR_BROKEN_PIPE);
     if (st == STATUS_CANCELLED) return fail(ERROR_OPERATION_ABORTED);
+    if (st == STATUS_END_OF_FILE) return fail(ERROR_HANDLE_EOF);
+    if (st == STATUS_FILE_LOCK_CONFLICT) return fail(ERROR_LOCK_VIOLATION);
+    if ((st & 0xC0000000u) == 0xC0000000u) return fail(ERROR_IO_DEVICE);
     return 1;
+}
+
+u64 GetOverlappedResult(u64 *a)          /* (hFile, lpOverlapped, lpTransferred, bWait) */
+{
+    return get_overlapped_result_impl(a[0], a[1], a[2], (u32)a[3] != 0, 0);
+}
+
+u64 win32_get_overlapped_result_w64(u64 h, u64 ov32_va, u64 pn_va, int wait)
+{
+    return get_overlapped_result_impl(h, ov32_va, pn_va, wait, 1);
 }
 
 u64 ReadFileEx(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }

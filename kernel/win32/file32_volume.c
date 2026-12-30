@@ -920,8 +920,46 @@ i64 vfs_read_file(const char *path, void *buf, usize cap)
     u64 sz = vsize(&v);
     u64 want = sz < (u64)cap ? sz : (u64)cap;
     i64 got = want ? vread(&v, 0, buf, want) : 0;
+    if (got > 0 && v.d) {
+        u64 fkey = fs_key(v.d);
+        if (fkey) file32_fshm_sync_read(fkey, 0, buf, (u64)got);
+    }
     vclose(&v);
     return got;
+}
+
+int vfs_write_file(const char *path, const void *buf, usize len)
+{
+    char full[VFS_PATH];
+    VFile v;
+    if (!vfs_full(path, full)) return FS_EINVAL;
+    int e = open_full(full, FS_O_WRITE | FS_O_CREATE, 1, &v);
+    if (e != FS_OK) return e;
+    if (!v.d) {
+        vclose(&v);
+        return VFS_EROFS;
+    }
+    u64 fkey = fs_key(v.d);
+    if (fkey && file32_fshm_min_size(fkey) > (u64)len) {
+        vclose(&v);
+        return FS_EBUSY;
+    }
+    if (len > 0) {
+        i64 w = fs_write(v.d, 0, buf, (u64)len);
+        if (w < 0) {
+            vclose(&v);
+            return (int)w;
+        }
+        if ((usize)w != len) {
+            vclose(&v);
+            return FS_EIO;
+        }
+        if (fkey) file32_fshm_sync_write(fkey, 0, buf, (u64)len);
+    }
+    e = fs_truncate_checked(v.d, (u64)len, file32_fshm_min_size);
+    vclose(&v);
+    if (e == FS_OK) file32_dir_watch_notify_ex(full, FILE_ACTION_MODIFIED, 0);
+    return e;
 }
 
 int vfs_stream_read(const char *path, int (*cb)(void *ctx, const void *buf, u64 n), void *ctx, u64 *out_size)

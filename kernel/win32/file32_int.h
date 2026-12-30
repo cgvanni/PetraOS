@@ -39,7 +39,7 @@ typedef struct VFile {                          /* an open file of X:, C:, D:-K:
 typedef struct OFile {                          /* a file handle                   */
     u8  used;                                   /* slot taken                      */
     u8  write, append, is_dir, delete_on_close;
-    u8  inheritable;
+    u8  inheritable, overlapped, skip_sync_iocp;
     u32 open;                                   /* open handle refcount; 0 = closed, kept by refs */
     u32 refs;                                   /* calls in progress + mappings + views */
     u64 open_serial;                            /* unique monotonic serial per open */
@@ -74,6 +74,8 @@ typedef struct View {                           /* MapViewOfFile: a private copy
     int shm;                                    /* index in global s_shms[], -1 = none */
     u8  wback;                                  /* write it back to the file when unmapped */
     u8  custom_va;                              /* mapped via vm_map (MapViewOfFileEx) */
+    u8  unmapping;                              /* UnmapViewOfFile in progress on this slot */
+    u32 flushing;                               /* active FlushViewOfFile calls on this slot */
 } View;
 
 typedef struct PipeEnd {                        /* per-process handle to one end of a KernelPipe */
@@ -121,7 +123,7 @@ extern u32 g_live_file_views;                   /* live file-backed Views across
 void shm_addref(int idx);
 void shm_drop(int idx);
 void shm_transfer_owner(int idx, u32 from_pid, u32 to_pid);
-void file32_fshm_flush_view(FState *s, const View *v);
+void file32_flush_view_exit(Process *p, FState *s, const View *v);
 void file32_fshm_sync_read(u64 fkey, u64 pos, void *kbuf, u64 len);
 void file32_fshm_sync_write(u64 fkey, u64 pos, const void *kbuf, u64 len);
 u64  file32_fshm_min_size(u64 fkey);

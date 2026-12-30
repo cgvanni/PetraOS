@@ -4,7 +4,19 @@
  *   - `file32_pipe_get_peer_pid()` (backing `GetNamedPipeClientProcessId` /
  *     `GetNamedPipeServerProcessId`) supports named pipes (`NamedPipeInst`);
  *     anonymous pipes (`CreatePipe`) return `ERROR_INVALID_HANDLE`.
- *   - `LockFile`, `UnlockFile`, `LockFileEx`, and `UnlockFileEx` are placeholders.
+ *   - Byte-range file locks cap at 128 per process / 512 global active locks
+ *     and 16 per process / 64 global pending overlapped locks.
+ *   - IOCP packets (`IocpPkt` in `win32_iocp.c`) do not carry an NTSTATUS
+ *     field (preexisting limitation shared with async pipes), so cancelled
+ *     overlapped locks dequeue as TRUE from `GetQueuedCompletionStatus` with
+ *     `STATUS_CANCELLED` stored in `OVERLAPPED.Internal`.
+ *   - Blocking `LockFileEx` on a non-overlapped handle that conflicts solely
+ *     with a lock on the same handle returns `ERROR_LOCK_VIOLATION` when the
+ *     process has only one thread instead of deadlocking.
+ *   - 32-bit overlapped pipe ReadFile/WriteFile still stages OVERLAPPED in TEB
+ *     scratch (`wow64.c`), so 32-bit `GetOverlappedResult`/`CancelIoEx` match
+ *     pending file locks by real 32-bit OVERLAPPED address but not pending pipe
+ *     reads.
  */
 #include "file32_int.h"
 #include "sync.h"
@@ -29,10 +41,8 @@ int vfs_replace(const char *dst, const char *src, const char *bak);
 #define ERROR_NOT_SAME_DEVICE      17
 #define ERROR_NOT_READY            21
 #define ERROR_SHARING_VIOLATION    32
-#define ERROR_HANDLE_EOF           38
 #define ERROR_FILE_EXISTS          80
 #define ERROR_DISK_FULL            112
-#define ERROR_INVALID_NAME         123
 #define ERROR_DIR_NOT_EMPTY        145
 #define ERROR_BAD_EXE_FORMAT       193
 #define ERROR_PIPE_LISTENING       536
@@ -939,17 +949,25 @@ static void npipe_release_end(int ni, int is_server, u32 inst_id, u32 gen)
         memset(np, 0, sizeof *np);
 }
 
+static void flock_cancel_owner(Process *p, u64 oser);
+static void flock_release_owner(u32 pid, u64 oser);
+static int  flock_check_io(const OFile *f, u64 pos, u64 len, int write);
+
 void file32_proc_exit(Process *p)
 {
     FState *s = p->file_state;
     if (!s) return;
+    flock_cancel_owner(p, 0);
     dir_watch_cancel_proc(p, -1, 0, 1, 1);
     for (int i = 0; i < MAX_VIEW; i++) {
+        if (s->views[i].base >= USER_MIN) file32_flush_view_exit(p, s, &s->views[i]);
         if (s->views[i].base && s->views[i].file >= 0 && g_live_file_views)
             g_live_file_views--;
-        if (s->views[i].base >= USER_MIN) file32_fshm_flush_view(s, &s->views[i]);
         if (s->views[i].base && s->views[i].shm >= 0) shm_drop(s->views[i].shm);
     }
+    /* Release byte-range locks AFTER flushing writable views so waiting
+       processes cannot overwrite or observe stale data before writeback finishes. */
+    flock_release_owner(p->pid, 0);
     for (int i = 0; i < MAX_MAP; i++)
         if (s->maps[i].used && s->maps[i].shm >= 0) shm_drop(s->maps[i].shm);
     for (int i = 0; i < MAX_OPEN; i++) {
@@ -1089,6 +1107,8 @@ static int inherit_file_into(Process *parent, Process *child, int pfi, int cfi, 
     u8 append = pf->append;
     u8 del = pf->delete_on_close;
     u8 inh = pf->inheritable;
+    u8 overlapped = pf->overlapped;
+    u8 skip_sync_iocp = pf->skip_sync_iocp;
     u64 pos = ofile_pos_get(pf);
     int spos = !is_dir ? ofile_spos_share(pf) : 0;
     char path[VFS_PATH];
@@ -1150,6 +1170,8 @@ static int inherit_file_into(Process *parent, Process *child, int pfi, int cfi, 
     cf->append = append;
     cf->delete_on_close = del;
     cf->inheritable = inh;
+    cf->overlapped = overlapped;
+    cf->skip_sync_iocp = skip_sync_iocp;
     cf->v = lv;
     cf->pos = pos;
     cf->spos_idx = spos;
@@ -1652,6 +1674,8 @@ int file32_cancel_sync_io(u64 hThread)
     return 1;
 }
 
+static int s_flock_wait;
+
 int file32_close_in(Process *p, u64 h)
 {
     if (!p) return 0;
@@ -1668,6 +1692,10 @@ int file32_close_in(Process *p, u64 h)
     u64 i = (h - H_MAP0) / 4;
     if (f) {
         if (--f->open == 0) {
+            flock_cancel_owner(p, f->open_serial);
+            flock_release_owner(p->pid, f->open_serial);
+            /* Always wake synchronous LockFileEx waiters in case one was blocked on this handle. */
+            sched_wake(&s_flock_wait);
             if (f->is_dir) dir_watch_cancel_proc(p, (int)(f - s->files), 0, 1, 0);
             f->refs++;
             file_put(f);
@@ -1749,9 +1777,14 @@ u32 disk_io(OFile *f, u64 pos, u64 ubuf, u64 n, int write, u64 *done)
         int pin = vm_pin(first, (va + c - first + PAGE_SIZE - 1) / PAGE_SIZE, 1);
         if (!pin) break;
         i64 r = vread(&f->v, pos + *done, (void *)va, c);
-        if (r > 0 && f->v.d) {
-            u64 fkey = fs_key(f->v.d);
-            if (fkey) file32_fshm_sync_read(fkey, pos + *done, (void *)va, (u64)r);
+        if (r > 0) {
+            if (f->v.d) {
+                u64 fkey = fs_key(f->v.d);
+                if (fkey) file32_fshm_sync_read(fkey, pos + *done, (void *)va, (u64)r);
+            }
+            /* DMA and disk_copy_out bypass user PTE writes; set PTE_D so private
+               writable file views write back pages filled by ReadFile. */
+            vm_mark_dirty(first, (va + (u64)r - first + PAGE_SIZE - 1) / PAGE_SIZE);
         }
         vm_unpin(pin);
         if (r < 0) return fs_err((int)r);
@@ -1820,7 +1853,7 @@ static u64 create_file(u64 *a, int wide)
     if (rn > 0) {
         const char *dn = raw;
         if (dn[0] == '\\' && dn[1] == '\\' && (dn[2] == '.' || dn[2] == '?') && dn[3] == '\\') dn += 4;
-        if (!kstrnicmp(dn, "pipe\\", 5)) return open_named_pipe(dn + 5, ((u32)a[5] & 0x40000000u) != 0, inh);
+        if (!kstrnicmp(dn, "pipe\\", 5)) return open_named_pipe(dn + 5, ((u32)a[5] & FILE_FLAG_OVERLAPPED) != 0, inh);
         if (!kstricmp(dn, "CONIN$"))  { w32_set_err(0); return (g_proc && g_proc->w.pcon_id) ? g_proc->w.std_in : H_STDIN; }
         if (!kstricmp(dn, "CONOUT$")) { w32_set_err(0); return (g_proc && g_proc->w.pcon_id) ? g_proc->w.std_out : H_STDOUT; }
         if (!kstricmp(dn, "CON"))     { w32_set_err(0); return write ? ((g_proc && g_proc->w.pcon_id) ? g_proc->w.std_out : H_STDOUT)
@@ -1888,6 +1921,7 @@ static u64 create_file(u64 *a, int wide)
     if (f->delete_on_close && f->v.d)
         fs_mark_delete_on_close(f->v.d, 1);
     f->inheritable = inh;
+    f->overlapped = (((u32)a[5] & FILE_FLAG_OVERLAPPED) != 0) ? 1 : 0;
     f->pos = 0;
     f->open_serial = next_ofile_serial();
     kstrlcpy(f->path, full, sizeof f->path);
@@ -1940,6 +1974,7 @@ u64 ReOpenFile(u64 *a)
     }
     f->write = (u8)write;
     f->append = (access & FILE_APPEND_DATA) && !(access & (GENERIC_WRITE | GENERIC_ALL | FILE_WRITE_DATA));
+    f->overlapped = (((u32)a[3] & FILE_FLAG_OVERLAPPED) != 0) ? 1 : 0;
     f->pos = 0;
     f->open_serial = next_ofile_serial();
     kstrlcpy(f->path, full, sizeof f->path);
@@ -1967,6 +2002,16 @@ static u64 file_rw(u64 *a, int write)
     pos = ov ? *(const u64 *)(ov + 16) : ofile_pos_get(f);
     f->refs++;
     if (write && (f->append || pos == ~0ull)) pos = vsize(&f->v);
+    if (flock_check_io(f, pos, n, write)) {
+        file_put(f);
+        if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = 0;
+        if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
+            WinOverlapped *wov = (WinOverlapped *)ov;
+            wov->internal = STATUS_FILE_LOCK_CONFLICT;
+            wov->internal_high = 0;
+        }
+        return fail(ERROR_LOCK_VIOLATION);
+    }
     if (f->v.ram) {
         done = (u64)vread(&f->v, pos, (void *)buf, n);
     } else {
@@ -1979,9 +2024,14 @@ static u64 file_rw(u64 *a, int write)
     file_put(f);
     if (notify_wr) file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
     if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = (u32)done;
-    if (ov && w32_uok(ov, 32, 1)) *(u64 *)(ov + 8) = done;     /* InternalHigh */
+    int is_eof = (!err && ov && !write && !done && n);
+    if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
+        WinOverlapped *wov = (WinOverlapped *)ov;
+        wov->internal = err ? STATUS_UNSUCCESSFUL : (is_eof ? STATUS_END_OF_FILE : 0);
+        wov->internal_high = done;
+    }
     if (err) return fail(err);
-    if (ov && !write && !done && n) return fail(ERROR_HANDLE_EOF);
+    if (is_eof) return fail(ERROR_HANDLE_EOF);
     return 1;
 }
 
@@ -2429,7 +2479,7 @@ static u64 create_named_pipe(u64 *a, int wide)
     s_kpipes[k_s2c].npipe_gen = gen;
     kstrlcpy(np->name, pname, sizeof np->name);
     u8 inh = sa_inheritable(a[7]);
-    pipe_end_init(&s->pipes[pei], k_c2s, k_s2c, ni, 0, 1, ((u32)a[1] & 0x40000000u) != 0, inh);
+    pipe_end_init(&s->pipes[pei], k_c2s, k_s2c, ni, 0, 1, ((u32)a[1] & FILE_FLAG_OVERLAPPED) != 0, inh);
     s->pipes[pei].npipe_inst_id = inst_id;
     s->pipes[pei].listening = 1;
     limit_used(g_proc, LIM_PIPES, (u32)pei + 1, MAX_PIPE_ENDS);
@@ -2744,9 +2794,16 @@ int file32_pipe_set_iocp(u64 h, u64 port, u64 key)
 int file32_pipe_set_notify(u64 h, u32 flags)
 {
     PipeEnd *pe = pipe_of(h, NULL);
-    if (!pe) return 0;
-    if (flags & 1u) pe->skip_sync_iocp = 1; /* FILE_SKIP_COMPLETION_PORT_ON_SUCCESS */
-    return 1;
+    if (pe) {
+        if (flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS) pe->skip_sync_iocp = 1;
+        return 1;
+    }
+    OFile *f = file_of(h);
+    if (f) {
+        if (flags & FILE_SKIP_COMPLETION_PORT_ON_SUCCESS) f->skip_sync_iocp = 1;
+        return 1;
+    }
+    return 0;
 }
 
 int file32_pipe_cancel_io(u64 h, u64 ov)
@@ -3228,13 +3285,482 @@ u64 SetFileTime(u64 *a)
     return 1;
 }
 
-u64 LockFile(u64 *a)     { return file_of(a[0]) ? 1 : fail(ERROR_INVALID_HANDLE); }
+#define MAX_FILE_LOCKS      512
+#define MAX_PROC_FILE_LOCKS 128
+#define MAX_PEND_LOCKS      64
+#define MAX_PROC_PEND_LOCKS 16
 
-u64 UnlockFile(u64 *a)   { return file_of(a[0]) ? 1 : fail(ERROR_INVALID_HANDLE); }
+typedef struct FileLock {
+    u8  used;
+    u8  exclusive;
+    u32 pid;
+    u64 fkey;
+    u64 owner_serial;
+    u64 start;
+    u64 len;
+} FileLock;
 
-u64 LockFileEx(u64 *a)   { return file_of(a[0]) ? 1 : fail(ERROR_INVALID_HANDLE); }
+typedef struct PendLock {
+    u8       used;
+    u8       exclusive;
+    u8       is_wow64;
+    u32      pid;
+    Process *proc;
+    OFile   *f;
+    u64      fkey;
+    u64      owner_serial;
+    u64      start;
+    u64      len;
+    u64      ov_addr;
+    u64      ov_event;
+} PendLock;
 
-u64 UnlockFileEx(u64 *a) { return file_of(a[0]) ? 1 : fail(ERROR_INVALID_HANDLE); }
+static FileLock s_flocks[MAX_FILE_LOCKS];
+static int      s_flock_hi;
+static PendLock s_pend_locks[MAX_PEND_LOCKS];
+static int      s_pend_lock_cnt;
+
+static u64 ofile_lock_key(const OFile *f)
+{
+    if (!f) return 0;
+    if (f->v.d) {
+        u64 k = fs_key(f->v.d);
+        if (k) return k;
+    }
+    if (!f->path[0]) return 0;
+    u64 h = 14695981039346656037ull;
+    for (const char *p = f->path; *p; p++) {
+        h ^= (u8)up(*p);
+        h *= 1099511628211ull;
+    }
+    return h | (1ull << 63);
+}
+
+static int flock_range_overlaps(u64 s1, u64 l1, u64 s2, u64 l2)
+{
+    if (!l1 || !l2) return 0;
+    return (s1 <= s2) ? ((s2 - s1) < l1) : ((s1 - s2) < l2);
+}
+
+static int flock_conflicts(u64 fkey, u64 oser, u64 start, u64 len, int exclusive, int *same_owner_only)
+{
+    int hit = 0, other = 0;
+    for (int i = 0; i < s_flock_hi; i++) {
+        const FileLock *l = &s_flocks[i];
+        if (!l->used || l->fkey != fkey || !flock_range_overlaps(l->start, l->len, start, len))
+            continue;
+        if (exclusive || (l->exclusive && l->owner_serial != oser)) {
+            hit = 1;
+            if (l->owner_serial != oser) other = 1;
+        }
+    }
+    if (same_owner_only) *same_owner_only = hit && !other;
+    return hit;
+}
+
+static int flock_check_io(const OFile *f, u64 pos, u64 len, int write)
+{
+    if (!s_flock_hi || !len) return 0;
+    u64 fkey = ofile_lock_key(f);
+    if (!fkey) return 0;
+    for (int i = 0; i < s_flock_hi; i++) {
+        const FileLock *l = &s_flocks[i];
+        if (!l->used || l->fkey != fkey || !flock_range_overlaps(l->start, l->len, pos, len))
+            continue;
+        if (write) {
+            if (!l->exclusive || l->owner_serial != f->open_serial) return 1;
+        } else {
+            if (l->exclusive && l->owner_serial != f->open_serial) return 1;
+        }
+    }
+    return 0;
+}
+
+static int flock_alloc_slot(u32 pid, const char *pname)
+{
+    int slot = -1;
+    u32 proc_used = 0;
+    for (int i = 0; i < s_flock_hi; i++) {
+        if (!s_flocks[i].used) {
+            if (slot < 0) slot = i;
+        } else if (pid && s_flocks[i].pid == pid) {
+            proc_used++;
+        }
+    }
+    if (slot < 0 && s_flock_hi < MAX_FILE_LOCKS) slot = s_flock_hi;
+    if (proc_used >= MAX_PROC_FILE_LOCKS) {
+        static u64 s_last_proc_log;
+        u64 now = time_us();
+        if (now - s_last_proc_log >= 5000000ull) {
+            s_last_proc_log = now;
+            kprintf("file32: process %s (pid %u) reached per-process file lock cap (%u)\n",
+                    pname ? pname : "?", pid, MAX_PROC_FILE_LOCKS);
+        }
+        return -1;
+    }
+    if (slot < 0) {
+        static u64 s_last_glob_log;
+        u64 now = time_us();
+        if (now - s_last_glob_log >= 5000000ull) {
+            s_last_glob_log = now;
+            kprintf("file32: global file lock table full (%u)\n", MAX_FILE_LOCKS);
+        }
+        return -1;
+    }
+    return slot;
+}
+
+static void flock_complete_pend(PendLock *pl, u32 status)
+{
+    Process *pr = pl->proc;
+    OFile *f = pl->f;
+    u64 oser = pl->owner_serial;
+    u64 ov_addr = pl->ov_addr, ov_ev = pl->ov_event;
+    u8 is_w64 = pl->is_wow64;
+    u64 iocp_port = (f && f->used && f->open_serial == oser) ? f->iocp_port : 0;
+    u64 iocp_key = iocp_port ? f->iocp_key : 0;
+    pl->used = 0;
+    if (s_pend_lock_cnt > 0) s_pend_lock_cnt--;
+    if (pr && pr->state == P_RUNNING && pr->as) {
+        u64 *saved_as = this_cpu()->as;
+        int switched = (pr->as != saved_as);
+        u64 saved_fva = g_thread->fill_va, saved_flen = g_thread->fill_len;
+        g_thread->fill_va = 0;
+        g_thread->fill_len = 0;
+        if (switched) as_switch(pr->as);
+        if (is_w64) {
+            if (pipe_uok_proc(pr, ov_addr, sizeof(WinOverlapped32), 1)) {
+                WinOverlapped32 *o32 = (WinOverlapped32 *)ov_addr;
+                o32->internal = status;
+                o32->internal_high = 0;
+            }
+        } else {
+            if (pipe_uok_proc(pr, ov_addr, sizeof(WinOverlapped), 1)) {
+                WinOverlapped *o64 = (WinOverlapped *)ov_addr;
+                o64->internal = status;
+                o64->internal_high = 0;
+            }
+        }
+        if (switched) as_switch(saved_as);
+        g_thread->fill_va = saved_fva;
+        g_thread->fill_len = saved_flen;
+        if (ov_ev & ~1ull)
+            sync_event_set(pr, ov_ev & ~1ull);
+        if (iocp_port && !(ov_ev & 1ull))
+            iocp_post_proc(pr, iocp_port, 0, iocp_key, ov_addr);
+    }
+    sched_wake(&s_flock_wait);
+}
+
+static void flock_pump_pending(void)
+{
+    if (!s_pend_lock_cnt) return;
+    for (int i = 0; i < MAX_PEND_LOCKS; i++) {
+        PendLock *pl = &s_pend_locks[i];
+        if (!pl->used) continue;
+        if (!pl->proc || pl->proc->state != P_RUNNING || !pl->f || !pl->f->open ||
+            pl->f->open_serial != pl->owner_serial) {
+            flock_complete_pend(pl, STATUS_CANCELLED);
+            continue;
+        }
+        if (flock_conflicts(pl->fkey, pl->owner_serial, pl->start, pl->len, pl->exclusive, NULL))
+            continue;
+        int slot = flock_alloc_slot(pl->pid, pl->proc->name);
+        if (slot < 0) continue;
+        s_flocks[slot].used = 1;
+        s_flocks[slot].exclusive = pl->exclusive;
+        s_flocks[slot].pid = pl->pid;
+        s_flocks[slot].fkey = pl->fkey;
+        s_flocks[slot].owner_serial = pl->owner_serial;
+        s_flocks[slot].start = pl->start;
+        s_flocks[slot].len = pl->len;
+        if (slot + 1 > s_flock_hi) s_flock_hi = slot + 1;
+        flock_complete_pend(pl, 0);
+    }
+}
+
+static void flock_cancel_owner(Process *p, u64 oser)
+{
+    if (!s_pend_lock_cnt) return;
+    for (int i = 0; i < MAX_PEND_LOCKS; i++) {
+        PendLock *pl = &s_pend_locks[i];
+        if (!pl->used || pl->proc != p) continue;
+        if (oser && pl->owner_serial != oser) continue;
+        flock_complete_pend(pl, STATUS_CANCELLED);
+    }
+}
+
+int file32_flock_cancel_io(u64 h, u64 ov)
+{
+    if (!s_pend_lock_cnt) return 0;
+    OFile *f = file_of(h);
+    if (!f) return 0;
+    int cancelled = 0;
+    for (int i = 0; i < MAX_PEND_LOCKS; i++) {
+        PendLock *pl = &s_pend_locks[i];
+        if (!pl->used || pl->proc != g_proc || pl->owner_serial != f->open_serial) continue;
+        if (ov && pl->ov_addr != ov) continue;
+        flock_complete_pend(pl, STATUS_CANCELLED);
+        cancelled = 1;
+    }
+    return cancelled;
+}
+
+int file32_flock_ov_wait(u64 h, u64 ov)
+{
+    OFile *f = file_of(h);
+    if (!f) return 0;
+    int matched = 0;
+    for (;;) {
+        int found = 0;
+        for (int i = 0; i < MAX_PEND_LOCKS; i++) {
+            const PendLock *pl = &s_pend_locks[i];
+            if (pl->used && pl->proc == g_proc && pl->owner_serial == f->open_serial && pl->ov_addr == ov) {
+                found = 1;
+                matched = 1;
+                break;
+            }
+        }
+        if (!found) break;
+        sched_block(&s_flock_wait, 0);
+        proc_check_kill();
+    }
+    return matched;
+}
+
+static void flock_release_owner(u32 pid, u64 oser)
+{
+    if (!s_flock_hi) return;
+    int removed = 0;
+    for (int i = 0; i < s_flock_hi; i++) {
+        FileLock *l = &s_flocks[i];
+        if (!l->used || l->pid != pid) continue;
+        if (oser && l->owner_serial != oser) continue;
+        l->used = 0;
+        removed = 1;
+    }
+    while (s_flock_hi > 0 && !s_flocks[s_flock_hi - 1].used) s_flock_hi--;
+    if (removed) {
+        flock_pump_pending();
+        sched_wake(&s_flock_wait);
+    }
+}
+
+static u64 do_lock_file(u64 h, u64 off, u64 len, int exclusive, int fail_imm,
+                        u64 ov_addr, u64 ov_event, int is_wow64)
+{
+    OFile *f = file_of(h);
+    if (!f || f->is_dir) return fail(ERROR_INVALID_HANDLE);
+    if (len > 0 && (len - 1) > ~0ull - off) return fail(ERROR_INVALID_LOCK_RANGE);
+    if (f->overlapped && ov_addr && (ov_event & ~1ull)) {
+        u64 eb[1] = { ov_event & ~1ull };
+        ResetEvent(eb);
+    }
+    if (!len) {
+        if (f->overlapped && ov_addr) {
+            if (is_wow64) {
+                WinOverlapped32 *o32 = (WinOverlapped32 *)ov_addr;
+                o32->internal = 0;
+                o32->internal_high = 0;
+            } else {
+                WinOverlapped *o64 = (WinOverlapped *)ov_addr;
+                o64->internal = 0;
+                o64->internal_high = 0;
+            }
+            if (ov_event & ~1ull) { u64 eb[1] = { ov_event & ~1ull }; SetEvent(eb); }
+            if (f->iocp_port && !f->skip_sync_iocp && !(ov_event & 1ull))
+                iocp_post_proc(g_proc, f->iocp_port, 0, f->iocp_key, ov_addr);
+        }
+        return 1;
+    }
+    u64 fkey = ofile_lock_key(f);
+    if (!fkey) return fail(ERROR_INVALID_HANDLE);
+    u64 oser = f->open_serial;
+    u32 pid = g_proc ? g_proc->pid : 0;
+    for (;;) {
+        int same_only = 0;
+        if (!flock_conflicts(fkey, oser, off, len, exclusive, &same_only)) {
+            int slot = flock_alloc_slot(pid, g_proc ? g_proc->name : "?");
+            if (slot < 0) return fail(ERROR_NOT_ENOUGH_MEMORY);
+            s_flocks[slot].used = 1;
+            s_flocks[slot].exclusive = (u8)(exclusive ? 1 : 0);
+            s_flocks[slot].pid = pid;
+            s_flocks[slot].fkey = fkey;
+            s_flocks[slot].owner_serial = oser;
+            s_flocks[slot].start = off;
+            s_flocks[slot].len = len;
+            if (slot + 1 > s_flock_hi) s_flock_hi = slot + 1;
+            if (f->overlapped && ov_addr) {
+                if (is_wow64) {
+                    if (w32_uok(ov_addr, sizeof(WinOverlapped32), 1)) {
+                        WinOverlapped32 *o32 = (WinOverlapped32 *)ov_addr;
+                        o32->internal = 0;
+                        o32->internal_high = 0;
+                    }
+                } else if (w32_uok(ov_addr, sizeof(WinOverlapped), 1)) {
+                    WinOverlapped *o64 = (WinOverlapped *)ov_addr;
+                    o64->internal = 0;
+                    o64->internal_high = 0;
+                }
+                if (ov_event & ~1ull) { u64 eb[1] = { ov_event & ~1ull }; SetEvent(eb); }
+                if (f->iocp_port && !f->skip_sync_iocp && !(ov_event & 1ull))
+                    iocp_post_proc(g_proc, f->iocp_port, 0, f->iocp_key, ov_addr);
+            }
+            return 1;
+        }
+        if (fail_imm)
+            return fail(ERROR_LOCK_VIOLATION);
+        if (f->overlapped && ov_addr) {
+            int pslot = -1;
+            u32 proc_pend = 0;
+            for (int i = 0; i < MAX_PEND_LOCKS; i++) {
+                if (!s_pend_locks[i].used) {
+                    if (pslot < 0) pslot = i;
+                } else if (pid && s_pend_locks[i].pid == pid) {
+                    proc_pend++;
+                }
+            }
+            if (proc_pend >= MAX_PROC_PEND_LOCKS) {
+                static u64 s_last_ppend_log;
+                u64 now = time_us();
+                if (now - s_last_ppend_log >= 5000000ull) {
+                    s_last_ppend_log = now;
+                    kprintf("file32: process %s (pid %u) reached pending overlapped lock cap (%u)\n",
+                            g_proc ? g_proc->name : "?", pid, MAX_PROC_PEND_LOCKS);
+                }
+                return fail(ERROR_NOT_ENOUGH_MEMORY);
+            }
+            if (pslot < 0) {
+                static u64 s_last_pend_log;
+                u64 now = time_us();
+                if (now - s_last_pend_log >= 5000000ull) {
+                    s_last_pend_log = now;
+                    kprintf("file32: pending overlapped lock table full (%u)\n", MAX_PEND_LOCKS);
+                }
+                return fail(ERROR_NOT_ENOUGH_MEMORY);
+            }
+            if (is_wow64) {
+                WinOverlapped32 *o32 = (WinOverlapped32 *)ov_addr;
+                o32->internal = STATUS_PENDING;
+                o32->internal_high = 0;
+            } else {
+                WinOverlapped *o64 = (WinOverlapped *)ov_addr;
+                o64->internal = STATUS_PENDING;
+                o64->internal_high = 0;
+            }
+            PendLock *pl = &s_pend_locks[pslot];
+            pl->used = 1;
+            pl->exclusive = (u8)(exclusive ? 1 : 0);
+            pl->is_wow64 = (u8)(is_wow64 ? 1 : 0);
+            pl->pid = pid;
+            pl->proc = g_proc;
+            pl->f = f;
+            pl->fkey = fkey;
+            pl->owner_serial = oser;
+            pl->start = off;
+            pl->len = len;
+            pl->ov_addr = ov_addr;
+            pl->ov_event = ov_event;
+            s_pend_lock_cnt++;
+            return fail(ERROR_IO_PENDING);
+        }
+        if (same_only && (!g_proc || g_proc->nthreads <= 1))
+            return fail(ERROR_LOCK_VIOLATION);
+        g_thread->sync_io_cancel = 0;
+        g_thread->sync_io_chan = &s_flock_wait;
+        sched_block(&s_flock_wait, 0);
+        g_thread->sync_io_chan = NULL;
+        proc_check_kill();
+        if (g_thread->sync_io_cancel) {
+            g_thread->sync_io_cancel = 0;
+            return fail(ERROR_OPERATION_ABORTED);
+        }
+        OFile *f2 = file_of(h);
+        if (!f2 || f2->open_serial != oser)
+            return fail(ERROR_INVALID_HANDLE);
+        f = f2;
+    }
+}
+
+static u64 do_unlock_file(u64 h, u64 off, u64 len)
+{
+    OFile *f = file_of(h);
+    if (!f || f->is_dir) return fail(ERROR_INVALID_HANDLE);
+    if (len > 0 && (len - 1) > ~0ull - off) return fail(ERROR_INVALID_LOCK_RANGE);
+    if (!len) return 1;
+    u64 fkey = ofile_lock_key(f);
+    if (!fkey) return fail(ERROR_INVALID_HANDLE);
+    u64 oser = f->open_serial;
+    /* Release an exclusive lock before a shared lock when both cover the same range. */
+    int hit = -1;
+    for (int i = 0; i < s_flock_hi; i++) {
+        FileLock *l = &s_flocks[i];
+        if (l->used && l->fkey == fkey && l->owner_serial == oser && l->start == off && l->len == len) {
+            if (l->exclusive) { hit = i; break; }
+            if (hit < 0) hit = i;
+        }
+    }
+    if (hit >= 0) {
+        s_flocks[hit].used = 0;
+        while (s_flock_hi > 0 && !s_flocks[s_flock_hi - 1].used) s_flock_hi--;
+        flock_pump_pending();
+        sched_wake(&s_flock_wait);
+        return 1;
+    }
+    return fail(ERROR_NOT_LOCKED);
+}
+
+u64 LockFile(u64 *a)
+{
+    u64 off = ((u64)(u32)a[2] << 32) | (u32)a[1];
+    u64 len = ((u64)(u32)a[4] << 32) | (u32)a[3];
+    return do_lock_file(a[0], off, len, 1, 1, 0, 0, 0);
+}
+
+u64 UnlockFile(u64 *a)
+{
+    u64 off = ((u64)(u32)a[2] << 32) | (u32)a[1];
+    u64 len = ((u64)(u32)a[4] << 32) | (u32)a[3];
+    return do_unlock_file(a[0], off, len);
+}
+
+u64 LockFileEx(u64 *a)
+{
+    u32 flags = (u32)a[1];
+    if ((u32)a[2] != 0 || !a[5]) return fail(ERROR_INVALID_PARAMETER);
+    if (!w32_uok(a[5], sizeof(WinOverlapped), 1)) return fail(ERROR_NOACCESS);
+    const WinOverlapped *ov = (const WinOverlapped *)a[5];
+    u64 off = ((u64)ov->offset_high << 32) | ov->offset;
+    u64 len = ((u64)(u32)a[4] << 32) | (u32)a[3];
+    return do_lock_file(a[0], off, len,
+                        (flags & LOCKFILE_EXCLUSIVE_LOCK) != 0,
+                        (flags & LOCKFILE_FAIL_IMMEDIATELY) != 0,
+                        a[5], ov->event, 0);
+}
+
+u64 file32_lock_file_ex_w64(u64 h, u32 flags, u32 reserved, u32 len_lo, u32 len_hi, u64 ov32_va)
+{
+    if (reserved != 0 || !ov32_va) return fail(ERROR_INVALID_PARAMETER);
+    if (!w32_uok(ov32_va, sizeof(WinOverlapped32), 1)) return fail(ERROR_NOACCESS);
+    const WinOverlapped32 *ov = (const WinOverlapped32 *)ov32_va;
+    u64 off = ((u64)ov->offset_high << 32) | ov->offset;
+    u64 len = ((u64)len_hi << 32) | len_lo;
+    u64 ev = (ov->event >= 0xFFFFFFF0u) ? (u64)(i64)(i32)ov->event : (u64)ov->event;
+    return do_lock_file(h, off, len,
+                        (flags & LOCKFILE_EXCLUSIVE_LOCK) != 0,
+                        (flags & LOCKFILE_FAIL_IMMEDIATELY) != 0,
+                        ov32_va, ev, 1);
+}
+
+u64 UnlockFileEx(u64 *a)
+{
+    if ((u32)a[1] != 0 || !a[4]) return fail(ERROR_INVALID_PARAMETER);
+    if (!w32_uok(a[4], sizeof(WinOverlapped), 0)) return fail(ERROR_NOACCESS);
+    const WinOverlapped *ov = (const WinOverlapped *)a[4];
+    u64 off = ((u64)ov->offset_high << 32) | ov->offset;
+    u64 len = ((u64)(u32)a[3] << 32) | (u32)a[2];
+    return do_unlock_file(a[0], off, len);
+}
 
 static u64 remove_path(u64 *a, int wide, int dir)
 {

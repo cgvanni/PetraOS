@@ -7,8 +7,6 @@
     "kernel/win32/file32.c:ERROR_DIR_NOT_EMPTY",
     "kernel/win32/file32.c:ERROR_DISK_FULL",
     "kernel/win32/file32.c:ERROR_FILE_EXISTS",
-    "kernel/win32/file32.c:ERROR_HANDLE_EOF",
-    "kernel/win32/file32.c:ERROR_INVALID_NAME",
     "kernel/win32/file32.c:ERROR_NOT_READY",
     "kernel/win32/file32.c:ERROR_NOT_SAME_DEVICE",
     "kernel/win32/file32.c:ERROR_PIPE_LISTENING",

@@ -39,6 +39,8 @@ int  vfs_copy(const char *from, const char *to, int excl, u64 *bytes);
 int  vfs_usage(const char *path, u64 *total, u64 *free_bytes);
 /* Read up to cap bytes of a file on any drive (C:, X:, W:) into buf. Returns bytes read or < 0. */
 i64  vfs_read_file(const char *path, void *buf, usize cap);
+/* Write buf[0..len) to a file on C:, creating or truncating it. Returns FS_OK or < 0. */
+int  vfs_write_file(const char *path, const void *buf, usize len);
 /* Stream a file on any drive (C:, X:, W:) in chunks to cb. Returns FS_OK or < 0. */
 int  vfs_stream_read(const char *path, int (*cb)(void *ctx, const void *buf, u64 n), void *ctx, u64 *out_size);
 /* Search standard directories (exe dir, cwd, C:\Windows\System32, X:\) for a file
@@ -82,6 +84,9 @@ int  file32_pipe_set_iocp(u64 h, u64 port, u64 key);
 int  file32_pipe_set_notify(u64 h, u32 flags);
 int  file32_pipe_cancel_io(u64 h, u64 ov);
 int  file32_pipe_ov_wait(u64 h, u64 ov);
+int  file32_flock_cancel_io(u64 h, u64 ov);
+int  file32_flock_ov_wait(u64 h, u64 ov);
+u64  file32_lock_file_ex_w64(u64 h, u32 flags, u32 reserved, u32 len_lo, u32 len_hi, u64 ov32_va);
 int  file32_pipe_write_kbuf(u64 h, const void *kbuf, u32 n, u32 *written);
 int  file32_pipe_read_kbuf(u64 h, void *kbuf, u32 n, u32 *got);
 int  file32_pipe_set_pcon(u64 h, int slot);
@@ -125,7 +130,7 @@ int  tx_format_diff_text(u32 id, char *out, usize cap);
     X(CreateFileA) X(CreateFileW) X(CreateFile2) X(ReOpenFile) X(GetFileSize) X(GetFileSizeEx) X(SetFilePointer) \
     X(SetFilePointerEx) X(SetEndOfFile) X(GetFileInformationByHandle) \
     X(GetFileInformationByHandleEx) X(SetFileInformationByHandle) \
-    X(GetFileTime) XSU(SetFileTime) XSU(LockFile) XSU(UnlockFile) XSU(LockFileEx) XSU(UnlockFileEx) \
+    X(GetFileTime) XSU(SetFileTime) X(LockFile) X(UnlockFile) X(LockFileEx) X(UnlockFileEx) \
     X(GetFileAttributesA) X(GetFileAttributesW) X(GetFileAttributesExA) X(GetFileAttributesExW) \
     X(SetFileAttributesA) X(SetFileAttributesW) \
     X(GetCompressedFileSizeA) X(GetCompressedFileSizeW) \

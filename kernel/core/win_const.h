@@ -22,15 +22,19 @@
 #define ERROR_DIRECTORY                            267
 #define ERROR_FILENAME_EXCED_RANGE                 206
 #define ERROR_FILE_NOT_FOUND                       2
+#define ERROR_HANDLE_EOF                           38
 #define ERROR_INSUFFICIENT_BUFFER                  122
 #define ERROR_INVALID_ADDRESS                      487
 #define ERROR_INVALID_HANDLE                       6
 #define ERROR_INVALID_INDEX                        1413
+#define ERROR_INVALID_LOCK_RANGE                   307
+#define ERROR_INVALID_NAME                         123
 #define ERROR_INVALID_PARAMETER                    87
 #define ERROR_INVALID_WINDOW_HANDLE                1400
 #define ERROR_IO_DEVICE                            1117
 #define ERROR_IO_INCOMPLETE                        996
 #define ERROR_IO_PENDING                           997
+#define ERROR_LOCK_VIOLATION                       33
 #define ERROR_MORE_DATA                            234
 #define ERROR_NEGATIVE_SEEK                        131
 #define ERROR_NOACCESS                             998
@@ -38,6 +42,7 @@
 #define ERROR_NOT_ALL_ASSIGNED                     1300
 #define ERROR_NOT_ENOUGH_MEMORY                    8
 #define ERROR_NOT_FOUND                            1168
+#define ERROR_NOT_LOCKED                           158
 #define ERROR_NOT_SUPPORTED                        50
 #define ERROR_NO_DATA                              232
 #define ERROR_NO_MORE_FILES                        18
@@ -60,7 +65,9 @@
 #define STATUS_BREAKPOINT                          0x80000003u
 #define STATUS_CANCELLED                           0xC0000120u
 #define STATUS_CONTROL_C_EXIT                      0xC000013Au
+#define STATUS_END_OF_FILE                         0xC0000011u
 #define STATUS_ENTRYPOINT_NOT_FOUND                0xC0000139u
+#define STATUS_FILE_LOCK_CONFLICT                  0xC0000054u
 #define STATUS_FLOAT_DIVIDE_BY_ZERO                0xC000008Eu
 #define STATUS_ILLEGAL_INSTRUCTION                 0xC000001Du
 #define STATUS_INTEGER_DIVIDE_BY_ZERO              0xC0000094u
@@ -494,6 +501,8 @@
 #define FILE_ACTION_MODIFIED                       3u
 #define FILE_ACTION_REMOVED                        2u
 #define FILE_ATTRIBUTE_NORMAL                      0x80u
+#define FILE_FLAG_OVERLAPPED                       0x40000000u
+#define FILE_SKIP_COMPLETION_PORT_ON_SUCCESS       0x1u
 #define FILE_TYPE_CHAR                             0x2u
 #define FILE_TYPE_DISK                             0x1u
 #define FILE_TYPE_PIPE                             0x3u
@@ -509,6 +518,8 @@
 #define IS_TEXT_UNICODE_NULL_BYTES                 0x1000u
 #define IS_TEXT_UNICODE_REVERSE_SIGNATURE          128
 #define IS_TEXT_UNICODE_SIGNATURE                  8
+#define LOCKFILE_FAIL_IMMEDIATELY                  0x00000001u
+#define LOCKFILE_EXCLUSIVE_LOCK                    0x00000002u
 #define LOCALE_ICURRDIGITS                         0x19
 #define LOCALE_ICURRENCY                           0x1B
 #define LOCALE_IDEFAULTANSICODEPAGE                0x1004

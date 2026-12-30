@@ -1,4 +1,11 @@
 /* file32_mapping.c -- kernel32.dll: file mappings.
+ *
+ * Known gaps:
+ *   - Coherent cross-process file-backed shared memory (ShmObj) caps each
+ *     mapping at MAX_FSHM_BYTES (16 MB); larger writable file views use private
+ *     pages that are written back on FlushViewOfFile, UnmapViewOfFile, and
+ *     process exit.
+ *   - Named file mappings (lpName) are not shared by name across processes.
  */
 #include "file32_int.h"
 
@@ -428,11 +435,84 @@ static u32 view_io(FState *s, const View *v, int write)
     return 0;
 }
 
-void file32_fshm_flush_view(FState *s, const View *v)
+/* Write back only dirty pages of a private (non-ShmObj) writable view so
+   untouched pages cannot overwrite newer writes made through other handles.
+   When clear_before is set (FlushViewOfFile), PTE_D is cleared BEFORE copying
+   and writing each run so concurrent stores during disk_io set PTE_D again
+   instead of being erased; on write error PTE_D is restored. */
+static u32 view_writeback_dirty(FState *s, const View *v, u64 full_view_end, int clear_before, int *wrote_any)
 {
-    if (!s || !v || !v->wback || v->file < 0 || v->file >= MAX_OPEN || !s->files[v->file].used) return;
-    if (v->shm >= 0 && v->shm < MAX_SHMS && s_shms[v->shm].used && s_shms[v->shm].fkey)
-        view_io(s, v, 1);
+    if (wrote_any) *wrote_any = 0;
+    OFile *f = &s->files[v->file];
+    if (f->v.ram) return 0;
+    if (!v->size) return 0;
+    u64 pstart = v->base & ~(PAGE_SIZE - 1);
+    u64 pend = (v->base + v->size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+    u64 npages = (pend - pstart) / PAGE_SIZE;
+    u64 i = 0;
+    while (i < npages) {
+        while (i < npages && !vm_page_dirty(pstart + i * PAGE_SIZE)) i++;
+        if (i >= npages) break;
+        u64 j = i + 1;
+        while (j < npages && vm_page_dirty(pstart + j * PAGE_SIZE)) j++;
+        u64 rva0 = pstart + i * PAGE_SIZE;
+        u64 rva1 = pstart + j * PAGE_SIZE;
+        if (rva0 < v->base) rva0 = v->base;
+        if (rva1 > v->base + v->size) rva1 = v->base + v->size;
+        u64 c0 = 0, cnp = 0;
+        if (clear_before) {
+            c0 = (rva0 + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+            /* When the flushed range reaches the end of the view, the tail of
+               that final page is beyond the view, so round c1 up to mark it clean. */
+            u64 c1 = (rva1 == full_view_end)
+                   ? ((rva1 + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1))
+                   : (rva1 & ~(PAGE_SIZE - 1));
+            if (c1 > c0) {
+                cnp = (c1 - c0) / PAGE_SIZE;
+                vm_clear_dirty(c0, cnp);
+            }
+        }
+        u64 done = 0;
+        u32 err = disk_io(f, v->off + (rva0 - v->base), rva0, rva1 - rva0, 1, &done);
+        if (err) {
+            if (cnp) vm_mark_dirty(c0, cnp);
+            return err;
+        }
+        if (wrote_any) *wrote_any = 1;
+        i = j;
+    }
+    return 0;
+}
+
+static void log_writeback_err(const char *op, u32 err, const char *path, u32 pid)
+{
+    static u64 s_last_wb_log;
+    u64 now = time_us();
+    if (now - s_last_wb_log >= 5000000ull) {
+        s_last_wb_log = now;
+        kprintf("file32: %s writeback failed (err=%u) for %s (pid %u)\n",
+                op, err, (path && path[0]) ? path : "?", pid);
+    }
+}
+
+void file32_flush_view_exit(Process *p, FState *s, const View *v)
+{
+    if (!p || !s || !v || !v->wback || v->file < 0 || v->file >= MAX_OPEN || !s->files[v->file].used)
+        return;
+    int is_fshm = (v->shm >= 0 && v->shm < MAX_SHMS && s_shms[v->shm].used && s_shms[v->shm].fkey);
+    if (!is_fshm && (p != g_proc || !p->as || this_cpu()->as != p->as))
+        return;
+    OFile *f = &s->files[v->file];
+    char wpath[VFS_PATH];
+    wpath[0] = 0;
+    if (f->path[0]) kstrlcpy(wpath, f->path, sizeof wpath);
+    int wrote_any = 0;
+    u32 err = is_fshm ? view_io(s, v, 1) : view_writeback_dirty(s, v, v->base + v->size, 0, &wrote_any);
+    if (err != 0) {
+        log_writeback_err("exit", err, wpath, p->pid);
+    } else if ((is_fshm || wrote_any) && wpath[0]) {
+        file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
+    }
 }
 
 /* VmFill of a view read on first use (mm.c calls it from the page fault or
@@ -580,6 +660,8 @@ static u64 map_view_impl(u64 *a, u64 req_base)
             else              w32_vfree(va);
             goto fail_map;
         }
+        if (v->wback)
+            vm_clear_dirty(va, npages);
     }
     if (!lazy && !use_shm && pte_fl != (PTE_W | PTE_NX))
         vm_protect(va, npages, pte_fl);
@@ -638,6 +720,8 @@ static View *view_of(u64 base)
     return NULL;
 }
 
+static int s_view_flush_wait;
+
 /* FlushViewOfFile(base, bytes): flush [base, base+bytes) (or to end of view
    when bytes == 0) back to the file. */
 u64 FlushViewOfFile(u64 *a)
@@ -646,7 +730,8 @@ u64 FlushViewOfFile(u64 *a)
     u64 addr = a[0], len = a[1];
     View *v = NULL;
     for (int i = 0; s && addr >= USER_MIN && i < MAX_VIEW; i++)
-        if (s->views[i].base >= USER_MIN && addr >= s->views[i].base && addr < s->views[i].base + s->views[i].size) {
+        if (s->views[i].base >= USER_MIN && !s->views[i].unmapping &&
+            addr >= s->views[i].base && addr < s->views[i].base + s->views[i].size) {
             v = &s->views[i];
             break;
         }
@@ -655,6 +740,7 @@ u64 FlushViewOfFile(u64 *a)
     u64 delta = addr - v->base;
     u64 max_len = v->size - delta;
     if (!len || len > max_len) len = max_len;
+    u64 full_view_end = v->base + v->size;
     View sub = *v;
     sub.base = addr;
     sub.off = v->off + delta;
@@ -666,9 +752,14 @@ u64 FlushViewOfFile(u64 *a)
         if (f->path[0]) kstrlcpy(wpath, f->path, sizeof wpath);
         f->refs++;
     }
-    u32 err = view_io(s, &sub, 1);
+    v->flushing++;
+    int is_fshm = (sub.shm >= 0 && sub.shm < MAX_SHMS && s_shms[sub.shm].used && s_shms[sub.shm].fkey);
+    int wrote_any = 0;
+    u32 err = is_fshm ? view_io(s, &sub, 1) : view_writeback_dirty(s, &sub, full_view_end, 1, &wrote_any);
+    if (--v->flushing == 0)
+        sched_wake(&s_view_flush_wait);
     if (f) file_put(f);
-    if (!err && wpath[0]) file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
+    if (!err && (is_fshm || wrote_any) && wpath[0]) file32_dir_watch_notify_ex(wpath, FILE_ACTION_MODIFIED, 0);
     return err ? fail(err) : 1;
 }
 
@@ -676,7 +767,12 @@ u64 UnmapViewOfFile(u64 *a)
 {
     FState *s = g_proc->file_state;
     View *v = view_of(a[0]), c;
-    if (!v) return fail(ERROR_INVALID_PARAMETER);
+    if (!v || v->unmapping) return fail(ERROR_INVALID_PARAMETER);
+    v->unmapping = 1;
+    while (v->flushing) {
+        sched_block(&s_view_flush_wait, 0);
+        proc_check_kill();
+    }
     c = *v;
     v->base = 1;                                /* taken, but no longer findable */
     char wpath[VFS_PATH];
@@ -685,17 +781,24 @@ u64 UnmapViewOfFile(u64 *a)
     if (c.wback) {
         if (c.file >= 0 && c.file < MAX_OPEN && s->files[c.file].path[0])
             kstrlcpy(wpath, s->files[c.file].path, sizeof wpath);
-        wb_ok = (view_io(s, &c, 1) == 0);
+        int is_fshm = (c.shm >= 0 && c.shm < MAX_SHMS && s_shms[c.shm].used && s_shms[c.shm].fkey);
+        int wrote_any = 0;
+        u32 werr = is_fshm ? view_io(s, &c, 1) : view_writeback_dirty(s, &c, c.base + c.size, 0, &wrote_any);
+        if (werr != 0)
+            log_writeback_err("unmap", werr, wpath, g_proc ? g_proc->pid : 0);
+        wb_ok = (werr == 0 && (is_fshm || wrote_any));
     }
     u64 npages = (c.size + PAGE_SIZE - 1) / PAGE_SIZE;
     if (c.custom_va) {
         if (!vm_unmap(c.base, npages)) {
             *v = c;
+            v->unmapping = 0;
             return fail(vm_range_pinned(c.base, npages) ? ERROR_BUSY : ERROR_INVALID_ADDRESS);
         }
     } else {
         if (!w32_vfree(c.base)) {
             *v = c;
+            v->unmapping = 0;
             return 0;                           /* w32_vfree set last error */
         }
     }
@@ -706,6 +809,8 @@ u64 UnmapViewOfFile(u64 *a)
     if (c.shm >= 0)  shm_drop(c.shm);
     v->base = 0;
     v->custom_va = 0;
+    v->unmapping = 0;
+    v->flushing = 0;
     v->file = -1;
     v->shm = -1;
     v->wback = 0;
