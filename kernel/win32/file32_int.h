@@ -29,8 +29,7 @@ typedef char
                          ? 1
                          : -1];
 #define MAX_DLL_DIRS 16
-#define IO_PAGES     256   /* kernel buffer per call: 1 MB    */
-#define VFS_EMAPPED  (-21) /* file has an active user-mapped section */
+#define IO_PAGES     256 /* kernel buffer per call: 1 MB    */
 
 typedef struct VFile { /* an open file of X:, C:, D:-K:, or W: */
     const BootFile *ram;
@@ -138,7 +137,6 @@ int stat_full(const char *full, FsStat *st);
 int open_full(const char *full, u32 flags, int want_write, VFile *v);
 int vfs_ring3_may_delete(const char *full);
 int vfs_is_sys_protected(const char *full);
-int vfs_same_path(const char *a, const char *b);
 int tx_intercept_stat(u32 tx_id, const char *full, FsStat *st, int *err_out);
 int tx_intercept_open(u32 tx_id, const char *full, u32 flags, int want_write, VFile *v,
                       int *err_out);
@@ -155,7 +153,6 @@ int readdir_full(const char *full, u64 *cookie, FsStat *st);
 extern char s_shell_cwd[MAX_CONSOLES][VFS_PATH];
 u32 disk_io(OFile *f, u64 pos, u64 ubuf, u64 n, int write, u64 *done);
 u64 CreateFileW(u64 *a);
-void file32_dir_watch_notify_ex(const char *full_path, u32 action, int is_dir);
 
 static inline char *shell_cwd(void)
 {

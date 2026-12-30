@@ -1,6 +1,19 @@
 /* win32_filedlg.c -- comdlg32.dll (GetOpenFileName/GetSaveFileName) and
- * Vista+ COM Common Item Dialog (IFileOpenDialog, IFileSaveDialog, IShellItem,
- * IShellItemArray, SHCreateItemFromParsingName), backed by gui_filedlg().
+ * Vista+ COM shell interfaces (IFileOpenDialog, IFileSaveDialog,
+ * IFileOperation, IShellItem, IShellItemArray, SHCreateItemFromParsingName),
+ * backed by gui_filedlg() and VFS operations.
+ *
+ * Known gaps:
+ *   - 32-bit WoW64 callers are not wired for IShellItem, IFileOpenDialog,
+ *     IFileSaveDialog, or IFileOperation (CoCreateInstance in wow64.c returns
+ *     REGDB_E_CLASSNOTREG for x64-only shell classes).
+ *   - IFileOperation queues up to FO_MAX_OPS (16) single-item operations per
+ *     PerformOperations() batch.
+ *   - Per-item IFileOperationProgressSink callbacks are not invoked from the
+ *     kernel; PerformOperations() returns the failing HRESULT directly.
+ *   - Multi-item operations (RenameItems/MoveItems/CopyItems/DeleteItems),
+ *     NewItem, Advise/Unadvise, progress UI setters, and property setters
+ *     return E_NOTIMPL via named STUB entries.
  */
 #include "win32_int.h"
 
@@ -11,6 +24,7 @@
 
 #define SI_MAGIC 0x5045545241534931ull /* "PETRASI1" */
 #define FD_MAGIC 0x5045545241464431ull /* "PETRAFD1" */
+#define FO_MAGIC 0x5045545241464F31ull /* "PETRAFO1" */
 
 /* User-heap layout of IShellItem (352 bytes):
    [0]      = vtbl ptr (-> +8)
@@ -646,13 +660,504 @@ u64 fd_set_save_as(u64 *a)
     return 0;
 }
 
+/* ------------------------------------------- IFileOperation */
+
+#define FO_MAX_OPS    16
+#define FO_OP_MOVE    1u
+#define FO_OP_COPY    2u
+#define FO_OP_RENAME  3u
+#define FO_OP_DELETE  4u
+#define FO_VTBL_SLOTS 23
+#define FO_OFF_STATE  (8 + FO_VTBL_SLOTS * 8)
+
+typedef struct FoOp {
+    u32 kind;
+    char src[VFS_PATH];
+    char dst[VFS_PATH];
+} FoOp;
+
+typedef struct FoState {
+    u64 magic;
+    u32 refs;
+    u32 flags;
+    u32 aborted;
+    u32 op_count;
+    FoOp ops[FO_MAX_OPS];
+} FoState;
+
+#define FO_SIZE (FO_OFF_STATE + sizeof(FoState))
+
+static u32 s_fo_full_logs;
+
+/* CLSID_FileOperation {3ad05575-8857-4850-9277-11b85bdb8e09} */
+static const u8 k_clsid_fileop[16] = {0x75, 0x55, 0xD0, 0x3A, 0x57, 0x88, 0x50, 0x48,
+                                      0x92, 0x77, 0x11, 0xB8, 0x5B, 0xDB, 0x8E, 0x09};
+/* IID_IFileOperation {947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8} */
+static const u8 k_iid_fileop[16] = {0x5F, 0xAB, 0x7A, 0x94, 0x5C, 0x0A, 0x13, 0x4C,
+                                    0xB4, 0xD6, 0x4B, 0xF7, 0x83, 0x6F, 0xC9, 0xF8};
+
+static FoState *fo_state(u64 self)
+{
+    if (!self || !uok(self, FO_SIZE, 1)) {
+        return NULL;
+    }
+
+    FoState *st = (FoState *)(self + FO_OFF_STATE);
+    return st->magic == FO_MAGIC ? st : NULL;
+}
+
+static int riid_is_fileop(u64 riid_va)
+{
+    if (!riid_va || !uok(riid_va, 16, 0)) {
+        return 0;
+    }
+
+    const u8 *g = (const u8 *)riid_va;
+    return memcmp(g, k_iid_unknown, 16) == 0 || memcmp(g, k_iid_fileop, 16) == 0;
+}
+
+static u64 fo_fs_hr(int e)
+{
+    switch (e) {
+    case FS_ENOENT: return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    case FS_EEXIST: return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    case FS_ENOSPC: return HRESULT_FROM_WIN32(ERROR_DISK_FULL);
+    case FS_EINVAL: return HRESULT_FROM_WIN32(ERROR_INVALID_NAME);
+    case FS_ENOTDIR: return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    case FS_EISDIR: return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    case FS_ENOTEMPTY: return HRESULT_FROM_WIN32(ERROR_DIR_NOT_EMPTY);
+    case FS_EBUSY: return HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION);
+    case FS_ENOMEM: return E_OUTOFMEMORY;
+    case FS_ENODEV: return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    case VFS_EROFS: return HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+    case VFS_EMAPPED: return HRESULT_FROM_WIN32(ERROR_USER_MAPPED_FILE);
+    }
+    return HRESULT_FROM_WIN32(ERROR_IO_DEVICE);
+}
+
+static const char *fo_basename(const char *path)
+{
+    const char *leaf = path;
+    for (const char *p = path; *p; p++) {
+        if (*p == '\\' || *p == '/') {
+            leaf = p + 1;
+        }
+    }
+    return leaf;
+}
+
+static int fo_valid_leaf(const char *leaf)
+{
+    if (!leaf || !leaf[0]) {
+        return 0;
+    }
+
+    if ((leaf[0] == '.' && leaf[1] == 0) || (leaf[0] == '.' && leaf[1] == '.' && leaf[2] == 0)) {
+        return 0;
+    }
+
+    for (const char *p = leaf; *p; p++) {
+        if (*p == '\\' || *p == '/' || *p == ':') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int fo_build_dest(const char *dst_dir, const char *src_path, u64 opt_name_va,
+                         int require_name, char *out)
+{
+    char dir[VFS_PATH];
+    char leaf[MAX_PATH];
+    char joined[VFS_PATH];
+
+    if (!vfs_full(dst_dir, dir)) {
+        return 0;
+    }
+
+    leaf[0] = 0;
+
+    if (opt_name_va) {
+        if (ucopy(opt_name_va, 1, leaf, sizeof leaf) < 0) {
+            return 0;
+        }
+    }
+
+    if (!leaf[0]) {
+        if (require_name) {
+            return 0;
+        }
+
+        kstrlcpy(leaf, fo_basename(src_path), sizeof leaf);
+    }
+
+    if (!fo_valid_leaf(leaf)) {
+        return 0;
+    }
+
+    usize dir_len = kstrlen(dir);
+    usize leaf_len = kstrlen(leaf);
+    int need_sep = (dir_len > 0 && dir[dir_len - 1] != '\\') ? 1 : 0;
+
+    if (dir_len + (usize)need_sep + leaf_len + 1 > sizeof joined) {
+        return 0;
+    }
+
+    memcpy(joined, dir, dir_len);
+    if (need_sep) {
+        joined[dir_len++] = '\\';
+    }
+
+    memcpy(joined + dir_len, leaf, leaf_len + 1);
+    return vfs_full(joined, out);
+}
+
+static void fo_log_queue_full(void)
+{
+    if (s_fo_full_logs < 4) {
+        s_fo_full_logs++;
+        kprintf("fileop: %s exceeded FO_MAX_OPS (%u)\n", g_proc_name, (u32)FO_MAX_OPS);
+    }
+}
+
+u64 fo_qi(u64 *a) /* (this, riid, ppv) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st || !a[2] || !uok(a[2], 8, 1)) {
+        return E_INVALIDARG;
+    }
+
+    *(u64 *)a[2] = 0;
+
+    if (!riid_is_fileop(a[1])) {
+        return E_NOINTERFACE;
+    }
+
+    st->refs++;
+    *(u64 *)a[2] = a[0];
+    return S_OK;
+}
+
+u64 fo_addref(u64 *a)
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return 0;
+    }
+
+    return ++st->refs;
+}
+
+u64 fo_release(u64 *a)
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return 0;
+    }
+
+    if (st->refs > 1) {
+        return --st->refs;
+    }
+
+    st->magic = 0;
+    st->refs = 0;
+    heap_free(a[0]);
+    return 0;
+}
+
+u64 fo_set_flags(u64 *a) /* (this, dwOperationFlags) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return E_INVALIDARG;
+    }
+
+    st->flags = (u32)a[1];
+    return S_OK;
+}
+
+u64 fo_notimpl(u64 *a)
+{
+    if (!fo_state(a[0])) {
+        return E_INVALIDARG;
+    }
+
+    return E_NOTIMPL;
+}
+
+static u64 fo_queue_move_copy(u64 *a, u32 kind) /* (this, psiItem, psiDestFolder, pszName, sink) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return E_INVALIDARG;
+    }
+
+    if (st->op_count >= FO_MAX_OPS) {
+        fo_log_queue_full();
+        return E_OUTOFMEMORY;
+    }
+
+    char raw_src[MAX_PATH];
+    char raw_dir[MAX_PATH];
+    char src[VFS_PATH];
+    char dst[VFS_PATH];
+    if (!si_read_path(a[1], raw_src, sizeof raw_src) ||
+        !si_read_path(a[2], raw_dir, sizeof raw_dir) || !vfs_full(raw_src, src) ||
+        !fo_build_dest(raw_dir, src, a[3], 0, dst)) {
+        return E_INVALIDARG;
+    }
+
+    FoOp *op = &st->ops[st->op_count++];
+    op->kind = kind;
+    kstrlcpy(op->src, src, sizeof op->src);
+    kstrlcpy(op->dst, dst, sizeof op->dst);
+    return S_OK;
+}
+
+u64 fo_move_item(u64 *a) { return fo_queue_move_copy(a, FO_OP_MOVE); }
+
+u64 fo_copy_item(u64 *a) { return fo_queue_move_copy(a, FO_OP_COPY); }
+
+u64 fo_rename_item(u64 *a) /* (this, psiItem, pszNewName, sink) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st || !a[2]) {
+        return E_INVALIDARG;
+    }
+
+    if (st->op_count >= FO_MAX_OPS) {
+        fo_log_queue_full();
+        return E_OUTOFMEMORY;
+    }
+
+    char raw_src[MAX_PATH];
+    char src[VFS_PATH];
+    char dir[VFS_PATH];
+    char dst[VFS_PATH];
+    if (!si_read_path(a[1], raw_src, sizeof raw_src) || !vfs_full(raw_src, src)) {
+        return E_INVALIDARG;
+    }
+
+    usize n = kstrlen(src);
+    while (n > 3 && src[n - 1] != '\\') {
+        n--;
+    }
+
+    usize dir_len = n > 3 ? n - 1 : 3;
+    memcpy(dir, src, dir_len);
+    dir[dir_len] = 0;
+
+    if (!fo_build_dest(dir, src, a[2], 1, dst)) {
+        return E_INVALIDARG;
+    }
+
+    FoOp *op = &st->ops[st->op_count++];
+    op->kind = FO_OP_RENAME;
+    kstrlcpy(op->src, src, sizeof op->src);
+    kstrlcpy(op->dst, dst, sizeof op->dst);
+    return S_OK;
+}
+
+u64 fo_delete_item(u64 *a) /* (this, psiItem, sink) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return E_INVALIDARG;
+    }
+
+    if (st->op_count >= FO_MAX_OPS) {
+        fo_log_queue_full();
+        return E_OUTOFMEMORY;
+    }
+
+    char raw_src[MAX_PATH];
+    char src[VFS_PATH];
+    if (!si_read_path(a[1], raw_src, sizeof raw_src) || !vfs_full(raw_src, src)) {
+        return E_INVALIDARG;
+    }
+
+    FoOp *op = &st->ops[st->op_count++];
+    op->kind = FO_OP_DELETE;
+    kstrlcpy(op->src, src, sizeof op->src);
+    op->dst[0] = 0;
+    return S_OK;
+}
+
+u64 fo_perform(u64 *a) /* (this) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st) {
+        return E_INVALIDARG;
+    }
+
+    u32 op_count = st->op_count < FO_MAX_OPS ? st->op_count : FO_MAX_OPS;
+    u32 flags = st->flags;
+    u32 aborted = 0;
+    u64 hr = S_OK;
+
+    st->aborted = 0;
+    st->op_count = 0;
+
+    for (u32 i = 0; i < op_count; i++) {
+        st = fo_state(a[0]);
+        if (!st) {
+            return E_FAIL;
+        }
+
+        /* FoState lives in user memory: copy, NUL-terminate, and re-normalize paths. */
+        FoOp op = st->ops[i];
+        op.src[VFS_PATH - 1] = 0;
+        op.dst[VFS_PATH - 1] = 0;
+
+        char src[VFS_PATH];
+        char dst[VFS_PATH];
+        int e = FS_OK;
+
+        if (!vfs_full(op.src, src)) {
+            e = FS_EINVAL;
+        } else if (op.kind == FO_OP_MOVE || op.kind == FO_OP_RENAME) {
+            if (!vfs_full(op.dst, dst)) {
+                e = FS_EINVAL;
+            } else if (src[0] != dst[0]) {
+                if (hr == S_OK) {
+                    hr = HRESULT_FROM_WIN32(ERROR_NOT_SAME_DEVICE);
+                }
+
+                aborted = 1;
+                if (flags & FOFX_EARLYFAILURE) {
+                    break;
+                }
+
+                continue;
+            } else if (kstrcmp(src, dst) == 0) {
+                FsStat fst;
+                e = vfs_stat(src, &fst);
+            } else {
+                e = vfs_rename(src, dst);
+                if (e == FS_EEXIST && (flags & FOF_NOCONFIRMATION) && !vfs_same_path(src, dst)) {
+                    e = vfs_replace(dst, src, NULL);
+                }
+
+                if (e == FS_OK) {
+                    FsStat fst;
+                    int is_dir = (vfs_stat(dst, &fst) == FS_OK && (fst.attr & FS_ATTR_DIR)) ? 1 : 0;
+                    file32_dir_watch_notify_rename(src, dst, is_dir);
+                }
+            }
+        } else if (op.kind == FO_OP_COPY) {
+            if (!vfs_full(op.dst, dst)) {
+                e = FS_EINVAL;
+            } else {
+                FsStat dst_st;
+                int existed = (vfs_stat(dst, &dst_st) == FS_OK);
+                int excl = (flags & FOF_NOCONFIRMATION) ? 0 : 1;
+                e = vfs_copy(src, dst, excl, NULL);
+                if (e == FS_OK) {
+                    file32_dir_watch_notify_ex(
+                        dst, existed ? FILE_ACTION_MODIFIED : FILE_ACTION_ADDED, 0);
+                }
+            }
+        } else if (op.kind == FO_OP_DELETE) {
+            FsStat fst;
+            int is_dir = (vfs_stat(src, &fst) == FS_OK && (fst.attr & FS_ATTR_DIR)) ? 1 : 0;
+            e = vfs_remove(src, is_dir);
+            if (e == FS_OK) {
+                file32_dir_watch_notify_ex(src, FILE_ACTION_REMOVED, is_dir);
+            }
+        } else {
+            e = FS_EINVAL;
+        }
+
+        if (e != FS_OK) {
+            if (hr == S_OK) {
+                hr = fo_fs_hr(e);
+            }
+
+            aborted = 1;
+            if (flags & FOFX_EARLYFAILURE) {
+                break;
+            }
+        }
+    }
+
+    st = fo_state(a[0]);
+    if (st) {
+        st->aborted = aborted;
+    }
+
+    return hr;
+}
+
+u64 fo_get_aborted(u64 *a) /* (this, pfAnyOperationsAborted) */
+{
+    FoState *st = fo_state(a[0]);
+    if (!st || !a[1] || !uok(a[1], 4, 1)) {
+        return E_INVALIDARG;
+    }
+
+    *(u32 *)a[1] = st->aborted ? 1u : 0u;
+    return S_OK;
+}
+
+static int win32_co_create_fileop(u64 riid_va, u64 ppv, u64 *out_hr)
+{
+    if (!riid_is_fileop(riid_va)) {
+        *out_hr = E_NOINTERFACE;
+        return 1;
+    }
+
+    u64 mem = heap_alloc(FO_SIZE, HEAP_ZERO_MEMORY);
+    if (!mem) {
+        *out_hr = E_OUTOFMEMORY;
+        return 1;
+    }
+
+    u64 *obj = (u64 *)mem;
+    u64 *vt = (u64 *)(mem + 8);
+    vt[0] = builtin_fn(-1, "_PetraFoQI");
+    vt[1] = builtin_fn(-1, "_PetraFoAddRef");
+    vt[2] = builtin_fn(-1, "_PetraFoRelease");
+    vt[3] = builtin_fn(-1, "_PetraFoAdvise");
+    vt[4] = builtin_fn(-1, "_PetraFoUnadvise");
+    vt[5] = builtin_fn(-1, "_PetraFoSetFlags");
+    vt[6] = builtin_fn(-1, "_PetraFoSetProgressMsg");
+    vt[7] = builtin_fn(-1, "_PetraFoSetProgressDlg");
+    vt[8] = builtin_fn(-1, "_PetraFoSetProperties");
+    vt[9] = builtin_fn(-1, "_PetraFoSetOwnerWnd");
+    vt[10] = builtin_fn(-1, "_PetraFoApplyPropsItem");
+    vt[11] = builtin_fn(-1, "_PetraFoApplyPropsItems");
+    vt[12] = builtin_fn(-1, "_PetraFoRenameItem");
+    vt[13] = builtin_fn(-1, "_PetraFoRenameItems");
+    vt[14] = builtin_fn(-1, "_PetraFoMoveItem");
+    vt[15] = builtin_fn(-1, "_PetraFoMoveItems");
+    vt[16] = builtin_fn(-1, "_PetraFoCopyItem");
+    vt[17] = builtin_fn(-1, "_PetraFoCopyItems");
+    vt[18] = builtin_fn(-1, "_PetraFoDeleteItem");
+    vt[19] = builtin_fn(-1, "_PetraFoDeleteItems");
+    vt[20] = builtin_fn(-1, "_PetraFoNewItem");
+    vt[21] = builtin_fn(-1, "_PetraFoPerform");
+    vt[22] = builtin_fn(-1, "_PetraFoGetAborted");
+
+    *obj = (u64)vt;
+    FoState *st = (FoState *)(mem + FO_OFF_STATE);
+    st->magic = FO_MAGIC;
+    st->refs = 1;
+    *(u64 *)ppv = mem;
+    *out_hr = S_OK;
+    return 1;
+}
+
 /* Called by CoCreateInstance in win32_support.c. Returns 1 if clsid matched (hr in *out_hr). */
-int win32_co_create_filedlg(const u8 clsid[16], u64 ppv, u64 *out_hr)
+int win32_co_create_filedlg(const u8 clsid[16], u64 riid_va, u64 ppv, u64 *out_hr)
 {
     static const u8 k_clsid_open[16] = {0x9C, 0x5A, 0x1C, 0xDC, 0x8A, 0xE8, 0xDE, 0x4D,
                                         0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7};
     static const u8 k_clsid_save[16] = {0xF3, 0xE2, 0xB4, 0xC0, 0x21, 0xBA, 0x73, 0x47,
                                         0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B};
+    if (memcmp(clsid, k_clsid_fileop, 16) == 0) {
+        return win32_co_create_fileop(riid_va, ppv, out_hr);
+    }
+
     int is_save = -1;
 
     if (memcmp(clsid, k_clsid_open, 16) == 0) {

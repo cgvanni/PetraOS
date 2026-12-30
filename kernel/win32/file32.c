@@ -23,8 +23,6 @@
 u64 SetEvent(u64 *a);
 u64 ResetEvent(u64 *a);
 int iocp_post_proc(struct Process *p, u64 port, u32 bytes, u64 key, u64 ov);
-int vfs_same_path(const char *a, const char *b);
-int vfs_replace(const char *dst, const char *src, const char *bak);
 
 #define MAX_PIPE               1536
 #define MAX_KPIPES             MAX_PIPE
@@ -36,18 +34,13 @@ int vfs_replace(const char *dst, const char *src, const char *bak);
 #define DW_REL_MAX             VFS_PATH
 #define PIPE_PAGES             16 /* 64 KB ring buffer per pipe      */
 #define PIPE_CAP               (PIPE_PAGES * PAGE_SIZE)
-#define ZC_BYTES               (8ull << 20) /* read straight into user pages: per file system call */
+#define ZC_BYTES (8ull << 20) /* read straight into user pages: per file system call */
 
-#define ERROR_NOT_SAME_DEVICE   17
-#define ERROR_NOT_READY         21
-#define ERROR_SHARING_VIOLATION 32
-#define ERROR_FILE_EXISTS       80
-#define ERROR_DISK_FULL         112
-#define ERROR_DIR_NOT_EMPTY     145
-#define ERROR_BAD_EXE_FORMAT    193
-#define ERROR_PIPE_LISTENING    536
-#define ERROR_USER_MAPPED_FILE  1224
-#define ERROR_REQUEST_ABORTED   1235
+#define ERROR_NOT_READY       21
+#define ERROR_FILE_EXISTS     80
+#define ERROR_BAD_EXE_FORMAT  193
+#define ERROR_PIPE_LISTENING  536
+#define ERROR_REQUEST_ABORTED 1235
 
 #define FILE_WRITE_DATA  0x2u
 #define FILE_APPEND_DATA 0x4u
@@ -518,7 +511,7 @@ void file32_dir_watch_notify(const char *full_path, u32 action)
     file32_dir_watch_notify_ex(full_path, action, -1);
 }
 
-static void dir_watch_notify_rename(const char *from_path, const char *to_path, int is_dir)
+void file32_dir_watch_notify_rename(const char *from_path, const char *to_path, int is_dir)
 {
     if ((!from_path || !from_path[0]) && (!to_path || !to_path[0])) {
         return;
@@ -5857,7 +5850,7 @@ static u64 move_file(u64 *a, int wide, u32 flags)
     if (e == FS_OK) {
         FsStat st;
         int is_dir = (stat_full(to, &st) == FS_OK && (st.attr & FS_ATTR_DIR)) ? 1 : 0;
-        dir_watch_notify_rename(from, to, is_dir);
+        file32_dir_watch_notify_rename(from, to, is_dir);
         return 1;
     }
 

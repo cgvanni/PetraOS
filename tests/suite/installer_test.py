@@ -53,6 +53,14 @@ INSTALLER_EXE = os.path.join(ROOT, "build", "esp", "installer.exe")
 GUID_WIN_RE = uuid.UUID("DE94BBA4-06D1-4D40-A16A-BFD50179D6AC")
 
 
+def _petra_version():
+    with open(os.path.join(ROOT, "kernel", "core", "kernel.h"), encoding="utf-8") as f:
+        m = re.search(r'#define\s+PETRA_VERSION\s+"([^"]+)"', f.read())
+    if not m:
+        raise RuntimeError("PETRA_VERSION not found in kernel/core/kernel.h")
+    return m.group(1)
+
+
 def make_empty_img(path, size_mb):
     if os.path.exists(path):
         os.remove(path)
@@ -262,7 +270,8 @@ def verify_installed_boot(target_img, bus, workdir, verbose):
         log = q.start()
         if "PETRA_INSTALL" in log:
             raise AssertionError(f"installed drive unexpectedly booted in installer mode:\n{log}")
-        if "bootstate: installed on " not in log or "slot A (0.6.0, good, tries=0, seq=1)" not in log:
+        want_slot = f"slot A ({_petra_version()}, good, tries=0, seq=1)"
+        if "bootstate: installed on " not in log or want_slot not in log:
             raise AssertionError(f"installed drive missing GOOD slot A bootstate:\n{log}")
         dk = q.run("disk")
         if 'C: exFAT volume "PETRAOS"' not in dk:

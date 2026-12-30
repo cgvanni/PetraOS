@@ -19,7 +19,9 @@
 #define ERROR_BUFFER_OVERFLOW         111
 #define ERROR_BUSY                    170
 #define ERROR_CALL_NOT_IMPLEMENTED    120
+#define ERROR_DIR_NOT_EMPTY           145
 #define ERROR_DIRECTORY               267
+#define ERROR_DISK_FULL               112
 #define ERROR_FILENAME_EXCED_RANGE    206
 #define ERROR_FILE_NOT_FOUND          2
 #define ERROR_HANDLE_EOF              38
@@ -43,6 +45,7 @@
 #define ERROR_NOT_ENOUGH_MEMORY       8
 #define ERROR_NOT_FOUND               1168
 #define ERROR_NOT_LOCKED              158
+#define ERROR_NOT_SAME_DEVICE         17
 #define ERROR_NOT_SUPPORTED           50
 #define ERROR_NO_DATA                 232
 #define ERROR_NO_MORE_FILES           18
@@ -52,9 +55,11 @@
 #define ERROR_PIPE_CONNECTED          535
 #define ERROR_RESOURCE_TYPE_NOT_FOUND 1813
 #define ERROR_SERVICE_DISABLED        1058
+#define ERROR_SHARING_VIOLATION       32
 #define ERROR_SUCCESS                 0
 #define ERROR_TIMEOUT                 1460
 #define ERROR_TOO_MANY_OPEN_FILES     4
+#define ERROR_USER_MAPPED_FILE        1224
 #define NO_ERROR                      0
 #define RPC_E_TIMEOUT                 0x8001011Full
 
@@ -500,6 +505,8 @@
 #define FILE_ACTION_ADDED                     1u
 #define FILE_ACTION_MODIFIED                  3u
 #define FILE_ACTION_REMOVED                   2u
+#define FOF_NOCONFIRMATION                    0x00000010u
+#define FOFX_EARLYFAILURE                     0x00100000u
 #define FILE_ATTRIBUTE_NORMAL                 0x80u
 #define FILE_FLAG_OVERLAPPED                  0x40000000u
 #define FILE_SKIP_COMPLETION_PORT_ON_SUCCESS  0x1u

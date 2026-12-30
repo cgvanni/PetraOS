@@ -14,7 +14,8 @@
 #include "pe.h"
 #include "disk.h"
 
-#define VFS_EROFS (-20) /* besides the FS_E* codes: the volume is read-only */
+#define VFS_EROFS   (-20) /* besides the FS_E* codes: the volume is read-only */
+#define VFS_EMAPPED (-21) /* file has an active user-mapped section */
 
 /* in -> full path in out[VFS_PATH]. Resolves "." and "..", accepts both
    kinds of slash. 0 if the drive does not exist or the result is too long. */
@@ -33,6 +34,8 @@ int vfs_mkdir(const char *path);
 /* dir: 0 = must be a file, 1 = must be a directory (and empty). */
 int vfs_remove(const char *path, int dir);
 int vfs_rename(const char *from, const char *to);
+int vfs_replace(const char *dst, const char *src, const char *bak);
+int vfs_same_path(const char *a, const char *b);
 /* Copy a file; excl: fail with FS_EEXIST if `to` exists, else replace it. */
 int vfs_copy(const char *from, const char *to, int excl, u64 *bytes);
 /* Total and free bytes of the volume `path` is on. */
@@ -102,6 +105,8 @@ u64 file32_read_dir_changes(u64 *a);
 int file32_dir_watch_cancel(u64 h, u64 ov);
 int file32_dir_ov_wait(u64 h, u64 ov, int wait, u32 *out_bytes);
 void file32_dir_watch_notify(const char *full_path, u32 action);
+void file32_dir_watch_notify_ex(const char *full_path, u32 action, int is_dir);
+void file32_dir_watch_notify_rename(const char *from_path, const char *to_path, int is_dir);
 int file32_cancel_sync_io(u64 hThread);
 int file32_set_handle_info(u64 h, u32 mask, u32 flags);
 int file32_set_handle_info_in(struct Process *p, u64 h, u32 mask, u32 flags);

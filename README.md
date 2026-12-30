@@ -4,7 +4,7 @@
 
 **Windows programs. No Windows. No bloat.**
 
-![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-blue)
+![Version 0.6.1](https://img.shields.io/badge/version-0.6.1-blue)
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
 ![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
 ![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)
@@ -42,7 +42,7 @@ For 3D, DXVK translates Direct3D to Vulkan, and the Mesa drivers talk to PetraOS
 
 This is the recommended way to try PetraOS. It runs from the USB drive, and nothing is installed on your PC.
 
-1. Download `PetraOS-0.6.0-live.img.zip` from [Releases](https://github.com/cgvanni/PetraOS/releases) and extract the `.img` file.
+1. Download `PetraOS-0.6.1-live.img.zip` from [Releases](https://github.com/cgvanni/PetraOS/releases) and extract the `.img` file.
 2. Write it to a USB drive (4 GB or larger) with [Rufus](https://rufus.ie/) or [balenaEtcher](https://etcher.balena.io/). This erases the USB drive.
 3. **NVIDIA GPU or Intel Wi-Fi only:** add the missing firmware, as shown below. AMD GPU and MediaTek Wi-Fi firmware is already included.
 4. In your PC's UEFI settings, turn off **Secure Boot** and **IOMMU** (Intel VT-d or AMD-Vi).
@@ -78,7 +78,7 @@ You do not need to install PetraOS to use it. The USB drive runs the full system
 
 Run PetraOS from USB first to check that it works on that PC. Then:
 
-1. Write `PetraOS-0.6.0-installer.img.zip` to a USB drive, following the same steps as above, including any firmware your PC needs.
+1. Write `PetraOS-0.6.1-installer.img.zip` to a USB drive, following the same steps as above, including any firmware your PC needs.
 2. Start the PC from it and choose an NVMe or SATA drive of at least 2 GB. Nothing is erased until you type `ERASE` to confirm.
 
 The installer does not copy Brave or VS Code. Extract their portable Windows x64 zips to `C:\Brave\` and `C:\VSCode\` on the installed system instead.

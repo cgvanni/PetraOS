@@ -416,7 +416,7 @@ W32API(di_ok) W32API(di_create_effect) W32API(di_create_device) W32API(di_get_ca
                                                                                                                     sh_enum_reset)
 
     /* win32_filedlg.c */
-    int win32_co_create_filedlg(const u8 clsid[16], u64 ppv, u64 *out_hr);
+    int win32_co_create_filedlg(const u8 clsid[16], u64 riid_va, u64 ppv, u64 *out_hr);
 W32API(SHCreateItemFromParsingName)
 W32API(si_qi)
 W32API(si_parent)
@@ -614,3 +614,66 @@ u64 PetraUpdateFlushSpare(u64 *a);
 u64 PetraUpdateCommit(u64 *a);
 u64 PetraUpdateSetState(u64 *a);
 u64 PetraUpdateDmesg(u64 *a);
+
+/* COM IFileOperation methods (win32_filedlg.c) */
+u64 fo_qi(u64 *a);
+u64 fo_addref(u64 *a);
+u64 fo_release(u64 *a);
+u64 fo_set_flags(u64 *a);
+u64 fo_notimpl(u64 *a);
+u64 fo_rename_item(u64 *a);
+u64 fo_move_item(u64 *a);
+u64 fo_copy_item(u64 *a);
+u64 fo_delete_item(u64 *a);
+u64 fo_perform(u64 *a);
+u64 fo_get_aborted(u64 *a);
+
+#define WIN32_SHELL_COM_LIST(X, XS)                                                                \
+    X("_PetraSiQI", si_qi)                                                                         \
+    X("_PetraSiParent", si_parent)                                                                 \
+    X("_PetraSiName", si_get_display_name)                                                         \
+    X("_PetraSiAttrs", si_get_attrs)                                                               \
+    X("_PetraSiCompare", si_compare)                                                               \
+    X("_PetraSiaCount", sia_get_count)                                                             \
+    X("_PetraSiaItemAt", sia_get_item_at)                                                          \
+    X("_PetraFdQI", fd_qi)                                                                         \
+    X("_PetraFdShow", fd_show)                                                                     \
+    X("_PetraFdSetTypeIdx", fd_set_type_idx)                                                       \
+    X("_PetraFdGetTypeIdx", fd_get_type_idx)                                                       \
+    X("_PetraFdAdvise", fd_advise)                                                                 \
+    X("_PetraFdSetOpts", fd_set_opts)                                                              \
+    X("_PetraFdGetOpts", fd_get_opts)                                                              \
+    X("_PetraFdSetFolder", fd_set_folder)                                                          \
+    X("_PetraFdGetFolder", fd_get_folder)                                                          \
+    X("_PetraFdSetName", fd_set_name)                                                              \
+    X("_PetraFdGetName", fd_get_name)                                                              \
+    X("_PetraFdSetTitle", fd_set_title)                                                            \
+    X("_PetraFdGetResult", fd_get_result)                                                          \
+    X("_PetraFdSetDefExt", fd_set_def_ext)                                                         \
+    X("_PetraFdGetResults", fd_get_results)                                                        \
+    X("_PetraFdSetSaveAs", fd_set_save_as)                                                         \
+    X("_PetraFoQI", fo_qi)                                                                         \
+    X("_PetraFoAddRef", fo_addref)                                                                 \
+    X("_PetraFoRelease", fo_release)                                                               \
+    XS("_PetraFoAdvise", fo_notimpl, "IFileOperation::Advise not implemented")                     \
+    XS("_PetraFoUnadvise", fo_notimpl, "IFileOperation::Unadvise not implemented")                 \
+    X("_PetraFoSetFlags", fo_set_flags)                                                            \
+    XS("_PetraFoSetProgressMsg", fo_notimpl, "IFileOperation::SetProgressMessage not implemented") \
+    XS("_PetraFoSetProgressDlg", fo_notimpl, "IFileOperation::SetProgressDialog not implemented")  \
+    XS("_PetraFoSetProperties", fo_notimpl, "IFileOperation::SetProperties not implemented")       \
+    XS("_PetraFoSetOwnerWnd", fo_notimpl, "IFileOperation::SetOwnerWindow not implemented")        \
+    XS("_PetraFoApplyPropsItem", fo_notimpl,                                                       \
+       "IFileOperation::ApplyPropertiesToItem not implemented")                                    \
+    XS("_PetraFoApplyPropsItems", fo_notimpl,                                                      \
+       "IFileOperation::ApplyPropertiesToItems not implemented")                                   \
+    X("_PetraFoRenameItem", fo_rename_item)                                                        \
+    XS("_PetraFoRenameItems", fo_notimpl, "IFileOperation::RenameItems not implemented")           \
+    X("_PetraFoMoveItem", fo_move_item)                                                            \
+    XS("_PetraFoMoveItems", fo_notimpl, "IFileOperation::MoveItems not implemented")               \
+    X("_PetraFoCopyItem", fo_copy_item)                                                            \
+    XS("_PetraFoCopyItems", fo_notimpl, "IFileOperation::CopyItems not implemented")               \
+    X("_PetraFoDeleteItem", fo_delete_item)                                                        \
+    XS("_PetraFoDeleteItems", fo_notimpl, "IFileOperation::DeleteItems not implemented")           \
+    XS("_PetraFoNewItem", fo_notimpl, "IFileOperation::NewItem not implemented")                   \
+    X("_PetraFoPerform", fo_perform)                                                               \
+    X("_PetraFoGetAborted", fo_get_aborted)

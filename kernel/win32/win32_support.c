@@ -273,7 +273,7 @@ u64 CoCreateInstance(u64 *a)
         memcpy(clsid, (const void *)a[0], 16);
 
         u64 hr = 0;
-        if (win32_co_create_filedlg(clsid, a[4], &hr)) {
+        if (win32_co_create_filedlg(clsid, a[3], a[4], &hr)) {
             return hr;
         }
 

@@ -1,6 +1,6 @@
 # Changelog
 
-## PetraOS 0.6.1-dev
+## PetraOS 0.6.1
 
 - Hardened kernel memory below 4 GB so kernel code is read-only and kernel data
   cannot be executed, and turned on SMEP on CPUs that support it (including
@@ -32,6 +32,9 @@
 - Made VS Code's integrated terminal work out of the box by routing
   `C:\Windows\System32\cmd.exe` (and `Sysnative`/`SysWOW64`) to PetraOS
   `cmd.exe` and configuring it in `prep_baremetal.py --vscode`.
+- Fixed browser file downloads failing with "Something went wrong" in Brave by
+  implementing Windows COM `IFileOperation` (`MoveItem`, `CopyItem`,
+  `RenameItem`, `DeleteItem`) used to finalize downloaded files.
 - Added real thread suspension/resumption and alertable user-APC delivery.
 - Moved Windows security descriptor and access-list handling to real ring-3
   implementations in both 64-bit and 32-bit `ntdll.dll`.

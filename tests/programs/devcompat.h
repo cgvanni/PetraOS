@@ -254,9 +254,279 @@ static void dc_xaudio27(DcCheck check)
     ((FnRelease)DC_SLOT(xa, 2))(xa);
 }
 
+/* ----------------------------------------- 4. IFileOperation (CLSID_FileOperation, x64) */
+
+#ifdef _WIN64
+
+#ifndef CLSCTX_INPROC_SERVER
+#define CLSCTX_INPROC_SERVER 0x1u
+#endif
+#ifndef FOF_NO_UI
+#define FOF_NO_UI 0x0614u
+#endif
+#ifndef FOF_NOCOPYSECURITYATTRIBS
+#define FOF_NOCOPYSECURITYATTRIBS 0x0800u
+#endif
+#ifndef FOFX_EARLYFAILURE
+#define FOFX_EARLYFAILURE 0x00100000u
+#endif
+
+static void dc_write_file(const wchar_t *path, const char *data)
+{
+    HANDLE h =
+        CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD n = 0;
+        WriteFile(h, data, (DWORD)strlen(data), &n, NULL);
+        CloseHandle(h);
+    }
+}
+
+static int dc_read_equals(const wchar_t *path, const char *expected)
+{
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+
+    char buf[64];
+    DWORD n = 0;
+    BOOL ok = ReadFile(h, buf, sizeof buf - 1, &n, NULL);
+    CloseHandle(h);
+    if (!ok) {
+        return 0;
+    }
+
+    buf[n] = 0;
+    return strcmp(buf, expected) == 0;
+}
+
+static void dc_fo_cleanup(void)
+{
+    DeleteFileW(L"C:\\_fo_test\\dl.tmp");
+    DeleteFileW(L"C:\\_fo_test\\final.zip");
+    DeleteFileW(L"C:\\_fo_test\\FINAL.ZIP");
+    DeleteFileW(L"C:\\_fo_test\\b1.tmp");
+    DeleteFileW(L"C:\\_fo_test\\b1.out");
+    DeleteFileW(L"C:\\_fo_test\\sub\\final.zip");
+    DeleteFileW(L"C:\\_fo_test\\sub\\renamed.zip");
+    RemoveDirectoryW(L"C:\\_fo_test\\sub");
+    RemoveDirectoryW(L"C:\\_fo_test\\keepdir");
+    RemoveDirectoryW(L"C:\\_fo_test");
+}
+
+static void dc_file_operation(DcCheck check)
+{
+    static const GUID clsid_fo = {
+        0x3AD05575u, 0x8857u, 0x4850u, {0x92, 0x77, 0x11, 0xB8, 0x5B, 0xDB, 0x8E, 0x09}};
+    static const GUID iid_fo = {
+        0x947AAB5Fu, 0x0A5Cu, 0x4C13u, {0xB4, 0xD6, 0x4B, 0xF7, 0x83, 0x6F, 0xC9, 0xF8}};
+    static const GUID iid_si = {
+        0x43826D1Eu, 0xE718u, 0x42EEu, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+    static const GUID iid_bad = {
+        0x11111111u, 0x2222u, 0x3333u, {0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB}};
+
+    typedef HRESULT(WINAPI * FnCoCreate)(const GUID *, void *, DWORD, const GUID *, void **);
+    typedef HRESULT(WINAPI * FnCreateItem)(PCWSTR, void *, const GUID *, void **);
+    typedef HRESULT(WINAPI * FnQI)(void *, const GUID *, void **);
+    typedef ULONG(WINAPI * FnRef)(void *);
+    typedef HRESULT(WINAPI * FnAdvise)(void *, void *, DWORD *);
+    typedef HRESULT(WINAPI * FnSetFlags)(void *, DWORD);
+    typedef HRESULT(WINAPI * FnRename)(void *, void *, PCWSTR, void *);
+    typedef HRESULT(WINAPI * FnMoveCopy)(void *, void *, void *, PCWSTR, void *);
+    typedef HRESULT(WINAPI * FnDelete)(void *, void *, void *);
+    typedef HRESULT(WINAPI * FnPerform)(void *);
+    typedef HRESULT(WINAPI * FnAborted)(void *, BOOL *);
+
+    HMODULE hole = LoadLibraryA("ole32.dll");
+    HMODULE hsh = LoadLibraryA("shell32.dll");
+    FnCoCreate pCoCreate = hole ? (FnCoCreate)GetProcAddress(hole, "CoCreateInstance") : NULL;
+    FnCreateItem pCreateItem =
+        hsh ? (FnCreateItem)GetProcAddress(hsh, "SHCreateItemFromParsingName") : NULL;
+    check(pCoCreate && pCreateItem, "fileop: ole32 + shell32 exports");
+    if (!pCoCreate || !pCreateItem) {
+        return;
+    }
+
+    void *bad_out = (void *)1;
+    check(pCoCreate(&clsid_fo, NULL, CLSCTX_INPROC_SERVER, &iid_bad, &bad_out) == E_NOINTERFACE &&
+              bad_out == NULL,
+          "fileop: CoCreateInstance bad IID -> E_NOINTERFACE");
+
+    void *fo = NULL;
+    check(pCoCreate(&clsid_fo, NULL, CLSCTX_INPROC_SERVER, &iid_fo, &fo) == S_OK && fo != NULL,
+          "fileop: CoCreateInstance(CLSID_FileOperation)");
+    if (!fo) {
+        return;
+    }
+
+    void *qi_out = NULL;
+    check(((FnQI)DC_SLOT(fo, 0))(fo, &iid_fo, &qi_out) == S_OK && qi_out == fo,
+          "fileop: QueryInterface(IID_IFileOperation)");
+    check(((FnRef)DC_SLOT(fo, 2))(fo) == 1, "fileop: Release after QI");
+    check(((FnQI)DC_SLOT(fo, 0))(fo, &iid_bad, &qi_out) == E_NOINTERFACE && qi_out == NULL,
+          "fileop: QueryInterface(unknown) -> E_NOINTERFACE");
+
+    DWORD cookie = 0;
+    check(((FnAdvise)DC_SLOT(fo, 3))(fo, NULL, &cookie) == E_NOTIMPL,
+          "fileop: unimplemented Advise -> E_NOTIMPL");
+
+    dc_fo_cleanup();
+    CreateDirectoryW(L"C:\\_fo_test", NULL);
+    CreateDirectoryW(L"C:\\_fo_test\\sub", NULL);
+    CreateDirectoryW(L"C:\\_fo_test\\keepdir", NULL);
+    dc_write_file(L"C:\\_fo_test\\dl.tmp", "payload-v1");
+
+    void *si_src = NULL;
+    void *si_dir = NULL;
+    void *si_sub = NULL;
+    check(pCreateItem(L"C:\\_fo_test\\dl.tmp", NULL, &iid_si, &si_src) == S_OK &&
+              pCreateItem(L"C:\\_fo_test", NULL, &iid_si, &si_dir) == S_OK &&
+              pCreateItem(L"C:\\_fo_test\\sub", NULL, &iid_si, &si_sub) == S_OK,
+          "fileop: SHCreateItemFromParsingName");
+
+    /* 1. Chromium download finalize: MoveItem .tmp -> final.zip with FOF_NO_UI | FOFX_EARLYFAILURE
+     */
+    const DWORD k_chrome_flags = FOF_NO_UI | FOF_NOCOPYSECURITYATTRIBS | FOFX_EARLYFAILURE;
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, k_chrome_flags) == S_OK, "fileop: SetOperationFlags");
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_src, si_dir, L"..\\escape.zip", NULL) ==
+              E_INVALIDARG,
+          "fileop: MoveItem rejects path traversal");
+    check(((FnRename)DC_SLOT(fo, 12))(fo, si_src, L"", NULL) == E_INVALIDARG,
+          "fileop: RenameItem rejects empty name");
+    check(((FnRename)DC_SLOT(fo, 12))(fo, si_src, L"..\\bad.zip", NULL) == E_INVALIDARG,
+          "fileop: RenameItem rejects path traversal");
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_src, si_dir, L"final.zip", NULL) == S_OK,
+          "fileop: MoveItem queued");
+    check(((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK, "fileop: PerformOperations move");
+    BOOL aborted = TRUE;
+    check(((FnAborted)DC_SLOT(fo, 22))(fo, &aborted) == S_OK && !aborted,
+          "fileop: GetAnyOperationsAborted == FALSE");
+    check(GetFileAttributesW(L"C:\\_fo_test\\dl.tmp") == INVALID_FILE_ATTRIBUTES &&
+              dc_read_equals(L"C:\\_fo_test\\final.zip", "payload-v1"),
+          "fileop: moved file contents match");
+
+    /* 2. Overwrite existing destination with FOF_NOCONFIRMATION vs fail without it */
+    dc_write_file(L"C:\\_fo_test\\dl.tmp", "payload-v2");
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, 0) == S_OK, "fileop: clear flags");
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_src, si_dir, L"final.zip", NULL) == S_OK,
+          "fileop: MoveItem collision queued");
+    HRESULT hr_col = ((FnPerform)DC_SLOT(fo, 21))(fo);
+    aborted = FALSE;
+    ((FnAborted)DC_SLOT(fo, 22))(fo, &aborted);
+    check(FAILED(hr_col) && aborted && dc_read_equals(L"C:\\_fo_test\\final.zip", "payload-v1"),
+          "fileop: collision fails without FOF_NOCONFIRMATION");
+
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, k_chrome_flags) == S_OK, "fileop: restore flags");
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_src, si_dir, L"final.zip", NULL) == S_OK,
+          "fileop: MoveItem overwrite queued");
+    check(((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              dc_read_equals(L"C:\\_fo_test\\final.zip", "payload-v2"),
+          "fileop: MoveItem overwrites with FOF_NOCONFIRMATION");
+
+    /* 3. Same-file move, case-only rename, and move onto existing directory must fail */
+    void *si_fin = NULL;
+    void *si_sub_fin = NULL;
+    void *si_ren = NULL;
+    void *si_miss = NULL;
+    void *si_b1 = NULL;
+    pCreateItem(L"C:\\_fo_test\\final.zip", NULL, &iid_si, &si_fin);
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_fin, si_dir, L"final.zip", NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              dc_read_equals(L"C:\\_fo_test\\final.zip", "payload-v2"),
+          "fileop: same-file move is safe no-op");
+    check(((FnRename)DC_SLOT(fo, 12))(fo, si_fin, L"FINAL.ZIP", NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              dc_read_equals(L"C:\\_fo_test\\FINAL.ZIP", "payload-v2"),
+          "fileop: case-only rename");
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_fin, si_dir, L"keepdir", NULL) == S_OK &&
+              FAILED(((FnPerform)DC_SLOT(fo, 21))(fo)) &&
+              (GetFileAttributesW(L"C:\\_fo_test\\keepdir") & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+              dc_read_equals(L"C:\\_fo_test\\FINAL.ZIP", "payload-v2"),
+          "fileop: move onto existing directory fails and keeps dir");
+
+    /* 4. FOFX_EARLYFAILURE stops 2-op batch on first error; without it, 2nd op runs */
+    dc_write_file(L"C:\\_fo_test\\b1.tmp", "batch");
+    pCreateItem(L"C:\\_fo_test\\missing.tmp", NULL, &iid_si, &si_miss);
+    pCreateItem(L"C:\\_fo_test\\b1.tmp", NULL, &iid_si, &si_b1);
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, k_chrome_flags) == S_OK &&
+              ((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_miss, si_dir, L"m.out", NULL) == S_OK &&
+              ((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_b1, si_dir, L"b1.out", NULL) == S_OK &&
+              FAILED(((FnPerform)DC_SLOT(fo, 21))(fo)) &&
+              GetFileAttributesW(L"C:\\_fo_test\\b1.out") == INVALID_FILE_ATTRIBUTES,
+          "fileop: FOFX_EARLYFAILURE stops batch after first error");
+
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, FOF_NO_UI) == S_OK &&
+              ((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_miss, si_dir, L"m.out", NULL) == S_OK &&
+              ((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_b1, si_dir, L"b1.out", NULL) == S_OK &&
+              FAILED(((FnPerform)DC_SLOT(fo, 21))(fo)) &&
+              dc_read_equals(L"C:\\_fo_test\\b1.out", "batch"),
+          "fileop: batch without FOFX_EARLYFAILURE continues to 2nd op");
+
+    /* 5. CopyItem, MoveItem with NULL name, RenameItem, DeleteItem */
+    check(((FnSetFlags)DC_SLOT(fo, 5))(fo, k_chrome_flags) == S_OK &&
+              ((FnMoveCopy)DC_SLOT(fo, 16))(fo, si_fin, si_sub, NULL, NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              dc_read_equals(L"C:\\_fo_test\\sub\\final.zip", "payload-v2"),
+          "fileop: CopyItem with NULL name");
+
+    pCreateItem(L"C:\\_fo_test\\sub\\final.zip", NULL, &iid_si, &si_sub_fin);
+    check(((FnRename)DC_SLOT(fo, 12))(fo, si_sub_fin, L"renamed.zip", NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              dc_read_equals(L"C:\\_fo_test\\sub\\renamed.zip", "payload-v2"),
+          "fileop: RenameItem");
+
+    check(((FnMoveCopy)DC_SLOT(fo, 14))(fo, si_fin, si_sub, NULL, NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              GetFileAttributesW(L"C:\\_fo_test\\final.zip") == INVALID_FILE_ATTRIBUTES &&
+              dc_read_equals(L"C:\\_fo_test\\sub\\final.zip", "payload-v2"),
+          "fileop: MoveItem with NULL name");
+
+    pCreateItem(L"C:\\_fo_test\\sub\\renamed.zip", NULL, &iid_si, &si_ren);
+    check(((FnDelete)DC_SLOT(fo, 18))(fo, si_ren, NULL) == S_OK &&
+              ((FnDelete)DC_SLOT(fo, 18))(fo, si_sub_fin, NULL) == S_OK &&
+              ((FnPerform)DC_SLOT(fo, 21))(fo) == S_OK &&
+              GetFileAttributesW(L"C:\\_fo_test\\sub\\renamed.zip") == INVALID_FILE_ATTRIBUTES &&
+              GetFileAttributesW(L"C:\\_fo_test\\sub\\final.zip") == INVALID_FILE_ATTRIBUTES,
+          "fileop: DeleteItem batch");
+
+    /* Cleanup */
+    dc_fo_cleanup();
+    if (si_src) {
+        ((FnRef)DC_SLOT(si_src, 2))(si_src);
+    }
+    if (si_dir) {
+        ((FnRef)DC_SLOT(si_dir, 2))(si_dir);
+    }
+    if (si_sub) {
+        ((FnRef)DC_SLOT(si_sub, 2))(si_sub);
+    }
+    if (si_fin) {
+        ((FnRef)DC_SLOT(si_fin, 2))(si_fin);
+    }
+    if (si_sub_fin) {
+        ((FnRef)DC_SLOT(si_sub_fin, 2))(si_sub_fin);
+    }
+    if (si_ren) {
+        ((FnRef)DC_SLOT(si_ren, 2))(si_ren);
+    }
+    if (si_miss) {
+        ((FnRef)DC_SLOT(si_miss, 2))(si_miss);
+    }
+    if (si_b1) {
+        ((FnRef)DC_SLOT(si_b1, 2))(si_b1);
+    }
+    check(((FnRef)DC_SLOT(fo, 2))(fo) == 0, "fileop: final Release");
+}
+
+#endif /* _WIN64 */
+
 static void dc_run_all(DcCheck check)
 {
     dc_timer_queue(check);
     dc_dinput8(check);
     dc_xaudio27(check);
+#ifdef _WIN64
+    dc_file_operation(check);
+#endif
 }
