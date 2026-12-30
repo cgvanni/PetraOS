@@ -379,10 +379,11 @@ def main():
                     check_stub_log(
                         "stub-log",
                         (
-                            "stub: compattest.exe: advapi32.dll!InitializeSecurityDescriptor",
+                            "stub: compattest.exe: advapi32.dll!RevertToSelf",
                             "stub: compattest.exe: kernel32.dll!CreateJobObjectW",
                         ),
                         (
+                            "stub: compattest.exe: advapi32.dll!InitializeSecurityDescriptor",
                             "stub: compattest.exe: advapi32.dll!RegCloseKey",
                             "stub: compattest.exe: kernel32.dll!IsDebuggerPresent",
                             "stub: compattest.exe: kernel32.dll!AreFileApisANSI",
@@ -394,10 +395,11 @@ def main():
                         "wow64-stub-log",
                         (
                             "stub: wow64test.exe: kernel32.dll!Beep",
-                            "stub: wow64test.exe: kernel32.dll!SetConsoleCtrlHandler",
+                            "stub: wow64test.exe: kernel32.dll!GetConsoleWindow",
                             "stub: wow64test.exe: kernel32.dll!SetFileApisToOEM",
                         ),
                         (
+                            "stub: wow64test.exe: kernel32.dll!SetConsoleCtrlHandler",
                             "stub: wow64test.exe: kernel32.dll!AreFileApisANSI",
                             "stub: wow64test.exe: kernel32.dll!IsDebuggerPresent",
                         ),

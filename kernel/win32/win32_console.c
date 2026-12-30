@@ -1,4 +1,8 @@
 /* win32_console.c -- kernel32.dll: standard handles, console output, ReadFile and WriteFile for consoles.
+ *
+ * Known gaps:
+ *   - SetConsoleCtrlHandler(NULL, TRUE) ignore state is not inherited across CreateProcess.
+ *   - CTRL_LOGOFF_EVENT and CTRL_SHUTDOWN_EVENT are not generated.
  */
 #include "win32_int.h"
 
@@ -29,7 +33,7 @@ static int pcon_slot(u64 h)
     return (int)idx;
 }
 
-static int pcon_is_ancestor(const Process *anc, const Process *desc)
+int w32_proc_is_ancestor(const Process *anc, const Process *desc)
 {
     if (!anc || !desc) return 0;
     u32 cur = desc->parent_pid;
@@ -40,6 +44,109 @@ static int pcon_is_ancestor(const Process *anc, const Process *desc)
         cur = p->parent_pid;
     }
     return 0;
+}
+
+/* Run registered SetConsoleCtrlHandler routines for g_proc in LIFO order.
+   Returns 1 if a handler handled the event (returned non-zero) or CTRL_C_EVENT is ignored. */
+static int run_ctrl_handlers_self(u32 ev)
+{
+    Process *p = g_proc;
+    if (!p || p->exiting || p->killed) return 1;
+    if (ev == CTRL_C_EVENT && p->w.ctrl_c_ignored) return 1;
+    u32 nh = p->w.n_ctrl_handlers;
+    if (!nh) return 0;
+    u64 hs[ARRAY_LEN(p->w.ctrl_handlers)];
+    if (nh > (u32)ARRAY_LEN(hs)) nh = (u32)ARRAY_LEN(hs);
+    memcpy(hs, p->w.ctrl_handlers, (usize)nh * sizeof(u64));
+    for (u32 i = nh; i > 0; i--) {
+        if (p->exiting || p->killed) {
+            proc_check_kill();
+            return 1;
+        }
+        u64 ret = user_call(hs[i - 1], (u64)ev, 0, 0, 0);
+        if ((u32)ret != 0)
+            return 1;
+    }
+    return 0;
+}
+
+static void ctrl_dispatch_thread(void *arg)
+{
+    u32 ev = (u32)(usize)arg;
+    proc_check_kill();
+    if (g_proc && g_proc->ntls)
+        proc_tls_attach();
+    proc_check_kill();
+    if (!run_ctrl_handlers_self(ev)) {
+        proc_kill(g_proc, STATUS_CONTROL_C_EXIT);
+        proc_check_kill();
+    }
+    proc_thread_exit(0);
+}
+
+int w32_deliver_ctrl_event(Process *p, u32 ev)
+{
+    if (!p || (p->state != P_RUNNING && p->state != P_LOADING) || p->exiting || p->killed)
+        return 0;
+    if (ev == CTRL_C_EVENT && p->w.ctrl_c_ignored)
+        return 1;
+    if (p->w.n_ctrl_handlers == 0 || p->state != P_RUNNING || !p->as) {
+        proc_kill(p, STATUS_CONTROL_C_EXIT);
+        if (p == g_proc) proc_check_kill();
+        return 1;
+    }
+    if (p == g_proc) {
+        if (!run_ctrl_handlers_self(ev)) {
+            proc_kill(p, STATUS_CONTROL_C_EXIT);
+            proc_check_kill();
+        }
+        return 1;
+    }
+
+    /* Cross-process delivery: create a suspended user thread in target process p
+       with a real slot, TEB, TLS, and user stack, then point its entry function at
+       ctrl_dispatch_thread before resuming it. No blocking occurs while cpu->proc
+       and CR3 temporarily reference p. */
+    Cpu *cpu = this_cpu();
+    Process *saved_proc = cpu->proc;
+    u64 *saved_as = cpu->as;
+    u64 saved_fill_va = g_thread->fill_va;
+    u64 saved_fill_len = g_thread->fill_len;
+    g_thread->fill_va = 0;
+    g_thread->fill_len = 0;
+
+    cpu->proc = p;
+    as_switch(p->as);
+    u32 tid = proc_thread_create(0, 0, 0x40000ull, 1);
+    Thread *ct = tid ? proc_thread_by_tid(tid) : NULL;
+    if (ct) {
+        u64 top = THREAD_STACK_TOP(ct->slot);
+        ct->fn       = ctrl_dispatch_thread;
+        ct->arg      = (void *)(usize)ev;
+        ct->user_rsp = p->is_wow64 ? (u64)(u32)(top - 0x40ull) : (top - 0x40ull);
+    }
+    cpu->proc = saved_proc;
+    as_switch(saved_as);
+    g_thread->fill_va = saved_fill_va;
+    g_thread->fill_len = saved_fill_len;
+
+    if (!ct) {
+        static int s_ctrl_thr_logged;
+        static u64 s_ctrl_thr_tick;
+        static u32 s_ctrl_thr_sup;
+        if (!s_ctrl_thr_logged || g_ticks - s_ctrl_thr_tick >= 5000u) {
+            kprintf("console: ctrl handler thread creation failed for %s (pid %u)%s\n",
+                    p->name, p->pid, s_ctrl_thr_sup ? " (rate-limited)" : "");
+            s_ctrl_thr_logged = 1;
+            s_ctrl_thr_tick = g_ticks;
+            s_ctrl_thr_sup = 0;
+        } else {
+            s_ctrl_thr_sup++;
+        }
+        return 0;
+    }
+    sched_resume(ct);
+    return 1;
 }
 
 static void pcon_kill_attached(u64 pid_tag, u32 gen, struct Process *skip)
@@ -54,61 +161,67 @@ static void pcon_kill_attached(u64 pid_tag, u32 gen, struct Process *skip)
 }
 
 /* CON-8: called immediately when 0x03 (Ctrl+C) is written to a ConPTY input pipe,
-   even if no process is currently reading stdin (e.g. cmd.exe blocked in WaitForSingleObject
-   waiting for a child like node/python). Kills foreground non-shell children attached to
-   this ConPTY and returns 1 if any child was signalled (caller consumes 0x03). */
+   even if no process is currently reading stdin (e.g. a shell blocked in WaitForSingleObject
+   waiting for a child). Delivers CTRL_C_EVENT to leaf processes attached to this ConPTY
+   and returns 1 if any process was signalled (caller consumes 0x03). */
 int pcon_on_ctrl_c_write(int slot, u32 gen)
 {
     if (slot < 0 || slot >= MAX_PCON || !s_pcons[slot].used || s_pcons[slot].gen != gen)
         return 0;
     u64 pid_tag = (u64)slot + 1ull;
     Process *owner = s_pcons[slot].owner;
-    int killed = 0;
+    Process *targets[MAX_PROCS];
+    int ntargets = 0;
     for (int i = 0; i < MAX_PROCS; i++) {
         Process *p = g_procs[i];
         if (!p || p == owner || (p->state != P_RUNNING && p->state != P_LOADING) || p->exiting)
             continue;
         if (p->w.pcon_id != pid_tag || p->w.pcon_gen != gen) continue;
-        if (kstricmp(p->name, "cmd.exe") == 0) continue;
         if (!(p->w.mode_in & ENABLE_PROCESSED_INPUT)) continue;
         /* CON-4: skip any process that is an ancestor of another live attached process
-           on this ConPTY (so non-cmd shells like bash/PowerShell/Python REPL stay alive
-           while their foreground child is interrupted). */
+           on this ConPTY so shells stay alive while their foreground child is interrupted. */
         int has_attached_desc = 0;
         for (int j = 0; j < MAX_PROCS; j++) {
             Process *c = g_procs[j];
             if (!c || c == p || c == owner || (c->state != P_RUNNING && c->state != P_LOADING) || c->exiting)
                 continue;
             if (c->w.pcon_id != pid_tag || c->w.pcon_gen != gen) continue;
-            if (pcon_is_ancestor(p, c)) { has_attached_desc = 1; break; }
+            if (w32_proc_is_ancestor(p, c)) { has_attached_desc = 1; break; }
         }
         if (has_attached_desc) continue;
-        proc_kill(p, STATUS_CONTROL_C_EXIT);
-        killed = 1;
+        targets[ntargets++] = p;
     }
-    return killed;
+    int delivered = 0;
+    int deliver_self = 0;
+    for (int i = 0; i < ntargets; i++) {
+        if (targets[i] == g_proc) {
+            deliver_self = 1;
+            continue;
+        }
+        if (w32_deliver_ctrl_event(targets[i], CTRL_C_EVENT))
+            delivered = 1;
+    }
+    if (deliver_self && w32_deliver_ctrl_event(g_proc, CTRL_C_EVENT))
+        delivered = 1;
+    return delivered;
 }
 
 /* Handle Ctrl+C (0x03) received on a ConPTY input pipe when ENABLE_PROCESSED_INPUT is set. */
 static void pcon_handle_ctrl_c(u64 pid_tag, u32 gen)
 {
     if (!pid_tag || !g_proc) return;
-    int killed_child = 0;
+    int delivered_child = 0;
     for (int i = 0; i < MAX_PROCS; i++) {
         Process *p = g_procs[i];
         if (p && p != g_proc && (p->state == P_RUNNING || p->state == P_LOADING) && !p->exiting &&
             p->w.pcon_id == pid_tag && p->w.pcon_gen == gen &&
-            kstricmp(p->name, "cmd.exe") != 0 && !pcon_is_ancestor(p, g_proc)) {
-            proc_kill(p, STATUS_CONTROL_C_EXIT);
-            killed_child = 1;
+            !w32_proc_is_ancestor(p, g_proc)) {
+            if (w32_deliver_ctrl_event(p, CTRL_C_EVENT))
+                delivered_child = 1;
         }
     }
-    if (!killed_child) {
-        if (kstricmp(g_proc->name, "cmd.exe") != 0) {
-            proc_kill(g_proc, STATUS_CONTROL_C_EXIT);
-            proc_check_kill();
-        }
-    }
+    if (!delivered_child)
+        w32_deliver_ctrl_event(g_proc, CTRL_C_EVENT);
 }
 
 void pcon_proc_exit(struct Process *p)
@@ -467,27 +580,36 @@ u64 ReadConsoleW(u64 *a)
         int proc_in = (g_mode_in & ENABLE_PROCESSED_INPUT) != 0;
         int got_ctrl_c = 0;
         while (wgot == 0) {
+            u8 tmp[256];
             /* CON-9: always decode already-buffered bytes FIRST before reading more
                from the pipe, so leftover ASCII/UTF-8 bytes after an invalid sequence
                are returned immediately without stalling or dropping at EOF. */
-            if (pc && pc->in_len > 0) {
+            if (pc && pc->used && pc->gen == pgen && pc->in_len > 0) {
+                u32 clen = pc->in_len;
+                if (clen > (u32)sizeof tmp) clen = (u32)sizeof tmp;
+                memcpy(tmp, pc->in_buf + pc->in_head, clen);
+                pc->in_head = 0;
+                pc->in_len = 0;
                 u32 cons = 0;
                 u16 nsurr = 0;
-                wgot = utf8_decode_to_utf16(pc->in_buf + pc->in_head, pc->in_len,
+                wgot = utf8_decode_to_utf16(tmp, clen,
                                             wtmp, wcap, &cons, &nsurr,
                                             proc_in, slot, pgen, 0, &got_ctrl_c);
-                pc->in_head = (u16)(pc->in_head + cons);
-                pc->in_len  = (u16)(pc->in_len - cons);
-                if (pc->in_len == 0) pc->in_head = 0;
-                if (nsurr) pc->surr_pend = nsurr;
+                if (pc->used && pc->gen == pgen) {
+                    u32 rem = clen - cons;
+                    if (rem > (u32)sizeof pc->in_buf) rem = (u32)sizeof pc->in_buf;
+                    if (rem) memcpy(pc->in_buf, tmp + cons, rem);
+                    pc->in_head = 0;
+                    pc->in_len  = (u16)rem;
+                    if (nsurr) pc->surr_pend = nsurr;
+                }
                 if (wgot > 0) break;
                 if (got_ctrl_c) {
                     if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
                     return fail(ERROR_OPERATION_ABORTED);
                 }
             }
-            u8 tmp[256];
-            u32 pend = (pc && pc->in_len <= 252u) ? (u32)pc->in_len : 0u;
+            u32 pend = (pc && pc->used && pc->gen == pgen && pc->in_len <= 252u) ? (u32)pc->in_len : 0u;
             if (pend) {
                 memcpy(tmp, pc->in_buf + pc->in_head, pend);
                 pc->in_head = 0;
@@ -502,13 +624,13 @@ u64 ReadConsoleW(u64 *a)
                     u16 nsurr = 0;
                     wgot = utf8_decode_to_utf16(tmp, pend, wtmp, wcap, &cons, &nsurr,
                                                 proc_in, slot, pgen, 1, &got_ctrl_c);
-                    if (pc && cons < pend) {
+                    if (pc && pc->used && pc->gen == pgen && cons < pend) {
                         u32 rem = pend - cons;
                         memcpy(pc->in_buf, tmp + cons, rem);
                         pc->in_head = 0;
                         pc->in_len = (u16)rem;
                     }
-                    if (pc && nsurr) pc->surr_pend = nsurr;
+                    if (pc && pc->used && pc->gen == pgen && nsurr) pc->surr_pend = nsurr;
                     if (wgot > 0) break;
                     if (got_ctrl_c) {
                         if (pn && uok(pn, 4, 1)) *(u32 *)pn = 0;
@@ -522,7 +644,7 @@ u64 ReadConsoleW(u64 *a)
             u32 tot = pend + raw;
             wgot = utf8_decode_to_utf16(tmp, tot, wtmp, wcap, &cons, &nsurr,
                                         proc_in, slot, pgen, 0, &got_ctrl_c);
-            if (pc) {
+            if (pc && pc->used && pc->gen == pgen) {
                 u32 rem = tot - cons;
                 if (rem > sizeof pc->in_buf) rem = (u32)sizeof pc->in_buf;
                 if (rem) memcpy(pc->in_buf, tmp + cons, rem);
@@ -723,8 +845,52 @@ u64 SetConsoleTitleW(u64 *a)
     return 1;
 }
 
-/* The handler is never called: Ctrl+C ends the program. sqlite3.exe and the C runtime set one. */
-u64 SetConsoleCtrlHandler(u64 *a) { (void)a; return 1; }
+u64 SetConsoleCtrlHandler(u64 *a)
+{
+    u64 fn = a[0];
+    int add = (u32)a[1] != 0;
+    if (!g_proc) return 0;
+    if (fn == 0) {
+        g_proc->w.ctrl_c_ignored = (u8)(add ? 1 : 0);
+        return 1;
+    }
+    if (add) {
+        u64 min_va = IS_WOW64 ? WOW64_USER_MIN : USER_MIN;
+        if (fn < min_va || !uok(fn, 1, 0))
+            return fail(ERROR_NOACCESS);
+        if (g_proc->w.n_ctrl_handlers >= (u32)ARRAY_LEN(g_proc->w.ctrl_handlers)) {
+            static int s_ch_full_logged;
+            static u64 s_ch_full_tick;
+            static u32 s_ch_full_sup;
+            if (!s_ch_full_logged || g_ticks - s_ch_full_tick >= 5000u) {
+                kprintf("console: ctrl handler table full (%u) for %s (pid %u)%s\n",
+                        (u32)ARRAY_LEN(g_proc->w.ctrl_handlers), g_proc->name, g_proc->pid,
+                        s_ch_full_sup ? " (rate-limited)" : "");
+                s_ch_full_logged = 1;
+                s_ch_full_tick = g_ticks;
+                s_ch_full_sup = 0;
+            } else {
+                s_ch_full_sup++;
+            }
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+        g_proc->w.ctrl_handlers[g_proc->w.n_ctrl_handlers++] = fn;
+        return 1;
+    }
+    for (u32 i = g_proc->w.n_ctrl_handlers; i > 0; i--) {
+        if (g_proc->w.ctrl_handlers[i - 1] == fn) {
+            u32 idx = i - 1;
+            if (idx + 1 < g_proc->w.n_ctrl_handlers) {
+                memmove(&g_proc->w.ctrl_handlers[idx], &g_proc->w.ctrl_handlers[idx + 1],
+                        (usize)(g_proc->w.n_ctrl_handlers - 1u - idx) * sizeof(u64));
+            }
+            g_proc->w.n_ctrl_handlers--;
+            g_proc->w.ctrl_handlers[g_proc->w.n_ctrl_handlers] = 0;
+            return 1;
+        }
+    }
+    return fail(ERROR_INVALID_PARAMETER);
+}
 
 u64 SetConsoleTextAttribute(u64 *a)
 {

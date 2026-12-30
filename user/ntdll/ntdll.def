@@ -323,3 +323,36 @@ EXPORTS
     StrTrimA
     StrTrimW
     RtlDllShutdownInProgress
+
+    ; advapi32.dll in-memory security descriptors, ACLs, trustees & SDDL (ntdll_sec.c)
+    InitializeSecurityDescriptor
+    IsValidSecurityDescriptor
+    GetSecurityDescriptorLength
+    GetSecurityDescriptorControl
+    SetSecurityDescriptorControl
+    SetSecurityDescriptorDacl
+    GetSecurityDescriptorDacl
+    SetSecurityDescriptorSacl
+    GetSecurityDescriptorSacl
+    SetSecurityDescriptorOwner
+    GetSecurityDescriptorOwner
+    SetSecurityDescriptorGroup
+    GetSecurityDescriptorGroup
+    MakeSelfRelativeSD
+    MakeAbsoluteSD
+    InitializeAcl
+    IsValidAcl
+    GetAclInformation
+    AddAccessAllowedAce
+    AddAccessAllowedAceEx
+    AddAccessDeniedAce
+    AddAccessDeniedAceEx
+    GetAce
+    DeleteAce
+    MapGenericMask
+    BuildTrusteeWithSidW
+    BuildTrusteeWithNameW
+    SetEntriesInAclW
+    SetEntriesInAclA
+    BuildSecurityDescriptorW
+    ConvertStringSecurityDescriptorToSecurityDescriptorW

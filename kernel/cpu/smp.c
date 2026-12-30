@@ -463,6 +463,7 @@ void smp_init(void)
     __cpuid(r, 0x80000001);
     if (r[3] & (1 << 20)) t[0x41] |= (u8)(EFER_NXE >> 8); /* EFER.NXE: the kernel tables use NX */
     put32(t + 0x52, (u64)ap_entry64);
+    mm_set_kernel_exec(b, 1);
     lapic_timer_calibrate();
 
     me = lapic_id();
@@ -517,6 +518,7 @@ void smp_init(void)
         while (s_tsc_sync == -1) _mm_pause();
         g_ncpus++;
     }
+    mm_set_kernel_exec(b, 0);
     smp_detect_smt();
     kprintf("smp: %d CPUs\n", g_ncpus);
     if (g_ncpus > 1)

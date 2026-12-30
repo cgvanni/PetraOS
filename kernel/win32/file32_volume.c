@@ -112,6 +112,10 @@ static int is_sys_protected(const char *full)
         return 1;
     if (kstricmp(full + 3, ".__dev_tmp.bin") == 0)
         return 1;
+    if (kstrnicmp(full + 3, "PetraOS\\dpapi.key", 17) == 0 && (full[20] == 0 || full[20] == '\\'))
+        return 1;
+    if (kstricmp(full + 3, "PetraOS\\.__dpapi_tmp.key") == 0)
+        return 1;
     if (kstricmp(full + 3, "PetraOS\\config\\privacy.cfg") == 0 &&
         !(g_proc && proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY)))
         return 1;
@@ -145,6 +149,10 @@ static int is_sys_read_protected(const char *full)
     if (kstrnicmp(full + 3, "PetraOS\\dev.key", 15) == 0 && (full[18] == 0 || full[18] == '\\'))
         return 1;
     if (kstricmp(full + 3, ".__dev_tmp.bin") == 0)
+        return 1;
+    if (kstrnicmp(full + 3, "PetraOS\\dpapi.key", 17) == 0 && (full[20] == 0 || full[20] == '\\'))
+        return 1;
+    if (kstricmp(full + 3, "PetraOS\\.__dpapi_tmp.key") == 0)
         return 1;
     if (is_ai_cfg(full) && !(g_proc && (proc_has_trust_cap(g_proc, TRUST_CAP_DISPLAY) ||
                                         proc_has_trust_cap(g_proc, TRUST_CAP_AGENT) ||
@@ -1411,12 +1419,42 @@ static int is_sys64_dir(const char *dir)
 
 /* Standard search order for programs and DLLs:
    exe dir, AddDllDirectory list, SetDllDirectory, cwd, System32, X:\, and PATH env dirs.
+   When SetDefaultDllDirectories was called and is_dll != 0, restrict DLL search to the
+   selected flags (application dir, AddDllDirectory user dirs, and/or System32/SysWOW64),
+   excluding CWD, SetDllDirectory, and PATH.
    For WoW64 DLL loads (img_out != NULL), SysWOW64 takes precedence over the 64-bit
    system directories (even when the 32-bit EXE itself lives in C:\PetraOS\system). */
-static int vfs_search_dirs(const char *name, const char *alt, char *out, const BootFile **img_out)
+static int vfs_search_dirs(const char *name, const char *alt, char *out,
+                           const BootFile **img_out, int is_dll)
 {
     FState *s = g_proc ? (FState *)g_proc->file_state : NULL;
     int wow64_dll = (g_proc && g_proc->is_wow64 && img_out != NULL);
+    if (is_dll && s && s->default_dll_dirs != 0) {
+        u32 f = s->default_dll_dirs;
+        if (f & (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_APPLICATION_DIR)) {
+            if (s->exedir[0] && !(wow64_dll && is_sys64_dir(s->exedir)) &&
+                try_search_dir(s->exedir, name, alt, out, img_out))
+                return 1;
+        }
+        if (f & (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_USER_DIRS)) {
+            for (int i = 0; i < MAX_DLL_DIRS; i++)
+                if (s->add_dirs[i].used && try_search_dir(s->add_dirs[i].path, name, alt, out, img_out))
+                    return 1;
+        }
+        if (f & (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+            if (g_proc && g_proc->is_wow64) {
+                if (try_search_dir("C:\\PetraOS\\system\\SysWOW64", name, alt, out, img_out))
+                    return 1;
+                if (try_search_dir("C:\\Windows\\SysWOW64", name, alt, out, img_out))
+                    return 1;
+            }
+            if (try_search_dir("C:\\PetraOS\\system", name, alt, out, img_out))
+                return 1;
+            if (try_search_dir("C:\\Windows\\System32", name, alt, out, img_out))
+                return 1;
+        }
+        return 0;
+    }
     if (s && s->exedir[0] && !(wow64_dll && is_sys64_dir(s->exedir)) &&
         try_search_dir(s->exedir, name, alt, out, img_out))
         return 1;
@@ -1469,12 +1507,18 @@ static int vfs_search_dirs(const char *name, const char *alt, char *out, const B
     return 0;
 }
 
+void vfs_set_default_dll_dirs(u32 flags)
+{
+    FState *s = g_proc ? (FState *)g_proc->file_state : NULL;
+    if (s) s->default_dll_dirs = flags;
+}
+
 int vfs_search_file(const char *name, char *out)
 {
     for (const char *p = name; *p; p++)
         if (is_sep(*p) || *p == ':')
             return vfs_full(name, out) && is_file(out);
-    return vfs_search_dirs(name, NULL, out, NULL);
+    return vfs_search_dirs(name, NULL, out, NULL, 1);
 }
 
 void vfs_add_dll_dir(const char *dir)
@@ -1518,7 +1562,7 @@ int vfs_find_program(const char *name, char *out)
         }
         return 0;
     }
-    return vfs_search_dirs(name, exe, out, NULL);
+    return vfs_search_dirs(name, exe, out, NULL, 0);
 }
 
 /* ------------------------------------------------------ program images */
@@ -1646,5 +1690,5 @@ const BootFile *fs_find(const char *name)
     for (const char *p = name; *p; p++)
         if (is_sep(*p) || *p == ':')
             return vfs_full(name, full) ? img_at(full) : NULL;
-    return vfs_search_dirs(name, NULL, full, &f) ? f : NULL;
+    return vfs_search_dirs(name, NULL, full, &f, 1) ? f : NULL;
 }

@@ -752,14 +752,23 @@ static int read_interactive_line(char *out, size_t cap)
         }
     }
 
-    /* ConPTY / pipe mode (e.g. VS Code xterm.js): raw keystrokes + local echo + arrow history. */
+    /* ConPTY / pipe mode (e.g. VS Code xterm.js): raw keystrokes + local echo + arrow history.
+       Temporarily clear ENABLE_PROCESSED_INPUT while reading raw prompt keystrokes so 0x03
+       arrives on stdin and resets the prompt line; restore it before running commands. */
+    DWORD orig_mode = 0;
+    int restore_mode = 0;
+    if (GetConsoleMode(g_in, &orig_mode) && (orig_mode & ENABLE_PROCESSED_INPUT)) {
+        if (SetConsoleMode(g_in, orig_mode & ~ENABLE_PROCESSED_INPUT))
+            restore_mode = 1;
+    }
     size_t len = 0;
     int hidx = g_nhist;
     int esc = 0; /* 0=none, 1=ESC, 2=CSI */
+    int res = 0;
     for (;;) {
         unsigned char ch = 0;
         DWORD rd = 0;
-        if (!ReadFile(g_in, &ch, 1, &rd, NULL) || rd == 0) return 0;
+        if (!ReadFile(g_in, &ch, 1, &rd, NULL) || rd == 0) { res = 0; break; }
 
         if (esc == 1) {
             if (ch == '[') { esc = 2; continue; }
@@ -788,13 +797,15 @@ static int read_interactive_line(char *out, size_t cap)
         if (ch == 0x03) { /* Ctrl+C */
             out_str(g_out, "^C\r\n");
             out[0] = 0;
-            return 1;
+            res = 1;
+            break;
         }
-        if (ch == 0x04 && len == 0) return 0; /* Ctrl+D on empty line */
+        if (ch == 0x04 && len == 0) { res = 0; break; } /* Ctrl+D on empty line */
         if (ch == '\r' || ch == '\n') {
             out_str(g_out, "\r\n");
             out[len] = 0;
-            return 1;
+            res = 1;
+            break;
         }
         if (ch == 0x08 || ch == 0x7F) { /* Backspace */
             if (len > 0) {
@@ -809,6 +820,9 @@ static int read_interactive_line(char *out, size_t cap)
             WriteFile(g_out, &ch, 1, &wr, NULL);
         }
     }
+    if (restore_mode)
+        SetConsoleMode(g_in, orig_mode);
+    return res;
 }
 
 /* Extract raw remainder after /c or /k directly from GetCommandLineA() so all
@@ -914,6 +928,13 @@ static int parse_raw_cmdline(const char *cl, char *out, size_t cap)
     return mode;
 }
 
+static BOOL WINAPI cmd_ctrl_handler(DWORD ev)
+{
+    if (ev == CTRL_C_EVENT || ev == CTRL_BREAK_EVENT)
+        return TRUE;
+    return FALSE;
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -931,6 +952,7 @@ int main(int argc, char **argv)
         return run_line(cmd_buf);
     }
 
+    SetConsoleCtrlHandler(cmd_ctrl_handler, TRUE);
     out_str(g_out, "PetraOS Command Prompt [Version 0.5]\r\n");
     if (mode == 2 && cmd_buf[0])
         run_line(cmd_buf);

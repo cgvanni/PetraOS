@@ -37,7 +37,7 @@
  * busy threads keep their CPU instead of moving at every slice end. A
  * thread preempted before its slice ended goes to the front of its list.
  */
-#include "kernel.h"
+#include "pe.h"
 
 #define MAX_THREADS  1024                   /* of all programs and of the kernel */
 #define KSTACK_PAGES 16
@@ -421,6 +421,7 @@ Thread *thread_create_ex(const char *name, void (*fn)(void *), void *arg,
     sp[8] = (u64)thread_start;
     t->rsp = (u64)sp;
     t->state = T_SUSPENDED;
+    t->suspend_count = suspended ? 1u : 0u;
     if (!suspended)
         make_runnable(t, 0);
     return t;
@@ -434,10 +435,98 @@ Thread *thread_create(const char *name, void (*fn)(void *), void *arg,
 
 int sched_resume(Thread *t)
 {
-    if (t->state != T_SUSPENDED)
+    if (!t || t->state != T_SUSPENDED)
         return 0;
+    t->suspend_count = 0;
+    t->suspend_pending = 0;
     make_runnable(t, 0);
     return 1;
+}
+
+void sched_check_suspend(void)
+{
+    Thread *t = g_thread;
+    if (!t || !t->proc || t->nlocks > 0)
+        return;
+    while (t->suspend_count > 0 && !t->proc->killed && !t->proc->exiting) {
+        t->suspend_pending = 0;
+        t->state = T_SUSPENDED;
+        sched_wake(&t->suspend_pending);
+        u64 b0 = g_perf_on ? perf_now() : 0;
+        schedule(0);
+        if (b0) t->perf_blocked += perf_now() - b0;
+    }
+    t->suspend_pending = 0;
+}
+
+int sched_thread_suspend(Thread *t)
+{
+    if (!t || t->state == T_DEAD || t->state == T_FREE || t->prio < 0)
+        return -1;
+    if (t->suspend_count >= MAXIMUM_SUSPEND_COUNT)
+        return -1;
+    u32 prev = t->suspend_count++;
+    if (t == g_thread) {
+        sched_check_suspend();
+        return (int)prev;
+    }
+    if (prev == 0) {
+        if (is_ready(t)) {
+            ready_del(t);
+            t->state = T_SUSPENDED;
+            t->suspend_pending = 0;
+        } else if (t->state == T_RUNNABLE && t->cpu >= 0) {
+            u32 target_tid = t->tid;
+            t->suspend_pending = 1;
+            if (t->cpu != cpu_index())
+                cpu_resched(t->cpu);
+            /* Release the BKL via sched_sleep so the remote CPU can handle
+               VEC_RESCHED and park t in T_SUSPENDED before returning. */
+            u64 limit = g_ticks + 50;
+            while (t->tid == target_tid && t->state == T_RUNNABLE && t->cpu >= 0 &&
+                   t->suspend_count > 0 &&
+                   (!g_proc || (!g_proc->killed && !g_proc->exiting)) &&
+                   g_ticks < limit) {
+                sched_sleep(&t->suspend_pending, 1);
+                if (t->tid != target_tid)
+                    break;
+                if (is_ready(t) && t->suspend_count > 0) {
+                    ready_del(t);
+                    t->state = T_SUSPENDED;
+                    t->suspend_pending = 0;
+                    break;
+                }
+                if (t->state == T_RUNNABLE && t->cpu >= 0 && t->cpu != cpu_index())
+                    cpu_resched(t->cpu);
+            }
+        } else if (t->state == T_BLOCKED) {
+            t->suspend_pending = 1;
+        }
+    }
+    return (int)prev;
+}
+
+int sched_thread_resume(Thread *t)
+{
+    if (!t || t->state == T_DEAD || t->state == T_FREE || t->prio < 0)
+        return -1;
+    u32 prev = t->suspend_count;
+    if (prev == 0)
+        return 0;
+    t->suspend_count--;
+    if (t->suspend_count == 0) {
+        t->suspend_pending = 0;
+        sched_wake(&t->suspend_pending);
+        if (t->state == T_SUSPENDED)
+            make_runnable(t, 0);
+    }
+    return (int)prev;
+}
+
+void sched_wake_alertable(Thread *t)
+{
+    if (t && t->state == T_BLOCKED && t->alertable_wait)
+        make_runnable(t, 1);
 }
 
 /* Ask t's CPU to reschedule. */
@@ -494,6 +583,9 @@ u64 sched_get_affinity(Thread *t)
 NORETURN void thread_exit(void)
 {
     Thread *t = g_thread;
+    t->suspend_count = 0;
+    t->suspend_pending = 0;
+    sched_wake(&t->suspend_pending);
     t->state = T_DEAD;
     t->qnext = s_dead;
     s_dead = t;
@@ -711,6 +803,9 @@ int sched_wake_one(void *chan)
 
 void sched_kick(Thread *t)
 {
+    t->suspend_count = 0;
+    t->suspend_pending = 0;
+    sched_wake(&t->suspend_pending);
     if (t->state == T_BLOCKED || t->state == T_SUSPENDED)
         make_runnable(t, 0);
     else if (t->state == T_RUNNABLE && t->cpu >= 0 && t->cpu != cpu_index())
@@ -752,8 +847,10 @@ void sched_tick(void)
 
 void sched_preempt(void)
 {
+    sched_check_suspend();
     if (this_cpu()->need_resched)
         schedule(0);
+    sched_check_suspend();
 }
 
 /* Shell command "ps": threads of p (0 if p is NULL: all threads in use). */

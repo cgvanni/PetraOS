@@ -338,41 +338,45 @@ u64 GetLargestConsoleWindowSize(u64 *a)
     return ((u64)(u16)rows << 16) | (u64)(u16)cols;
 }
 
-static int proc_is_ancestor_of(const Process *anc, const Process *desc)
-{
-    if (!anc || !desc) return 0;
-    u32 cur = desc->parent_pid;
-    for (int depth = 0; depth < MAX_PROCS && cur != 0u; depth++) {
-        if (cur == anc->pid) return 1;
-        Process *p = proc_by_pid(cur);
-        if (!p) break;
-        cur = p->parent_pid;
-    }
-    return 0;
-}
+/* Console and ctrl-event helpers implemented in win32_console.c */
+int w32_proc_is_ancestor(const Process *anc, const Process *desc);
+int w32_deliver_ctrl_event(Process *p, u32 ev);
 
-/* Deliver CTRL_C_EVENT / CTRL_BREAK_EVENT to attached ConPTY processes (CON-4 / CON-8). */
+/* Deliver CTRL_C_EVENT / CTRL_BREAK_EVENT to processes sharing this console. */
 u64 GenerateConsoleCtrlEvent(u64 *a)
 {
     u32 ev = (u32)a[0];
     u32 pgid = (u32)a[1];
     if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) return fail(ERROR_INVALID_PARAMETER);
-    if (g_proc && g_proc->w.pcon_id) {
-        u64 pid_tag = g_proc->w.pcon_id;
-        u32 pgen    = g_proc->w.pcon_gen;
-        for (int i = 0; i < MAX_PROCS; i++) {
-            Process *p = g_procs[i];
-            if (!p || p == g_proc || (p->state != P_RUNNING && p->state != P_LOADING) || p->exiting) continue;
+    if (!g_proc) return 1;
+    int has_pcon = g_proc->w.pcon_id != 0;
+    if (!has_pcon && g_proc->gui) return 1;
+    u64 pid_tag = g_proc->w.pcon_id;
+    u32 pgen    = g_proc->w.pcon_gen;
+    u32 con_id  = g_proc->con;
+    Process *leader = pgid ? proc_by_pid(pgid) : NULL;
+    int deliver_self = 0;
+
+    for (int i = 0; i < MAX_PROCS; i++) {
+        Process *p = g_procs[i];
+        if (!p || (p->state != P_RUNNING && p->state != P_LOADING) || p->exiting) continue;
+        if (has_pcon) {
             if (p->w.pcon_id != pid_tag || p->w.pcon_gen != pgen) continue;
-            if (kstricmp(p->name, "cmd.exe") == 0) continue;
-            if (proc_is_ancestor_of(p, g_proc)) continue;
-            if (pgid && p->pid != pgid && p->pgroup_id != pgid) {
-                Process *leader = proc_by_pid(pgid);
-                if (!leader || !proc_is_ancestor_of(leader, p)) continue;
-            }
-            proc_kill(p, STATUS_CONTROL_C_EXIT);
+        } else {
+            if (p->gui || p->w.pcon_id != 0 || p->con != con_id) continue;
         }
+        if (p != g_proc && w32_proc_is_ancestor(p, g_proc)) continue;
+        if (pgid && p->pid != pgid && p->pgroup_id != pgid) {
+            if (!leader || !w32_proc_is_ancestor(leader, p)) continue;
+        }
+        if (p == g_proc) {
+            deliver_self = 1;
+            continue;
+        }
+        w32_deliver_ctrl_event(p, ev);
     }
+    if (deliver_self)
+        w32_deliver_ctrl_event(g_proc, ev);
     return 1;
 }
 

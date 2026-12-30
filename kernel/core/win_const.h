@@ -1228,3 +1228,17 @@
 #define VK_F8                                      0x77
 #define VK_F9                                      0x78
 #define VK_F10                                     0x79
+#define WAIT_IO_COMPLETION                         0x000000C0u
+#define ERROR_INVALID_DATA                         13u
+#define ERROR_SIGNAL_REFUSED                       156u
+#define ERROR_INVALID_USER_BUFFER                  1784u
+#define CRYPTPROTECTMEMORY_BLOCK_SIZE              16u
+#define CRYPTPROTECTMEMORY_SAME_PROCESS            0u
+#define CRYPTPROTECTMEMORY_CROSS_PROCESS           1u
+#define CRYPTPROTECTMEMORY_SAME_LOGON              2u
+#define LOAD_LIBRARY_SEARCH_APPLICATION_DIR        0x00000200u
+#define LOAD_LIBRARY_SEARCH_USER_DIRS              0x00000400u
+#define LOAD_LIBRARY_SEARCH_SYSTEM32               0x00000800u
+#define LOAD_LIBRARY_SEARCH_DEFAULT_DIRS           0x00001000u
+#define MAXIMUM_SUSPEND_COUNT                      127u
+#define CTRL_CLOSE_EVENT                           2u

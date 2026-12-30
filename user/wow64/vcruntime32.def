@@ -21,6 +21,8 @@ EXPORTS
     __current_exception_context
     __uncaught_exceptions
     __uncaught_exception
+    __processing_throw
+    _set_se_translator
     _purecall
     _set_purecall_handler
     __std_terminate
@@ -32,6 +34,13 @@ EXPORTS
     __CxxFrameHandler3
     __CxxFrameHandler4
     _CxxThrowException
+    __AdjustPointer=vcr32_adjust_pointer
+    __CxxDetectRethrow
+    __CxxExceptionFilter
+    __CxxQueryExceptionSize
+    __CxxRegisterExceptionObject
+    __CxxUnregisterExceptionObject
+    __DestructExceptionObject
     __RTDynamicCast
     __RTtypeid
     __RTCastToVoid

@@ -15,8 +15,13 @@
  *     16 KB UTF-8, while preserving UTF-8 and UTF-16LE BOM encoding;
  *     UTF-16BE BOM files are refused, and GetPrivateProfileStringA,
  *     WritePrivateProfileStringA, and GetPrivateProfileIntW are not exported.
- *   - DPAPI helpers (CryptProtectData/CryptUnprotectData) pass blobs through
- *     without per-user key encryption.
+ *   - DPAPI (CryptProtectData/CryptUnprotectData) encrypts blobs with ChaCha20
+ *     and HMAC-SHA256 using a per-installation key (C:\PetraOS\dpapi.key, or a
+ *     per-boot RAM key when C: is not mounted) and optional caller entropy,
+ *     rather than per-user Windows logon credentials; legacy unencrypted blobs
+ *     without the PDP1 header remain readable for backward compatibility.
+ *   - SetProcessMitigationPolicy supports ProcessDEPPolicy (when hardware NX is
+ *     active) and returns ERROR_NOT_SUPPORTED for other mitigation policies.
  */
 #include "win32_int.h"
 #include "gpudev.h"
@@ -493,7 +498,34 @@ u64 GetProcessHandleCount(u64 *a)
     return 1;
 }
 
-u64 SetProcessMitigationPolicy(u64 *a) { (void)a; return 1; }
+#define PROCESS_MITIGATION_DEP_POLICY_ID 0u
+
+typedef struct WinMitigationDepPolicy {
+    u32 flags;
+    u8  permanent;
+    u8  pad[3];
+} WinMitigationDepPolicy;
+WIN_CHECK_SIZE(WinMitigationDepPolicy, 8);
+
+u64 SetProcessMitigationPolicy(u64 *a)  /* (MitigationPolicy, lpBuffer, dwLength) */
+{
+    u32 policy = (u32)a[0];
+    u64 buf = a[1];
+    u64 len = a[2];
+    if (!buf || len < 4 || len > 4096) return fail(ERROR_INVALID_PARAMETER);
+    if (policy == PROCESS_MITIGATION_DEP_POLICY_ID) {
+        if (len != sizeof(WinMitigationDepPolicy)) return fail(ERROR_INVALID_PARAMETER);
+        if (!uok(buf, sizeof(WinMitigationDepPolicy), 0)) return fail(ERROR_NOACCESS);
+        WinMitigationDepPolicy dep;
+        memcpy(&dep, (const void *)buf, sizeof dep);
+        int nx_on = (__readmsr(0xC0000080) & EFER_NXE) != 0;
+        if (nx_on && (dep.flags & PROCESS_DEP_ENABLE) != 0)
+            return 1;
+        return fail(ERROR_NOT_SUPPORTED);
+    }
+    if (!uok(buf, len, 0)) return fail(ERROR_NOACCESS);
+    return fail(ERROR_NOT_SUPPORTED);
+}
 
 u64 GetThreadPriorityBoost(u64 *a)
 {
@@ -525,7 +557,14 @@ u64 GetProductInfo(u64 *a)
 
 u64 SetDefaultDllDirectories(u64 *a)
 {
-    if (!(u32)a[0]) return fail(ERROR_INVALID_PARAMETER);
+    u32 flags = (u32)a[0];
+    u32 allowed = LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
+                  LOAD_LIBRARY_SEARCH_USER_DIRS |
+                  LOAD_LIBRARY_SEARCH_SYSTEM32 |
+                  LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+    if (!flags || (flags & ~allowed) != 0)
+        return fail(ERROR_INVALID_PARAMETER);
+    vfs_set_default_dll_dirs(flags);
     return 1;
 }
 
@@ -1267,28 +1306,509 @@ u64 GetCurrencyFormatEx(u64 *a)
     return GetCurrencyFormatW(b);
 }
 
-/* DPAPI pass-through (CryptProtectData / CryptUnprotectData) backed by LocalAlloc-compatible heap_alloc. */
-static u64 dpapi_copy_blob(u64 p_in, u64 p_out, u64 p_desc_out)
+/* DPAPI (CryptProtectData / CryptUnprotectData) and in-place memory encryption
+   (CryptProtectMemory / CryptUnprotectMemory). */
+#define DPAPI_HDR_SIZE       52u
+#define DPAPI_MAX_DATA       (16u << 20)
+#define DPAPI_MAX_ENTROPY    (1u << 20)
+#define DPAPI_MAX_DESC_BYTES 4096u
+#define DPAPI_MEM_YIELD_BLKS 4096u
+
+typedef struct WinDataBlob {
+    u32 cb_data;
+    u32 pad;
+    u64 pb_data;
+} WinDataBlob;
+WIN_CHECK_SIZE(WinDataBlob, 16);
+WIN_CHECK_OFF(WinDataBlob, pb_data, 8);
+
+static u8     s_dpapi_key[32];
+static int    s_dpapi_key_ready;
+static KMutex s_dpapi_key_mu;
+static u8     s_mem_boot_key[32];
+static int    s_mem_boot_key_ready;
+
+static int dpapi_ct_eq32(const u8 a[32], const u8 b[32])
 {
-    /* DATA_BLOB on x64: { DWORD cbData; BYTE *pbData; } = 16 bytes */
-    if (!p_in || !p_out || !uok(p_in, 16, 0) || !uok(p_out, 16, 1)) return fail(ERROR_INVALID_PARAMETER);
-    u32 cb = *(const u32 *)p_in;
-    u64 pb = *(const u64 *)(p_in + 8);
-    if (cb > (16u << 20)) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    if (cb && (!pb || !uok(pb, cb, 0))) return fail(ERROR_NOACCESS);
-    u64 dst = heap_alloc(cb ? cb : 1, HEAP_ZERO_MEMORY);
-    if (!dst) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    if (cb) memcpy((void *)dst, (const void *)pb, cb);
-    *(u32 *)p_out = cb;
-    *(u64 *)(p_out + 8) = dst;
-    if (p_desc_out && uok(p_desc_out, 8, 1)) *(u64 *)p_desc_out = 0;
+    u8 diff = 0;
+    for (int i = 0; i < 32; i++) diff |= (u8)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
+static __inline u32 dpapi_rd_le32(const u8 *p)
+{
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static __inline void dpapi_wr_le32(u8 *p, u32 v)
+{
+    p[0] = (u8)v;
+    p[1] = (u8)(v >> 8);
+    p[2] = (u8)(v >> 16);
+    p[3] = (u8)(v >> 24);
+}
+
+/* Load or create the per-installation 32-byte DPAPI master key (C:\PetraOS\dpapi.key).
+   May block on disk I/O during first call; falls back to a per-boot RAM key if C: is unmounted. */
+static void dpapi_get_master_key(u8 out[32])
+{
+    if (s_dpapi_key_ready) {
+        memcpy(out, s_dpapi_key, 32);
+        return;
+    }
+    kmutex_lock(&s_dpapi_key_mu);
+    if (!s_dpapi_key_ready) {
+        int loaded = 0;
+        if (fs_mounted()) {
+            FsFile *f = NULL;
+            if (fs_open("\\PetraOS\\dpapi.key", 0, &f) == FS_OK && f) {
+                u8 tmp[32];
+                if (fs_size(f) == 32 && fs_read(f, 0, tmp, 32) == 32) {
+                    memcpy(s_dpapi_key, tmp, 32);
+                    loaded = 1;
+                }
+                secure_zero(tmp, sizeof tmp);
+                fs_close(f);
+            }
+        }
+        if (!loaded) {
+            csprng_bytes(s_dpapi_key, 32);
+            if (fs_mounted()) {
+                (void)fs_mkdir("\\PetraOS");
+                FsFile *f = NULL;
+                if (fs_open("\\PetraOS\\.__dpapi_tmp.key",
+                            FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC, &f) == FS_OK && f) {
+                    i64 wr = fs_write(f, 0, s_dpapi_key, 32);
+                    fs_close(f);
+                    if (wr == 32 && fs_sync() == FS_OK) {
+                        FsStat st;
+                        if (fs_stat("\\PetraOS\\dpapi.key", &st) == FS_OK)
+                            (void)fs_remove("\\PetraOS\\dpapi.key");
+                        if (fs_rename("\\PetraOS\\.__dpapi_tmp.key", "\\PetraOS\\dpapi.key") == FS_OK)
+                            (void)fs_sync();
+                        else
+                            (void)fs_remove("\\PetraOS\\.__dpapi_tmp.key");
+                    } else {
+                        (void)fs_remove("\\PetraOS\\.__dpapi_tmp.key");
+                    }
+                }
+            }
+        }
+        s_dpapi_key_ready = 1;
+    }
+    memcpy(out, s_dpapi_key, 32);
+    kmutex_unlock(&s_dpapi_key_mu);
+}
+
+/* Derive separate ChaCha20 encryption and HMAC-SHA256 authentication subkeys from
+   master_key and optional caller entropy. Returns 1 on success, 0 on OOM. */
+static int dpapi_derive_keys(const u8 master[32], const u8 *ent, u32 ent_cb,
+                             u8 enc_key[32], u8 mac_key[32])
+{
+    u8 sbuf[256];
+    u8 *buf = sbuf;
+    u64 kpages = 0;
+    u64 total = 8ull + (u64)ent_cb;
+    if (total > sizeof sbuf) {
+        kpages = (total + PAGE_SIZE - 1) / PAGE_SIZE;
+        buf = (u8 *)pages_alloc(kpages, 0);
+        if (!buf) return 0;
+    }
+    memcpy(buf, "PDP1-ENC", 8);
+    if (ent_cb > 0) memcpy(buf + 8, ent, ent_cb);
+    csprng_hmac_sha256(master, 32, buf, (usize)total, enc_key);
+
+    memcpy(buf, "PDP1-MAC", 8);
+    csprng_hmac_sha256(master, 32, buf, (usize)total, mac_key);
+
+    secure_zero(buf, (usize)total);
+    if (kpages) pages_free(buf, kpages);
     return 1;
 }
 
-u64 CryptProtectData(u64 *a)    { return dpapi_copy_blob(a[0], a[6], 0); }
-u64 CryptUnprotectData(u64 *a)  { return dpapi_copy_blob(a[0], a[6], a[1]); }
-u64 CryptProtectMemory(u64 *a)  { (void)a; return 1; }
-u64 CryptUnprotectMemory(u64 *a){ (void)a; return 1; }
+/* Copy a ring-3 UTF-16 description once into dst[0..max_units) with NUL terminator.
+   Returns 1 on success (setting *bytes_out to UTF-16 byte length incl. NUL), 0 on bad ptr. */
+static int dpapi_copy_desc_u16(u64 uptr, u16 *dst, u32 max_units, u32 *bytes_out)
+{
+    for (u32 i = 0; i < max_units; i++) {
+        u64 addr = uptr + (u64)i * 2ull;
+        if ((i == 0 || ((addr + 1ull) & (PAGE_SIZE - 1)) < 2) && !uok(addr, 2, 0))
+            return 0;
+        u16 c = *(const u16 *)addr;
+        dst[i] = c;
+        if (c == 0) {
+            *bytes_out = (i + 1u) * 2u;
+            return 1;
+        }
+    }
+    dst[max_units - 1u] = 0;
+    *bytes_out = max_units * 2u;
+    return 1;
+}
+
+/* Copy optional entropy DATA_BLOB once into a kernel buffer. Returns 1 on success,
+   or 0 with Win32 error set in *err_out. Caller must wipe/free *kbuf_out when *pages_out > 0. */
+static int dpapi_copy_entropy(u64 p_ent, u8 **kbuf_out, u64 *pages_out, u32 *cb_out, u32 *err_out)
+{
+    *kbuf_out = NULL;
+    *pages_out = 0;
+    *cb_out = 0;
+    if (!p_ent) return 1;
+    if (!uok(p_ent, sizeof(WinDataBlob), 0)) { *err_out = ERROR_NOACCESS; return 0; }
+    WinDataBlob eb;
+    memcpy(&eb, (const void *)p_ent, sizeof eb);
+    if (eb.cb_data > DPAPI_MAX_ENTROPY) { *err_out = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    if (!eb.cb_data) return 1;
+    if (!eb.pb_data || !uok(eb.pb_data, eb.cb_data, 0)) { *err_out = ERROR_NOACCESS; return 0; }
+    u64 pages = ((u64)eb.cb_data + PAGE_SIZE - 1) / PAGE_SIZE;
+    u8 *buf = (u8 *)pages_alloc(pages, 0);
+    if (!buf) { *err_out = ERROR_NOT_ENOUGH_MEMORY; return 0; }
+    memcpy(buf, (const void *)eb.pb_data, eb.cb_data);
+    *kbuf_out = buf;
+    *pages_out = pages;
+    *cb_out = eb.cb_data;
+    return 1;
+}
+
+u64 CryptProtectData(u64 *a)
+{
+    /* (pDataIn, szDataDescr, pOptionalEntropy, pvReserved, pPromptStruct, dwFlags, pDataOut) */
+    if (!a[0] || !a[6]) return fail(ERROR_INVALID_PARAMETER);
+    if (!uok(a[0], sizeof(WinDataBlob), 0) || !uok(a[6], sizeof(WinDataBlob), 1))
+        return fail(ERROR_NOACCESS);
+
+    WinDataBlob in_blob;
+    memcpy(&in_blob, (const void *)a[0], sizeof in_blob);
+    if (in_blob.cb_data > DPAPI_MAX_DATA) return fail(ERROR_NOT_ENOUGH_MEMORY);
+    if (in_blob.cb_data && (!in_blob.pb_data || !uok(in_blob.pb_data, in_blob.cb_data, 0)))
+        return fail(ERROR_NOACCESS);
+
+    u8 *ent_buf = NULL;
+    u64 ent_pages = 0;
+    u32 ent_cb = 0, err = 0;
+    if (!dpapi_copy_entropy(a[2], &ent_buf, &ent_pages, &ent_cb, &err))
+        return fail(err);
+
+    u16 *desc_buf = NULL;
+    u32 desc_bytes = 0;
+    if (a[1]) {
+        desc_buf = (u16 *)pages_alloc(1, 0);
+        if (!desc_buf) {
+            if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+        if (!dpapi_copy_desc_u16(a[1], desc_buf, DPAPI_MAX_DESC_BYTES / 2u, &desc_bytes)) {
+            secure_zero(desc_buf, PAGE_SIZE);
+            pages_free(desc_buf, 1);
+            if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+            return fail(ERROR_NOACCESS);
+        }
+    }
+
+    u64 ct_len = (u64)desc_bytes + (u64)in_blob.cb_data;
+    u64 total_len = (u64)DPAPI_HDR_SIZE + ct_len;
+    u64 kpages = (total_len + PAGE_SIZE - 1) / PAGE_SIZE;
+    u8 *kbuf = (u8 *)pages_alloc(kpages, 0);
+    if (!kbuf) {
+        if (desc_buf) { secure_zero(desc_buf, PAGE_SIZE); pages_free(desc_buf, 1); }
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    if (desc_bytes > 0) {
+        memcpy(kbuf + DPAPI_HDR_SIZE, desc_buf, desc_bytes);
+        secure_zero(desc_buf, PAGE_SIZE);
+        pages_free(desc_buf, 1);
+        desc_buf = NULL;
+    }
+    if (in_blob.cb_data > 0)
+        memcpy(kbuf + DPAPI_HDR_SIZE + desc_bytes, (const void *)in_blob.pb_data, in_blob.cb_data);
+
+    u8 master[32], enc_key[32], mac_key[32], nonce[12], tag[32];
+    dpapi_get_master_key(master);
+    if (!dpapi_derive_keys(master, ent_buf, ent_cb, enc_key, mac_key)) {
+        secure_zero(master, sizeof master);
+        secure_zero(kbuf, (usize)total_len);
+        pages_free(kbuf, kpages);
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    csprng_bytes(nonce, sizeof nonce);
+    if (ct_len > 0)
+        csprng_chacha20_xor(enc_key, nonce, 1u, kbuf + DPAPI_HDR_SIZE, kbuf + DPAPI_HDR_SIZE, (usize)ct_len);
+
+    /* Place 20-byte header (magic || desc_bytes || nonce) right before ciphertext at offset 32
+       so HMAC-SHA256 covers magic || desc_bytes || nonce || ciphertext in one contiguous pass. */
+    kbuf[32] = 'P'; kbuf[33] = 'D'; kbuf[34] = 'P'; kbuf[35] = '1';
+    dpapi_wr_le32(kbuf + 36, desc_bytes);
+    memcpy(kbuf + 40, nonce, 12);
+    csprng_hmac_sha256(mac_key, 32, kbuf + 32, (usize)(20ull + ct_len), tag);
+    memcpy(kbuf, kbuf + 32, 20);
+    memcpy(kbuf + 20, tag, 32);
+
+    secure_zero(master, sizeof master);
+    secure_zero(enc_key, sizeof enc_key);
+    secure_zero(mac_key, sizeof mac_key);
+    secure_zero(nonce, sizeof nonce);
+    secure_zero(tag, sizeof tag);
+    if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+
+    u64 dst = heap_alloc(total_len, HEAP_ZERO_MEMORY);
+    if (!dst) {
+        secure_zero(kbuf, (usize)total_len);
+        pages_free(kbuf, kpages);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    if (!uok(a[6], sizeof(WinDataBlob), 1)) {
+        heap_free(dst);
+        secure_zero(kbuf, (usize)total_len);
+        pages_free(kbuf, kpages);
+        return fail(ERROR_NOACCESS);
+    }
+    memcpy((void *)dst, kbuf, (usize)total_len);
+    secure_zero(kbuf, (usize)total_len);
+    pages_free(kbuf, kpages);
+
+    WinDataBlob out_blob;
+    out_blob.cb_data = (u32)total_len;
+    out_blob.pad = 0;
+    out_blob.pb_data = dst;
+    memcpy((void *)a[6], &out_blob, sizeof out_blob);
+    return 1;
+}
+
+u64 CryptUnprotectData(u64 *a)
+{
+    /* (pDataIn, ppszDataDescr, pOptionalEntropy, pvReserved, pPromptStruct, dwFlags, pDataOut) */
+    if (!a[0] || !a[6]) return fail(ERROR_INVALID_PARAMETER);
+    if (!uok(a[0], sizeof(WinDataBlob), 0) || !uok(a[6], sizeof(WinDataBlob), 1))
+        return fail(ERROR_NOACCESS);
+    if (a[1] && !uok(a[1], 8, 1))
+        return fail(ERROR_NOACCESS);
+
+    WinDataBlob in_blob;
+    memcpy(&in_blob, (const void *)a[0], sizeof in_blob);
+    if (in_blob.cb_data > DPAPI_MAX_DATA + DPAPI_HDR_SIZE + DPAPI_MAX_DESC_BYTES)
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    if (in_blob.cb_data && (!in_blob.pb_data || !uok(in_blob.pb_data, in_blob.cb_data, 0)))
+        return fail(ERROR_NOACCESS);
+
+    u8 *ent_buf = NULL;
+    u64 ent_pages = 0;
+    u32 ent_cb = 0, err = 0;
+    if (!dpapi_copy_entropy(a[2], &ent_buf, &ent_pages, &ent_cb, &err))
+        return fail(err);
+
+    u64 kpages = in_blob.cb_data ? (((u64)in_blob.cb_data + PAGE_SIZE - 1) / PAGE_SIZE) : 1;
+    u8 *kbuf = (u8 *)pages_alloc(kpages, 0);
+    if (!kbuf) {
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    if (in_blob.cb_data > 0)
+        memcpy(kbuf, (const void *)in_blob.pb_data, in_blob.cb_data);
+
+    /* Legacy backward compatibility: blobs without the PDP1 magic are copied through as-is. */
+    if (in_blob.cb_data < 4 || kbuf[0] != 'P' || kbuf[1] != 'D' || kbuf[2] != 'P' || kbuf[3] != '1') {
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        u64 dst = heap_alloc(in_blob.cb_data ? in_blob.cb_data : 1, HEAP_ZERO_MEMORY);
+        if (!dst) {
+            secure_zero(kbuf, in_blob.cb_data);
+            pages_free(kbuf, kpages);
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+        if (in_blob.cb_data > 0) memcpy((void *)dst, kbuf, in_blob.cb_data);
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        WinDataBlob out_blob;
+        out_blob.cb_data = in_blob.cb_data;
+        out_blob.pad = 0;
+        out_blob.pb_data = dst;
+        memcpy((void *)a[6], &out_blob, sizeof out_blob);
+        if (a[1]) *(u64 *)a[1] = 0;
+        return 1;
+    }
+
+    if (in_blob.cb_data < DPAPI_HDR_SIZE) {
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_INVALID_DATA);
+    }
+
+    u8 master[32], enc_key[32], mac_key[32], hdr[20], orig_tag[32], calc_tag[32];
+    dpapi_get_master_key(master);
+    if (!dpapi_derive_keys(master, ent_buf, ent_cb, enc_key, mac_key)) {
+        secure_zero(master, sizeof master);
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    u64 ct_len = (u64)in_blob.cb_data - (u64)DPAPI_HDR_SIZE;
+    memcpy(hdr, kbuf, 20);
+    memcpy(orig_tag, kbuf + 20, 32);
+    memcpy(kbuf + 32, hdr, 20);
+    csprng_hmac_sha256(mac_key, 32, kbuf + 32, (usize)(20ull + ct_len), calc_tag);
+
+    int mac_ok = dpapi_ct_eq32(orig_tag, calc_tag);
+    u32 desc_bytes = dpapi_rd_le32(hdr + 4);
+    if (!mac_ok || (u64)desc_bytes > ct_len || (desc_bytes & 1u) != 0 || desc_bytes > DPAPI_MAX_DESC_BYTES) {
+        secure_zero(master, sizeof master);
+        secure_zero(enc_key, sizeof enc_key);
+        secure_zero(mac_key, sizeof mac_key);
+        secure_zero(hdr, sizeof hdr);
+        secure_zero(orig_tag, sizeof orig_tag);
+        secure_zero(calc_tag, sizeof calc_tag);
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+        return fail(ERROR_INVALID_DATA);
+    }
+
+    if (ct_len > 0)
+        csprng_chacha20_xor(enc_key, hdr + 8, 1u, kbuf + DPAPI_HDR_SIZE, kbuf + DPAPI_HDR_SIZE, (usize)ct_len);
+
+    secure_zero(master, sizeof master);
+    secure_zero(enc_key, sizeof enc_key);
+    secure_zero(mac_key, sizeof mac_key);
+    secure_zero(hdr, sizeof hdr);
+    secure_zero(orig_tag, sizeof orig_tag);
+    secure_zero(calc_tag, sizeof calc_tag);
+    if (ent_buf) { secure_zero(ent_buf, ent_cb); pages_free(ent_buf, ent_pages); }
+
+    u32 cb_plain = (u32)(ct_len - (u64)desc_bytes);
+    u64 dst = heap_alloc(cb_plain ? cb_plain : 1, HEAP_ZERO_MEMORY);
+    if (!dst) {
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    u64 desc_out = 0;
+    if (a[1] && desc_bytes >= 2) {
+        desc_out = heap_alloc(desc_bytes, HEAP_ZERO_MEMORY);
+        if (!desc_out) {
+            heap_free(dst);
+            secure_zero(kbuf, in_blob.cb_data);
+            pages_free(kbuf, kpages);
+            return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+    }
+    if (!uok(a[6], sizeof(WinDataBlob), 1) || (a[1] && !uok(a[1], 8, 1))) {
+        if (desc_out) heap_free(desc_out);
+        heap_free(dst);
+        secure_zero(kbuf, in_blob.cb_data);
+        pages_free(kbuf, kpages);
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (cb_plain > 0)
+        memcpy((void *)dst, kbuf + DPAPI_HDR_SIZE + desc_bytes, cb_plain);
+    if (desc_out) {
+        memcpy((void *)desc_out, kbuf + DPAPI_HDR_SIZE, desc_bytes);
+        *(u16 *)(desc_out + (u64)desc_bytes - 2ull) = 0;
+    }
+    secure_zero(kbuf, in_blob.cb_data);
+    pages_free(kbuf, kpages);
+
+    WinDataBlob out_blob;
+    out_blob.cb_data = cb_plain;
+    out_blob.pad = 0;
+    out_blob.pb_data = dst;
+    memcpy((void *)a[6], &out_blob, sizeof out_blob);
+    if (a[1]) *(u64 *)a[1] = desc_out;
+    return 1;
+}
+
+/* 4-round balanced Feistel permutation over one 16-byte block using ChaCha20 as the PRF. */
+static void dpapi_feistel_block16(const u8 key[32], u32 flags, u32 blk_idx, u8 blk[16], int decrypt)
+{
+    static const u8 zero8[8] = { 0 };
+    u8 L[8], R[8], tmp[8], f[8], n[12];
+    memcpy(L, blk, 8);
+    memcpy(R, blk + 8, 8);
+    dpapi_wr_le32(n, blk_idx);
+    if (!decrypt) {
+        for (u32 r = 0; r < 4; r++) {
+            memcpy(n + 4, R, 8);
+            csprng_chacha20_xor(key, n, (flags << 8) | (r + 1u), zero8, f, 8);
+            for (int i = 0; i < 8; i++) tmp[i] = (u8)(L[i] ^ f[i]);
+            memcpy(L, R, 8);
+            memcpy(R, tmp, 8);
+        }
+    } else {
+        for (u32 r = 4; r > 0; r--) {
+            memcpy(n + 4, L, 8);
+            csprng_chacha20_xor(key, n, (flags << 8) | r, zero8, f, 8);
+            for (int i = 0; i < 8; i++) tmp[i] = (u8)(R[i] ^ f[i]);
+            memcpy(R, L, 8);
+            memcpy(L, tmp, 8);
+        }
+    }
+    memcpy(blk, L, 8);
+    memcpy(blk + 8, R, 8);
+    secure_zero(L, sizeof L);
+    secure_zero(R, sizeof R);
+    secure_zero(tmp, sizeof tmp);
+    secure_zero(f, sizeof f);
+    secure_zero(n, sizeof n);
+}
+
+static u64 dpapi_crypt_memory(u64 *a, int decrypt)
+{
+    /* (pDataIn, cbDataIn, dwFlags) */
+    u64 ptr = a[0];
+    u32 cb = (u32)a[1];
+    u32 flags = (u32)a[2];
+    if (flags != CRYPTPROTECTMEMORY_SAME_PROCESS &&
+        flags != CRYPTPROTECTMEMORY_CROSS_PROCESS &&
+        flags != CRYPTPROTECTMEMORY_SAME_LOGON)
+        return fail(ERROR_INVALID_PARAMETER);
+    if (!ptr) return fail(ERROR_INVALID_PARAMETER);
+    if (!cb || (cb % CRYPTPROTECTMEMORY_BLOCK_SIZE) != 0)
+        return fail(ERROR_INVALID_USER_BUFFER);
+    if (cb > DPAPI_MAX_DATA) return fail(ERROR_NOT_ENOUGH_MEMORY);
+    if (!uok(ptr, cb, 1)) return fail(ERROR_NOACCESS);
+
+    const u8 *key;
+    if (flags == CRYPTPROTECTMEMORY_SAME_PROCESS) {
+        if (!g_proc->w.mem_crypt_key_init) {
+            csprng_bytes(g_proc->w.mem_crypt_key, 32);
+            g_proc->w.mem_crypt_key_init = 1;
+        }
+        key = g_proc->w.mem_crypt_key;
+    } else {
+        if (!s_mem_boot_key_ready) {
+            csprng_bytes(s_mem_boot_key, 32);
+            s_mem_boot_key_ready = 1;
+        }
+        key = s_mem_boot_key;
+    }
+
+    u32 nblks = cb / CRYPTPROTECTMEMORY_BLOCK_SIZE;
+    u8 blk[CRYPTPROTECTMEMORY_BLOCK_SIZE];
+    for (u32 i = 0; i < nblks; i++) {
+        u64 cur = ptr + (u64)i * (u64)CRYPTPROTECTMEMORY_BLOCK_SIZE;
+        if (i > 0 && (i % DPAPI_MEM_YIELD_BLKS) == 0 && this_cpu()->need_resched) {
+            sched_yield();
+            u64 rem = (u64)(nblks - i) * (u64)CRYPTPROTECTMEMORY_BLOCK_SIZE;
+            if (!uok(cur, rem, 1)) {
+                secure_zero(blk, sizeof blk);
+                return fail(ERROR_NOACCESS);
+            }
+        }
+        memcpy(blk, (const void *)cur, sizeof blk);
+        dpapi_feistel_block16(key, flags, i, blk, decrypt);
+        memcpy((void *)cur, blk, sizeof blk);
+    }
+    secure_zero(blk, sizeof blk);
+    return 1;
+}
+
+u64 CryptProtectMemory(u64 *a)   { return dpapi_crypt_memory(a, 0); }
+u64 CryptUnprotectMemory(u64 *a) { return dpapi_crypt_memory(a, 1); }
 /* CertVerifyTimeValidity(pTimeToVerify, pCertInfo): -1 before NotBefore, +1 after NotAfter, 0 valid. */
 u64 CertVerifyTimeValidity(u64 *a)
 {
@@ -1327,34 +1847,6 @@ u64 DWriteCreateFactory(u64 *a)
 {
     if (a[2] && uok(a[2], 8, 1)) *(u64 *)a[2] = 0;
     return E_NOTIMPL;
-}
-
-/* ConvertStringSecurityDescriptorToSecurityDescriptorW(StringSD, Rev, &SecurityDescriptor, &SDSize) */
-u64 ConvertStringSecurityDescriptorToSecurityDescriptorW(u64 *a)
-{
-    if (!a[2] || !uok(a[2], 8, 1)) return fail(ERROR_INVALID_PARAMETER);
-    u64 sd = heap_alloc(sizeof(WinSecurityDescriptor), HEAP_ZERO_MEMORY);
-    if (!sd) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    *(u8 *)(sd + 0) = SECURITY_DESCRIPTOR_REVISION;
-    *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
-    *(u64 *)a[2] = sd;
-    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = (u32)sizeof(WinSecurityDescriptor);
-    return 1;
-}
-
-/* BuildSecurityDescriptorW(pOwner, pGroup, cAccess, pAccess, cAudit, pAudit, pOldSD, pSizeNewSD, ppNewSD)
-   Returns DWORD Win32 error code (0 = ERROR_SUCCESS); caller frees *ppNewSD with LocalFree. */
-u64 BuildSecurityDescriptorW(u64 *a)
-{
-    if (!a[7] || !a[8] || !uok(a[7], 4, 1) || !uok(a[8], 8, 1))
-        return ERROR_INVALID_PARAMETER;
-    u64 sd = heap_alloc(sizeof(WinSecurityDescriptor), HEAP_ZERO_MEMORY);
-    if (!sd) return ERROR_NOT_ENOUGH_MEMORY;
-    *(u8 *)(sd + 0) = SECURITY_DESCRIPTOR_REVISION;
-    *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
-    *(u32 *)a[7] = (u32)sizeof(WinSecurityDescriptor);
-    *(u64 *)a[8] = sd;
-    return ERROR_SUCCESS;
 }
 
 /* setupapi.dll: return an empty device info set cleanly (0 devices, ERROR_NO_MORE_ITEMS). */

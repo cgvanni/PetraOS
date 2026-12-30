@@ -249,6 +249,11 @@ typedef struct W32State {
                                                   pages that grows (win32_memory.c), NULL before the first */
     u16 *region_prot;                          /* the protection each was reserved with; same block */
     u32 nregions, region_cap;                  /* entries in use; entries the block has room for */
+    u64 ctrl_handlers[16];                     /* SetConsoleCtrlHandler stack (LIFO) */
+    u32 n_ctrl_handlers;
+    u8  ctrl_c_ignored;                        /* SetConsoleCtrlHandler(NULL, TRUE) */
+    u8  mem_crypt_key_init;                    /* per-process CryptProtectMemory key ready */
+    u8  mem_crypt_key[32];
 } W32State;
 
 enum { P_LOADING, P_RUNNING, P_EXITED, P_FAILED };

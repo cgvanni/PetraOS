@@ -133,7 +133,8 @@ PROGRAMS = [
 
     # 32-bit (WoW64) test programs
     program("wow64dll", arch="x86", dll=True, test_only=True),
-    program("wow64test", "crt", arch="x86", libs=["user32.lib"], test_only=True),
+    program("wow64test", "crt", arch="x86", libs=["user32.lib", "advapi32.lib"], test_only=True),
+    program("wow64cpp", "cpp", arch="x86", test_only=True),
     program("wow64gui", "crt", arch="x86", window=True, libs=["user32.lib", "gdi32.lib"], test_only=True),
 ]
 
@@ -146,7 +147,7 @@ def test_only_files():
 # The DLLs of the system. base: preferred load address; the four must not overlap.
 SYSTEM_DLLS = [
     dict(name="ntdll", sources=["ntdll.c", "ntdll_thread.c", "ntdll_sync.c", "ntdll_heap.c", "ntdll_rtl.c", "ntdll_nt.c",
-                                 "ntdll_path.c",
+                                 "ntdll_path.c", "ntdll_sec.c",
                                  "ntdll_asm.asm"], base=0x1E0000000, crt=False),
     dict(name="vcruntime140",
          sources=["vcruntime_eh.c", "vcruntime_rtti.c", "vcruntime_mem.c",
@@ -165,7 +166,7 @@ SYSTEM_DLLS = [
 # Preferred bases live inside [WOW64_IMAGE_AREA, WOW64_HEAP_BASE) = [0x10000000, 0x1C000000).
 SYSTEM_DLLS_32 = [
     dict(name="ntdll", definition="ntdll32.def",
-         sources=["ntdll32.c", "crt32_helpers.c"],
+         sources=["ntdll32.c", "ntdll_sec.c", "crt32_helpers.c"],
          base=0x1A000000, crt=False),
     dict(name="vcruntime140", definition="vcruntime32.def",
          sources=["vcruntime32.c", "vcruntime_mem.c", "crt32_helpers.c"],

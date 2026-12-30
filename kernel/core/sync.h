@@ -110,10 +110,10 @@ u32  sync_get_proc_id(u64 h);
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
 
 #define SYNC32_LIST(X, XS, XSU) \
-    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) XSU(SuspendThread) \
+    X(CreateThread) X(CreateRemoteThread) X(CreateRemoteThreadEx) X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread) X(SuspendThread) \
     X(SwitchToThread) X(GetThreadPriority) X(SetThreadPriority) X(SetThreadAffinityMask) \
     X(GetThreadId) XSU(SetThreadIdealProcessor) X(GetThreadContext) XSU(SetThreadContext) \
-    XSU(QueueUserAPC) \
+    X(QueueUserAPC) \
     X(WaitForSingleObject) X(WaitForSingleObjectEx) X(WaitForMultipleObjects) X(WaitForMultipleObjectsEx) X(SleepEx) \
     X(CreateEventA) X(CreateEventW) X(CreateEventExA) X(CreateEventExW) X(OpenEventA) X(OpenEventW) X(SetEvent) X(ResetEvent) \
     X(CreateSemaphoreA) X(CreateSemaphoreW) X(CreateSemaphoreExA) X(CreateSemaphoreExW) X(OpenSemaphoreA) X(ReleaseSemaphore) \

@@ -1575,6 +1575,7 @@ VOID WINAPI RaiseException(DWORD dwExceptionCode, DWORD dwExceptionFlags,
 
     ctx.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
     ctx.Eip = (DWORD)(ULONG_PTR)_ReturnAddress();
+    __asm mov ctx.Ebx, ebx __asm mov ctx.Esi, esi __asm mov ctx.Edi, edi __asm mov ctx.Ebp, ebp __asm mov ctx.Esp, esp
 
     SEH_REG32 *reg = (SEH_REG32 *)(ULONG_PTR)__readfsdword(0);
     while (reg && reg != SEH_END32) {
@@ -1620,7 +1621,9 @@ static PVOID WINAPI rtl_unwind_impl(PVOID TargetFrame, PVOID TargetIp,
     while (reg && reg != SEH_END32 && (PVOID)reg != TargetFrame) {
         SEH_REG32 *next = reg->Next;
         SEH_HANDLER32 fn = (SEH_HANDLER32)reg->Handler;
+        __writefsdword(0, (DWORD)(ULONG_PTR)next);
         if (fn) {
+            disp_ctx = NULL;
             EXCEPTION_DISPOSITION d = fn(ExceptionRecord, reg, &ctx, &disp_ctx);
             if ((int)d == SEH_COLLIDED_UNWIND && disp_ctx) {
                 reg = (SEH_REG32 *)disp_ctx;
@@ -1628,7 +1631,6 @@ static PVOID WINAPI rtl_unwind_impl(PVOID TargetFrame, PVOID TargetIp,
                 continue;
             }
         }
-        __writefsdword(0, (DWORD)(ULONG_PTR)next);
         reg = next;
     }
     return ReturnValue;

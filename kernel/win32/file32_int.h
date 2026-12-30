@@ -108,6 +108,7 @@ typedef struct FState {
     char        exedir[VFS_PATH];               /* full path of the program's directory */
     char        dlldir[VFS_PATH];               /* SetDllDirectory path ("" = none) */
     u8          dlldir_nocwd;                   /* SetDllDirectory("") skips cwd for DLLs */
+    u32         default_dll_dirs;               /* SetDefaultDllDirectories mask (0 = standard) */
     u32         next_dll_cookie;
     DllDirEntry add_dirs[MAX_DLL_DIRS];         /* AddDllDirectory paths */
     OFile       files[MAX_OPEN];

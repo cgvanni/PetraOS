@@ -4,6 +4,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <wincrypt.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1163,6 +1165,512 @@ static int run_inherit_ov_lock_child(HANDLE h)
     return rc;
 }
 
+static void test_dpapi_and_crypt_memory(void)
+{
+    HMODULE hcr = LoadLibraryA("crypt32.dll");
+    check(hcr != NULL, "DPAPI load crypt32.dll");
+    typedef BOOL (WINAPI *CryptProtectData_t)(DATA_BLOB *, LPCWSTR, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
+    typedef BOOL (WINAPI *CryptUnprotectData_t)(DATA_BLOB *, LPWSTR *, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
+    typedef BOOL (WINAPI *CryptProtectMemory_t)(LPVOID, DWORD, DWORD);
+    typedef BOOL (WINAPI *CryptUnprotectMemory_t)(LPVOID, DWORD, DWORD);
+    CryptProtectData_t pProt = hcr ? (CryptProtectData_t)GetProcAddress(hcr, "CryptProtectData") : NULL;
+    CryptUnprotectData_t pUnprot = hcr ? (CryptUnprotectData_t)GetProcAddress(hcr, "CryptUnprotectData") : NULL;
+    CryptProtectMemory_t pMemProt = hcr ? (CryptProtectMemory_t)GetProcAddress(hcr, "CryptProtectMemory") : NULL;
+    CryptUnprotectMemory_t pMemUnprot = hcr ? (CryptUnprotectMemory_t)GetProcAddress(hcr, "CryptUnprotectMemory") : NULL;
+    check(pProt && pUnprot && pMemProt && pMemUnprot, "crypt32 DPAPI exports resolved");
+    if (!pProt || !pUnprot || !pMemProt || !pMemUnprot) return;
+
+    const char secret[] = "PetraOS-DPAPI-Secret-Token-2026!";
+    const char ent_ok[] = "AppEntropy-1";
+    const char ent_bad[] = "AppEntropy-2";
+    DATA_BLOB in_b = { (DWORD)sizeof(secret), (BYTE *)secret };
+    DATA_BLOB ent1 = { (DWORD)sizeof(ent_ok), (BYTE *)ent_ok };
+    DATA_BLOB ent2 = { (DWORD)sizeof(ent_bad), (BYTE *)ent_bad };
+    DATA_BLOB out1 = { 0, NULL }, out2 = { 0, NULL };
+
+    check(pProt(&in_b, L"BraveSafeStorage", &ent1, NULL, NULL, 0, &out1) && out1.pbData && out1.cbData > in_b.cbData,
+          "CryptProtectData encrypts payload");
+    check(pProt(&in_b, L"BraveSafeStorage", &ent1, NULL, NULL, 0, &out2) && out2.pbData && out2.cbData == out1.cbData,
+          "CryptProtectData second call succeeds");
+    if (out1.pbData && out2.pbData) {
+        /* Ciphertext must not contain plaintext and must differ across calls (random nonce). */
+        int found_plain = 0;
+        for (DWORD i = 0; i + in_b.cbData <= out1.cbData; i++) {
+            if (memcmp(out1.pbData + i, secret, in_b.cbData) == 0) found_plain = 1;
+        }
+        check(!found_plain, "CryptProtectData ciphertext does not contain plaintext");
+        check(memcmp(out1.pbData, out2.pbData, out1.cbData) != 0,
+              "CryptProtectData uses fresh random nonce per call");
+
+        /* Valid decrypt restores exact plaintext and description. */
+        DATA_BLOB dec = { 0, NULL };
+        LPWSTR desc = NULL;
+        check(pUnprot(&out1, &desc, &ent1, NULL, NULL, 0, &dec) &&
+              dec.cbData == in_b.cbData && dec.pbData &&
+              memcmp(dec.pbData, secret, in_b.cbData) == 0 &&
+              desc != NULL && wcscmp(desc, L"BraveSafeStorage") == 0,
+              "CryptUnprotectData restores plaintext and description");
+        if (dec.pbData) LocalFree(dec.pbData);
+        if (desc) LocalFree(desc);
+
+        /* Wrong entropy must fail with ERROR_INVALID_DATA. */
+        DATA_BLOB bad_dec = { 0, NULL };
+        SetLastError(0);
+        check(!pUnprot(&out1, NULL, &ent2, NULL, NULL, 0, &bad_dec) && GetLastError() == ERROR_INVALID_DATA,
+              "CryptUnprotectData rejects wrong entropy");
+
+        /* Tampering any ciphertext byte must fail authentication. */
+        out1.pbData[out1.cbData - 1] ^= 0x01;
+        SetLastError(0);
+        check(!pUnprot(&out1, NULL, &ent1, NULL, NULL, 0, &bad_dec) && GetLastError() == ERROR_INVALID_DATA,
+              "CryptUnprotectData rejects tampered ciphertext");
+    }
+    if (out1.pbData) LocalFree(out1.pbData);
+    if (out2.pbData) LocalFree(out2.pbData);
+
+    /* Legacy unencrypted blob (no PDP1 header) must still unprotect for backward compatibility. */
+    {
+        const char legacy[] = "v10-legacy-profile-key";
+        DATA_BLOB lin = { (DWORD)sizeof(legacy), (BYTE *)legacy };
+        DATA_BLOB lout = { 0, NULL };
+        check(pUnprot(&lin, NULL, NULL, NULL, NULL, 0, &lout) &&
+              lout.cbData == lin.cbData && lout.pbData &&
+              memcmp(lout.pbData, legacy, lin.cbData) == 0,
+              "CryptUnprotectData reads legacy unencrypted blob");
+        if (lout.pbData) LocalFree(lout.pbData);
+    }
+
+    /* Ring-3 must not be able to read C:\PetraOS\dpapi.key directly. */
+    SetLastError(0);
+    HANDLE hk = CreateFileA("C:\\PetraOS\\dpapi.key", GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    check(hk == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
+          "dpapi.key is protected from ring-3 reads");
+    if (hk != INVALID_HANDLE_VALUE) CloseHandle(hk);
+
+    /* CryptProtectMemory / CryptUnprotectMemory */
+    BYTE mbuf[32], orig[32];
+    for (int i = 0; i < 32; i++) mbuf[i] = orig[i] = (BYTE)(0x40 + i);
+    SetLastError(0);
+    check(!pMemProt(mbuf, 17, CRYPTPROTECTMEMORY_SAME_PROCESS) && GetLastError() == ERROR_INVALID_USER_BUFFER,
+          "CryptProtectMemory rejects non-16-byte size");
+    SetLastError(0);
+    check(!pMemProt(mbuf, 32, 0x99u) && GetLastError() == ERROR_INVALID_PARAMETER,
+          "CryptProtectMemory rejects unknown flags");
+    check(pMemProt(mbuf, 32, CRYPTPROTECTMEMORY_SAME_PROCESS), "CryptProtectMemory SAME_PROCESS succeeds");
+    check(memcmp(mbuf, orig, 32) != 0, "CryptProtectMemory modifies buffer in place");
+    check(pMemUnprot(mbuf, 32, CRYPTPROTECTMEMORY_SAME_PROCESS) && memcmp(mbuf, orig, 32) == 0,
+          "CryptUnprotectMemory SAME_PROCESS restores exact plaintext");
+
+    check(pMemProt(mbuf, 32, CRYPTPROTECTMEMORY_CROSS_PROCESS) && memcmp(mbuf, orig, 32) != 0,
+          "CryptProtectMemory CROSS_PROCESS modifies buffer");
+    check(pMemUnprot(mbuf, 32, CRYPTPROTECTMEMORY_CROSS_PROCESS) && memcmp(mbuf, orig, 32) == 0,
+          "CryptUnprotectMemory CROSS_PROCESS restores exact plaintext");
+
+    printf("sectest: DPAPI and CryptProtectMemory ok\n");
+}
+
+static char g_ctrl_log[16];
+static int  g_ctrl_pos = 0;
+static BOOL g_ctrl_b_consume = FALSE;
+
+static BOOL WINAPI ctrl_handler_a(DWORD ev)
+{
+    if (ev == CTRL_C_EVENT && g_ctrl_pos < 15) g_ctrl_log[g_ctrl_pos++] = 'A';
+    return TRUE;
+}
+
+static BOOL WINAPI ctrl_handler_b(DWORD ev)
+{
+    if (ev == CTRL_C_EVENT && g_ctrl_pos < 15) g_ctrl_log[g_ctrl_pos++] = 'B';
+    return g_ctrl_b_consume;
+}
+
+static void test_console_ctrl_handler(void)
+{
+    /* Invalid handler address must fail with ERROR_NOACCESS. */
+    SetLastError(0);
+    check(!SetConsoleCtrlHandler((PHANDLER_ROUTINE)(uintptr_t)0x1234, TRUE) &&
+          GetLastError() == ERROR_NOACCESS, "SetConsoleCtrlHandler rejects invalid address");
+
+    /* NULL + TRUE ignores CTRL_C_EVENT. */
+    check(SetConsoleCtrlHandler(NULL, TRUE), "SetConsoleCtrlHandler(NULL, TRUE)");
+    check(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), "GenerateConsoleCtrlEvent ignored when NULL+TRUE");
+    check(SetConsoleCtrlHandler(NULL, FALSE), "SetConsoleCtrlHandler(NULL, FALSE)");
+
+    /* Register A then B: LIFO order invokes B first, then A when B returns FALSE. */
+    check(SetConsoleCtrlHandler(ctrl_handler_a, TRUE), "register ctrl handler A");
+    check(SetConsoleCtrlHandler(ctrl_handler_b, TRUE), "register ctrl handler B");
+
+    memset(g_ctrl_log, 0, sizeof g_ctrl_log);
+    g_ctrl_pos = 0;
+    g_ctrl_b_consume = FALSE;
+    check(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), "GenerateConsoleCtrlEvent LIFO fallthrough");
+    check(strcmp(g_ctrl_log, "BA") == 0, "ctrl handlers ran in LIFO order BA");
+
+    /* When B returns TRUE, A must not run. */
+    memset(g_ctrl_log, 0, sizeof g_ctrl_log);
+    g_ctrl_pos = 0;
+    g_ctrl_b_consume = TRUE;
+    check(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), "GenerateConsoleCtrlEvent consumed by B");
+    check(strcmp(g_ctrl_log, "B") == 0, "consumed ctrl event stops chain at B");
+
+    /* Remove B; removing again fails with ERROR_INVALID_PARAMETER. */
+    check(SetConsoleCtrlHandler(ctrl_handler_b, FALSE), "remove ctrl handler B");
+    SetLastError(0);
+    check(!SetConsoleCtrlHandler(ctrl_handler_b, FALSE) && GetLastError() == ERROR_INVALID_PARAMETER,
+          "removing absent ctrl handler returns ERROR_INVALID_PARAMETER");
+
+    memset(g_ctrl_log, 0, sizeof g_ctrl_log);
+    g_ctrl_pos = 0;
+    check(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), "GenerateConsoleCtrlEvent calls remaining handler A");
+    check(strcmp(g_ctrl_log, "A") == 0, "only handler A ran after removing B");
+
+    check(SetConsoleCtrlHandler(ctrl_handler_a, FALSE), "remove ctrl handler A");
+    printf("sectest: SetConsoleCtrlHandler ok\n");
+}
+
+struct SuspendCtx {
+    volatile LONG counter;
+    volatile LONG stop;
+    HANDLE        started_ev;
+};
+
+static DWORD WINAPI suspend_worker(LPVOID p)
+{
+    SuspendCtx *ctx = (SuspendCtx *)p;
+    SetEvent(ctx->started_ev);
+    while (!ctx->stop) {
+        InterlockedIncrement(&ctx->counter);
+        Sleep(1);
+    }
+    return 0;
+}
+
+static ULONG_PTR g_apc_vals[4];
+static volatile LONG g_apc_cnt = 0;
+
+static VOID CALLBACK test_apc_fn(ULONG_PTR arg)
+{
+    LONG idx = InterlockedIncrement(&g_apc_cnt) - 1;
+    if (idx >= 0 && idx < 4) g_apc_vals[idx] = arg;
+}
+
+struct ApcWaitCtx {
+    HANDLE ready_ev;
+    HANDLE block_ev;
+    DWORD  wait_res;
+};
+
+static DWORD WINAPI apc_wait_worker(LPVOID p)
+{
+    ApcWaitCtx *ctx = (ApcWaitCtx *)p;
+    SetEvent(ctx->ready_ev);
+    ctx->wait_res = WaitForSingleObjectEx(ctx->block_ev, 5000, TRUE);
+    return 0;
+}
+
+static void test_suspend_and_apc(void)
+{
+    /* SuspendThread / ResumeThread including nested count */
+    SuspendCtx sctx = { 0, 0, CreateEventA(NULL, TRUE, FALSE, NULL) };
+    HANDLE th = CreateThread(NULL, 0, suspend_worker, &sctx, 0, NULL);
+    check(th != NULL, "create suspend worker");
+    if (th) {
+        WaitForSingleObject(sctx.started_ev, 5000);
+        while (sctx.counter < 3) Sleep(1);
+
+        DWORD prev = SuspendThread(th);
+        check(prev == 0, "first SuspendThread returns previous count 0");
+        LONG snap1 = sctx.counter;
+        Sleep(40);
+        check(sctx.counter == snap1, "suspended thread counter stayed frozen");
+
+        prev = SuspendThread(th);
+        check(prev == 1, "nested SuspendThread returns previous count 1");
+        prev = ResumeThread(th);
+        check(prev == 2, "first ResumeThread decrements count 2 -> 1");
+        Sleep(30);
+        check(sctx.counter == snap1, "thread stays suspended while count == 1");
+
+        prev = ResumeThread(th);
+        check(prev == 1, "second ResumeThread resumes thread (1 -> 0)");
+        ULONGLONG t0 = GetTickCount64();
+        while (sctx.counter <= snap1 + 2 && GetTickCount64() - t0 < 2000) Sleep(2);
+        check(sctx.counter > snap1 + 2, "resumed thread resumed advancing counter");
+
+        sctx.stop = 1;
+        WaitForSingleObject(th, 5000);
+        CloseHandle(th);
+    }
+    if (sctx.started_ev) CloseHandle(sctx.started_ev);
+
+    /* QueueUserAPC on current thread + SleepEx(0, TRUE) FIFO delivery */
+    g_apc_cnt = 0;
+    memset(g_apc_vals, 0, sizeof g_apc_vals);
+    check(QueueUserAPC(test_apc_fn, GetCurrentThread(), 0x1111u) != 0, "QueueUserAPC #1 on self");
+    check(QueueUserAPC(test_apc_fn, GetCurrentThread(), 0x2222u) != 0, "QueueUserAPC #2 on self");
+    DWORD sr = SleepEx(0, TRUE);
+    check(sr == WAIT_IO_COMPLETION && g_apc_cnt == 2 &&
+          g_apc_vals[0] == 0x1111u && g_apc_vals[1] == 0x2222u,
+          "SleepEx(0, TRUE) delivered 2 queued APCs in FIFO order");
+
+    /* QueueUserAPC wakes another thread blocked in alertable WaitForSingleObjectEx */
+    g_apc_cnt = 0;
+    memset(g_apc_vals, 0, sizeof g_apc_vals);
+    ApcWaitCtx actx = { CreateEventA(NULL, TRUE, FALSE, NULL), CreateEventA(NULL, TRUE, FALSE, NULL), 0 };
+    HANDLE ath = CreateThread(NULL, 0, apc_wait_worker, &actx, 0, NULL);
+    check(ath != NULL, "create alertable wait worker");
+    if (ath) {
+        WaitForSingleObject(actx.ready_ev, 5000);
+        Sleep(20);
+        ULONGLONG t0 = GetTickCount64();
+        check(QueueUserAPC(test_apc_fn, ath, 0xCAFEu) != 0, "QueueUserAPC to blocked worker");
+        DWORD wr = WaitForSingleObject(ath, 3000);
+        ULONGLONG dt = GetTickCount64() - t0;
+        check(wr == WAIT_OBJECT_0 && dt < 2000 && actx.wait_res == WAIT_IO_COMPLETION &&
+              g_apc_cnt == 1 && g_apc_vals[0] == 0xCAFEu,
+              "QueueUserAPC woke alertable WaitForSingleObjectEx with WAIT_IO_COMPLETION");
+        CloseHandle(ath);
+    }
+    if (actx.ready_ev) CloseHandle(actx.ready_ev);
+    if (actx.block_ev) CloseHandle(actx.block_ev);
+
+    printf("sectest: SuspendThread and QueueUserAPC ok\n");
+}
+
+static void test_security_descriptors(void)
+{
+    /* Invalid SD / ACL validation must reject bad inputs. */
+    check(!IsValidSecurityDescriptor(NULL), "IsValidSecurityDescriptor rejects NULL");
+    BYTE bad_sd[64];
+    memset(bad_sd, 0, sizeof bad_sd);
+    bad_sd[0] = 99;
+    check(!IsValidSecurityDescriptor(bad_sd), "IsValidSecurityDescriptor rejects bad revision");
+    check(!IsValidAcl(NULL), "IsValidAcl rejects NULL");
+    BYTE bad_acl[32];
+    memset(bad_acl, 0, sizeof bad_acl);
+    bad_acl[0] = 77;
+    check(!IsValidAcl((PACL)bad_acl), "IsValidAcl rejects bad revision");
+
+    /* Build real SIDs, ACL, and absolute SD. */
+    BYTE sid_world[64], sid_admins[64];
+    DWORD cb_w = sizeof sid_world, cb_a = sizeof sid_admins;
+    check(CreateWellKnownSid(WinWorldSid, NULL, sid_world, &cb_w), "SD test World SID");
+    check(CreateWellKnownSid(WinBuiltinAdministratorsSid, NULL, sid_admins, &cb_a), "SD test Admins SID");
+
+    BYTE acl_buf[256];
+    PACL acl = (PACL)acl_buf;
+    check(InitializeAcl(acl, sizeof acl_buf, ACL_REVISION) && IsValidAcl(acl), "InitializeAcl + IsValidAcl");
+    check(AddAccessDeniedAce(acl, ACL_REVISION, DELETE, sid_world), "AddAccessDeniedAce");
+    check(AddAccessAllowedAceEx(acl, ACL_REVISION, OBJECT_INHERIT_ACE, GENERIC_READ | GENERIC_EXECUTE, sid_admins),
+          "AddAccessAllowedAceEx");
+
+    ACL_SIZE_INFORMATION asi;
+    memset(&asi, 0, sizeof asi);
+    check(GetAclInformation(acl, &asi, sizeof asi, AclSizeInformation) && asi.AceCount == 2,
+          "GetAclInformation reports AceCount == 2");
+
+    LPVOID ace0 = NULL, ace1 = NULL;
+    check(GetAce(acl, 0, &ace0) && ace0 && ((PACE_HEADER)ace0)->AceType == ACCESS_DENIED_ACE_TYPE &&
+          ((PACCESS_DENIED_ACE)ace0)->Mask == DELETE &&
+          EqualSid(&((PACCESS_DENIED_ACE)ace0)->SidStart, sid_world),
+          "GetAce(0) returns exact ACCESS_DENIED_ACE");
+    check(GetAce(acl, 1, &ace1) && ace1 && ((PACE_HEADER)ace1)->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+          ((PACE_HEADER)ace1)->AceFlags == OBJECT_INHERIT_ACE &&
+          ((PACCESS_ALLOWED_ACE)ace1)->Mask == (GENERIC_READ | GENERIC_EXECUTE) &&
+          EqualSid(&((PACCESS_ALLOWED_ACE)ace1)->SidStart, sid_admins),
+          "GetAce(1) returns exact ACCESS_ALLOWED_ACE with flags");
+
+    SECURITY_DESCRIPTOR abs_sd;
+    check(InitializeSecurityDescriptor(&abs_sd, SECURITY_DESCRIPTOR_REVISION) &&
+          IsValidSecurityDescriptor(&abs_sd), "InitializeSecurityDescriptor");
+    check(SetSecurityDescriptorOwner(&abs_sd, sid_admins, FALSE), "SetSecurityDescriptorOwner");
+    check(SetSecurityDescriptorGroup(&abs_sd, sid_world, FALSE), "SetSecurityDescriptorGroup");
+    check(SetSecurityDescriptorDacl(&abs_sd, TRUE, acl, FALSE), "SetSecurityDescriptorDacl");
+
+    BOOL present = FALSE, defaulted = TRUE;
+    PACL got_dacl = NULL;
+    PSID got_owner = NULL;
+    check(GetSecurityDescriptorDacl(&abs_sd, &present, &got_dacl, &defaulted) &&
+          present && !defaulted && got_dacl == acl, "GetSecurityDescriptorDacl round-trip");
+    check(GetSecurityDescriptorOwner(&abs_sd, &got_owner, &defaulted) &&
+          !defaulted && got_owner && EqualSid(got_owner, sid_admins), "GetSecurityDescriptorOwner round-trip");
+
+    /* MakeSelfRelativeSD + GetSecurityDescriptorLength + MakeAbsoluteSD round-trip */
+    DWORD rel_sz = 0;
+    SetLastError(0);
+    check(!MakeSelfRelativeSD(&abs_sd, NULL, &rel_sz) && GetLastError() == ERROR_INSUFFICIENT_BUFFER && rel_sz > 20,
+          "MakeSelfRelativeSD size query");
+    BYTE rel_buf[512];
+    check(rel_sz <= sizeof rel_buf && MakeSelfRelativeSD(&abs_sd, rel_buf, &rel_sz) &&
+          IsValidSecurityDescriptor(rel_buf) && GetSecurityDescriptorLength(rel_buf) == rel_sz,
+          "MakeSelfRelativeSD + GetSecurityDescriptorLength");
+    SECURITY_DESCRIPTOR_CONTROL ctrl = 0;
+    DWORD rev = 0;
+    check(GetSecurityDescriptorControl(rel_buf, &ctrl, &rev) &&
+          (ctrl & (SE_SELF_RELATIVE | SE_DACL_PRESENT)) == (SE_SELF_RELATIVE | SE_DACL_PRESENT) &&
+          rev == SECURITY_DESCRIPTOR_REVISION, "GetSecurityDescriptorControl on self-relative SD");
+
+    BYTE abs2_sd[64], dacl2[256], sacl2[64], own2[64], grp2[64];
+    DWORD sd2_sz = sizeof abs2_sd, d2_sz = sizeof dacl2, s2_sz = sizeof sacl2, o2_sz = sizeof own2, g2_sz = sizeof grp2;
+    check(MakeAbsoluteSD(rel_buf, abs2_sd, &sd2_sz, (PACL)dacl2, &d2_sz, (PACL)sacl2, &s2_sz,
+                         own2, &o2_sz, grp2, &g2_sz) && IsValidSecurityDescriptor(abs2_sd),
+          "MakeAbsoluteSD round-trip");
+
+    /* DeleteAce removes entry 0 leaving entry 1 at index 0. */
+    check(DeleteAce(acl, 0) && GetAclInformation(acl, &asi, sizeof asi, AclSizeInformation) &&
+          asi.AceCount == 1 && GetAce(acl, 0, &ace0) && ((PACE_HEADER)ace0)->AceType == ACCESS_ALLOWED_ACE_TYPE,
+          "DeleteAce shifts remaining ACEs");
+
+    /* MapGenericMask */
+    DWORD mask = GENERIC_READ | GENERIC_WRITE | 0x01u;
+    GENERIC_MAPPING gm = { 0x0010u, 0x0020u, 0x0040u, 0x00FFu };
+    MapGenericMask(&mask, &gm);
+    check(mask == (0x0010u | 0x0020u | 0x01u), "MapGenericMask maps and clears generic bits");
+
+    /* BuildTrusteeWithSidW + SetEntriesInAclW + BuildSecurityDescriptorW */
+    EXPLICIT_ACCESS_W ea;
+    memset(&ea, 0, sizeof ea);
+    ea.grfAccessPermissions = FILE_GENERIC_READ;
+    ea.grfAccessMode = GRANT_ACCESS;
+    ea.grfInheritance = NO_INHERITANCE;
+    BuildTrusteeWithSidW(&ea.Trustee, sid_world);
+    PACL new_acl = NULL;
+    check(SetEntriesInAclW(1, &ea, NULL, &new_acl) == ERROR_SUCCESS && new_acl && IsValidAcl(new_acl),
+          "SetEntriesInAclW creates valid ACL");
+    if (new_acl) LocalFree(new_acl);
+
+    TRUSTEE_W t_own;
+    BuildTrusteeWithSidW(&t_own, sid_admins);
+    PSECURITY_DESCRIPTOR built_sd = NULL;
+    ULONG built_sz = 0;
+    check(BuildSecurityDescriptorW(&t_own, NULL, 1, &ea, 0, NULL, NULL, &built_sz, &built_sd) == ERROR_SUCCESS &&
+          built_sd && built_sz >= 20 && IsValidSecurityDescriptor(built_sd),
+          "BuildSecurityDescriptorW produces valid self-relative SD");
+    if (built_sd) LocalFree(built_sd);
+
+    /* ConvertStringSecurityDescriptorToSecurityDescriptorW via dynamic GetProcAddress too */
+    HMODULE hadv = LoadLibraryA("advapi32.dll");
+    typedef BOOL (WINAPI *ConvertSddl_t)(LPCWSTR, DWORD, PSECURITY_DESCRIPTOR *, PULONG);
+    ConvertSddl_t pSddl = hadv ? (ConvertSddl_t)GetProcAddress(hadv, "ConvertStringSecurityDescriptorToSecurityDescriptorW") : NULL;
+    check(pSddl != NULL, "GetProcAddress(advapi32, ConvertStringSecurityDescriptorToSecurityDescriptorW)");
+    if (pSddl) {
+        PSECURITY_DESCRIPTOR sddl_sd = NULL;
+        ULONG sddl_sz = 0;
+        check(pSddl(L"O:BAG:SYD:(A;;GA;;;SY)(A;;GRGX;;;WD)", SDDL_REVISION_1, &sddl_sd, &sddl_sz) &&
+              sddl_sd && sddl_sz > 20 && IsValidSecurityDescriptor(sddl_sd),
+              "ConvertStringSecurityDescriptorToSecurityDescriptorW parses O:/G:/D: SDDL");
+        if (sddl_sd) {
+            BOOL dp = FALSE, dd = FALSE;
+            PACL sd_dacl = NULL;
+            check(GetSecurityDescriptorDacl(sddl_sd, &dp, &sd_dacl, &dd) && dp && sd_dacl &&
+                  GetAclInformation(sd_dacl, &asi, sizeof asi, AclSizeInformation) && asi.AceCount == 2,
+                  "SDDL DACL contains 2 parsed ACEs");
+            LocalFree(sddl_sd);
+        }
+        PSECURITY_DESCRIPTOR bad_out = NULL;
+        check(!pSddl(L"D:(INVALID_ACE_SYNTAX)", SDDL_REVISION_1, &bad_out, &sddl_sz) && bad_out == NULL,
+              "ConvertStringSecurityDescriptorToSecurityDescriptorW rejects malformed SDDL");
+    }
+
+    printf("sectest: security descriptors ok\n");
+}
+
+static int run_dll_dir_child(void)
+{
+    typedef BOOL (WINAPI *SetDefaultDllDirectories_t)(DWORD);
+    typedef PVOID (WINAPI *AddDllDirectory_t)(PCWSTR);
+    typedef BOOL (WINAPI *RemoveDllDirectory_t)(PVOID);
+    HMODULE hk = GetModuleHandleA("kernel32.dll");
+    SetDefaultDllDirectories_t pSetDef = (SetDefaultDllDirectories_t)GetProcAddress(hk, "SetDefaultDllDirectories");
+    AddDllDirectory_t pAddDir = (AddDllDirectory_t)GetProcAddress(hk, "AddDllDirectory");
+    RemoveDllDirectory_t pRemDir = (RemoveDllDirectory_t)GetProcAddress(hk, "RemoveDllDirectory");
+    if (!pSetDef || !pAddDir || !pRemDir) return 50;
+
+    const char *dir = "C:\\sectest_dlldir";
+    const char *dll = "C:\\sectest_dlldir\\cwdonly_test.dll";
+    CreateDirectoryA(dir, NULL);
+    if (!CopyFileA("C:\\PetraOS\\system\\mylib.dll", dll, FALSE)) return 51;
+    if (!SetCurrentDirectoryA(dir)) { DeleteFileA(dll); RemoveDirectoryA(dir); return 52; }
+
+    /* Restrict DLL search to SYSTEM32 only: CWD must NOT be searched. */
+    if (!pSetDef(LOAD_LIBRARY_SEARCH_SYSTEM32)) { DeleteFileA(dll); RemoveDirectoryA(dir); return 53; }
+    HMODULE h1 = LoadLibraryA("cwdonly_test.dll");
+    if (h1 != NULL) { FreeLibrary(h1); DeleteFileA(dll); RemoveDirectoryA(dir); return 54; }
+
+    /* Adding dir via AddDllDirectory + enabling USER_DIRS makes it loadable. */
+    PVOID cookie = pAddDir(L"C:\\sectest_dlldir");
+    if (!cookie) { DeleteFileA(dll); RemoveDirectoryA(dir); return 55; }
+    if (!pSetDef(LOAD_LIBRARY_SEARCH_USER_DIRS | LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+        pRemDir(cookie); DeleteFileA(dll); RemoveDirectoryA(dir); return 56;
+    }
+    HMODULE h2 = LoadLibraryA("cwdonly_test.dll");
+    if (h2 == NULL) { pRemDir(cookie); DeleteFileA(dll); RemoveDirectoryA(dir); return 57; }
+    FreeLibrary(h2);
+    pRemDir(cookie);
+    SetCurrentDirectoryA("C:\\");
+    DeleteFileA(dll);
+    RemoveDirectoryA(dir);
+    return 0;
+}
+
+static void test_dll_dirs_and_mitigations(void)
+{
+    typedef BOOL (WINAPI *SetDefaultDllDirectories_t)(DWORD);
+    typedef BOOL (WINAPI *SetProcessMitigationPolicy_t)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
+    HMODULE hk = GetModuleHandleA("kernel32.dll");
+    SetDefaultDllDirectories_t pSetDef = (SetDefaultDllDirectories_t)GetProcAddress(hk, "SetDefaultDllDirectories");
+    SetProcessMitigationPolicy_t pSetMit = (SetProcessMitigationPolicy_t)GetProcAddress(hk, "SetProcessMitigationPolicy");
+    check(pSetDef && pSetMit, "SetDefaultDllDirectories / SetProcessMitigationPolicy resolved");
+    if (!pSetDef || !pSetMit) return;
+
+    /* Invalid flags rejected */
+    SetLastError(0);
+    check(!pSetDef(0) && GetLastError() == ERROR_INVALID_PARAMETER, "SetDefaultDllDirectories(0) fails");
+    SetLastError(0);
+    check(!pSetDef(0x80000000u) && GetLastError() == ERROR_INVALID_PARAMETER,
+          "SetDefaultDllDirectories rejects unknown bits");
+
+    /* SetProcessMitigationPolicy: ProcessDEPPolicy enable succeeds, disable/unsupported fails honestly. */
+    PROCESS_MITIGATION_DEP_POLICY dep;
+    memset(&dep, 0, sizeof dep);
+    dep.Enable = 1;
+    check(pSetMit(ProcessDEPPolicy, &dep, sizeof dep), "SetProcessMitigationPolicy(ProcessDEPPolicy Enable=1) succeeds");
+
+    dep.Enable = 0;
+    SetLastError(0);
+    check(!pSetMit(ProcessDEPPolicy, &dep, sizeof dep) && GetLastError() == ERROR_NOT_SUPPORTED,
+          "SetProcessMitigationPolicy(ProcessDEPPolicy Enable=0) returns ERROR_NOT_SUPPORTED");
+
+    DWORD dummy = 1;
+    SetLastError(0);
+    check(!pSetMit(ProcessASLRPolicy, &dummy, sizeof dummy) && GetLastError() == ERROR_NOT_SUPPORTED,
+          "SetProcessMitigationPolicy unsupported policy returns ERROR_NOT_SUPPORTED");
+
+    /* Verify CWD blocking in child process so parent DLL search flags stay default. */
+    char self_path[MAX_PATH] = { 0 };
+    GetModuleFileNameA(NULL, self_path, sizeof self_path);
+    char cmd[MAX_PATH + 64];
+    snprintf(cmd, sizeof cmd, "\"%s\" --dll-dir-child", self_path);
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    BOOL spawned = CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+    check(spawned, "spawn --dll-dir-child");
+    if (spawned) {
+        WaitForSingleObject(pi.hProcess, 10000);
+        DWORD ec = 99;
+        GetExitCodeProcess(pi.hProcess, &ec);
+        check(ec == 0, "SetDefaultDllDirectories blocks CWD and honors AddDllDirectory");
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+
+    printf("sectest: DLL dirs and mitigations ok\n");
+}
+
 int main(int argc, char **argv)
 {
     if (argc == 4 && strcmp(argv[1], "--pipe-client") == 0)
@@ -1173,6 +1681,8 @@ int main(int argc, char **argv)
         return run_bigmap_child(argv[2]);
     if (argc == 3 && strcmp(argv[1], "--inherit-ov-lock") == 0)
         return run_inherit_ov_lock_child((HANDLE)(uintptr_t)strtoull(argv[2], NULL, 10));
+    if (argc == 2 && strcmp(argv[1], "--dll-dir-child") == 0)
+        return run_dll_dir_child();
     if (argc == 2 && strcmp(argv[1], "--rename-priv") == 0) {
         test_rename_protected_parent();
         printf("sectest: %s\n", g_fail ? "FAIL" : "PASS");
@@ -1187,6 +1697,11 @@ int main(int argc, char **argv)
     test_file_locks();
     test_big_mapping_exit_writeback();
     test_private_profile_ini();
+    test_dpapi_and_crypt_memory();
+    test_console_ctrl_handler();
+    test_suspend_and_apc();
+    test_security_descriptors();
+    test_dll_dirs_and_mitigations();
     printf("sectest: %s\n", g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;
 }

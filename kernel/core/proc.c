@@ -770,6 +770,8 @@ static void proc_main(void *arg)
     p->state = P_RUNNING;
     sched_wake(p);
     proc_check_kill();                  /* killed while loading */
+    sched_check_suspend();
+    proc_check_kill();
     if (p->is_wow64)
         user_enter32((u32)THUNK_BASE, (u32)(STACK_TOP - 0x40), (u32)INFO_STARTUP);
     /* RSP % 16 == 8 as after a call, with headroom for the stub's [rsp+68h]. */
@@ -1040,6 +1042,8 @@ static void uthread_main(void *arg)
 {
     Thread *t = g_thread;
     proc_check_kill();                  /* its process ended before it ever ran */
+    sched_check_suspend();
+    proc_check_kill();
     if (t->wow64_as)
         user_enter32((u32)t->start_rip, (u32)t->start_rsp, (u32)t->start_arg);
     user_enter(t->start_rip, t->start_rsp, t->start_arg);
@@ -1146,7 +1150,9 @@ Thread *proc_thread_by_tid(u32 tid)
 int proc_thread_resume(u32 tid)
 {
     Thread *t = proc_thread_by_tid(tid);
-    return t ? sched_resume(t) : 0;
+    if (!t) return 0;
+    int prev = sched_thread_resume(t);
+    return prev > 0 ? prev : 0;
 }
 
 NORETURN void proc_thread_exit(u32 code)
@@ -1194,6 +1200,8 @@ int proc_thread_tebs(u64 *tebs, int max)
 u64 user_call(u64 fn, u64 a0, u64 a1, u64 a2, u64 a3)
 {
     Thread *t = g_thread;
+    sched_check_suspend();
+    proc_check_kill();
     if (IS_WOW64) {
         u64 fn64 = fn < LOW_END ? (WOW64_BASE + fn) : fn;
         if (fn64 < WOW64_USER_MIN || fn64 >= WOW64_USER_MAX || !vm_user_ok(fn64, 1, 0)) {

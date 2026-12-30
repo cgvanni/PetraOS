@@ -101,6 +101,26 @@ static int run_child(const char *cmd, DWORD *exit_code_out)
     return wr == WAIT_OBJECT_0;
 }
 
+static volatile ULONG_PTR g_w64_apc_val = 0;
+static VOID CALLBACK w64_apc_cb(ULONG_PTR arg)
+{
+    g_w64_apc_val = arg;
+}
+
+static volatile LONG g_w64_susp_cnt = 0;
+static volatile LONG g_w64_susp_stop = 0;
+static HANDLE g_w64_susp_ev = NULL;
+static DWORD WINAPI w64_susp_worker(LPVOID p)
+{
+    (void)p;
+    SetEvent(g_w64_susp_ev);
+    while (!g_w64_susp_stop) {
+        InterlockedIncrement(&g_w64_susp_cnt);
+        Sleep(1);
+    }
+    return 0;
+}
+
 /* --------------------------------------------------- Main */
 
 int main(int argc, char **argv)
@@ -481,11 +501,117 @@ int main(int argc, char **argv)
         DeleteFileW(ipath);
     }
 
-    /* Call a shared stub (Beep), a named placeholder (SetConsoleCtrlHandler),
+    /* 8d. 32-bit user-mode security descriptors (advapi32 -> SysWOW64/ntdll),
+       SuspendThread/ResumeThread + QueueUserAPC, and CryptProtectMemory. */
+    {
+        BYTE sid_w[64];
+        DWORD cb_w = sizeof sid_w;
+        CHECK(CreateWellKnownSid(WinWorldSid, NULL, sid_w, &cb_w), "32-bit CreateWellKnownSid failed");
+        BYTE acl_buf[128];
+        PACL acl = (PACL)acl_buf;
+        CHECK(InitializeAcl(acl, sizeof acl_buf, ACL_REVISION) && IsValidAcl(acl), "32-bit InitializeAcl failed");
+        CHECK(AddAccessAllowedAce(acl, ACL_REVISION, GENERIC_READ, sid_w), "32-bit AddAccessAllowedAce failed");
+        LPVOID ace = NULL;
+        CHECK(GetAce(acl, 0, &ace) && ace && ((PACCESS_ALLOWED_ACE)ace)->Mask == GENERIC_READ,
+              "32-bit GetAce failed");
+        SECURITY_DESCRIPTOR sd;
+        CHECK(InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION) &&
+              IsValidSecurityDescriptor(&sd) &&
+              SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE), "32-bit SD build failed");
+        DWORD rsz = 0;
+        BYTE rel[256];
+        MakeSelfRelativeSD(&sd, NULL, &rsz);
+        CHECK(rsz > 20 && rsz <= sizeof rel && MakeSelfRelativeSD(&sd, rel, &rsz) &&
+              GetSecurityDescriptorLength(rel) == rsz && IsValidSecurityDescriptor(rel),
+              "32-bit MakeSelfRelativeSD failed");
+        HMODULE hadv = LoadLibraryA("advapi32.dll");
+        typedef BOOL (WINAPI *pfn_sddl32_t)(LPCWSTR, DWORD, PSECURITY_DESCRIPTOR *, PULONG);
+        pfn_sddl32_t p_sddl = hadv ? (pfn_sddl32_t)GetProcAddress(hadv, "ConvertStringSecurityDescriptorToSecurityDescriptorW") : NULL;
+        CHECK(p_sddl != NULL, "32-bit GetProcAddress(advapi32, ConvertStringSD)");
+        if (p_sddl) {
+            PSECURITY_DESCRIPTOR ssd = NULL;
+            ULONG ssz = 0;
+            CHECK(p_sddl(L"D:(A;;GR;;;WD)", 1, &ssd, &ssz) && ssd && IsValidSecurityDescriptor(ssd),
+                  "32-bit SDDL conversion failed");
+            if (ssd) LocalFree(ssd);
+            PSECURITY_DESCRIPTOR bad = NULL;
+            CHECK(!p_sddl(L"D:(BAD)", 1, &bad, &ssz) && bad == NULL, "32-bit malformed SDDL accepted");
+        }
+
+        /* 32-bit SuspendThread/ResumeThread + QueueUserAPC */
+        g_w64_susp_cnt = 0;
+        g_w64_susp_stop = 0;
+        g_w64_susp_ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+        HANDLE sth = CreateThread(NULL, 0, w64_susp_worker, NULL, 0, NULL);
+        CHECK(sth != NULL, "32-bit suspend worker create failed");
+        if (sth) {
+            WaitForSingleObject(g_w64_susp_ev, 5000);
+            while (g_w64_susp_cnt < 2) Sleep(1);
+            CHECK(SuspendThread(sth) == 0, "32-bit SuspendThread != 0");
+            LONG snap = g_w64_susp_cnt;
+            Sleep(35);
+            CHECK(g_w64_susp_cnt == snap, "32-bit suspended thread advanced");
+            CHECK(ResumeThread(sth) == 1, "32-bit ResumeThread != 1");
+            ULONGLONG t0 = GetTickCount64();
+            while (g_w64_susp_cnt <= snap + 1 && GetTickCount64() - t0 < 2000) Sleep(2);
+            CHECK(g_w64_susp_cnt > snap + 1, "32-bit resumed thread did not advance");
+            g_w64_susp_stop = 1;
+            WaitForSingleObject(sth, 5000);
+            CloseHandle(sth);
+        }
+        if (g_w64_susp_ev) CloseHandle(g_w64_susp_ev);
+
+        g_w64_apc_val = 0;
+        CHECK(QueueUserAPC(w64_apc_cb, GetCurrentThread(), 0x13579BDFu) != 0, "32-bit QueueUserAPC failed");
+        CHECK(SleepEx(0, TRUE) == WAIT_IO_COMPLETION && g_w64_apc_val == 0x13579BDFu,
+              "32-bit SleepEx(0, TRUE) APC delivery failed");
+
+        /* 32-bit CryptProtectData / CryptUnprotectData and CryptProtectMemory */
+        HMODULE hcr = LoadLibraryA("crypt32.dll");
+        typedef BOOL (WINAPI *pfn_cpd_t)(DATA_BLOB *, LPCWSTR, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
+        typedef BOOL (WINAPI *pfn_cud_t)(DATA_BLOB *, LPWSTR *, DATA_BLOB *, PVOID, PVOID, DWORD, DATA_BLOB *);
+        typedef BOOL (WINAPI *pfn_cpm_t)(LPVOID, DWORD, DWORD);
+        pfn_cpd_t p_cpd = hcr ? (pfn_cpd_t)GetProcAddress(hcr, "CryptProtectData") : NULL;
+        pfn_cud_t p_cud = hcr ? (pfn_cud_t)GetProcAddress(hcr, "CryptUnprotectData") : NULL;
+        pfn_cpm_t p_prot = hcr ? (pfn_cpm_t)GetProcAddress(hcr, "CryptProtectMemory") : NULL;
+        pfn_cpm_t p_unprot = hcr ? (pfn_cpm_t)GetProcAddress(hcr, "CryptUnprotectMemory") : NULL;
+        CHECK(p_cpd && p_cud && p_prot && p_unprot, "32-bit DPAPI exports missing");
+        if (p_cpd && p_cud) {
+            const char msg[] = "wow64-dpapi-secret";
+            const char ent[] = "ent32";
+            DATA_BLOB in_b = { (DWORD)sizeof(msg), (BYTE *)msg };
+            DATA_BLOB ent_b = { (DWORD)sizeof(ent), (BYTE *)ent };
+            DATA_BLOB enc_b = { 0, NULL }, dec_b = { 0, NULL };
+            LPWSTR desc = NULL;
+            CHECK(p_cpd(&in_b, L"Desc32", &ent_b, NULL, NULL, 0, &enc_b) &&
+                  enc_b.pbData && enc_b.cbData > in_b.cbData, "32-bit CryptProtectData failed");
+            if (enc_b.pbData) {
+                CHECK(p_cud(&enc_b, &desc, &ent_b, NULL, NULL, 0, &dec_b) &&
+                      dec_b.pbData && dec_b.cbData == in_b.cbData &&
+                      memcmp(dec_b.pbData, msg, in_b.cbData) == 0 &&
+                      desc != NULL && wcscmp(desc, L"Desc32") == 0,
+                      "32-bit CryptUnprotectData round-trip failed");
+                if (dec_b.pbData) LocalFree(dec_b.pbData);
+                if (desc) LocalFree(desc);
+                LocalFree(enc_b.pbData);
+            }
+        }
+        if (p_prot && p_unprot) {
+            BYTE buf[32], orig[32];
+            for (int i = 0; i < 32; i++) buf[i] = orig[i] = (BYTE)(0x30 + i);
+            CHECK(p_prot(buf, 32, 0) && memcmp(buf, orig, 32) != 0, "32-bit CryptProtectMemory did not encrypt");
+            CHECK(p_unprot(buf, 32, 0) && memcmp(buf, orig, 32) == 0, "32-bit CryptUnprotectMemory did not restore");
+        }
+        if (hcr) FreeLibrary(hcr);
+    }
+
+    /* Call a shared stub (Beep), a named placeholder (GetConsoleWindow),
        a marked stub without a WoW64 descriptor (SetFileApisToOEM), and real
        non-stubs twice each so the harness verifies 32-bit stub logging. */
     Beep(440, 1);
     Beep(440, 1);
+    (void)GetConsoleWindow();
+    (void)GetConsoleWindow();
     SetConsoleCtrlHandler(NULL, FALSE);
     SetConsoleCtrlHandler(NULL, FALSE);
     SetFileApisToOEM();

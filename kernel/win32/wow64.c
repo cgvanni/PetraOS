@@ -1206,6 +1206,92 @@ static u64 w64_unlock_file_ex(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
+typedef struct WinDataBlob32 {
+    u32 cb_data;
+    u32 pb_data;
+} WinDataBlob32;
+WIN_CHECK_SIZE(WinDataBlob32, 8);
+
+typedef struct WinDataBlob64 {
+    u32 cb_data;
+    u32 pad;
+    u64 pb_data;
+} WinDataBlob64;
+WIN_CHECK_SIZE(WinDataBlob64, 16);
+
+static u64 w64_crypt_dpapi(const u32 *r, SysFn orig, int unprotect)
+{
+    if (!r[0] || !r[6]) return fail(ERROR_INVALID_PARAMETER);
+    u64 in32_va = w64_ptr_strict(r[0]);
+    u64 out32_va = w64_ptr_strict(r[6]);
+    if (!in32_va || !out32_va || !uok(in32_va, sizeof(WinDataBlob32), 0) || !uok(out32_va, sizeof(WinDataBlob32), 1))
+        return fail(ERROR_NOACCESS);
+    u64 ent32_va = 0;
+    if (r[2]) {
+        ent32_va = w64_ptr_strict(r[2]);
+        if (!ent32_va || !uok(ent32_va, sizeof(WinDataBlob32), 0))
+            return fail(ERROR_NOACCESS);
+    }
+    u64 pdesc32_va = 0;
+    if (unprotect && r[1]) {
+        pdesc32_va = w64_ptr_strict(r[1]);
+        if (!pdesc32_va || !uok(pdesc32_va, 4, 1))
+            return fail(ERROR_NOACCESS);
+    }
+    /* Scratch layout: [0..15] in64, [16..31] ent64, [32..47] out64, [48..55] desc_out64. */
+    u64 sc = w64_scratch(0, 64);
+    if (!sc) return fail(ERROR_NOACCESS);
+    memset((void *)sc, 0, 64);
+
+    WinDataBlob32 in32;
+    memcpy(&in32, (const void *)in32_va, sizeof in32);
+    WinDataBlob64 *in64 = (WinDataBlob64 *)sc;
+    in64->cb_data = in32.cb_data;
+    in64->pb_data = in32.pb_data ? w64_ptr_strict(in32.pb_data) : 0;
+
+    u64 ent64_va = 0;
+    if (ent32_va) {
+        WinDataBlob32 ent32;
+        memcpy(&ent32, (const void *)ent32_va, sizeof ent32);
+        WinDataBlob64 *ent64 = (WinDataBlob64 *)(sc + 16);
+        ent64->cb_data = ent32.cb_data;
+        ent64->pb_data = ent32.pb_data ? w64_ptr_strict(ent32.pb_data) : 0;
+        ent64_va = sc + 16;
+    }
+
+    u64 out64_va = sc + 32;
+    u64 desc_arg = unprotect ? (pdesc32_va ? (sc + 48) : 0) : (r[1] ? w64_ptr_strict(r[1]) : 0);
+    u64 a[7] = { sc, desc_arg, ent64_va, 0, 0, r[5], out64_va };
+    u64 ok = orig(a);
+    if (!ok) return 0;
+
+    /* Re-validate caller output pointers after potentially blocking key load. */
+    if (!uok(out32_va, sizeof(WinDataBlob32), 1) || (pdesc32_va && !uok(pdesc32_va, 4, 1)))
+        return fail(ERROR_NOACCESS);
+    WinDataBlob64 *out64 = (WinDataBlob64 *)out64_va;
+    WinDataBlob32 out32;
+    out32.cb_data = out64->cb_data;
+    out32.pb_data = (u32)out64->pb_data;
+    memcpy((void *)out32_va, &out32, sizeof out32);
+    if (pdesc32_va) {
+        u64 dptr = *(const u64 *)(sc + 48);
+        *(u32 *)pdesc32_va = (u32)dptr;
+    }
+    return 1;
+}
+
+static u64 w64_crypt_protect_data(const u32 *r, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_crypt_dpapi(r, orig, 0);
+}
+
+static u64 w64_crypt_unprotect_data(const u32 *r, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_crypt_dpapi(r, orig, 1);
+}
+
 static u64 w64_get_overlapped_result(const u32 *r, SysFn orig, const char *name)
 {
     (void)orig;
@@ -1397,6 +1483,7 @@ static const W64Desc k_w64_descs[] = {
     { "SetConsoleTitleA",               1, 0, P0, 0, NULL },
     { "SetConsoleTitleW",               1, 0, P0, 0, NULL },
     { "SetConsoleCtrlHandler",          2, 0, P0, 0, NULL },
+    { "GenerateConsoleCtrlEvent",       2, 0, 0, 0, NULL },
     { "SetConsoleTextAttribute",        2, 0, 0, P0, NULL },
     { "GetConsoleScreenBufferInfo",     2, 0, P1, P0, NULL },
     { "SetConsoleCursorPosition",       2, 0, 0, P0, NULL },
@@ -1503,6 +1590,7 @@ static const W64Desc k_w64_descs[] = {
     { "GetExitCodeThread",              2, 0, 0, 0, w64_get_exit_code_thread },
     { "ResumeThread",                   1, 0, 0, P0, NULL },
     { "SuspendThread",                  1, 0, 0, P0, NULL },
+    { "QueueUserAPC",                   3, 0, P0, P1, NULL },
     { "SwitchToThread",                 0, 0, 0, 0, NULL },
     { "GetThreadId",                    1, 0, 0, P0, NULL },
     { "OpenThread",                     3, 0, 0, 0, NULL },
@@ -1837,9 +1925,6 @@ static const W64Desc k_w64_descs[] = {
     /* Additional advapi32 */
     { "FreeSid",                        1, 0, P0, 0, NULL },
     { "SetSecurityInfo",                7, 0, P3 | P4 | P5 | P6, P0, NULL },
-    { "AddAccessAllowedAce",            4, 0, P0 | P3, 0, NULL },
-    { "AddAccessDeniedAce",             4, 0, P0 | P3, 0, NULL },
-    { "InitializeAcl",                  3, 0, P0, 0, NULL },
     { "GetTokenInformation",            5, 0, P2 | P4, P0, NULL },
     { "OpenProcessToken",               3, 0, 0, 0, w64_open_proc_token },
     { "AllocateAndInitializeSid",      11, 0, 0, 0, w64_alloc_sid },
@@ -2342,6 +2427,11 @@ static const W64Desc k_w64_descs[] = {
     { "GetOverlappedResult",            4, 0, 0, 0, w64_get_overlapped_result },
     { "CancelIo",                       1, 0, 0, P0, NULL },
     { "CancelIoEx",                     2, 0, P1, P0, NULL },
+    { "SetProcessMitigationPolicy",     3, 0, P1, 0, NULL },
+    { "CryptProtectData",               7, 0, 0, 0, w64_crypt_protect_data },
+    { "CryptUnprotectData",             7, 0, 0, 0, w64_crypt_unprotect_data },
+    { "CryptProtectMemory",             3, 0, P0, 0, NULL },
+    { "CryptUnprotectMemory",           3, 0, P0, 0, NULL },
 };
 
 static const W64Desc *s_w64_cache[W64_MAX_CACHE];

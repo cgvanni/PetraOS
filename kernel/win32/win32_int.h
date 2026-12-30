@@ -204,7 +204,6 @@ W32API(SetFileCompletionNotificationModes) W32API(ReadDirectoryChangesW) W32API(
 W32API(GetDateFormatEx) W32API(GetTimeFormatEx) W32API(GetNumberFormatEx) W32API(GetCurrencyFormatEx)
 W32API(CryptProtectData) W32API(CryptUnprotectData) W32API(CryptProtectMemory) W32API(CryptUnprotectMemory)
 W32API(CertVerifyTimeValidity) W32API(RasEnumConnectionsW) W32API(stub_ras_err) W32API(DWriteCreateFactory)
-W32API(ConvertStringSecurityDescriptorToSecurityDescriptorW)
 W32API(CompareObjectHandles) W32API(QueryInterruptTimePrecise)
 W32API(RegisterGPNotification) W32API(UnregisterGPNotification)
 W32API(EnterCriticalPolicySection) W32API(LeaveCriticalPolicySection) W32API(GetProfileType)
@@ -341,15 +340,14 @@ W32API(fd_set_def_ext) W32API(fd_get_results) W32API(fd_set_save_as)
 W32API(GetOpenFileNameA) W32API(GetOpenFileNameW) W32API(GetSaveFileNameA) W32API(GetSaveFileNameW)
 W32API(sh_bind_to_object) W32API(sh_compare_ids) W32API(sh_get_attrs) W32API(sh_get_display_name)
 W32API(SHGetPathFromIDListW) W32API(SHGetPathFromIDListA) W32API(SHBrowseForFolderW) W32API(SHBrowseForFolderA) W32API(ShellExecuteExW) W32API(FindExecutableW)
-W32API(LsaNtStatusToWinError) W32API(GetSecurityDescriptorLength) W32API(CreateWellKnownSid)
-W32API(LookupAccountNameW) W32API(GetAce) W32API(AllocateLocallyUniqueId) W32API(CredReadW)
+W32API(LsaNtStatusToWinError) W32API(CreateWellKnownSid)
+W32API(LookupAccountNameW) W32API(AllocateLocallyUniqueId) W32API(CredReadW)
 W32API(CryptBinaryToStringA) W32API(CryptBinaryToStringW)
 W32API(CertDuplicateCertificateContext) W32API(UuidCreate) W32API(GdiplusStartup) W32API(GdipAlloc)
 W32API(GdipFree) W32API(stub_gdip_unimpl)
 W32API(WinHttpGetIEProxyConfigForCurrentUser) W32API(WinHttpGetDefaultProxyConfiguration)
 W32API(WinHttpCheckPlatform) W32API(RegNotifyChangeKeyValue) W32API(GetNetworkParams)
 W32API(GetAdaptersAddresses) W32API(ConvertInterfaceIndexToLuid) W32API(ConvertInterfaceLuidToIndex)
-W32API(BuildSecurityDescriptorW)
 W32API(SetupDiGetClassDevsW) W32API(SetupDiCreateDeviceInfoList)
 W32API(SetupDiEnumDeviceInfo) W32API(SetupDiEnumDeviceInterfaces)
 W32API(AvSetMmThreadCharacteristicsW) W32API(AvSetMmThreadCharacteristicsA)
@@ -385,7 +383,9 @@ W32API(GetFileVersionInfoSizeExW) W32API(GetFileVersionInfoA) W32API(GetFileVers
 W32API(GetFileVersionInfoExW) W32API(VerQueryValueA) W32API(VerQueryValueW)
 W32API(SHStrDupW) W32API(StrRetToBufW)
 
-/* win32_console.c (ConPTY) */
+/* win32_console.c (ConPTY & console control handlers) */
+int w32_proc_is_ancestor(const Process *anc, const Process *desc);
+int w32_deliver_ctrl_event(Process *p, u32 ev);
 W32API(CreatePseudoConsole) W32API(ResizePseudoConsole) W32API(ReleasePseudoConsole) W32API(ClosePseudoConsole)
 void pcon_proc_exit(struct Process *p);
 int  pcon_lookup_pipes(struct Process *owner, u64 hpcon, u64 *h_in, u64 *h_out, u64 *pcon_id, u32 *pcon_gen);

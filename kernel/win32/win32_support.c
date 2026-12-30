@@ -1851,8 +1851,6 @@ u64 FindExecutableW(u64 *a)  { (void)a; return SE_ERR_FNF; }
 /* advapi32.dll */
 u64 LsaNtStatusToWinError(u64 *a)        { return (u32)a[0] == 0 ? 0 : ERROR_MR_MID_NOT_FOUND; }
 
-u64 GetSecurityDescriptorLength(u64 *a)  { (void)a; return sizeof(WinSecurityDescriptor); }
-
 u64 CreateWellKnownSid(u64 *a)           /* (type, domainSid, pSid, cbSid) */
 {
     static const struct {
@@ -1925,8 +1923,6 @@ u64 CreateWellKnownSid(u64 *a)           /* (type, domainSid, pSid, cbSid) */
 }
 
 u64 LookupAccountNameW(u64 *a) { (void)a; return fail(ERROR_NONE_MAPPED); }
-
-u64 GetAce(u64 *a)             { (void)a; return fail(ERROR_INVALID_PARAMETER); }
 
 u64 AllocateLocallyUniqueId(u64 *a)
 {

@@ -114,6 +114,7 @@ typedef struct SyncProc {
 
 #define uok w32_uok
 static u64 fail(u32 e) { w32_set_err(e); return 0; }
+static u64 fail_u32(u32 e) { w32_set_err(e); return 0xFFFFFFFFu; }
 
 static SyncProc *sp_cur(void) { return g_proc->sync_state; }
 
@@ -141,11 +142,39 @@ static u64 deadline(u32 ms)
 
 /* Block on chan until woken or until tick end. 0 (without blocking) if end
    has passed. Callers loop: a return of 1 says nothing about their condition. */
-static int block_until(void *chan, u64 end)
+static int block_until_ex(void *chan, u64 end, int alertable)
 {
     if (end != NEVER && g_ticks >= end) return 0;
+    u8 prev_alert = g_thread->alertable_wait;
+    if (alertable) g_thread->alertable_wait = 1;
     sched_block(chan, end == NEVER ? 0 : end - g_ticks);
+    g_thread->alertable_wait = prev_alert;
     return 1;
+}
+
+static int block_until(void *chan, u64 end)
+{
+    return block_until_ex(chan, end, 0);
+}
+
+/* Drain all queued user APCs on the calling thread in FIFO order. Returns 1
+   if at least one APC ran, 0 if the queue was empty. */
+static int drain_user_apcs(void)
+{
+    Thread *t = g_thread;
+    if (!t || t->apc_count == 0)
+        return 0;
+    int ran = 0;
+    while (t->apc_count > 0 && g_proc && !g_proc->killed && !g_proc->exiting) {
+        u64 fn = t->apc_q[t->apc_head].fn;
+        u64 arg = t->apc_q[t->apc_head].arg;
+        t->apc_head = (u8)((t->apc_head + 1u) & 31u);
+        t->apc_count--;
+        ran = 1;
+        user_call(fn, arg, 0, 0, 0);
+        proc_check_kill();
+    }
+    return ran;
 }
 
 /* ------------------------------------------------------------ objects */
@@ -580,7 +609,7 @@ static int wait_item_take(WaitItem *it, u32 tid)
    call too). Wait-all takes every object in one atomic step or none, so it
    never holds a part while blocked; duplicates make that ill-defined and are
    rejected like on Windows. */
-static u64 wait_objs(const u64 *hs, u32 n, int all, u32 ms)
+static u64 wait_objs(const u64 *hs, u32 n, int all, u32 ms, int alertable)
 {
     SyncProc *sp = sp_cur();
     WaitItem items[MAX_WAIT];
@@ -615,6 +644,8 @@ static u64 wait_objs(const u64 *hs, u32 n, int all, u32 ms)
                 if (wait_item_ready(&items[i], tid))
                     return (wait_item_take(&items[i], tid) ? WAIT_ABANDONED_0 : WAIT_OBJECT_0) + i;
         }
+        if (alertable && drain_user_apcs())
+            return WAIT_IO_COMPLETION;
         u64 wake = end;
         for (i = 0; i < n; i++) {
             Obj *o = items[i].o;
@@ -625,8 +656,10 @@ static u64 wait_objs(const u64 *hs, u32 n, int all, u32 ms)
             ? (items[0].o ? (void *)items[0].o : (void *)&s_pwo[items[0].ph->pwo_idx])
             : (void *)&sp->wchan;
         if (n > 1) sp->multi_waiters++;
-        int wres = block_until(chan, wake);
+        int wres = block_until_ex(chan, wake, alertable);
         if (n > 1 && sp->multi_waiters) sp->multi_waiters--;
+        if (alertable && g_thread->apc_count > 0 && drain_user_apcs())
+            return WAIT_IO_COMPLETION;
         if (!wres) {
             if (end != NEVER && g_ticks >= end) return WAIT_TIMEOUT;
         }
@@ -636,7 +669,7 @@ static u64 wait_objs(const u64 *hs, u32 n, int all, u32 ms)
 u64 sync_poll_any(const u64 *hs, u32 n)
 {
     if (!n || n > MAX_WAIT) return wait_fail(ERROR_INVALID_PARAMETER);
-    return wait_objs(hs, n, 0, 0);
+    return wait_objs(hs, n, 0, 0, 0);
 }
 
 int sync_block_msg_wait(const u64 *hs, u32 n, u64 timeout)
@@ -665,7 +698,7 @@ void sync_wake_msg_waiters(struct Process *p)
 
 u64 WaitForSingleObject(u64 *a)                    /* (h, ms) */
 {
-    return wait_objs(&a[0], 1, 0, (u32)a[1]);
+    return wait_objs(&a[0], 1, 0, (u32)a[1], 0);
 }
 
 /* OpenThread(dwDesiredAccess, bInheritHandle, dwThreadId) */
@@ -686,27 +719,50 @@ u64 OpenThread(u64 *a)
 
 u64 WaitForSingleObjectEx(u64 *a)                  /* (h, ms, alertable) */
 {
-    return wait_objs(&a[0], 1, 0, (u32)a[1]);
+    return wait_objs(&a[0], 1, 0, (u32)a[1], (u32)a[2] != 0);
 }
 
-u64 WaitForMultipleObjects(u64 *a)                 /* (n, handles, waitAll, ms) */
+static u64 wait_multiple(u64 *a, int alertable)
 {
     u64 hs[MAX_WAIT];
     u32 n = (u32)a[0];
     if (!n || n > MAX_WAIT) return wait_fail(ERROR_INVALID_PARAMETER);
     if (!uok(a[1], 8ull * n, 0)) return wait_fail(ERROR_NOACCESS);
     memcpy(hs, (const void *)a[1], 8ull * n);
-    return wait_objs(hs, n, (u32)a[2] != 0, (u32)a[3]);
+    return wait_objs(hs, n, (u32)a[2] != 0, (u32)a[3], alertable);
 }
 
-u64 WaitForMultipleObjectsEx(u64 *a) { return WaitForMultipleObjects(a); }
+u64 WaitForMultipleObjects(u64 *a)                 /* (n, handles, waitAll, ms) */
+{
+    return wait_multiple(a, 0);
+}
+
+u64 WaitForMultipleObjectsEx(u64 *a)               /* (n, handles, waitAll, ms, alertable) */
+{
+    return wait_multiple(a, (u32)a[4] != 0);
+}
 
 u64 SleepEx(u64 *a)
 {
     u32 ms = (u32)a[0];
+    int alertable = (u32)a[1] != 0;
+    if (alertable && drain_user_apcs())
+        return WAIT_IO_COMPLETION;
+    if (!ms) {
+        sched_yield();
+        if (alertable && drain_user_apcs())
+            return WAIT_IO_COMPLETION;
+        return 0;
+    }
     u64 end = deadline(ms);
-    if (!ms) sched_yield();
-    while (block_until((void *)&g_ticks, end)) { }
+    for (;;) {
+        if (alertable && drain_user_apcs())
+            return WAIT_IO_COMPLETION;
+        if (!block_until_ex((void *)&g_ticks, end, alertable))
+            break;
+    }
+    if (alertable && drain_user_apcs())
+        return WAIT_IO_COMPLETION;
     return 0;
 }
 
@@ -1013,31 +1069,69 @@ u64 GetExitCodeThread(u64 *a)                      /* (h, &code) */
     return 1;
 }
 
-/* Only creation-time suspension exists, so the previous count is 1 or 0. */
+static Thread *sched_thread_of(Obj *o, int self)
+{
+    if (self) return g_thread;
+    return (o && !o->done) ? proc_thread_by_tid(o->tid) : NULL;
+}
+
 u64 ResumeThread(u64 *a)
 {
     int self;
     if (proc_handle_of(sp_cur(), a[0])) return 0;
     Obj *o = thread_of(a[0], &self);
-    if (!o && !self) return 0xFFFFFFFF;
-    return self || o->done ? 0 : (u64)proc_thread_resume(o->tid);
+    if (!o && !self) return 0xFFFFFFFFu;
+    if (!self && o->done) return 0;
+    Thread *t = sched_thread_of(o, self);
+    if (!t) return 0;
+    int prev = sched_thread_resume(t);
+    return prev < 0 ? 0u : (u64)(u32)prev;
 }
 
-/* Needed by WinRAR.exe and ssh: runtime thread suspension is not implemented. */
 u64 SuspendThread(u64 *a)
 {
     int self;
     Obj *o = thread_of(a[0], &self);
-    if (!o && !self) return 0xFFFFFFFF;
-    return 0;
+    if (!o && !self) return 0xFFFFFFFFu;
+    Thread *t = sched_thread_of(o, self);
+    if (!t) return fail_u32(ERROR_INVALID_HANDLE);
+    int prev = sched_thread_suspend(t);
+    if (prev < 0) return fail_u32(ERROR_SIGNAL_REFUSED);
+    return (u64)(u32)prev;
 }
 
-/* Needed by WinRAR.exe and ssh: user APC delivery is not implemented. */
-u64 QueueUserAPC(u64 *a)
+u64 QueueUserAPC(u64 *a)                           /* (pfnAPC, hThread, dwData) */
 {
+    u64 fn = a[0];
+    u64 h = a[1];
+    u64 arg = a[2];
     int self;
-    Obj *o = thread_of(a[1], &self);
+    Obj *o = thread_of(h, &self);
     if (!o && !self) return 0;
+    Thread *t = sched_thread_of(o, self);
+    if (!t) return fail(ERROR_INVALID_HANDLE);
+    if (!fn) return fail(ERROR_INVALID_PARAMETER);
+    if (t->apc_count >= ARRAY_LEN(t->apc_q)) {
+        static int s_apc_full_logged;
+        static u64 s_apc_full_tick;
+        static u32 s_apc_full_sup;
+        if (!s_apc_full_logged || g_ticks - s_apc_full_tick >= 5000u) {
+            kprintf("sync32: thread %u APC queue full (%u)%s\n", t->tid,
+                    (u32)ARRAY_LEN(t->apc_q),
+                    s_apc_full_sup ? " (rate-limited)" : "");
+            s_apc_full_logged = 1;
+            s_apc_full_tick = g_ticks;
+            s_apc_full_sup = 0;
+        } else {
+            s_apc_full_sup++;
+        }
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+    t->apc_q[t->apc_tail].fn = fn;
+    t->apc_q[t->apc_tail].arg = arg;
+    t->apc_tail = (u8)((t->apc_tail + 1u) & 31u);
+    t->apc_count++;
+    sched_wake_alertable(t);
     return 1;
 }
 
@@ -1055,12 +1149,6 @@ static i32 sched_prio_to_w32(int lv)
     if (lv <= 1)  return THREAD_PRIORITY_IDLE;
     if (lv >= 15) return THREAD_PRIORITY_TIME_CRITICAL;
     return lv - PRIO_NORMAL;
-}
-
-static Thread *sched_thread_of(Obj *o, int self)
-{
-    if (self) return g_thread;
-    return (o && !o->done) ? proc_thread_by_tid(o->tid) : NULL;
 }
 
 Thread *sync_thread_of(u64 h)

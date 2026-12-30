@@ -48,6 +48,8 @@ int  vfs_stream_read(const char *path, int (*cb)(void *ctx, const void *buf, u64
 int  vfs_search_file(const char *name, char *out);
 /* Append a directory to the current process's DLL search list (used for private SxS assemblies). */
 void vfs_add_dll_dir(const char *dir);
+/* Set per-process default DLL search directory mask (SetDefaultDllDirectories). */
+void vfs_set_default_dll_dirs(u32 flags);
 /* The program a command names: `name` or `name`.exe in the standard search order
    (or wherever its path says). Full path -> out[VFS_PATH]; 1 = found. */
 int  vfs_find_program(const char *name, char *out);

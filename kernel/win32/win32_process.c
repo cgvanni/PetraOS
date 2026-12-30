@@ -308,6 +308,8 @@ void win32_proc_exit(struct Process *p)
         page_free(p->w.env);
         p->w.env = NULL;
     }
+    secure_zero(p->w.mem_crypt_key, sizeof p->w.mem_crypt_key);
+    p->w.mem_crypt_key_init = 0;
 }
 
 /* ------------------------------------------------ user memory helpers */

@@ -214,6 +214,10 @@ u32   csprng_u32(void);
 u64   csprng_u64(void);
 void  csprng_stir(const void *data, usize len);
 int   csprng_selftest(void);
+void  csprng_chacha20_xor(const u8 key[32], const u8 nonce[12], u32 ctr, const u8 *in, u8 *out, usize len);
+void  csprng_sha256(const void *data, usize len, u8 out[32]);
+void  csprng_hmac_sha256(const u8 *key, usize klen, const u8 *msg, usize mlen, u8 out[32]);
+void  secure_zero(void *ptr, usize len);
 
 
 /* ------------------------------------------------------------------ */
@@ -412,6 +416,9 @@ extern u32 *g_fb;                   /* virtual address of pixel (0,0); valid aft
    4 GB while there is any, and are reachable only through their mapping. */
 void  mm_init(void);
 void  mm_init_cpu(void);            /* the per-CPU part: paging features, kernel address space */
+void  mm_set_kernel_exec(u64 phys, int exec); /* toggle RX vs RW+NX on one 4 KB low-4G page */
+int   mm_smep_enabled(void);        /* 1 if CR4.SMEP is enabled on this CPU */
+u64   mm_kernel_pte(u64 va);        /* leaf PTE bits for a kernel identity VA, or 0 */
 void *page_alloc(void);             /* one zeroed 4 KB page (identity address) or NULL */
 void  page_free(void *p);
 /* n physically contiguous pages (so also virtually contiguous in the
@@ -748,6 +755,14 @@ struct Thread {
     u64   last_hw_us;
     u32   last_hw_msg;
     u32   in_hw_input;              /* >0 while DispatchMessage is inside a local hw input handler */
+
+    u32   suspend_count;            /* SuspendThread/ResumeThread nesting count */
+    u8    suspend_pending;          /* cross-CPU suspend requested */
+    u8    alertable_wait;           /* 1 while blocked in an alertable Win32 wait */
+    u8    apc_head;
+    u8    apc_tail;
+    u8    apc_count;
+    struct { u64 fn; u64 arg; } apc_q[32];
 };
 
 /* perf.c -- the shell command "perf". The hooks are called only while g_perf_on is set. */
@@ -797,6 +812,10 @@ Thread *thread_create(const char *name, void (*fn)(void *), void *arg,
 Thread *thread_create_ex(const char *name, void (*fn)(void *), void *arg,
                          struct Process *p, u64 *as, int prio, int suspended);
 int     sched_resume(Thread *t);    /* 1 if t was suspended (it is runnable now) */
+int     sched_thread_suspend(Thread *t); /* increment suspend_count, park thread; returns previous count or -1 */
+int     sched_thread_resume(Thread *t);  /* decrement suspend_count, wake at 0; returns previous count or -1 */
+void    sched_check_suspend(void);  /* park g_thread if suspend_count > 0 (call before returning to ring 3) */
+void    sched_wake_alertable(Thread *t); /* wake t if currently blocked in an alertable wait */
 int     sched_count(struct Process *p);     /* living threads of p (all if NULL) */
 /* Set t's priority level (PRIO_*); its CPU reschedules if it was lowered. */
 void    sched_set_prio(Thread *t, int level);

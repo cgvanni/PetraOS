@@ -1199,6 +1199,10 @@ static void local_vector(const TrapFrame *tf, u64 v, int user)
             bkl_lock();
             boot_tick(user);
             if (user) {
+                if (g_thread && g_thread->proc) {
+                    g_thread->user_rsp = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rsp) : tf->rsp;
+                    g_thread->user_rip = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rip) : tf->rip;
+                }
                 sched_preempt();
                 proc_check_kill();
             }
@@ -1215,7 +1219,7 @@ static void local_vector(const TrapFrame *tf, u64 v, int user)
             return;
         }
         c->last_tick = now;
-        if (g_ticks >= c->slice_end)
+        if (g_ticks >= c->slice_end || (c->thread && c->thread->suspend_pending))
             c->need_resched = 1;
         if (!c->need_resched)
             return;
@@ -1226,8 +1230,12 @@ static void local_vector(const TrapFrame *tf, u64 v, int user)
     } else {
         return;                         /* spurious (no EOI) or unknown */
     }
-    /* Leaving ring 3: switch threads if due, die if the process is dying. */
+    /* Leaving ring 3: switch threads if due, park if suspended, die if dying. */
     bkl_lock();
+    if (g_thread && g_thread->proc) {
+        g_thread->user_rsp = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rsp) : tf->rsp;
+        g_thread->user_rip = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rip) : tf->rip;
+    }
     sched_preempt();
     proc_check_kill();
     bkl_unlock();
@@ -1353,6 +1361,10 @@ void trap_dispatch(TrapFrame *tf)
        still right. */
 resume:
     if (user) {
+        if (v != 0x80 && g_thread && g_thread->proc) {
+            g_thread->user_rsp = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rsp) : tf->rsp;
+            g_thread->user_rip = g_thread->wow64_as ? (WOW64_BASE + (u64)(u32)tf->rip) : tf->rip;
+        }
         sched_preempt();
         proc_check_kill();
     }

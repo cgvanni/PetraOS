@@ -2,6 +2,22 @@
 
 ## PetraOS 0.6.1-dev
 
+- Hardened kernel memory below 4 GB so kernel code is read-only and kernel data
+  cannot be executed, and turned on SMEP on CPUs that support it (including
+  across hot reloads).
+- Encrypted saved secrets and protected memory buffers using a per-installation
+  key that programs cannot read directly, while continuing to read older
+  unencrypted profiles from Brave and VS Code.
+- Added real Ctrl+C / Ctrl+Break handler support for console programs so apps
+  can catch interrupts and clean up before exiting, and wired `cmd.exe` to use
+  it instead of a kernel special case.
+- Added real thread suspension/resumption and alertable user-APC delivery.
+- Moved Windows security descriptor and access-list handling to real ring-3
+  implementations in both 64-bit and 32-bit `ntdll.dll`.
+- Enforced DLL search-directory restrictions and stopped reporting unapplied
+  process mitigation policies as enabled.
+- Added real 32-bit C++ `dynamic_cast`, `typeid`, and exception handling for
+  32-bit Windows programs.
 - Added logging of Win32 stub API calls (once per program and function in the boot log) and a `stubs` shell command to view them.
 
 ## PetraOS 0.6.0

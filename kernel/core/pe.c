@@ -70,11 +70,13 @@ static Module *pe_load_on_demand(const char *name)
 
 /* Built-in DLLs whose names the kernel does not implement are looked up in
    ntdll.dll: kernel32 (time, TLS, locks, PathCch), user32 (key and cursor
-   state, rectangles), shlwapi (paths, text) and usp10. */
+   state, rectangles), shlwapi (paths, text), usp10, and advapi32 (in-memory
+   security descriptors and ACLs). */
 int pe_ntdll_fallback(const char *dll)
 {
     return !kstricmp(dll, "kernel32.dll") || !kstricmp(dll, "user32.dll") ||
-           !kstricmp(dll, "shlwapi.dll") || !kstricmp(dll, "usp10.dll");
+           !kstricmp(dll, "shlwapi.dll") || !kstricmp(dll, "usp10.dll") ||
+           !kstricmp(dll, "advapi32.dll");
 }
 
 /* Stub-only graphics built-in DLLs that may be overridden by real Ring-3 PE DLLs

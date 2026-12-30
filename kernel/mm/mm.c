@@ -1,6 +1,7 @@
 /* mm.c -- physical page allocator and address spaces. */
 #include "kernel.h"
 #include "efi.h"
+#include "pe.h"
 
 #define ADDR_MASK 0x000FFFFFFFFFF000ull     /* physical address bits of an entry */
 #define ADDR_2M   0x000FFFFFFFE00000ull     /* physical address bits of a 2 MB page entry */
@@ -14,7 +15,11 @@
 #define MSR_EFER  0xC0000080
 #define MSR_PAT   0x277
 #define CR0_WP    (1ull << 16)
+#define CR4_SMEP  (1ull << 20)
 #define CR4_SMAP  (1ull << 21)
+#define KUSER_SHARED_VA 0x7FFE0000ull
+#define PE_DOS_MAGIC    0x5A4Du
+#define PE_NT_MAGIC     0x00004550u
 /* Committed user memory that has no page yet: an entry without PTE_P (the
    CPU ignores its other bits) that holds the page's protection (NP_KEEP)
    and one of two software bits. With PTE_PS it stands for a whole 2 MB
@@ -61,6 +66,7 @@ u8 *mm_kuser_shared(void) { return g_kuser_shared; }
 static u64  g_nx;                           /* PTE_NX if EFER.NXE is on, else 0 */
 static u64  g_wc;                           /* PTE bits for write-combining, 0 if no PAT */
 static u64  g_pge;                          /* PTE_G if CPUID reports PGE, else 0 */
+static int  g_smep;                         /* 1 if CPUID.07H:EBX[7] (SMEP) is supported */
 static int  g_gb_pages;                     /* 1 if CPU supports 1 GB pages (PDPE1GB) */
 static u64  s_mmio_next = MMIO_VIRT;        /* bump allocator cursor in PML4[509] */
 #define g_pml4 (this_cpu()->as)             /* this CPU's current address space */
@@ -489,6 +495,154 @@ static int range_ok(u64 va, u64 npages)
            npages <= (USER_MAX - va) / PAGE_SIZE;
 }
 
+/* Ensure the 2 MB PD entry covering va in g_kpml4 is backed by a 4 KB page
+   table, splitting a 2 MB large-page PDE if needed. Returns the PTE pointer
+   for va, or NULL if unmapped or out of memory. Sibling entries keep the
+   existing PDE attributes (such as PTE_G and g_nx) without PTE_PS. */
+static u64 *kernel_split_4k(u64 va)
+{
+    u64 *d = walk(g_kpml4, va, 2, 0);
+    if (!d || !(*d & PTE_P))
+        return NULL;
+    if (*d & PTE_PS) {
+        u64 x = *d;
+        u64 *pt = page_alloc();
+        if (!pt)
+            return NULL;
+        u64 base = x & ADDR_2M;
+        u64 fl = x & ~(ADDR_MASK | PTE_PS);
+        for (u64 k = 0; k < PAGES_2M; k++)
+            pt[k] = (base + k * PAGE_SIZE) | fl;
+        _WriteBarrier();
+        *d = (u64)pt | PTE_P | PTE_W;
+    }
+    return pt_entry(*d, va);
+}
+
+/* Apply W^X 4 KB page permissions to the running kernel PE32+ image in both
+   the 0..4 GB identity map (no PTE_G) and DMAP_BASE + 0..4 GB (with g_pge,
+   used by WoW64 trap and syscall stubs while CR3 = wow64_as). */
+static void mm_protect_kernel_image(void)
+{
+    u64 base = g_boot.kernel_base;
+    u64 sz = g_boot.kernel_size;
+    if (!base || (base & (PAGE_SIZE - 1)) || sz < 0x40 || base > LOW_END || sz > LOW_END - base)
+        panic("mm: invalid kernel image bounds");
+
+    const u8 *img = (const u8 *)base;
+    u16 dos_magic = (u16)((u16)img[0] | ((u16)img[1] << 8));
+    if (dos_magic != PE_DOS_MAGIC)
+        panic("mm: invalid kernel DOS header");
+
+    u64 e_lfanew = (u64)(*(const u32 *)(img + 0x3C));
+    if (e_lfanew > sz || sz - e_lfanew < 4ull + (u64)IMAGE_SIZEOF_FILE_HEADER)
+        panic("mm: invalid kernel PE header offset");
+    if (*(const u32 *)(img + e_lfanew) != PE_NT_MAGIC)
+        panic("mm: invalid kernel PE signature");
+
+    const FileHdr *fh = (const FileHdr *)(img + e_lfanew + 4);
+    u64 nsec = fh->NumberOfSections;
+    u64 opt_sz = fh->SizeOfOptionalHeader;
+    u64 hdr_end = e_lfanew + 4ull + (u64)IMAGE_SIZEOF_FILE_HEADER;
+    if (opt_sz < (u64)OPT64_FIXED || opt_sz > sz - hdr_end)
+        panic("mm: invalid kernel PE optional header size");
+    if (*(const u16 *)(img + hdr_end) != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        panic("mm: kernel image is not PE32+");
+    u64 sec_off = hdr_end + opt_sz;
+    if (!nsec || nsec > 64 || nsec > (sz - sec_off) / (u64)IMAGE_SIZEOF_SECTION_HEADER)
+        panic("mm: invalid kernel PE section table");
+
+    const SecHdr *secs = (const SecHdr *)(img + sec_off);
+    u64 img_end = (sz + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+
+    for (u64 off = 0; off < img_end; off += PAGE_SIZE) {
+        u64 page_lo = off;
+        u64 page_hi = off + PAGE_SIZE;
+        int has_exec = 0, has_write = 0;
+
+        for (u64 i = 0; i < nsec; i++) {
+            u64 sec_lo = secs[i].VirtualAddress;
+            u64 span = secs[i].VirtualSize;
+            if (secs[i].SizeOfRawData > span)
+                span = secs[i].SizeOfRawData;
+            if (!span || sec_lo >= img_end)
+                continue;
+            u64 sec_hi = span > img_end - sec_lo ? img_end : sec_lo + span;
+            if (page_lo < sec_hi && page_hi > sec_lo) {
+                if (secs[i].Characteristics & IMAGE_SCN_MEM_WRITE)
+                    has_write = 1;
+                if (secs[i].Characteristics & IMAGE_SCN_MEM_EXECUTE)
+                    has_exec = 1;
+            }
+        }
+
+        /* Never map a page writable and executable at the same time. */
+        u64 flags;
+        if (has_write)
+            flags = PTE_P | PTE_W | g_nx;
+        else if (has_exec)
+            flags = PTE_P;
+        else
+            flags = PTE_P | g_nx;
+
+        u64 phys = base + off;
+        if (phys != KUSER_SHARED_VA) {
+            u64 *id_pte = kernel_split_4k(phys);
+            if (!id_pte)
+                panic("mm: out of memory protecting kernel identity map");
+            *id_pte = phys | flags;
+        }
+        u64 *dm_pte = kernel_split_4k(DMAP_BASE + phys);
+        if (!dm_pte)
+            panic("mm: out of memory protecting kernel direct map");
+        *dm_pte = phys | flags | g_pge;
+    }
+}
+
+void mm_set_kernel_exec(u64 phys, int exec)
+{
+    if ((phys & (PAGE_SIZE - 1)) || phys >= LOW_END || phys == KUSER_SHARED_VA)
+        return;
+    u64 *pte = kernel_split_4k(phys);
+    if (!pte)
+        return;
+    *pte = phys | (exec ? PTE_P : (PTE_P | PTE_W | g_nx));
+    __invlpg((void *)phys);
+    if (cpu_count() > 1)
+        cpu_tlb_shootdown(NULL);
+}
+
+int mm_smep_enabled(void)
+{
+    return (__readcr4() & CR4_SMEP) != 0;
+}
+
+u64 mm_kernel_pte(u64 va)
+{
+    if (!g_kpml4)
+        return 0;
+    u64 e = g_kpml4[(va >> 39) & 511];
+    if (!(e & PTE_P))
+        return 0;
+    u64 *t = (u64 *)(e & ADDR_MASK);
+    e = t[(va >> 30) & 511];
+    if (!(e & PTE_P))
+        return 0;
+    if (e & PTE_PS)
+        return e;
+    t = (u64 *)(e & ADDR_MASK);
+    e = t[(va >> 21) & 511];
+    if (!(e & PTE_P))
+        return 0;
+    if (e & PTE_PS)
+        return e;
+    t = (u64 *)(e & ADDR_MASK);
+    e = t[(va >> 12) & 511];
+    if (!(e & PTE_P))
+        return 0;
+    return e;
+}
+
 void mm_init(void)
 {
     u64 top = 0, need, at = 0;
@@ -569,13 +723,20 @@ void mm_init(void)
         g_wc = PTE_PWT;
     if (r[3] & (1 << 13))                   /* EDX bit 13: PGE */
         g_pge = PTE_G;
+    __cpuid(r, 0);
+    if ((u32)r[0] >= 7u) {
+        __cpuidex(r, 7, 0);
+        if ((u32)r[1] & (1u << 7))          /* EBX bit 7: SMEP */
+            g_smep = 1;
+    }
 
     /* PML4[0] -> PDPT; PDPT[0..3] -> PDs of 2 MB supervisor pages = identity
-       0..4 GB. PML4[0] carries U|W because PDPT[4..511] (4..512 GB) is user
-       space; the kernel PDPT entries lack U, which keeps 0..4 GB supervisor.
-       Do NOT set PTE_G on 0..4 GB: WoW64 shadow CR3 maps 32-bit user space at
-       0..4 GB, and CR3 writes never flush global TLB entries! Upper-half
-       DMAP_BASE and FB_VIRT remain global (PTE_G). */
+       0..4 GB (RW + NX by default; mm_protect_kernel_image() sets RX/RO on
+       kernel image pages). PML4[0] carries U|W because PDPT[4..511] (4..512 GB)
+       is user space; the kernel PDPT entries lack U, which keeps 0..4 GB
+       supervisor. Do not set PTE_G on 0..4 GB: WoW64 shadow CR3 maps 32-bit
+       user space at 0..4 GB, and CR3 writes never flush global TLB entries.
+       Upper-half DMAP_BASE and FB_VIRT remain global (PTE_G). */
     g_kpml4 = page_alloc();
     g_kpdpt = page_alloc();
     g_kpml4[0] = (u64)g_kpdpt | USER_TBL;
@@ -583,21 +744,21 @@ void mm_init(void)
         u64 *pd = page_alloc();
         g_kpdpt[i] = (u64)pd | PTE_P | PTE_W;
         for (u64 j = 0; j < 512; j++)
-            pd[j] = (i * 512 + j) * PAGE_2M | PTE_P | PTE_W | PTE_PS;
+            pd[j] = (i * 512 + j) * PAGE_2M | PTE_P | PTE_W | PTE_PS | g_nx;
     }
 
     /* Map Windows KUSER_SHARED_DATA read-only at 0x7FFE0000 (shared across all
        address spaces). Split only PDPT[1] -> PD[511] (0x7FE00000..0x7FFFFFFF)
        into 4 KB pages and set PTE_U only along the path to PT[480], keeping
        the remaining 511 pages in that 2 MB block and all other 0..4 GB
-       identity pages strictly supervisor-only. */
+       identity pages strictly supervisor-only and non-executable. */
     g_kuser_shared = page_alloc();
     if (g_kuser_shared) {
         u64 *pd1 = (u64 *)(g_kpdpt[1] & ADDR_MASK);
         u64 *pt  = page_alloc();
         if (pt) {
             for (u64 k = 0; k < 512; k++)
-                pt[k] = (0x7FE00000ull + k * PAGE_SIZE) | PTE_P | PTE_W;
+                pt[k] = (0x7FE00000ull + k * PAGE_SIZE) | PTE_P | PTE_W | g_nx;
             pt[480] = (u64)g_kuser_shared | PTE_P | PTE_U | g_nx;
             pd1[511] = (u64)pt | PTE_P | PTE_W | PTE_U;
             g_kpdpt[1] |= PTE_U;
@@ -641,28 +802,30 @@ void mm_init(void)
     /* The upper half of every address space is the kernel's and is the same
        in all of them: as_create() copies PML4[256..511], so every entry
        used there must exist from now on.
-       Direct map of 0..4 GB (executable supervisor global pages for WoW64
-       trampoline/IDT/GDT/TSS/kstacks while CR3=wow64_as), plus RAM above 4 GB. */
+       Direct map of 0..4 GB (RW + NX global pages by default;
+       mm_protect_kernel_image() maps kernel .text RX so WoW64 trap/syscall
+       entries execute safely while CR3 = wow64_as), plus RAM above 4 GB. */
     for (u64 i = 0; i < 4; i++) {
         u64 *pd = page_alloc();
         *walk(g_kpml4, DMAP_BASE + i * PAGE_1G, 1, PTE_P | PTE_W) = (u64)pd | PTE_P | PTE_W;
         for (u64 j = 0; j < 512; j++)
-            pd[j] = (i * 512 + j) * PAGE_2M | PTE_P | PTE_W | PTE_PS | g_pge;
+            pd[j] = (i * 512 + j) * PAGE_2M | PTE_P | PTE_W | PTE_PS | g_nx | g_pge;
     }
     for (u64 phys = LOW_END; phys < top; phys += gb_pages ? PAGE_1G : PAGE_2M)
         *walk(g_kpml4, DMAP_BASE + phys, gb_pages ? 1 : 2, PTE_P | PTE_W) = phys | PTE_P | PTE_W | PTE_PS | g_nx | g_pge;
     walk(g_kpml4, MMIO_VIRT, 1, PTE_P | PTE_W);     /* PML4[509] and its table, filled by mmio_map */
     g_kpml4_cr3 = (u64)g_kpml4;
 
-    /* Framebuffer at FB_VIRT (PML4[510]), supervisor 2 MB pages. */
+    /* Framebuffer at FB_VIRT (PML4[510]), supervisor 2 MB non-executable pages. */
     if (g_boot.fb_base) {
         u64 phys = g_boot.fb_base & ~(PAGE_2M - 1);
         u64 end = g_boot.fb_base + (u64)g_boot.fb_pitch * g_boot.fb_height * 4;
         for (u64 off = 0; phys + off < end; off += PAGE_2M)
-            *walk(g_kpml4, FB_VIRT + off, 2, PTE_P | PTE_W) = (phys + off) | PTE_P | PTE_W | PTE_PS | g_wc | g_pge;
+            *walk(g_kpml4, FB_VIRT + off, 2, PTE_P | PTE_W) = (phys + off) | PTE_P | PTE_W | PTE_PS | g_wc | g_nx | g_pge;
         g_fb = (u32 *)(FB_VIRT + (g_boot.fb_base & (PAGE_2M - 1)));
     }
 
+    mm_protect_kernel_image();
     mm_init_cpu();
 }
 
@@ -675,14 +838,16 @@ void mm_init_cpu(void)
         __writemsr(MSR_PAT, (__readmsr(MSR_PAT) & ~0xFF00ull) | 0x0100);
     __writecr0(__readcr0() | CR0_WP);
     /* SMAP off so the kernel may touch user pages. Turning PGE off around the
-       CR3 load flushes any global TLB entries the firmware left, then PGE is
-       enabled for the permanent kernel mappings. */
+       CR3 load flushes any global TLB entries the firmware left, then PGE and
+       SMEP are enabled once g_kpml4 is active. */
     u64 cr4 = __readcr4() & ~CR4_SMAP;
     __writecr4(cr4 & ~CR4_PGE);
     g_pml4 = g_kpml4;
     __writecr3((u64)g_kpml4);
     if (g_pge)
         cr4 |= CR4_PGE;
+    if (g_smep)
+        cr4 |= CR4_SMEP;
     __writecr4(cr4);
 }
 
@@ -1937,9 +2102,9 @@ static u32 large_selftest(u64 *as)
     /* Global pages: CR4.PGE and upper-half DMAP PTE_G set when supported;
        0..4 GB identity and user mappings are never global (WoW64 shares 0..4 GB VA). */
     if (g_pge) {
-        u64 *dm = walk(g_kpml4, DMAP_BASE, 2, 0);
-        u64 *kpd = (u64 *)(g_kpdpt[0] & ADDR_MASK);
-        if (!(__readcr4() & CR4_PGE) || !dm || !(*dm & PTE_G) || (kpd[0] & PTE_G) || (d && (*d & PTE_G)))
+        u64 dm_pte = mm_kernel_pte(DMAP_BASE);
+        u64 id_pte = mm_kernel_pte(0);
+        if (!(__readcr4() & CR4_PGE) || !(dm_pte & PTE_G) || (id_pte & PTE_G) || (d && (*d & PTE_G)))
             fail |= (1u << 19);
     }
     for (u64 i = 0; i < n * (PAGE_SIZE / 8); i++)
@@ -2122,9 +2287,99 @@ static u32 lazy_selftest(u64 *as)
     return fail;
 }
 
+/* Verify kernel W^X page permissions below 4 GB and in DMAP_BASE, SMEP
+   enablement, KUSER_SHARED_DATA protection, FB_VIRT NX, and mm_set_kernel_exec. */
+static __declspec(align(4096)) u8 s_wx_test_page[PAGE_SIZE];
+
+static u32 wx_smep_selftest(void)
+{
+    const u64 perm_mask = PTE_P | PTE_W | PTE_U | PTE_NX;
+    const u64 ro_nx = PTE_P | g_nx;
+    const u64 rw_nx = PTE_P | PTE_W | g_nx;
+    u32 fail = 0;
+
+    u64 text_va = ((u64)(usize)&mm_init) & ~(PAGE_SIZE - 1);
+    u64 data_va = ((u64)(usize)&g_kpml4_cr3) & ~(PAGE_SIZE - 1);
+    u64 ro_va   = ((u64)(usize)&g_kexec_hdr) & ~(PAGE_SIZE - 1);
+    u64 hdr_va  = g_boot.kernel_base;
+
+    u64 t_id = mm_kernel_pte(text_va), t_dm = mm_kernel_pte(DMAP_BASE + text_va);
+    if ((t_id & (perm_mask | PTE_PS | PTE_G)) != PTE_P ||
+        (t_dm & (perm_mask | PTE_PS | PTE_G)) != (PTE_P | g_pge))
+        fail |= 1u;
+
+    u64 d_id = mm_kernel_pte(data_va), d_dm = mm_kernel_pte(DMAP_BASE + data_va);
+    if ((d_id & (perm_mask | PTE_PS | PTE_G)) != rw_nx ||
+        (d_dm & (perm_mask | PTE_PS | PTE_G)) != (rw_nx | g_pge))
+        fail |= 2u;
+
+    u64 r_id = mm_kernel_pte(ro_va), r_dm = mm_kernel_pte(DMAP_BASE + ro_va);
+    if ((r_id & (perm_mask | PTE_PS | PTE_G)) != ro_nx ||
+        (r_dm & (perm_mask | PTE_PS | PTE_G)) != (ro_nx | g_pge))
+        fail |= 4u;
+
+    u64 h_id = mm_kernel_pte(hdr_va), h_dm = mm_kernel_pte(DMAP_BASE + hdr_va);
+    if ((h_id & (perm_mask | PTE_PS | PTE_G)) != ro_nx ||
+        (h_dm & (perm_mask | PTE_PS | PTE_G)) != (ro_nx | g_pge))
+        fail |= 8u;
+
+    if (g_kuser_shared) {
+        u64 ku = mm_kernel_pte(KUSER_SHARED_VA);
+        u64 sib_va = KUSER_SHARED_VA + PAGE_SIZE;
+        u64 sib = mm_kernel_pte(sib_va);
+        int sib_in_img = sib_va >= g_boot.kernel_base &&
+                         sib_va - g_boot.kernel_base < g_boot.kernel_size;
+        if ((ku & (perm_mask | PTE_PS)) != (PTE_P | PTE_U | g_nx) ||
+            (sib & PTE_U) || (!sib_in_img && (sib & (perm_mask | PTE_PS)) != rw_nx))
+            fail |= 16u;
+        mm_set_kernel_exec(KUSER_SHARED_VA, 1);
+        if (mm_kernel_pte(KUSER_SHARED_VA) != ku)
+            fail |= 16u;
+    }
+
+    if (g_boot.fb_base) {
+        u64 fb = mm_kernel_pte(FB_VIRT);
+        if ((fb & (perm_mask | PTE_G)) != (rw_nx | g_pge))
+            fail |= 32u;
+    }
+
+    if (mm_smep_enabled() != g_smep || (g_smep && !(__readcr4() & CR4_SMEP)))
+        fail |= 64u;
+
+    if (mm_kernel_pte(USER_MIN) != 0)
+        fail |= 128u;
+
+    void *pg = page_alloc();
+    if (!pg) {
+        fail |= 256u;
+    } else {
+        u64 pva = (u64)(usize)pg;
+        if ((mm_kernel_pte(pva) & perm_mask) != rw_nx ||
+            (mm_kernel_pte(DMAP_BASE + pva) & (perm_mask | PTE_G)) != (rw_nx | g_pge))
+            fail |= 256u;
+        page_free(pg);
+    }
+
+    /* Toggle an already-split .bss page RW+NX -> RX -> RW+NX without splitting a new 2 MB PDE. */
+    u64 tva = (u64)(usize)s_wx_test_page;
+    u64 f_before = mm_free_pages();
+    if ((mm_kernel_pte(tva) & (perm_mask | PTE_PS | PTE_G)) != rw_nx)
+        fail |= 256u;
+    mm_set_kernel_exec(tva, 1);
+    if ((mm_kernel_pte(tva) & (perm_mask | PTE_PS | PTE_G)) != PTE_P)
+        fail |= 512u;
+    mm_set_kernel_exec(tva, 0);
+    if ((mm_kernel_pte(tva) & (perm_mask | PTE_PS | PTE_G)) != rw_nx)
+        fail |= 1024u;
+    if (mm_free_pages() != f_before)
+        fail |= 2048u;
+    return fail;
+}
+
 int mm_selftest(void)
 {
     u64 free0 = mm_free_pages();
+    u32 wx = wx_smep_selftest();
     int fail = 0;
     u32 more = lib_selftest();
 
@@ -2218,7 +2473,7 @@ int mm_selftest(void)
     /* 5. committed pages without memory, file views read on first use; one
        of each left across as_destroy, which gives back the charge */
     u64 charged0 = g_charged;
-    u32 lazy = lazy_selftest(as);
+    u32 lazy = lazy_selftest(as) | (wx << 18);
     if (!vm_commit(USER_MIN + 3 * PAGE_1G, PAGES_2M + 3, PTE_W) ||
         !vm_map_lazy(USER_MIN + 4 * PAGE_1G, PAGE_SIZE, 0, test_fill, NULL, 0))
         lazy |= 1u << 30;

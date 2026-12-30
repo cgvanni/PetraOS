@@ -1,9 +1,9 @@
-# For new code. Existing files are not reformatted.
+# For new code and for functions you change. Do not reformat whole existing files.
 BasedOnStyle: LLVM
 IndentWidth: 4
-ColumnLimit: 120
+ColumnLimit: 100
 BreakBeforeBraces: Linux
 AllowShortFunctionsOnASingleLine: All
-AllowShortIfStatementsOnASingleLine: WithoutElse
-AllowShortLoopsOnASingleLine: true
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
 SortIncludes: Never

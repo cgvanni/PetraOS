@@ -2733,10 +2733,12 @@ static void test_pipe_net_gui_regressions(void)
 
 static void test_stub_logging(void)
 {
-    /* Call a shared stub (stub_one), a named placeholder (CreateJobObjectW),
-       and real non-stub functions twice each so the harness can verify dmesg
-       records exactly one stub line per (program, function) and zero false
-       positives from folded non-stubs. */
+    /* Call a shared stub (stub_one via RevertToSelf), a named placeholder
+       (CreateJobObjectW), and real non-stub functions twice each so the
+       harness can verify dmesg records exactly one stub line per (program,
+       function) and zero false positives from real implementations. */
+    (void)RevertToSelf();
+    (void)RevertToSelf();
     BYTE sd[64];
     InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
     InitializeSecurityDescriptor(sd, SECURITY_DESCRIPTOR_REVISION);
