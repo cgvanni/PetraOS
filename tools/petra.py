@@ -3,6 +3,7 @@
 
   petra setup                check the tools and fetch the packages of third_party/
   petra build [target ...]   build everything, or only the named programs ("kernel" is the kernel)
+  petra check [options]      run static source checks (--all, --self-test, --update-baseline, --accept-baseline)
   petra run [QEMU options]   start PetraOS in QEMU
   petra test [options]       run the checks; petra test --help lists the options
   petra usb <drive>          check the boot files and copy them to a FAT32 USB stick
@@ -22,7 +23,7 @@ Folders:
 """
 import hashlib, json, os, re, shutil, subprocess, sys, time
 
-import dev_client, fetch, ninja_gen, targets
+import check_rules, dev_client, fetch, ninja_gen, targets
 
 ROOT = ninja_gen.ROOT
 BUILD = ninja_gen.BUILD
@@ -247,7 +248,19 @@ def cmd_setup(args):
     return 0 if ok and not failed else 1
 
 
+def cmd_check(args):
+    return check_rules.main(args)
+
+
 def cmd_build(args):
+    errors, warnings = check_rules.run_checks()
+    for w in warnings:
+        print("WARNING: " + w)
+    if errors:
+        for e in errors:
+            print("ERROR: " + e)
+        print("\nBuild FAILED (%d source check error(s))" % len(errors))
+        return 1
     vs = ninja_gen.find_visual_studio()
     ninja = ninja_gen.find_ninja(vs)
     if not vs or not ninja:
@@ -559,7 +572,7 @@ def cmd_help(args):
     return 0
 
 
-COMMANDS = {"setup": cmd_setup, "build": cmd_build, "run": cmd_run, "test": cmd_test,
+COMMANDS = {"setup": cmd_setup, "build": cmd_build, "check": cmd_check, "run": cmd_run, "test": cmd_test,
             "usb": cmd_usb, "usb-img": cmd_usb_img, "system-img": cmd_system_img,
             "release": cmd_release,
             "ping": cmd_ping, "push": cmd_push, "pull": cmd_pull, "exec": cmd_exec,
@@ -580,7 +593,7 @@ def main():
     if name not in COMMANDS:
         fail('unknown command "%s"; petra help lists the commands' % name)
     load_settings()
-    sys.stdout.reconfigure(line_buffering=True)
+    sys.stdout.reconfigure(line_buffering=True, errors="backslashreplace")
     code = 1
     try:
         code = COMMANDS[name](sys.argv[2:])

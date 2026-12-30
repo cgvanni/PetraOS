@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Headless end-to-end test: run the RDNA 2 shader simulator, boot PetraOS in
-QEMU, drive the shell over the serial port (a local TCP socket) and check what
-the Windows programs print; then drive the desktop with real (emulated PS/2)
-key presses and mouse movement through the QEMU monitor, checking what the GUI
-programs report and what the window manager says about its windows.
+"""Headless end-to-end test: run static source checks (tools/check_rules.py) and
+the RDNA 2 shader simulator, boot PetraOS in QEMU, drive the shell over the
+serial port (a local TCP socket) and check what the Windows programs print;
+then drive the desktop with real (emulated PS/2) key presses and mouse movement
+through the QEMU monitor, checking what the GUI programs report and what the
+window manager says about its windows.
 
 The machine is 4 CPUs of QEMU's "max" model (AVX2), 1 GB of RAM, an NVMe disk
 with a fresh 6 GB exFAT volume (a sparse file, build\\test-disk.img) holding a
@@ -15,8 +16,9 @@ the NTFS image SHA-256 is verified untouched.
     python tests/suite/test.py            run all tests
     python tests/suite/test.py -v         also echo the whole serial transcript
     python tests/suite/test.py --only TEXT [TEXT ...]
-                                    only the console checks whose command contains a TEXT, and the
-                                    desktop checks of that name (see GUI_PARTS; "desktop" is all)
+                                    only the console checks whose command contains a TEXT,
+                                    host checks ("check_rules", "shaders"), and the desktop
+                                    checks of that name (see GUI_PARTS; "desktop" is all)
     python tests/suite/test.py --shots d  save PNG screenshots of the desktop into directory d
     python tests/suite/test.py --no-gui   console tests only
     python tests/suite/test.py --no-ntfs  skip the synthetic read-only NTFS (W:) disk
@@ -67,6 +69,27 @@ def run_shader_checks():
     return passed, failures
 
 
+def run_rule_checks():
+    """Run tools/check_rules.py self-tests and repository checks."""
+    checker = os.path.join(ROOT, "tools", "check_rules.py")
+    passed = 0
+    failures = []
+    if not os.path.exists(checker):
+        print("FAIL source rule checker missing (tools/check_rules.py)")
+        return 0, ["tools/check_rules.py missing"]
+    for label, flag in (("source rule checker self-test (tools/check_rules.py --self-test)", ["--self-test"]),
+                        ("source rule checks (tools/check_rules.py)", [])):
+        res = subprocess.run([sys.executable, checker] + flag, capture_output=True, text=True)
+        ok = res.returncode == 0
+        print(f"{'ok  ' if ok else 'FAIL'} {label}")
+        if ok:
+            passed += 1
+        else:
+            failures.append(label)
+            print("     | " + (res.stdout + res.stderr).strip().replace("\n", "\n     | "))
+    return passed, failures
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-v", "--verbose", action="store_true")
@@ -97,6 +120,7 @@ def main():
     if only:
         args.no_shaders = args.no_shaders or not any(t in "shaders rdna2_asm" for t in only)
         args.no_gui = args.no_gui or not (gui_parts or "desktop" in only)
+    run_rules = (not only) or any(t in ("rules", "check_rules") for t in only)
     if not args.bigmem:
         m = re.fullmatch(r"(\d+)([MG]?)", args.mem.upper())
         args.bigmem = max(16, int(m.group(1)) * (1024 if m.group(2) == "G" else 1) // 4) if m else 64
@@ -115,6 +139,11 @@ def main():
     passed = 0
     failures = []
     skipped = 0
+
+    if run_rules:
+        rp, rf = run_rule_checks()
+        passed += rp
+        failures += rf
 
     if not args.no_shaders:
         sp, sf = run_shader_checks()
@@ -268,7 +297,7 @@ def main():
         if only:
             tests = [t for t in tests if any(o in t[0].lower() for o in only)]
             run_dev = bool(host and dev_fwd_port and any(o in "dev" or o in "kexec" for o in only))
-            if not tests and args.no_gui and args.no_shaders and not run_dev:
+            if not tests and args.no_gui and args.no_shaders and not run_dev and not run_rules:
                 print("FAIL --only: no check matches " + ", ".join(args.only))
                 failures.append("--only")
 
