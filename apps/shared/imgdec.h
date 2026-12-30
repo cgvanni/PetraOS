@@ -114,20 +114,20 @@ static const char *bmp_decode(const U8 *d, size_t n, Image *im)
     const char *e;
     U8 *idx = NULL;
 
-    if (n < 26) return "the file is cut short";
-    off = rd32le(d + 10);
-    hs = rd32le(d + 14);
-    if (hs == 12) {
-        w = (int)rd16le(d + 18);
-        h = (int)rd16le(d + 20);
-        bpp = (int)rd16le(d + 24);
+    if (n < sizeof(BITMAPFILEHEADER) + sizeof(BITMAPCOREHEADER)) return "the file is cut short";
+    off = rd32le(d + FIELD_OFFSET(BITMAPFILEHEADER, bfOffBits));
+    hs = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biSize));
+    if (hs == (U32)sizeof(BITMAPCOREHEADER)) {
+        w = (int)rd16le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPCOREHEADER, bcWidth));
+        h = (int)rd16le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPCOREHEADER, bcHeight));
+        bpp = (int)rd16le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPCOREHEADER, bcBitCount));
         palsz = 3;
-    } else if (hs >= 40 && hs <= 124 && n >= 54) {
-        w = (int)rd32le(d + 18);
-        h = (int)rd32le(d + 22);
-        bpp = (int)rd16le(d + 28);
-        comp = rd32le(d + 30);
-        ncol = rd32le(d + 46);
+    } else if (hs >= (U32)sizeof(BITMAPINFOHEADER) && hs <= (U32)sizeof(BITMAPV5HEADER) && n >= sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER)) {
+        w = (int)rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biWidth));
+        h = (int)rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biHeight));
+        bpp = (int)rd16le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biBitCount));
+        comp = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biCompression));
+        ncol = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPINFOHEADER, biClrUsed));
     } else {
         return "this kind of BMP header is not supported";
     }
@@ -136,20 +136,20 @@ static const char *bmp_decode(const U8 *d, size_t n, Image *im)
         flip = 0;
     }
     if (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) return "unsupported number of bits per pixel";
-    if (comp == 1 ? bpp != 8 : comp == 2 ? bpp != 4 : (comp == 3 || comp == 6) ? (bpp != 16 && bpp != 32) : comp != 0)
+    if (comp == BI_RLE8 ? bpp != 8 : comp == BI_RLE4 ? bpp != 4 : (comp == BI_BITFIELDS || comp == 6) ? (bpp != 16 && bpp != 32) : comp != 0)
         return "this kind of BMP compression is not supported";
     if ((e = img_new(im, w, h)) != NULL) return e;
     im->fmt = "BMP";
     im->bits = bpp;
 
     palp = d + 14 + hs;
-    if (comp == 3 || comp == 6) {
+    if (comp == BI_BITFIELDS || comp == 6) {
         if (n < 70) return "the file is cut short";
-        mr = rd32le(d + 54);
-        mg = rd32le(d + 58);
-        mb = rd32le(d + 62);
-        if (comp == 6 || hs >= 56) ma = rd32le(d + 66);
-        if (hs == 40) palp += comp == 6 ? 16 : 12;
+        mr = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPV4HEADER, bV4RedMask));
+        mg = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPV4HEADER, bV4GreenMask));
+        mb = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPV4HEADER, bV4BlueMask));
+        if (comp == 6 || hs >= 56) ma = rd32le(d + sizeof(BITMAPFILEHEADER) + FIELD_OFFSET(BITMAPV4HEADER, bV4AlphaMask));
+        if (hs == (U32)sizeof(BITMAPINFOHEADER)) palp += comp == 6 ? 16 : 12;
     } else if (bpp == 16) {
         mr = 0x7C00; mg = 0x03E0; mb = 0x001F;
     } else if (bpp == 32) {
@@ -163,7 +163,7 @@ static const char *bmp_decode(const U8 *d, size_t n, Image *im)
     }
     if (off >= n) return "the file is cut short";
 
-    if (comp == 1 || comp == 2) {
+    if (comp == BI_RLE8 || comp == BI_RLE4) {
         idx = (U8 *)img_alloc((size_t)w * h);
         if (!idx) return "not enough memory for the picture";
         bmp_rle(d + off, d + n, bpp, idx, w, h);

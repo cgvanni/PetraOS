@@ -14,6 +14,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -453,7 +454,7 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
             }
         }
 
-        if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && loc[0]) {
+        if ((status == HTTP_STATUS_MOVED || status == HTTP_STATUS_REDIRECT || status == HTTP_STATUS_REDIRECT_METHOD || status == HTTP_STATUS_REDIRECT_KEEP_VERB || status == HTTP_STATUS_PERMANENT_REDIRECT) && loc[0]) {
             hs_close(&hs);
             if (hop == MAX_REDIRECTS) {
                 snprintf(err, err_cap, "too many redirects");
@@ -473,7 +474,7 @@ static int http_get(const char *start_url, const char *accept_hdr, uint64_t max_
             continue;
         }
 
-        if (status != 200) {
+        if (status != HTTP_STATUS_OK) {
             hs_close(&hs);
             snprintf(err, err_cap, "server returned HTTP %d", status);
             return -1;

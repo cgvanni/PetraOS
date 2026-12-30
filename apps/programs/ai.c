@@ -38,6 +38,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -260,10 +261,10 @@ static int json_get_str(const char *json, const char *key, char *out, size_t cap
                 unsigned v = 0;
                 if (parse_hex4(p + 1, &v)) {
                     p += 4;
-                    if (v >= 0xD800 && v < 0xDC00 && p[1] == '\\' && p[2] == 'u') {
+                    if (v >= HIGH_SURROGATE_START && v < LOW_SURROGATE_START && p[1] == '\\' && p[2] == 'u') {
                         unsigned w = 0;
-                        if (parse_hex4(p + 3, &w) && w >= 0xDC00 && w < 0xE000) {
-                            v = 0x10000 + ((v - 0xD800) << 10) + (w - 0xDC00);
+                        if (parse_hex4(p + 3, &w) && w >= LOW_SURROGATE_START && w < LOW_SURROGATE_END + 1) {
+                            v = 0x10000 + ((v - HIGH_SURROGATE_START) << 10) + (w - LOW_SURROGATE_START);
                             p += 6;
                         }
                     }
@@ -615,11 +616,11 @@ static int parse_url(const char *url, int *is_https, char *host, size_t hcap, in
     const char *p = url;
     if (_strnicmp(p, "https://", 8) == 0) {
         *is_https = 1;
-        *port = 443;
+        *port = INTERNET_DEFAULT_HTTPS_PORT;
         p += 8;
     } else if (_strnicmp(p, "http://", 7) == 0) {
         *is_https = 0;
-        *port = 80;
+        *port = INTERNET_DEFAULT_HTTP_PORT;
         p += 7;
     } else {
         return 0;
@@ -1109,8 +1110,8 @@ static int cloud_read_response(HANDLE client_pipe, NetStream *ns, const char *pr
     if (status < 200 || status >= 300) {
         char ebuf[160];
         snprintf(ebuf, sizeof ebuf, "cloud provider HTTP status %d%s", status,
-                 status == 401 || status == 403 ? ": the API key was not accepted" :
-                 status == 404 ? ": the provider does not know this model" :
+                 status == HTTP_STATUS_DENIED || status == HTTP_STATUS_FORBIDDEN ? ": the API key was not accepted" :
+                 status == HTTP_STATUS_NOT_FOUND ? ": the provider does not know this model" :
                  status == 429 ? ": too many requests, or no credit left" : "");
         pipe_send_error(client_pipe, ebuf);
         return 0;
@@ -1165,7 +1166,7 @@ static int run_cloud_request(HANDLE client_pipe, const AiConfig *cfg, const char
                              const char *sys_prompt, int max_tokens, const char *msgs, size_t mlen)
 {
     char url[640], host[256], path[384], err[320] = "", hdr[1536];
-    int is_https = 1, port = 443, blen = 0, result = 0;
+    int is_https = 1, port = INTERNET_DEFAULT_HTTPS_PORT, blen = 0, result = 0;
     int is_http = (_stricmp(cfg->provider, "http") == 0);
     int is_gemini = (_stricmp(cfg->provider, "gemini") == 0);
     int is_anthropic = (_stricmp(cfg->provider, "anthropic") == 0);

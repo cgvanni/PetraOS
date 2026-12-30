@@ -85,7 +85,7 @@ public:
         bool mono = is_mono_family(faceName);
         bool italic = (descr.style == litehtml::font_style_italic);
         int ttf_face = bfont_select_face(faceName, descr.weight, italic ? 1 : 0);
-        const CachedFont *cf = font_cache_get(px, descr.weight >= 600, italic, mono, ttf_face);
+        const CachedFont *cf = font_cache_get(px, descr.weight >= FW_SEMIBOLD, italic, mono, ttf_face);
 
         PetraFont *pf = new PetraFont();
         pf->cf          = cf;

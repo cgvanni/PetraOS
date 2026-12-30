@@ -17,6 +17,28 @@
 /* Single source of truth synced from kernel/gpu/petragpu_abi.h by tools/build_mesa.py. */
 #include "petragpu_abi.h"
 
+/* AMD PCI device IDs (mirrors kernel/gpu/amdgpu.h) */
+#ifndef PCI_DEV_NAVI21_XTX
+#define PCI_DEV_NAVI21_XTX  0x73BFu
+#endif
+#ifndef PCI_DEV_PHOENIX_1
+#define PCI_DEV_PHOENIX_1   0x15BFu
+#endif
+#ifndef PCI_DEV_PHOENIX_2
+#define PCI_DEV_PHOENIX_2   0x15C8u
+#endif
+#ifndef PCI_DEV_HAWK_POINT
+#define PCI_DEV_HAWK_POINT  0x1900u
+#endif
+
+/* GC 10.3.0 register bitfield shifts (amdgpu gc_10_3_0_sh_mask.h) */
+#ifndef CC_RB_BACKEND_DISABLE__BACKEND_DISABLE__SHIFT
+#define CC_RB_BACKEND_DISABLE__BACKEND_DISABLE__SHIFT 16
+#endif
+#ifndef GB_ADDR_CONFIG__PIPE_INTERLEAVE_SIZE__SHIFT
+#define GB_ADDR_CONFIG__PIPE_INTERLEAVE_SIZE__SHIFT   3
+#endif
+
 struct petra_gpu_api {
    bool loaded;
    uint64_t (*GetHwInfo)(PetraGpuHwInfoAbi *out, uint64_t size);

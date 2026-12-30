@@ -266,10 +266,12 @@ static int dir_watch_filter_ok(u32 filter, u32 action, int is_dir)
 {
     if (!filter) return 1;
     if (action == FILE_ACTION_MODIFIED)
-        return (filter & (0x04u | 0x08u | 0x10u | 0x20u | 0x40u | 0x100u)) != 0;
-    if (is_dir > 0) return (filter & 0x02u) != 0;
-    if (is_dir == 0) return (filter & 0x01u) != 0;
-    return (filter & 0x03u) != 0;
+        return (filter & (FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE |
+                          FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_LAST_ACCESS |
+                          FILE_NOTIFY_CHANGE_CREATION | FILE_NOTIFY_CHANGE_SECURITY)) != 0;
+    if (is_dir > 0) return (filter & FILE_NOTIFY_CHANGE_DIR_NAME) != 0;
+    if (is_dir == 0) return (filter & FILE_NOTIFY_CHANGE_FILE_NAME) != 0;
+    return (filter & (FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME)) != 0;
 }
 
 static void dir_watch_q_push(DirWatchQ *q, const char *rel, u32 action)
@@ -317,7 +319,7 @@ static int dir_watch_deliver_q(DirWatchQ *q, Process *tp, u64 buf, u32 buf_len, 
                 DirWatchEv *ev = &q->evs[q->head];
                 usize rlen = kstrlen(ev->rel);
                 u32 fn_bytes = (u32)(rlen * 2u);
-                u32 rec_len = 12u + fn_bytes;
+                u32 rec_len = (u32)WIN_OFF(WinFileNotifyInfo, file_name) + fn_bytes;
                 u32 next_off = packed ? (prev_off + prev_stride) : 0u;
                 if (next_off + rec_len > buf_len) {
                     if (packed == 0) {
@@ -336,7 +338,7 @@ static int dir_watch_deliver_q(DirWatchQ *q, Process *tp, u64 buf, u32 buf_len, 
                 *(u32 *)(dst + next_off + 0) = 0;
                 *(u32 *)(dst + next_off + 4) = ev->action;
                 *(u32 *)(dst + next_off + 8) = fn_bytes;
-                u16 *fn = (u16 *)(dst + next_off + 12);
+                u16 *fn = (u16 *)(dst + next_off + WIN_OFF(WinFileNotifyInfo, file_name));
                 for (usize k = 0; k < rlen; k++) fn[k] = (u8)ev->rel[k];
                 prev_off = next_off;
                 prev_stride = (rec_len + 3u) & ~3u;
@@ -348,7 +350,7 @@ static int dir_watch_deliver_q(DirWatchQ *q, Process *tp, u64 buf, u32 buf_len, 
             total = off;
         }
         wrote = 1;
-        if (ov && pipe_uok_proc(tp, ov, 32, 1)) {
+        if (ov && pipe_uok_proc(tp, ov, sizeof(WinOverlapped), 1)) {
             *(u64 *)(ov + 0) = 0;          /* STATUS_SUCCESS */
             *(u64 *)(ov + 8) = total;
         }
@@ -462,7 +464,7 @@ static int dir_watch_cancel_proc(Process *p, int file_idx, u64 ov, int closing, 
                 g_thread->fill_va = 0;
                 g_thread->fill_len = 0;
                 if (switched) as_switch(p->as);
-                if (pipe_uok_proc(p, wov, 32, 1)) {
+                if (pipe_uok_proc(p, wov, sizeof(WinOverlapped), 1)) {
                     *(u64 *)(wov + 0) = STATUS_CANCELLED;
                     *(u64 *)(wov + 8) = 0;
                 }
@@ -518,7 +520,7 @@ int file32_dir_ov_wait(u64 h, u64 ov, int wait, u32 *out_bytes)
         sched_block(&w->sync_done, 0);
         proc_check_kill();
     }
-    if (out_bytes && w32_uok(ov, 32, 0))
+    if (out_bytes && w32_uok(ov, sizeof(WinOverlapped), 0))
         *out_bytes = (u32)*(const u64 *)(ov + 8);
     return 1;
 }
@@ -574,8 +576,8 @@ u64 file32_read_dir_changes(u64 *a)
     u32 filter = (u32)a[4];
     u64 pret = a[5];
     u64 ov = a[6];
-    if (!buf || len < 16u || !w32_uok(buf, len, 1)) return fail(ERROR_NOACCESS);
-    if (ov && !w32_uok(ov, 32, 1)) return fail(ERROR_NOACCESS);
+    if (!buf || len < sizeof(WinFileNotifyInfo) || !w32_uok(buf, len, 1)) return fail(ERROR_NOACCESS);
+    if (ov && !w32_uok(ov, sizeof(WinOverlapped), 1)) return fail(ERROR_NOACCESS);
     if (!ov && pret && !w32_uok(pret, 4, 1)) return fail(ERROR_NOACCESS);
 
     int fidx = (int)(f - FS_->files);
@@ -707,7 +709,7 @@ static void pipe_finish_ov(Process *proc, PipeEnd *pe, u64 ov, u64 ev, u32 bytes
     g_thread->fill_va = 0;
     g_thread->fill_len = 0;
     if (switched) as_switch(proc->as);
-    if (ov && pipe_uok_proc(proc, ov, 32, 1)) {
+    if (ov && pipe_uok_proc(proc, ov, sizeof(WinOverlapped), 1)) {
         *(u64 *)(ov + 0) = status;
         *(u64 *)(ov + 8) = bytes;
     }
@@ -823,7 +825,7 @@ static void pipe_complete_pend_wr(KernelPipe *kp, int broken)
             done_pw = *pw;
             for (u32 j = 1; j < kp->pend_wr_cnt; j++) kp->pend_wr[j - 1] = kp->pend_wr[j];
             kp->pend_wr_cnt--;
-            if (done_pw.ov && pipe_uok_proc(pw_proc, done_pw.ov, 32, 1)) {
+            if (done_pw.ov && pipe_uok_proc(pw_proc, done_pw.ov, sizeof(WinOverlapped), 1)) {
                 *(u64 *)(done_pw.ov + 0) = broken ? STATUS_PIPE_BROKEN : (buf_ok ? 0ull : STATUS_ACCESS_VIOLATION);
                 *(u64 *)(done_pw.ov + 8) = done_pw.done;
             }
@@ -885,7 +887,7 @@ static void pipe_complete_pend_rd(KernelPipe *kp, int broken)
             buf_ok = 0;
         }
     }
-    if (pr.ov && pipe_uok_proc(pr.proc, pr.ov, 32, 1)) {
+    if (pr.ov && pipe_uok_proc(pr.proc, pr.ov, sizeof(WinOverlapped), 1)) {
         *(u64 *)(pr.ov + 0) = broken ? STATUS_PIPE_BROKEN : (buf_ok ? 0ull : STATUS_ACCESS_VIOLATION);
         *(u64 *)(pr.ov + 8) = take;
     }
@@ -1424,8 +1426,8 @@ int file32_dup_between(Process *src_p, Process *dst_p, u64 src_h, u32 access, u3
             Map *m = &ss->maps[mi];
             u8 nw = m->write, ne = m->exec;
             if (!(opts & DUPLICATE_SAME_ACCESS)) {
-                int ww = (access & (0x02u | GENERIC_WRITE | GENERIC_ALL)) != 0;
-                int we = (access & (0x20u | GENERIC_EXECUTE)) != 0;
+                int ww = (access & (FILE_MAP_WRITE | GENERIC_WRITE | GENERIC_ALL)) != 0;
+                int we = (access & (FILE_MAP_EXECUTE | GENERIC_EXECUTE)) != 0;
                 if ((ww && !m->write) || (we && !m->exec)) {
                     if (opts & 1u) file32_close_in(src_p, src_h);
                     fail(ERROR_ACCESS_DENIED);
@@ -1861,7 +1863,7 @@ static u64 create_file(u64 *a, int wide)
         if (!kstricmp(dn, "NUL"))     { w32_set_err(0); return H_NUL; }
     }
     if (!upath(a[0], wide, full)) return INVALID_HANDLE_VAL;
-    if (disp < 1 || disp > 5) return fail_h(ERROR_INVALID_PARAMETER);
+    if (disp < CREATE_NEW || disp > TRUNCATE_EXISTING) return fail_h(ERROR_INVALID_PARAMETER);
     if (!s) return fail_h(ERROR_NOT_ENOUGH_MEMORY);
     for (i = 0; i < MAX_OPEN && s->files[i].used; i++) { }
     if (i == MAX_OPEN) {
@@ -1895,7 +1897,7 @@ static u64 create_file(u64 *a, int wide)
     } else {
         e = open_full(full, k_flags[disp], write, &f->v);
     }
-    if (e == FS_EISDIR && ((u32)a[5] & 0x02000000u) && (disp == 3 || disp == 4)) {
+    if (e == FS_EISDIR && ((u32)a[5] & 0x02000000u) && (disp == OPEN_EXISTING || disp == OPEN_ALWAYS)) {
         /* FILE_FLAG_BACKUP_SEMANTICS: open existing directory as a metadata handle. */
         int c_rw = write && (full[0] == 'C' || full[0] == 'c');
         f->is_dir = 1;
@@ -1907,7 +1909,7 @@ static u64 create_file(u64 *a, int wide)
         f->open_serial = next_ofile_serial();
         kstrlcpy(f->path, full, sizeof f->path);
         f->open = 1;
-        w32_set_err(disp == 4 ? ERROR_ALREADY_EXISTS : 0);
+        w32_set_err(disp == OPEN_ALWAYS ? ERROR_ALREADY_EXISTS : 0);
         return H_FILE0 + 4ull * (u64)i;
     }
     if (e != FS_OK) {
@@ -1927,8 +1929,8 @@ static u64 create_file(u64 *a, int wide)
     kstrlcpy(f->path, full, sizeof f->path);
     f->open = 1;
     if (!existed && write) file32_dir_watch_notify_ex(full, FILE_ACTION_ADDED, 0);
-    else if (existed && (disp == 2 || disp == 5)) file32_dir_watch_notify_ex(full, FILE_ACTION_MODIFIED, 0);
-    w32_set_err((disp == 2 || disp == 4) && existed ? ERROR_ALREADY_EXISTS : 0);
+    else if (existed && (disp == CREATE_ALWAYS || disp == TRUNCATE_EXISTING)) file32_dir_watch_notify_ex(full, FILE_ACTION_MODIFIED, 0);
+    w32_set_err((disp == CREATE_ALWAYS || disp == OPEN_ALWAYS) && existed ? ERROR_ALREADY_EXISTS : 0);
     return H_FILE0 + 4ull * (u64)i;
 }
 
@@ -1996,7 +1998,7 @@ static u64 file_rw(u64 *a, int write)
     OFile *f = file_of(a[0]);
     if (!f) return fail(ERROR_INVALID_HANDLE);
     if (f->is_dir) return fail(ERROR_ACCESS_DENIED);
-    if (!w32_uok(buf, n, !write) || (pn && !w32_uok(pn, 4, 1)) || (ov && !w32_uok(ov, 32, 1)))
+    if (!w32_uok(buf, n, !write) || (pn && !w32_uok(pn, 4, 1)) || (ov && !w32_uok(ov, sizeof(WinOverlapped), 1)))
         return fail(ERROR_NOACCESS);
     if (write && (!f->write || f->v.ram || f->v.ntfs || f->v.exro)) return fail(ERROR_ACCESS_DENIED);
     pos = ov ? *(const u64 *)(ov + 16) : ofile_pos_get(f);
@@ -2054,7 +2056,7 @@ static PipeEnd *pipe_rw_end(u64 h, int write, KernelPipe **kp_out)
 static u64 pipe_broken(u64 pn, u64 ov, u32 done)
 {
     if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
-    if (ov && w32_uok(ov, 32, 1)) {
+    if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
         *(u64 *)(ov + 0) = STATUS_PIPE_BROKEN;
         *(u64 *)(ov + 8) = done;
     }
@@ -2083,7 +2085,7 @@ static u64 pipe_rw(u64 *a, int write)
     PipeEnd *pe = pipe_rw_end(h, write, &kp);
     if (!pe) return fail(ERROR_ACCESS_DENIED);
     u32 ser = pe->serial;
-    if (!w32_uok(buf, n, !write) || (pn && !w32_uok(pn, 4, 1)) || (ov && !w32_uok(ov, 32, 1)))
+    if (!w32_uok(buf, n, !write) || (pn && !w32_uok(pn, 4, 1)) || (ov && !w32_uok(ov, sizeof(WinOverlapped), 1)))
         return fail(ERROR_NOACCESS);
     if (pipe_is_listening(pe)) return fail(ERROR_PIPE_LISTENING);
     if (kp->detached) return pipe_broken(pn, ov, 0);
@@ -2138,7 +2140,7 @@ static u64 pipe_rw(u64 *a, int write)
             sched_wake(&kp->wr);
         }
         if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
-        if (ov && w32_uok(ov, 32, 1)) {
+        if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
             *(u64 *)(ov + 0) = 0;
             *(u64 *)(ov + 8) = done;
             u64 ev = *(const u64 *)(ov + 24);
@@ -2174,7 +2176,7 @@ static u64 pipe_rw(u64 *a, int write)
         u32 avail = kp->cap - kp->len;
         if (kp->pend_wr_cnt > 0 || !avail) {
             if (async_wr) {
-                if (!w32_uok(ov, 32, 1)) return fail(ERROR_NOACCESS);
+                if (!w32_uok(ov, sizeof(WinOverlapped), 1)) return fail(ERROR_NOACCESS);
                 if (kp->pend_wr_cnt >= MAX_PIPE_PEND_WR) return fail(ERROR_NOT_ENOUGH_MEMORY);
                 u64 ev = *(const u64 *)(ov + 24);
                 PendPipeWr *pw = &kp->pend_wr[kp->pend_wr_cnt++];
@@ -2199,7 +2201,7 @@ static u64 pipe_rw(u64 *a, int write)
             if (g_thread->sync_io_cancel) {
                 g_thread->sync_io_cancel = 0;
                 if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
-                if (ov && w32_uok(ov, 32, 1)) {
+                if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
                     *(u64 *)(ov + 0) = STATUS_CANCELLED;
                     *(u64 *)(ov + 8) = done;
                 }
@@ -2236,7 +2238,7 @@ static u64 pipe_rw(u64 *a, int write)
         sched_wake(&kp->rd);
     }
     if (pn && w32_uok(pn, 4, 1)) *(u32 *)pn = done;
-    if (ov && w32_uok(ov, 32, 1)) {
+    if (ov && w32_uok(ov, sizeof(WinOverlapped), 1)) {
         *(u64 *)(ov + 0) = 0;
         *(u64 *)(ov + 8) = done;
         u64 ev = *(const u64 *)(ov + 24);
@@ -2354,7 +2356,7 @@ u64 GetNamedPipeInfo(u64 *a)
     if ((a[1] && !w32_uok(a[1], 4, 1)) || (a[2] && !w32_uok(a[2], 4, 1)) ||
         (a[3] && !w32_uok(a[3], 4, 1)) || (a[4] && !w32_uok(a[4], 4, 1)))
         return fail(ERROR_NOACCESS);
-    if (a[1]) *(u32 *)a[1] = pe->is_server ? 1u : 0u; /* PIPE_SERVER_END / PIPE_CLIENT_END, PIPE_TYPE_BYTE */
+    if (a[1]) *(u32 *)a[1] = pe->is_server ? PIPE_SERVER_END : PIPE_CLIENT_END; /* PIPE_TYPE_BYTE */
     if (a[2]) *(u32 *)a[2] = PIPE_CAP;
     if (a[3]) *(u32 *)a[3] = PIPE_CAP;
     if (a[4]) *(u32 *)a[4] = PIPE_UNLIMITED_INSTANCES;
@@ -2371,7 +2373,7 @@ static u64 get_named_pipe_state(u64 *a, int wide)
         return fail(ERROR_NOACCESS);
     u32 ucap = (u32)a[6];
     if (a[5] && ucap && !w32_uok(a[5], wide ? 2 : 1, 1)) return fail(ERROR_NOACCESS);
-    if (a[1]) *(u32 *)a[1] = 0;                 /* PIPE_WAIT | PIPE_READMODE_BYTE */
+    if (a[1]) *(u32 *)a[1] = PIPE_WAIT | PIPE_READMODE_BYTE;
     if (a[2]) *(u32 *)a[2] = 1;                 /* current instances */
     if (a[3]) *(u32 *)a[3] = 0;
     if (a[4]) *(u32 *)a[4] = 0;
@@ -2551,7 +2553,7 @@ static u64 open_named_pipe(const char *pname, int overlapped, u8 inheritable)
         g_thread->fill_va = 0;
         g_thread->fill_len = 0;
         if (switched) as_switch(ov_proc->as);
-        if (pipe_uok_proc(ov_proc, ov_addr, 32, 1)) {
+        if (pipe_uok_proc(ov_proc, ov_addr, sizeof(WinOverlapped), 1)) {
             *(u64 *)(ov_addr + 0) = 0;
             *(u64 *)(ov_addr + 8) = 0;
         }
@@ -2588,7 +2590,7 @@ u64 ConnectNamedPipe(u64 *a)
         return fail(ERROR_PIPE_CONNECTED);
     }
     if (a[1]) {
-        if (!w32_uok(a[1], 32, 1)) return fail(ERROR_NOACCESS);
+        if (!w32_uok(a[1], sizeof(WinOverlapped), 1)) return fail(ERROR_NOACCESS);
         u64 ev = *(const u64 *)(a[1] + 24);
         *(u64 *)(a[1] + 0) = STATUS_PENDING;
         *(u64 *)(a[1] + 8) = 0;
@@ -3020,8 +3022,8 @@ static u64 seek(u64 h, i64 dist, u32 method)
     OFile *f = file_of(h);
     u64 base, np;
     if (!f) { w32_set_err(ERROR_INVALID_HANDLE); return ~0ull; }
-    if (method > 2) { w32_set_err(ERROR_INVALID_PARAMETER); return ~0ull; }
-    base = method == 0 ? 0 : method == 1 ? ofile_pos_get(f) : file_size(f);
+    if (method > FILE_END) { w32_set_err(ERROR_INVALID_PARAMETER); return ~0ull; }
+    base = method == FILE_BEGIN ? 0 : method == FILE_CURRENT ? ofile_pos_get(f) : file_size(f);
     np = base + (u64)dist;                      /* wraps negative on overflow */
     if ((i64)np < 0) { w32_set_err(ERROR_NEGATIVE_SEEK); return ~0ull; }
     if ((f = file_of(h)) != NULL) ofile_pos_set(f, np);  /* file_size may have blocked */
@@ -3100,7 +3102,7 @@ static u64 get_attrs(u64 *a, int wide, int ex)
     }
     put_attr_data(d, &st);
     if (!ex) return *(u32 *)d;
-    if (a[1] != 0) return fail(ERROR_INVALID_PARAMETER);       /* GetFileExInfoStandard only */
+    if (a[1] != GetFileExInfoStandard) return fail(ERROR_INVALID_PARAMETER);
     if (!w32_uok(a[2], sizeof d, 1)) return fail(ERROR_NOACCESS);
     memcpy((void *)a[2], d, sizeof d);
     return 1;
@@ -3172,24 +3174,24 @@ u64 GetFileInformationByHandleEx(u64 *a)
     u32 cls = (u32)a[1], sz = (u32)a[3];
     if (!f) return fail(ERROR_INVALID_HANDLE);
     if (!w32_uok(a[2], sz, 1)) return fail(ERROR_NOACCESS);
-    if (cls == 0) {                             /* FileBasicInfo: 40 bytes */
-        if (sz < 40) return fail(ERROR_INSUFFICIENT_BUFFER);
-        u8 d[40];
+    if (cls == FileBasicInfo) {
+        if (sz < (u32)sizeof(WinFileBasicInfo)) return fail(ERROR_INSUFFICIENT_BUFFER);
+        u8 d[sizeof(WinFileBasicInfo)];
         memset(d, 0, sizeof d);
         *(u64 *)(d + 0) = *(u64 *)(d + 8) = *(u64 *)(d + 16) = *(u64 *)(d + 24) = 132539328000000000ull;
         *(u32 *)(d + 32) = f->is_dir ? FS_ATTR_DIR : ((f->v.ram || f->v.ntfs || f->v.exro) ? FS_ATTR_READONLY : FS_ATTR_ARCHIVE);
         memcpy((void *)a[2], d, sizeof d);
         return 1;
     }
-    if (cls == 1) {                             /* FileStandardInfo: 24 bytes */
-        if (sz < 24) return fail(ERROR_INSUFFICIENT_BUFFER);
+    if (cls == FileStandardInfo) {
+        if (sz < (u32)sizeof(WinFileStandardInfo)) return fail(ERROR_INSUFFICIENT_BUFFER);
         u64 fsz = f->is_dir ? 0 : file_size(f);
-        u8 d[24];
+        u8 d[sizeof(WinFileStandardInfo)];
         memset(d, 0, sizeof d);
         *(u64 *)(d + 0) = (fsz + 4095) & ~4095ull;
         *(u64 *)(d + 8) = fsz;
         *(u32 *)(d + 16) = 1;                   /* NumberOfLinks */
-        d[21] = f->is_dir ? 1 : 0;              /* Directory */
+        d[WIN_OFF(WinFileStandardInfo, directory)] = f->is_dir ? 1 : 0;
         if (!w32_uok(a[2], sizeof d, 1)) return fail(ERROR_NOACCESS);
         memcpy((void *)a[2], d, sizeof d);
         return 1;
@@ -3209,13 +3211,13 @@ u64 SetFileInformationByHandle(u64 *a)
     u32 cls = (u32)a[1], sz = (u32)a[3];
     if (!f) return fail(ERROR_INVALID_HANDLE);
     if (!w32_uok(a[2], sz, 0)) return fail(ERROR_NOACCESS);
-    if (cls == 0) {                             /* FileBasicInfo */
-        if (sz < 40) return fail(ERROR_INVALID_PARAMETER);
+    if (cls == FileBasicInfo) {
+        if (sz < (u32)sizeof(WinFileBasicInfo)) return fail(ERROR_INVALID_PARAMETER);
         return 1;
     }
-    if (cls == 4 || cls == 21) {                /* FileDispositionInfo (1B) / FileDispositionInfoEx (4B) */
+    if (cls == FileDispositionInfo || cls == 21) { /* FileDispositionInfo (1B) / FileDispositionInfoEx (4B) */
         if (sz < (cls == 21 ? 4u : 1u)) return fail(ERROR_INVALID_PARAMETER);
-        int del = (cls == 21) ? ((*(const u32 *)a[2] & 1u) != 0) : (*(const u8 *)a[2] != 0);
+        int del = (cls == 21) ? ((*(const u32 *)a[2] & FILE_DISPOSITION_FLAG_DELETE) != 0) : (*(const u8 *)a[2] != 0);
         if (!f->write || f->v.ram || f->v.ntfs || f->v.exro || !vfs_ring3_may_delete(f->path))
             return fail(ERROR_ACCESS_DENIED);
         if (del && f->is_dir) {
@@ -3241,12 +3243,12 @@ u64 SetFileInformationByHandle(u64 *a)
         if (f->v.d) fs_mark_delete_on_close(f->v.d, del ? 1 : 0);
         return 1;
     }
-    if (cls == 5) {                             /* FileAllocationInfo */
+    if (cls == FileAllocationInfo) {
         if (sz < 8) return fail(ERROR_INVALID_PARAMETER);
         if (!f->write || f->v.ram || f->v.ntfs || f->v.exro) return fail(ERROR_ACCESS_DENIED);
         return 1;
     }
-    if (cls == 6) {                             /* FileEndOfFileInfo */
+    if (cls == FileEndOfFileInfo) {
         if (sz < 8) return fail(ERROR_INVALID_PARAMETER);
         if (!f->write || f->v.ram || f->v.ntfs || f->v.exro) return fail(ERROR_ACCESS_DENIED);
         u64 nsz = *(const u64 *)a[2];
@@ -3870,7 +3872,7 @@ static u64 copy_file_ex(u64 *a, int wide)
         if (!w32_uok(a[4], 4, 0)) return fail(ERROR_NOACCESS);
         if (*(const u32 *)a[4]) return fail(ERROR_REQUEST_ABORTED);
     }
-    return copy_file_impl(a[0], a[1], wide, ((u32)a[5] & 1u) != 0);
+    return copy_file_impl(a[0], a[1], wide, ((u32)a[5] & COPY_FILE_FAIL_IF_EXISTS) != 0);
 }
 
 u64 CopyFileExA(u64 *a) { return copy_file_ex(a, 0); }
@@ -3882,24 +3884,24 @@ u64 CopyFile2(u64 *a)
 {
     char from[VFS_PATH], to[VFS_PATH];
     u32 err, flags = 0;
-    if (!a[0] || !a[1]) return 0x80070000ull | ERROR_INVALID_PARAMETER;
+    if (!a[0] || !a[1]) return HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER);
     if (a[2]) {
-        if (!w32_uok(a[2], 8, 0)) return 0x80070000ull | ERROR_NOACCESS;
+        if (!w32_uok(a[2], 8, 0)) return HRESULT_FROM_WIN32(ERROR_NOACCESS);
         u32 cb = *(const u32 *)(a[2] + 0);
-        if (cb < 32) return 0x80070000ull | ERROR_INVALID_PARAMETER;
+        if (cb < (u32)sizeof(WinCopyFile2ExtParams)) return HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER);
         flags = *(const u32 *)(a[2] + 4);
     }
     if ((err = upath_e(a[0], 1, from)) != 0 || (err = upath_e(a[1], 1, to)) != 0)
-        return 0x80070000ull | err;
+        return HRESULT_FROM_WIN32(err);
     FsStat st;
     int existed = (stat_full(to, &st) == FS_OK);
-    int e = vfs_copy(from, to, (flags & 1u) != 0, NULL);
+    int e = vfs_copy(from, to, (flags & COPY_FILE_FAIL_IF_EXISTS) != 0, NULL);
     if (e == FS_OK) {
         file32_dir_watch_notify_ex(to, existed ? FILE_ACTION_MODIFIED : FILE_ACTION_ADDED, 0);
-        return 0;                   /* S_OK */
+        return S_OK;
     }
     err = (e == FS_EEXIST) ? ERROR_FILE_EXISTS : fs_err(e);
-    return 0x80070000ull | err;
+    return HRESULT_FROM_WIN32(err);
 }
 
 /* GetDiskFreeSpaceEx(dir or NULL, &free_for_caller, &total, &total_free) */
@@ -4008,12 +4010,12 @@ static u64 get_binary_type(u64 *a, int wide)
     i64 got = vfs_read_file(full, hdr, sizeof hdr);
     u32 btype = SCS_64BIT_BINARY;
     int is_exe = 0;
-    if (got >= 0x40 && hdr[0] == 'M' && hdr[1] == 'Z') {
+    if (got >= (i64)sizeof(WinImageDosHeader) && hdr[0] == 'M' && hdr[1] == 'Z') {
         is_exe = 1;
         u32 lfa = *(const u32 *)(hdr + 0x3C);
         if ((u64)lfa + 26ull <= (u64)got && memcmp(hdr + lfa, "PE\0\0", 4) == 0) {
-            u16 magic = *(const u16 *)(hdr + lfa + 24);
-            if (magic == 0x10B) btype = 0u;     /* SCS_32BIT_BINARY */
+            u16 magic = *(const u16 *)(hdr + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
+            if (magic == 0x10B) btype = SCS_32BIT_BINARY;
         }
     } else {
         usize len = kstrlen(full);
@@ -4117,8 +4119,8 @@ u64 GetFinalPathNameByHandleW(u64 *a)
 {
     OFile *f = file_of(a[0]);
     if (!f) return fail(ERROR_INVALID_HANDLE);
-    u32 vol = (u32)a[3] & 0x7u;                 /* VOLUME_NAME_DOS=0, GUID=1, NT=2, NONE=4 */
-    if (vol == 4u) {
+    u32 vol = (u32)a[3] & (VOLUME_NAME_NONE | VOLUME_NAME_NT | VOLUME_NAME_GUID);
+    if (vol == VOLUME_NAME_NONE) {
         const char *p = (f->path[0] && f->path[1] == ':') ? f->path + 2 : f->path;
         return put_str(p, a[1], (u32)a[2], 1);
     }
@@ -4199,7 +4201,7 @@ int vfs_match(const char *p, const char *s)
 static int find_next(Find *fi, u64 p, int wide)
 {
     FsStat st;
-    u8 fd[592];
+    u8 fd[sizeof(WinFindDataW)];
     int r;
     for (;;) {
         if (fi->done) return 0;
@@ -4211,12 +4213,12 @@ static int find_next(Find *fi, u64 p, int wide)
     }
     memset(fd, 0, sizeof fd);
     put_attr_data(fd, &st);
-    for (u32 i = 0; i < 259 && st.name[i]; i++) {       /* cFileName at +44 */
-        if (wide) *(u16 *)(fd + 44 + 2 * i) = (u8)st.name[i];
-        else fd[44 + i] = (u8)st.name[i];
+    for (u32 i = 0; i < MAX_PATH - 1 && st.name[i]; i++) {
+        if (wide) *(u16 *)(fd + WIN_OFF(WinFindDataW, file_name) + 2 * i) = (u8)st.name[i];
+        else fd[(u32)WIN_OFF(WinFindDataA, file_name) + i] = (u8)st.name[i];
     }
-    if (!w32_uok(p, wide ? 592 : 320, 1)) return -100;  /* again: readdir blocked */
-    memcpy((void *)p, fd, wide ? 592 : 320);
+    if (!w32_uok(p, wide ? sizeof(WinFindDataW) : sizeof(WinFindDataA), 1)) return -100;  /* again: readdir blocked */
+    memcpy((void *)p, fd, wide ? sizeof(WinFindDataW) : sizeof(WinFindDataA));
     return 1;
 }
 
@@ -4228,7 +4230,7 @@ static u64 find_first_impl(u64 pname, u64 pdata, int wide)
     Find *fi;
     int i, r;
     if (!upath(pname, wide, full)) return INVALID_HANDLE_VAL;
-    if (!w32_uok(pdata, wide ? 592 : 320, 1)) return fail_h(ERROR_NOACCESS);
+    if (!w32_uok(pdata, wide ? sizeof(WinFindDataW) : sizeof(WinFindDataA), 1)) return fail_h(ERROR_NOACCESS);
     if (!s) return fail_h(ERROR_NOT_ENOUGH_MEMORY);
     for (i = 0; i < MAX_FIND && s->finds[i].used; i++) { }
     if (i == MAX_FIND) {
@@ -4268,7 +4270,7 @@ static u64 find_more(u64 *a, int wide)
     Find *fi = find_of(a[0]);
     int r;
     if (!fi) return fail(ERROR_INVALID_HANDLE);
-    if (!w32_uok(a[1], wide ? 592 : 320, 1)) return fail(ERROR_NOACCESS);
+    if (!w32_uok(a[1], wide ? sizeof(WinFindDataW) : sizeof(WinFindDataA), 1)) return fail(ERROR_NOACCESS);
     r = find_next(fi, a[1], wide);
     return r == 1 ? 1 : fail(r == 0 ? ERROR_NO_MORE_FILES : r == -100 ? ERROR_NOACCESS : fs_err(r));
 }

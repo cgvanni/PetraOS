@@ -39,9 +39,6 @@
 #define MCACHE_STAGE_PGS  16u               /* 64 KB read-ahead coalescing buffer */
 #define MCACHE_MAX_FAILS  8u                /* poison dirty page after N write errors */
 #define ZERO_BYTES  (512 * 1024)
-#define EOC         0xFFFFFFFFu             /* FAT: end of chain                 */
-#define MAX_SET     19                      /* File + Stream + 17 secondaries    */
-#define MAX_DIR     (256u << 20)            /* largest directory the spec allows */
 #define NNODES      4096
 #define NFILES      4096
 #define STREAM_EXT_MAX 64                   /* cached FAT-chain runs per open file */
@@ -50,7 +47,6 @@
 #define DFREE_SLOTS 64u                     /* per-directory first-free-entry hints */
 
 #define E_FILE   0x85
-#define E_STREAM 0xC0
 #define E_NAME   0xC1
 #define E_BITMAP 0x81
 #define E_UPCASE 0x82
@@ -1587,7 +1583,7 @@ static int scan_disk_exfat(int disk_idx, FsPart *out, int max, int *is_boot_out,
     int np = fs_scan_partitions_ex(disk_idx, all, (int)ARRAY_LEN(all), g_scratch, &tbl);
     if (scan_err_out) *scan_err_out = tbl.read_err ? 1 : 0;
     if (is_boot_out) {
-        *is_boot_out = (g_boot.boot_part_type == 1u || g_boot.boot_part_type == 2u)
+        *is_boot_out = (g_boot.boot_part_type == EFI_HD_SIG_MBR || g_boot.boot_part_type == EFI_HD_SIG_GUID)
             ? fs_table_matches_boot_part(&tbl, all, np, g_boot.boot_part_type,
                                          g_boot.boot_part_sig, g_boot.boot_part_lba, g_boot.boot_part_len)
             : 0;

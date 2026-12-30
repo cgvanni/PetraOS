@@ -28,8 +28,8 @@ static void fill_default_user_sid(u8 *sid)
 {
     /* S-1-5-21-0-0-0-1000 (28 bytes) */
     memset(sid, 0, 28);
-    sid[0] = 1; sid[1] = 5; sid[7] = 5;
-    *(u32 *)(sid + 8)  = 21;
+    sid[0] = SID_REVISION; sid[1] = 5; sid[7] = SECURITY_NT_AUTHORITY_ID;
+    *(u32 *)(sid + 8)  = SECURITY_NT_NON_UNIQUE;
     *(u32 *)(sid + 24) = 1000;
 }
 
@@ -49,11 +49,11 @@ u64 GetTokenInformation(u64 *a)
         return fail(ERROR_INVALID_HANDLE);
     u32 need = 0;
     switch (cls) {
-    case 1:  need = 16 + 28; break;             /* TokenUser */
-    case 2:  case 11: need = 4; break;          /* TokenGroups / TokenRestrictedSids */
-    case 4:  case 5:  need = 8 + 28; break;     /* TokenOwner / TokenPrimaryGroup */
-    case 12: case 18: case 20: case 29: need = 4; break; /* SessionId / ElevationType / Elevation / IsAppContainer */
-    case 25: need = 16 + 12; break;             /* TokenIntegrityLevel */
+    case TokenUser:  need = 16 + 28; break;
+    case TokenGroups: case TokenRestrictedSids: need = 4; break;
+    case TokenOwner: case TokenPrimaryGroup: need = 8 + 28; break;
+    case TokenSessionId: case TokenElevationType: case TokenElevation: case TokenIsAppContainer: need = 4; break;
+    case TokenIntegrityLevel: need = 16 + 12; break;
     default: return fail(ERROR_INVALID_PARAMETER);
     }
     *(u32 *)a[4] = need;
@@ -62,24 +62,24 @@ u64 GetTokenInformation(u64 *a)
     u8 *out = (u8 *)a[2];
     memset(out, 0, need);
     switch (cls) {
-    case 1:                                     /* TokenUser */
+    case TokenUser:
         *(u64 *)(out + 0) = a[2] + 16;
         fill_default_user_sid(out + 16);
         break;
-    case 4:                                     /* TokenOwner */
-    case 5:                                     /* TokenPrimaryGroup */
+    case TokenOwner:
+    case TokenPrimaryGroup:
         *(u64 *)(out + 0) = a[2] + 8;
         fill_default_user_sid(out + 8);
         break;
-    case 12: *(u32 *)out = 1; break;            /* TokenSessionId = 1 */
-    case 18: *(u32 *)out = 1; break;            /* TokenElevationTypeDefault */
-    case 20: *(u32 *)out = 0; break;            /* TokenElevation: not elevated */
-    case 29: *(u32 *)out = 0; break;            /* TokenIsAppContainer: 0 */
-    case 25:                                    /* TokenIntegrityLevel: S-1-16-8192 (Medium) */
+    case TokenSessionId: *(u32 *)out = 1; break;
+    case TokenElevationType: *(u32 *)out = TokenElevationTypeDefault; break;
+    case TokenElevation: *(u32 *)out = 0; break; /* not elevated */
+    case TokenIsAppContainer: *(u32 *)out = 0; break;
+    case TokenIntegrityLevel:                   /* S-1-16-8192 (Medium) */
         *(u64 *)(out + 0) = a[2] + 16;
-        *(u32 *)(out + 8) = 0x00000060u;        /* SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED */
-        out[16] = 1; out[17] = 1; out[23] = 16;
-        *(u32 *)(out + 24) = 0x2000u;           /* SECURITY_MANDATORY_MEDIUM_RID */
+        *(u32 *)(out + 8) = SE_GROUP_INTEGRITY | SE_GROUP_INTEGRITY_ENABLED;
+        out[16] = SID_REVISION; out[17] = 1; out[23] = SECURITY_MANDATORY_LABEL_AUTHORITY_ID;
+        *(u32 *)(out + 24) = SECURITY_MANDATORY_MEDIUM_RID;
         break;
     default:
         break;
@@ -92,7 +92,7 @@ u64 IsValidSid(u64 *a)      { return a[0] && uok(a[0], 8, 0); }
 u64 GetLengthSid(u64 *a)
 {
     if (!a[0] || !uok(a[0], 8, 0)) return 0;
-    return 8u + 4u * (u32)((const u8 *)a[0])[1];
+    return (u32)WIN_OFF(WinSid, sub_auth) + 4u * (u32)((const u8 *)a[0])[1];
 }
 
 u64 CopySid(u64 *a)
@@ -111,7 +111,7 @@ u64 GetSidSubAuthorityCount(u64 *a)
 u64 GetSidSubAuthority(u64 *a)
 {
     u32 idx = (u32)a[1];
-    return (a[0] && uok(a[0], 8ull + 4ull * ((u64)idx + 1), 0)) ? a[0] + 8ull + 4ull * idx : 0;
+    return (a[0] && uok(a[0], WIN_OFF(WinSid, sub_auth) + 4ull * ((u64)idx + 1), 0)) ? a[0] + WIN_OFF(WinSid, sub_auth) + 4ull * idx : 0;
 }
 
 u64 LookupPrivilegeValueW(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
@@ -149,7 +149,7 @@ u64 stub_inv_h(u64 *a)       { (void)a; return fail_h(ERROR_CALL_NOT_IMPLEMENTED
 u64 mm_qi(u64 *a)
 {
     if (a[2] && uok(a[2], 8, 1)) *(u64 *)a[2] = a[0];
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 mm_enum_endpoints(u64 *a)            /* (this, flow, mask, &ppDevices) */
@@ -168,7 +168,7 @@ u64 mm_get_default(u64 *a)               /* (this, flow, role, &ppEndpoint) */
 u64 mm_coll_count(u64 *a)                /* (this, &pcDevices) */
 {
     if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 0;
-    return 0;                                   /* S_OK: 0 devices */
+    return S_OK;                                /* 0 devices */
 }
 
 u64 CoCreateInstance(u64 *a)
@@ -295,7 +295,7 @@ static WinrtUisObj *winrt_uis_base(u64 self)
     const WinrtUisSub *sub = (const WinrtUisSub *)self;
     if (sub->magic != WINRT_UIS_MAGIC) return NULL;
     u32 off = sub->back_off;
-    if (off != 0u && off != 16u && off != 32u && off != 48u) return NULL;
+    if (off != 0u && off != (u32)sizeof(WinrtUisSub) && off != 2u * (u32)sizeof(WinrtUisSub) && off != 3u * (u32)sizeof(WinrtUisSub)) return NULL;
     if (self < (u64)off) return NULL;
     u64 base = self - (u64)off;
     if (!uok(base, sizeof(WinrtUisObj), 1)) return NULL;
@@ -321,7 +321,7 @@ u64 winrt_uis_qi(u64 *a)
     else if (slot == 3) *(u64 *)ppv = (u64)&o->uis2_if;
     else if (slot == 4) *(u64 *)ppv = (u64)&o->uis45_if;
     else                *(u64 *)ppv = (u64)&o->main_if;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 winrt_uis_addref(u64 *a)
@@ -365,7 +365,7 @@ u64 winrt_uis_get_color(u64 *a)
     };
     u32 idx = (u32)a[1];
     *(u32 *)a[2] = idx < 9 ? k_colors[idx] : 0xD47800FFu;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 /* AUDIO-3: default property getters & event registration for IUISettings/2/3/4/5 */
@@ -482,13 +482,13 @@ u64 winrt_uis_activate(u64 *a)
     o->main_if.back_off  = 0u;
     o->uis1_if.vtbl      = (u64)o->vt_uis1;
     o->uis1_if.magic     = WINRT_UIS_MAGIC;
-    o->uis1_if.back_off  = 16u;
+    o->uis1_if.back_off  = (u32)sizeof(WinrtUisSub);
     o->uis2_if.vtbl      = (u64)o->vt_uis2;
     o->uis2_if.magic     = WINRT_UIS_MAGIC;
-    o->uis2_if.back_off  = 32u;
+    o->uis2_if.back_off  = 2u * (u32)sizeof(WinrtUisSub);
     o->uis45_if.vtbl     = (u64)o->vt_uis45;
     o->uis45_if.magic    = WINRT_UIS_MAGIC;
-    o->uis45_if.back_off = 48u;
+    o->uis45_if.back_off = 3u * (u32)sizeof(WinrtUisSub);
     o->kind   = 2u;
     o->refcnt = 1u;
 
@@ -547,7 +547,7 @@ u64 winrt_uis_activate(u64 *a)
     o->vt_uis45[8] = f_ok;
 
     *(u64 *)a[1] = (u64)&o->main_if;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 static int hstring_ends_with(u64 hs, const char *suffix)
@@ -603,7 +603,7 @@ u64 RoGetActivationFactory(u64 *a)
         o->vt_main[5] = builtin_fn(-1, "_PetraMmOk");
         o->vt_main[6] = builtin_fn(-1, "_PetraWinrtActivate");
         *(u64 *)a[2] = (u64)&o->main_if;
-        return 0; /* S_OK */
+        return S_OK;
     }
     return REGDB_E_CLASSNOTREG;
 }
@@ -634,21 +634,21 @@ u64 SysFreeString(u64 *a)
 u64 GetErrorInfo(u64 *a)
 {
     if (a[1] && uok(a[1], 8, 1)) *(u64 *)a[1] = 0;
-    return 1;                                   /* S_FALSE */
+    return S_FALSE;
 }
 
 u64 GetRestrictedErrorInfo(u64 *a)
 {
     if (!a[0] || !uok(a[0], 8, 1)) return E_POINTER;
     *(u64 *)a[0] = 0;
-    return 1;                                   /* S_FALSE */
+    return S_FALSE;
 }
 
 u64 GetProcessMemoryInfo(u64 *a)         /* (hProc, psmem, cb) */
 {
     u64 h = a[0];
     u32 cb = (u32)a[2];
-    if (cb < 72 || !uok(a[1], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
+    if (cb < (u32)sizeof(WinProcessMemoryCounters) || !uok(a[1], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
     Process *p = NULL;
     if (h == H_PROCESS) {
         p = g_proc;
@@ -658,9 +658,9 @@ u64 GetProcessMemoryInfo(u64 *a)         /* (hProc, psmem, cb) */
     }
     if (!p) return fail(ERROR_INVALID_HANDLE);
     u64 used = (p->state == P_RUNNING && p->as) ? as_resident_bytes(p->as) : 0;
-    u8 pm[80];
+    u8 pm[sizeof(WinProcessMemoryCountersEx)];
     memset(pm, 0, sizeof pm);
-    u32 out_sz = cb >= 80 ? 80u : 72u;
+    u32 out_sz = cb >= (u32)sizeof(WinProcessMemoryCountersEx) ? (u32)sizeof(WinProcessMemoryCountersEx) : (u32)sizeof(WinProcessMemoryCounters);
     *(u32 *)(pm + 0)  = out_sz;
     *(u64 *)(pm + 16) = used;                   /* PeakWorkingSetSize */
     *(u64 *)(pm + 24) = used;                   /* WorkingSetSize */
@@ -679,10 +679,10 @@ u64 GetModuleFileNameExW(u64 *a)
 u64 CallNtPowerInformation(u64 *a)
 {
     if (a[3] && a[4] && uok(a[3], (u32)a[4], 1)) memset((void *)a[3], 0, (usize)(u32)a[4]);
-    return 0;                                   /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
-u64 stub_pdh_err(u64 *a)     { (void)a; return 0xC0000BB8ull; } /* PDH_CSTATUS_NO_OBJECT */
+u64 stub_pdh_err(u64 *a)     { (void)a; return PDH_CSTATUS_NO_OBJECT; }
 
 u64 UiaGetReservedValue(u64 *a)
 {
@@ -705,7 +705,7 @@ u64 MultiByteToWideChar(u64 *a)
         n = (u32)cb;
         if (!uok(src, n, 0)) return fail(ERROR_NOACCESS);
     }
-    if (cp == 65001) {
+    if (cp == CP_UTF8) {
         const u8 *s = (const u8 *)src;
         u64 out = 0;
         for (u64 i = 0; i < n;) {
@@ -744,8 +744,8 @@ u64 MultiByteToWideChar(u64 *a)
             if (ch > 0xFFFF) {
                 if (pos + 2 > out) break;
                 ch -= 0x10000;
-                d[pos++] = (u16)(0xD800 + (ch >> 10));
-                d[pos++] = (u16)(0xDC00 + (ch & 0x3FF));
+                d[pos++] = (u16)(HIGH_SURROGATE_START + (ch >> 10));
+                d[pos++] = (u16)(LOW_SURROGATE_START + (ch & 0x3FF));
             } else {
                 if (pos >= out) break;
                 d[pos++] = (u16)ch;
@@ -777,13 +777,13 @@ u64 WideCharToMultiByte(u64 *a)
         n = (u32)cw;
         if (!uok(src, n * 2, 0)) return fail(ERROR_NOACCESS);
     }
-    if (cp == 65001) {
+    if (cp == CP_UTF8) {
         const u16 *s = (const u16 *)src;
         u64 out = 0;
         for (u64 i = 0; i < n; i++) {
             u32 ch = s[i];
-            if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF)
-                ch = 0x10000 + (((ch - 0xD800) << 10) | (s[++i] - 0xDC00));
+            if (ch >= HIGH_SURROGATE_START && ch <= HIGH_SURROGATE_END && i + 1 < n && s[i + 1] >= LOW_SURROGATE_START && s[i + 1] <= LOW_SURROGATE_END)
+                ch = 0x10000 + (((ch - HIGH_SURROGATE_START) << 10) | (s[++i] - LOW_SURROGATE_START));
             if (ch < 0x80)         out += 1;
             else if (ch < 0x800)   out += 2;
             else if (ch < 0x10000) out += 3;
@@ -796,8 +796,8 @@ u64 WideCharToMultiByte(u64 *a)
         u64 pos = 0;
         for (u64 i = 0; i < n; i++) {
             u32 ch = s[i];
-            if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF)
-                ch = 0x10000 + (((ch - 0xD800) << 10) | (s[++i] - 0xDC00));
+            if (ch >= HIGH_SURROGATE_START && ch <= HIGH_SURROGATE_END && i + 1 < n && s[i + 1] >= LOW_SURROGATE_START && s[i + 1] <= LOW_SURROGATE_END)
+                ch = 0x10000 + (((ch - HIGH_SURROGATE_START) << 10) | (s[++i] - LOW_SURROGATE_START));
             if (ch < 0x80) {
                 if (pos + 1 > out) break;
                 d[pos++] = (u8)ch;
@@ -877,7 +877,7 @@ u64 InitSecurityInterfaceA(u64 *a) { (void)a; return init_sec_iface(0); }
 
 static u64 get_user_name_ex(u64 *a, int wide)   /* (NameFormat, lpNameBuffer, nSize) */
 {
-    const char *s = ((u32)a[0] == 2) ? "PETRAOS\\petra" : "petra";
+    const char *s = ((u32)a[0] == NameSamCompatible) ? "PETRAOS\\petra" : "petra";
     u32 len = (u32)kstrlen(s);
     if (!a[2] || !uok(a[2], 4, 1)) return fail(ERROR_NOACCESS);
     u32 cap = *(const u32 *)a[2];
@@ -901,18 +901,18 @@ u64 EnumerateSecurityPackagesW(u64 *a)
 {
     if (a[0] && uok(a[0], 4, 1)) *(u32 *)a[0] = 0;
     if (a[1] && uok(a[1], 8, 1)) *(u64 *)a[1] = 0;
-    return 0;                                   /* SEC_E_OK */
+    return SEC_E_OK;
 }
 
 u64 FreeContextBuffer(u64 *a)
 {
     if (a[0]) LocalFree(a);
-    return 0;                                   /* SEC_E_OK */
+    return SEC_E_OK;
 }
 
 /* ------------------------------------------- wldap32 / comctl32 / comdlg32 */
 
-u64 stub_ldap_down(u64 *a)   { (void)a; return 0x51u; } /* LDAP_SERVER_DOWN */
+u64 stub_ldap_down(u64 *a)   { (void)a; return LDAP_SERVER_DOWN; }
 
 u64 ldap_err2stringW(u64 *a) { (void)a; return INFO_BASE + 0x3E2Aull; } /* empty NUL u16 */
 
@@ -954,9 +954,9 @@ u64 IsTextUnicode(u64 *a)                /* (lpv, iSize, lpiResult) */
     }
     if (any_nul) out |= IS_TEXT_UNICODE_NULL_BYTES;
     if (pairs >= 2 && odd_zero == pairs && even_ascii == pairs)
-        out |= 0x0001u | 0x0002u;               /* ASCII16 | STATISTICS */
+        out |= IS_TEXT_UNICODE_ASCII16 | IS_TEXT_UNICODE_STATISTICS;
     else if (pairs >= 4 && odd_zero * 4 >= pairs * 3 && even_ascii * 2 >= pairs)
-        out |= 0x0002u;                         /* STATISTICS */
+        out |= IS_TEXT_UNICODE_STATISTICS;
     u32 matched = out & req;
     if (pres) *(u32 *)pres = matched;
     return matched != 0 ? 1 : 0;
@@ -988,7 +988,7 @@ u64 EqualSid(u64 *a)
 
 u64 GetSidIdentifierAuthority(u64 *a)
 {
-    return (a[0] && uok(a[0], 8, 0)) ? a[0] + 2 : 0;
+    return (a[0] && uok(a[0], 8, 0)) ? a[0] + WIN_OFF(WinSid, authority) : 0;
 }
 
 u64 CheckTokenMembership(u64 *a)
@@ -1003,14 +1003,14 @@ static u64 convert_sid_to_str(u64 *a, int wide)
     if (!a[0] || !a[1] || !uok(a[0], 8, 0) || !uok(a[1], 8, 1)) return fail(ERROR_INVALID_PARAMETER);
     const u8 *sid = (const u8 *)a[0];
     u8 rev = sid[0], cnt = sid[1];
-    if (cnt > 15 || !uok(a[0], 8ull + 4ull * cnt, 0)) return fail(ERROR_INVALID_PARAMETER);
+    if (cnt > SID_MAX_SUB_AUTHORITIES || !uok(a[0], WIN_OFF(WinSid, sub_auth) + 4ull * cnt, 0)) return fail(ERROR_INVALID_PARAMETER);
     u64 auth = ((u64)sid[2] << 40) | ((u64)sid[3] << 32) | ((u64)sid[4] << 24) |
                ((u64)sid[5] << 16) | ((u64)sid[6] << 8) | (u64)sid[7];
     char buf[192];
     ksnprintf(buf, sizeof buf, "S-%u-%llu", rev, auth);
     for (u8 i = 0; i < cnt; i++) {
         usize pos = kstrlen(buf);
-        u32 sub = *(const u32 *)(sid + 8 + 4 * i);
+        u32 sub = *(const u32 *)(sid + WIN_OFF(WinSid, sub_auth) + 4 * i);
         ksnprintf(buf + pos, sizeof buf - pos, "-%u", sub);
     }
     usize len = kstrlen(buf) + 1;
@@ -1027,7 +1027,7 @@ u64 ConvertSidToStringSidW(u64 *a) { return convert_sid_to_str(a, 1); }
 
 static u64 make_sid_alloc(u8 rev, u64 auth, u8 cnt, const u32 *subs)
 {
-    u64 p = heap_alloc(8ull + 4ull * cnt, 0);
+    u64 p = heap_alloc(WIN_OFF(WinSid, sub_auth) + 4ull * cnt, 0);
     if (!p) return 0;
     u8 *sid = (u8 *)p;
     sid[0] = rev;
@@ -1039,7 +1039,7 @@ static u64 make_sid_alloc(u8 rev, u64 auth, u8 cnt, const u32 *subs)
     sid[6] = (u8)(auth >> 8);
     sid[7] = (u8)auth;
     for (u8 i = 0; i < cnt; i++)
-        *(u32 *)(sid + 8 + 4 * i) = subs[i];
+        *(u32 *)(sid + WIN_OFF(WinSid, sub_auth) + 4 * i) = subs[i];
     return p;
 }
 
@@ -1080,16 +1080,16 @@ u64 ConvertStringSidToSidW(u64 *a)
     char buf[192];
     if (ucopy(a[0], 1, buf, sizeof buf) < 0) return fail(ERROR_INVALID_PARAMETER);
     static const struct { const char *alias; u64 auth; u8 cnt; u32 s0, s1; } k_sddl[] = {
-        { "WD", 1,  1, 0,    0   }, { "SY", 5,  1, 18,   0   },
-        { "BA", 5,  2, 32,   544 }, { "BU", 5,  2, 32,   545 },
-        { "AU", 5,  1, 11,   0   }, { "IU", 5,  1, 4,    0   },
-        { "CO", 3,  1, 0,    0   }, { "OW", 3,  1, 4,    0   },
-        { "LS", 5,  1, 19,   0   }, { "NS", 5,  1, 20,   0   },
-        { "AC", 15, 2, 2,    1   }, { "RC", 5,  1, 12,   0   },
-        { "WR", 5,  1, 33,   0   }, { "AN", 5,  1, 7,    0   },
-        { "PS", 5,  1, 10,   0   }, { "LW", 16, 1, 4096, 0   },
-        { "ME", 16, 1, 8192, 0   }, { "HI", 16, 1, 12288,0   },
-        { "SI", 16, 1, 16384,0   },
+        { "WD", SECURITY_WORLD_SID_AUTHORITY_ID, 1, SECURITY_WORLD_RID, 0 }, { "SY", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_LOCAL_SYSTEM_RID, 0 },
+        { "BA", SECURITY_NT_AUTHORITY_ID, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS }, { "BU", SECURITY_NT_AUTHORITY_ID, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_USERS },
+        { "AU", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_AUTHENTICATED_USER_RID, 0 }, { "IU", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_INTERACTIVE_RID, 0 },
+        { "CO", SECURITY_CREATOR_SID_AUTHORITY_ID, 1, SECURITY_CREATOR_OWNER_RID, 0 }, { "OW", SECURITY_CREATOR_SID_AUTHORITY_ID, 1, SECURITY_CREATOR_OWNER_RIGHTS_RID, 0 },
+        { "LS", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_LOCAL_SERVICE_RID, 0 }, { "NS", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_NETWORK_SERVICE_RID, 0 },
+        { "AC", 15, 2, SECURITY_APP_PACKAGE_BASE_RID, 1 }, { "RC", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_RESTRICTED_CODE_RID, 0 },
+        { "WR", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_WRITE_RESTRICTED_CODE_RID, 0 }, { "AN", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_ANONYMOUS_LOGON_RID, 0 },
+        { "PS", SECURITY_NT_AUTHORITY_ID, 1, SECURITY_PRINCIPAL_SELF_RID, 0 }, { "LW", SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, SECURITY_MANDATORY_LOW_RID, 0 },
+        { "ME", SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, SECURITY_MANDATORY_MEDIUM_RID, 0 }, { "HI", SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, SECURITY_MANDATORY_HIGH_RID, 0 },
+        { "SI", SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, SECURITY_MANDATORY_SYSTEM_RID, 0 },
     };
     for (usize i = 0; i < sizeof(k_sddl) / sizeof(k_sddl[0]); i++) {
         if (!kstricmp(buf, k_sddl[i].alias)) {
@@ -1106,9 +1106,9 @@ u64 ConvertStringSidToSidW(u64 *a)
     if (!parse_u64_part(&cur, &rev) || *cur != '-') return fail(ERROR_INVALID_PARAMETER);
     cur++;
     if (!parse_u64_part(&cur, &auth)) return fail(ERROR_INVALID_PARAMETER);
-    u32 subs[15];
+    u32 subs[SID_MAX_SUB_AUTHORITIES];
     u8 cnt = 0;
-    while (*cur == '-' && cnt < 15) {
+    while (*cur == '-' && cnt < SID_MAX_SUB_AUTHORITIES) {
         cur++;
         u64 sv = 0;
         if (!parse_u64_part(&cur, &sv)) return fail(ERROR_INVALID_PARAMETER);
@@ -1149,7 +1149,7 @@ u64 OpenThreadToken(u64 *a) { (void)a; return fail(ERROR_NO_TOKEN); }
 u64 EventRegister(u64 *a)
 {
     if (a[3] && uok(a[3], 8, 1)) *(u64 *)a[3] = 1;
-    return 0;                                   /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 u64 stub_access_denied(u64 *a) { (void)a; return fail(ERROR_ACCESS_DENIED); }
@@ -1187,37 +1187,37 @@ const char *win32_csidl_path(u32 csidl)
     if (!fs_mounted()) return "C:\\";
     const char *p = "C:\\Home";
     switch (csidl & 0xFFu) {
-    case 0x00u:                                 /* CSIDL_DESKTOP */
-    case 0x10u:                                 /* CSIDL_DESKTOPDIRECTORY */
-    case 0x19u:                                 /* CSIDL_COMMON_DESKTOPDIRECTORY */
+    case CSIDL_DESKTOP:
+    case CSIDL_DESKTOPDIRECTORY:
+    case CSIDL_COMMON_DESKTOPDIRECTORY:
         p = "C:\\Home\\Desktop"; break;
-    case 0x05u:                                 /* CSIDL_PERSONAL / CSIDL_MYDOCUMENTS */
-    case 0x2Eu:                                 /* CSIDL_COMMON_DOCUMENTS */
+    case CSIDL_PERSONAL:                        /* CSIDL_MYDOCUMENTS */
+    case CSIDL_COMMON_DOCUMENTS:
         p = "C:\\Home\\Documents"; break;
-    case 0x0Du:                                 /* CSIDL_MYMUSIC */
-    case 0x35u:                                 /* CSIDL_COMMON_MUSIC */
+    case CSIDL_MYMUSIC:
+    case CSIDL_COMMON_MUSIC:
         p = "C:\\Home\\Music"; break;
-    case 0x0Eu:                                 /* CSIDL_MYVIDEO */
+    case CSIDL_MYVIDEO:
     case 0x36u:                                 /* CSIDL_COMMON_VIDEO */
         p = "C:\\Home\\Videos"; break;
-    case 0x1Au:                                 /* CSIDL_APPDATA */
+    case CSIDL_APPDATA:
         p = "C:\\Home\\AppData\\Roaming"; break;
-    case 0x1Cu:                                 /* CSIDL_LOCAL_APPDATA */
+    case CSIDL_LOCAL_APPDATA:
         p = "C:\\Home\\AppData\\Local"; break;
-    case 0x23u:                                 /* CSIDL_COMMON_APPDATA */
+    case CSIDL_COMMON_APPDATA:
         p = "C:\\Home\\AppData\\ProgramData"; break;
-    case 0x24u:                                 /* CSIDL_WINDOWS */
+    case CSIDL_WINDOWS:
         p = "C:\\Windows"; break;
-    case 0x25u:                                 /* CSIDL_SYSTEM */
-    case 0x29u:                                 /* CSIDL_SYSTEMX86 */
+    case CSIDL_SYSTEM:
+    case CSIDL_SYSTEMX86:
         p = "C:\\Windows\\System32"; break;
-    case 0x26u:                                 /* CSIDL_PROGRAM_FILES */
-    case 0x2Au:                                 /* CSIDL_PROGRAM_FILESX86 */
+    case CSIDL_PROGRAM_FILES:
+    case CSIDL_PROGRAM_FILESX86:
         p = "C:\\Apps"; break;
-    case 0x27u:                                 /* CSIDL_MYPICTURES */
+    case CSIDL_MYPICTURES:
     case 0x37u:                                 /* CSIDL_COMMON_PICTURES */
         p = "C:\\Home\\Pictures"; break;
-    case 0x28u:                                 /* CSIDL_PROFILE */
+    case CSIDL_PROFILE:
         p = "C:\\Home"; break;
     default:
         p = "C:\\Home"; break;
@@ -1304,7 +1304,7 @@ static u64 sh_get_folder_path(u64 *a, int wide) /* (hwnd, csidl, hToken, dwFlags
     usize len = kstrlen(path);
     if (!a[4] || !uok(a[4], (len + 1) << wide, 1)) return E_INVALIDARG;
     uwrite_chars(a[4], path, len + 1, wide);
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 SHGetFolderPathA(u64 *a) { return sh_get_folder_path(a, 0); }
@@ -1332,14 +1332,14 @@ u64 SHGetKnownFolderPath(u64 *a)         /* (rfid, flags, token, &ppszPath) */
     if (!p) return E_OUTOFMEMORY;
     uwrite_chars(p, path, len + 1, 1);
     *(u64 *)a[3] = p;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 SHQueryUserNotificationState(u64 *a)
 {
     if (!a[0] || !uok(a[0], 4, 1)) return E_INVALIDARG;
-    *(u32 *)a[0] = 5;                           /* QUNS_ACCEPTS_NOTIFICATIONS */
-    return 0;                                   /* S_OK */
+    *(u32 *)a[0] = QUNS_ACCEPTS_NOTIFICATIONS;
+    return S_OK;
 }
 
 u64 stub_mmsys_nodriver(u64 *a)  { (void)a; return MMSYSERR_NODRIVER; }
@@ -1401,7 +1401,7 @@ u64 stub_reg_access_denied(u64 *a) { (void)a; return ERROR_ACCESS_DENIED; }
 u64 imalloc_qi(u64 *a)
 {
     if (a[2] && uok(a[2], 8, 1)) *(u64 *)a[2] = a[0];
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 imalloc_alloc(u64 *a)   { return heap_alloc(a[1] ? a[1] : 1, 0); }
@@ -1438,7 +1438,7 @@ static u64 get_imalloc(u64 pp)
     vt[8] = builtin_fn(-1, "_PetraMmOk");
     *obj = (u64)vt;
     *(u64 *)pp = (u64)obj;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 SHGetMalloc(u64 *a) { return get_imalloc(a[0]); }
@@ -1576,11 +1576,11 @@ static u64 sh_alloc_pidl(u32 csidl, u64 ppidl)
 {
     if (!ppidl || !uok(ppidl, 8, 1)) return E_INVALIDARG;
     u32 id = csidl & 0xFFu;
-    const char *path = (id == 0x00u || id == 0x11u) ? "" : win32_csidl_path(csidl);
+    const char *path = (id == CSIDL_DESKTOP || id == CSIDL_DRIVES) ? "" : win32_csidl_path(csidl);
     u64 p = sh_make_pidl(path);
     if (!p) return E_OUTOFMEMORY;
     *(u64 *)ppidl = p;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 SHGetSpecialFolderLocation(u64 *a) { return sh_alloc_pidl((u32)a[1], a[2]); }
@@ -1590,7 +1590,7 @@ u64 SHGetFolderLocation(u64 *a)        { return sh_alloc_pidl((u32)a[1], a[4]); 
 u64 SHGetPathFromIDListW(u64 *a)         /* (pidl, pszPath) */
 {
     if (!a[0] || !uok(a[0], 2, 0) || !a[1] || !uok(a[1], 8, 1)) return fail(ERROR_INVALID_PARAMETER);
-    char path[260];
+    char path[MAX_PATH];
     sh_pidl_path(a[0], path, sizeof path);
     if (!path[0]) return 0;                     /* virtual Desktop root has no filesystem path */
     usize len = kstrlen(path);
@@ -1602,7 +1602,7 @@ u64 SHGetPathFromIDListW(u64 *a)         /* (pidl, pszPath) */
 u64 SHGetPathFromIDListA(u64 *a)         /* (pidl, pszPath) */
 {
     if (!a[0] || !uok(a[0], 2, 0) || !a[1] || !uok(a[1], 4, 1)) return fail(ERROR_INVALID_PARAMETER);
-    char path[260];
+    char path[MAX_PATH];
     sh_pidl_path(a[0], path, sizeof path);
     if (!path[0]) return 0;
     usize len = kstrlen(path);
@@ -1615,7 +1615,7 @@ static u64 browse_for_folder(u64 bi_va, int wide)
 {
     /* MSVC x64 BROWSEINFOA/W (64 bytes):
        +0x08 pidlRoot, +0x10 pszDisplayName, +0x18 lpszTitle */
-    if (!bi_va || !uok(bi_va, 64, 0)) return 0;
+    if (!bi_va || !uok(bi_va, sizeof(WinBrowseInfoW), 0)) return 0;
     u64 pidl_root = *(const u64 *)(bi_va + 0x08);
     u64 disp_va   = *(const u64 *)(bi_va + 0x10);
     u64 title_va  = *(const u64 *)(bi_va + 0x18);
@@ -1634,7 +1634,7 @@ static u64 browse_for_folder(u64 bi_va, int wide)
         for (const char *p = out; *p; p++)
             if ((*p == '\\' || *p == '/') && p[1]) leaf = p + 1;
         usize n = kstrlen(leaf);
-        if (n >= 260) n = 259;
+        if (n >= MAX_PATH) n = MAX_PATH - 1;
         if (vm_user_fill(disp_va, (n + 1) << wide, 1))
             uwrite_chars(disp_va, leaf, n + 1, wide);
     }
@@ -1667,9 +1667,9 @@ static u64 sh_make_folder(const char *path, u64 pp)
     vt[11] = builtin_fn(-1, "_PetraShName");
     vt[12] = builtin_fn(-1, "_PetraShNotImpl");
     *obj = (u64)vt;
-    kstrlcpy((char *)(mem + 112), path ? path : "", 260);
+    kstrlcpy((char *)(mem + 112), path ? path : "", MAX_PATH);
     *(u64 *)pp = (u64)obj;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 SHGetDesktopFolder(u64 *a) { return sh_make_folder("", a[0]); }
@@ -1680,7 +1680,7 @@ u64 sh_parse_display_name(u64 *a)
     if (!a[3] || !a[5] || !uok(a[5], 8, 1)) return E_INVALIDARG;
     if (a[4] && !uok(a[4], 4, 1)) return E_INVALIDARG;
     if (a[6] && !uok(a[6], 4, 1)) return E_INVALIDARG;
-    char name[260], full[260];
+    char name[MAX_PATH], full[MAX_PATH];
     if (ucopy(a[3], 1, name, sizeof name) < 0) return E_INVALIDARG;
     const char *base = sh_folder_path(a[0]);
     if (g_thread->fill_len) return E_INVALIDARG;
@@ -1691,9 +1691,9 @@ u64 sh_parse_display_name(u64 *a)
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = (u32)kstrlen(name);
     if (a[6]) {
         FsStat st;
-        u32 attr = full[0] ? 0x40000000u : (0x20000000u | 0x80000000u);
+        u32 attr = full[0] ? SFGAO_FILESYSTEM : (SFGAO_FOLDER | SFGAO_HASSUBFOLDER);
         if (full[0] && vfs_stat(full, &st) == FS_OK && (st.attr & FS_ATTR_DIR))
-            attr |= 0x20000000u | 0x80000000u;  /* SFGAO_FOLDER | SFGAO_HASSUBFOLDER */
+            attr |= SFGAO_FOLDER | SFGAO_HASSUBFOLDER;
         if (vm_user_fill(a[6], 4, 1)) *(u32 *)a[6] &= attr;
     }
     return 0;
@@ -1711,8 +1711,8 @@ u64 sh_enum_next(u64 *a)
     u32 flags = *(const u32 *)(self + 64);
     u64 cookie = *(const u64 *)(self + 72);
     const char *dir = (const char *)(self + 80);
-    int want_dirs  = (flags == 0) || ((flags & 0x20u) != 0); /* SHCONTF_FOLDERS */
-    int want_files = (flags == 0) || ((flags & 0x40u) != 0); /* SHCONTF_NONFOLDERS */
+    int want_dirs  = (flags == 0) || ((flags & SHCONTF_FOLDERS) != 0);
+    int want_files = (flags == 0) || ((flags & SHCONTF_NONFOLDERS) != 0);
     u32 got = 0;
     if (!dir[0]) {
         u32 mask = (1u << ('C' - 'A')) |
@@ -1742,10 +1742,10 @@ u64 sh_enum_next(u64 *a)
     }
     *(u64 *)(self + 72) = cookie;
     if (pfetched) *(u32 *)pfetched = got;
-    return got > 0 ? 0 : 1;                     /* S_OK while items returned : S_FALSE at end */
+    return got > 0 ? S_OK : S_FALSE;
 }
 
-u64 sh_enum_skip(u64 *a)  { (void)a; return 1; }
+u64 sh_enum_skip(u64 *a)  { (void)a; return S_FALSE; }
 
 u64 sh_enum_reset(u64 *a)
 {
@@ -1772,15 +1772,15 @@ u64 sh_enum_objects(u64 *a)
     *obj = (u64)vt;
     *(u32 *)(mem + 64) = (u32)a[2];
     *(u64 *)(mem + 72) = 0;
-    kstrlcpy((char *)(mem + 80), sh_folder_path(a[0]), 260);
+    kstrlcpy((char *)(mem + 80), sh_folder_path(a[0]), MAX_PATH);
     *(u64 *)a[3] = (u64)obj;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 /* IShellFolder::BindToObject(this, pidl, pbc, riid, ppv) */
 u64 sh_bind_to_object(u64 *a)
 {
-    char rel[260], full[260];
+    char rel[MAX_PATH], full[MAX_PATH];
     sh_pidl_path(a[1], rel, sizeof rel);
     sh_join_path(sh_folder_path(a[0]), rel, full, sizeof full);
     return sh_make_folder(full, a[4]);
@@ -1789,7 +1789,7 @@ u64 sh_bind_to_object(u64 *a)
 /* IShellFolder::CompareIDs(this, lParam, pidl1, pidl2) */
 u64 sh_compare_ids(u64 *a)
 {
-    char p1[260], p2[260];
+    char p1[MAX_PATH], p2[MAX_PATH];
     sh_pidl_path(a[2], p1, sizeof p1);
     sh_pidl_path(a[3], p2, sizeof p2);
     int c = kstricmp(p1, p2);
@@ -1800,19 +1800,19 @@ u64 sh_compare_ids(u64 *a)
 u64 sh_get_attrs(u64 *a)
 {
     if (!a[3] || !uok(a[3], 4, 1)) return E_INVALIDARG;
-    char rel[260], full[260];
+    char rel[MAX_PATH], full[MAX_PATH];
     rel[0] = 0;
     if ((u32)a[1] > 0 && a[2] && uok(a[2], 8, 0))
         sh_pidl_path(*(const u64 *)a[2], rel, sizeof rel);
     sh_join_path(sh_folder_path(a[0]), rel, full, sizeof full);
     u32 attr = 0;
     if (!full[0]) {
-        attr = 0x20000000u | 0x80000000u;       /* Desktop: SFGAO_FOLDER | SFGAO_HASSUBFOLDER */
+        attr = SFGAO_FOLDER | SFGAO_HASSUBFOLDER; /* Desktop */
     } else {
-        attr = 0x40000000u;                     /* SFGAO_FILESYSTEM */
+        attr = SFGAO_FILESYSTEM;
         FsStat st;
         if (vfs_stat(full, &st) == FS_OK && (st.attr & FS_ATTR_DIR))
-            attr |= 0x20000000u | 0x80000000u;
+            attr |= SFGAO_FOLDER | SFGAO_HASSUBFOLDER;
     }
     *(u32 *)a[3] &= attr;
     return 0;
@@ -1823,23 +1823,23 @@ u64 sh_get_display_name(u64 *a)
 {
     if (!a[3] || !uok(a[3], 16, 1)) return E_INVALIDARG;
     u32 flags = (u32)a[2];
-    char disp[260];
-    if (flags & 0x0001u) {                      /* SHGDN_INFOLDER */
+    char disp[MAX_PATH];
+    if (flags & SHGDN_INFOLDER) {
         sh_pidl_last(a[1], disp, sizeof disp);
     } else {
-        char rel[260];
+        char rel[MAX_PATH];
         sh_pidl_path(a[1], rel, sizeof rel);
         sh_join_path(sh_folder_path(a[0]), rel, disp, sizeof disp);
     }
     if (!disp[0]) {
-        kstrlcpy(disp, (flags & 0x8000u) ? "::{00021400-0000-0000-C000-000000000046}" : "Desktop",
+        kstrlcpy(disp, (flags & SHGDN_FORPARSING) ? "::{00021400-0000-0000-C000-000000000046}" : "Desktop",
                  sizeof disp);
     }
     usize len = kstrlen(disp);
     u64 ws = heap_alloc((len + 1) * 2ull, 0);
     if (!ws) return E_OUTOFMEMORY;
     uwrite_chars(ws, disp, len + 1, 1);
-    *(u32 *)(a[3] + 0) = 0;                     /* STRRET_WSTR */
+    *(u32 *)(a[3] + 0) = STRRET_WSTR;
     *(u64 *)(a[3] + 8) = ws;
     return 0;
 }
@@ -1849,9 +1849,9 @@ u64 ShellExecuteExW(u64 *a)  { (void)a; return fail(ERROR_FILE_NOT_FOUND); }
 u64 FindExecutableW(u64 *a)  { (void)a; return SE_ERR_FNF; }
 
 /* advapi32.dll */
-u64 LsaNtStatusToWinError(u64 *a)        { return (u32)a[0] == 0 ? 0 : 317u; }
+u64 LsaNtStatusToWinError(u64 *a)        { return (u32)a[0] == 0 ? 0 : ERROR_MR_MID_NOT_FOUND; }
 
-u64 GetSecurityDescriptorLength(u64 *a)  { (void)a; return 40u; }
+u64 GetSecurityDescriptorLength(u64 *a)  { (void)a; return sizeof(WinSecurityDescriptor); }
 
 u64 CreateWellKnownSid(u64 *a)           /* (type, domainSid, pSid, cbSid) */
 {
@@ -1958,7 +1958,7 @@ static void crypt_emit_str(u64 dst, u32 cap, u32 *pos, const char *s, int wide)
 static void crypt_emit_nl(u64 dst, u32 cap, u32 *pos, u32 flags, int wide)
 {
     if (flags & CRYPT_STRING_NOCRLF) return;
-    if (!(flags & 0x80000000u)) crypt_emit_ch(dst, cap, pos, '\r', wide);
+    if (!(flags & CRYPT_STRING_NOCR)) crypt_emit_ch(dst, cap, pos, '\r', wide);
     crypt_emit_ch(dst, cap, pos, '\n', wide);
 }
 
@@ -1980,16 +1980,16 @@ static u32 crypt_bin_to_str_pass(const u8 *src, u32 cb, u32 flags, u64 dst, u32 
     }
 
     const char *hdr = NULL, *ftr = NULL;
-    if (fmt == 0u) {
+    if (fmt == CRYPT_STRING_BASE64HEADER) {
         hdr = "-----BEGIN CERTIFICATE-----";
         ftr = "-----END CERTIFICATE-----";
-    } else if (fmt == 3u) {
+    } else if (fmt == CRYPT_STRING_BASE64REQUESTHEADER) {
         hdr = "-----BEGIN NEW CERTIFICATE REQUEST-----";
         ftr = "-----END NEW CERTIFICATE REQUEST-----";
-    } else if (fmt == 9u) {
+    } else if (fmt == CRYPT_STRING_BASE64X509CRLHEADER) {
         hdr = "-----BEGIN X509 CRL-----";
         ftr = "-----END X509 CRL-----";
-    } else if (fmt != 1u) {                     /* CRYPT_STRING_BASE64 */
+    } else if (fmt != CRYPT_STRING_BASE64) {
         return 0xFFFFFFFFu;
     }
 
@@ -2063,7 +2063,7 @@ u64 UuidCreate(u64 *a)
 /* gdiplus.dll */
 u64 GdiplusStartup(u64 *a)               /* (token, input, output) */
 {
-    if (!a[0] || !uok(a[0], 8, 1)) return 2u;   /* InvalidParameter */
+    if (!a[0] || !uok(a[0], 8, 1)) return GdipInvalidParameter;
     *(u64 *)a[0] = 1;
     if (a[2] && uok(a[2], 16, 1)) memset((void *)a[2], 0, 16);
     return 0;                                   /* Ok */
@@ -2078,16 +2078,16 @@ u64 stub_gdip_unimpl(u64 *a) { (void)a; return 9u; } /* NotImplemented */
 /* winhttp.dll: report direct connection (no IE/system proxy configured). */
 u64 WinHttpGetIEProxyConfigForCurrentUser(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 32, 1)) return fail(ERROR_INVALID_PARAMETER);
-    memset((void *)a[0], 0, 32);
+    if (!a[0] || !uok(a[0], sizeof(WinHttpIeProxyConfig), 1)) return fail(ERROR_INVALID_PARAMETER);
+    memset((void *)a[0], 0, sizeof(WinHttpIeProxyConfig));
     return 1;
 }
 
 u64 WinHttpGetDefaultProxyConfiguration(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 24, 1)) return fail(ERROR_INVALID_PARAMETER);
-    memset((void *)a[0], 0, 24);
-    *(u32 *)a[0] = 1u; /* WINHTTP_ACCESS_TYPE_NO_PROXY */
+    if (!a[0] || !uok(a[0], sizeof(WinHttpProxyInfo), 1)) return fail(ERROR_INVALID_PARAMETER);
+    memset((void *)a[0], 0, sizeof(WinHttpProxyInfo));
+    *(u32 *)a[0] = WINHTTP_ACCESS_TYPE_NO_PROXY;
     return 1;
 }
 
@@ -2099,7 +2099,7 @@ u64 RegNotifyChangeKeyValue(u64 *a)
 {
     if (!a[0]) return ERROR_INVALID_HANDLE;
     if ((u32)a[4] == 0) return ERROR_CALL_NOT_IMPLEMENTED;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 /* iphlpapi.dll: GetNetworkParams(PFIXED_INFO pFixedInfo, PULONG pOutBufLen).
@@ -2118,7 +2118,7 @@ u64 GetNetworkParams(u64 *a)
     if (!uok(a[0], need, 1)) return ERROR_NOACCESS;
     u8 *fi = (u8 *)a[0];
     memset(fi, 0, need);
-    kstrlcpy((char *)(fi + 0), "petraos", 132);
+    kstrlcpy((char *)(fi + 0), "petraos", MAX_HOSTNAME_LEN + 4);
     NetSummary ns;
     memset(&ns, 0, sizeof ns);
     net_summary(&ns);
@@ -2126,10 +2126,10 @@ u64 GetNetworkParams(u64 *a)
     ksnprintf((char *)(fi + 272 + 8), 16, "%u.%u.%u.%u",
               (dns >> 24) & 255u, (dns >> 16) & 255u, (dns >> 8) & 255u, dns & 255u);
     *(u64 *)(fi + 264) = a[0] + 272u; /* CurrentDnsServer = &DnsServerList */
-    *(u32 *)(fi + 320) = 1u;          /* BROADCAST_NODETYPE */
+    *(u32 *)(fi + 320) = BROADCAST_NODETYPE;
     *(u32 *)(fi + 592) = 1u;          /* EnableDns = 1 */
     *(u32 *)a[1] = need;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 static void put_sockaddr_in(u8 *dst, u32 ip)
@@ -2185,29 +2185,29 @@ u64 GetAdaptersAddresses(u64 *a)
     memset(b, 0, need);
 
     /* Sub-structures placed after the 448-byte IP_ADAPTER_ADDRESSES_LH header. */
-    u64 uni_va  = buf_va + 448u, uni_sa  = buf_va + 512u;
+    u64 uni_va  = buf_va + sizeof(WinIpAdapterAddresses), uni_sa  = buf_va + 512u;
     u64 dns_va  = buf_va + 528u, dns_sa  = buf_va + 560u;
     u64 gw_va   = buf_va + 576u, gw_sa   = buf_va + 608u;
     u64 name_va = buf_va + 624u, suf_va  = buf_va + 640u;
     u64 desc_va = buf_va + 656u, frnd_va = buf_va + 752u;
 
     /* Unicast address (64 B) + sockaddr_in (16 B). */
-    *(u32 *)(b + 448u + 0u)  = 64u;   /* Length */
-    *(u32 *)(b + 448u + 4u)  = 1u;    /* IP_ADAPTER_ADDRESS_DNS_ELIGIBLE */
-    *(u64 *)(b + 448u + 16u) = uni_sa;
-    *(i32 *)(b + 448u + 24u) = 16;
-    *(u32 *)(b + 448u + 28u) = 3u;    /* IpPrefixOriginDhcp */
-    *(u32 *)(b + 448u + 32u) = 3u;    /* IpSuffixOriginDhcp */
-    *(u32 *)(b + 448u + 40u) = 4u;    /* IpDadStatePreferred */
-    *(u32 *)(b + 448u + 44u) = 0xFFFFFFFFu;
-    *(u32 *)(b + 448u + 48u) = 0xFFFFFFFFu;
-    *(u32 *)(b + 448u + 52u) = 86400u;
-    b[448u + 56u] = ipv4_mask_prefix(ns.mask ? ns.mask : 0xFFFFFF00u);
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 0u)  = (u32)sizeof(WinIpAdapterUnicastAddress);
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 4u)  = IP_ADAPTER_ADDRESS_DNS_ELIGIBLE;
+    *(u64 *)(b + sizeof(WinIpAdapterAddresses) + 16u) = uni_sa;
+    *(i32 *)(b + sizeof(WinIpAdapterAddresses) + 24u) = 16;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 28u) = IpPrefixOriginDhcp;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 32u) = IpSuffixOriginDhcp;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 40u) = IpDadStatePreferred;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 44u) = 0xFFFFFFFFu;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 48u) = 0xFFFFFFFFu;
+    *(u32 *)(b + sizeof(WinIpAdapterAddresses) + 52u) = 86400u;
+    b[sizeof(WinIpAdapterAddresses) + WIN_OFF(WinIpAdapterUnicastAddress, on_link_prefix_length)] = ipv4_mask_prefix(ns.mask ? ns.mask : 0xFFFFFF00u);
     put_sockaddr_in(b + 512u, ns.ip);
 
     /* DNS server (32 B) + sockaddr_in (16 B). */
     u32 dns_ip = ns.dns ? ns.dns : 0x08080808u;
-    *(u32 *)(b + 528u + 0u)  = 32u;
+    *(u32 *)(b + 528u + 0u)  = (u32)sizeof(WinIpAdapterDnsServerAddress);
     *(u64 *)(b + 528u + 16u) = dns_sa;
     *(i32 *)(b + 528u + 24u) = 16;
     put_sockaddr_in(b + 560u, dns_ip);
@@ -2215,7 +2215,7 @@ u64 GetAdaptersAddresses(u64 *a)
     /* Gateway (32 B) + sockaddr_in (16 B), when present and requested. */
     int has_gw = ns.gw != 0 && (flags & GAA_FLAG_INCLUDE_GATEWAYS);
     if (has_gw) {
-        *(u32 *)(b + 576u + 0u)  = 32u;
+        *(u32 *)(b + 576u + 0u)  = (u32)sizeof(WinIpAdapterGatewayAddress);
         *(u64 *)(b + 576u + 16u) = gw_sa;
         *(i32 *)(b + 576u + 24u) = 16;
         put_sockaddr_in(b + 608u, ns.gw);
@@ -2228,36 +2228,36 @@ u64 GetAdaptersAddresses(u64 *a)
 
     /* Main IP_ADAPTER_ADDRESSES_LH header (448 B). */
     u64 speed_bps = (u64)(ns.speed_mbps ? ns.speed_mbps : 1000u) * 1000000ull;
-    *(u32 *)(b + 0u)   = 448u;        /* Length */
+    *(u32 *)(b + 0u)   = (u32)sizeof(WinIpAdapterAddresses);
     *(u32 *)(b + 4u)   = 1u;          /* IfIndex */
     *(u64 *)(b + 8u)   = 0u;          /* Next */
     *(u64 *)(b + 16u)  = name_va;     /* AdapterName */
-    *(u64 *)(b + 24u)  = (flags & GAA_FLAG_SKIP_UNICAST) ? 0u : uni_va;
-    *(u64 *)(b + 48u)  = (flags & GAA_FLAG_SKIP_DNS_SERVER) ? 0u : dns_va;
+    *(u64 *)(b + WIN_OFF(WinIpAdapterAddresses, first_unicast_address))    = (flags & GAA_FLAG_SKIP_UNICAST) ? 0u : uni_va;
+    *(u64 *)(b + WIN_OFF(WinIpAdapterAddresses, first_dns_server_address)) = (flags & GAA_FLAG_SKIP_DNS_SERVER) ? 0u : dns_va;
     *(u64 *)(b + 56u)  = suf_va;      /* DnsSuffix */
     *(u64 *)(b + 64u)  = desc_va;     /* Description */
     *(u64 *)(b + 72u)  = frnd_va;     /* FriendlyName */
     memcpy(b + 80u, ns.mac, 6);       /* PhysicalAddress */
     *(u32 *)(b + 88u)  = 6u;          /* PhysicalAddressLength */
-    *(u32 *)(b + 92u)  = 0x84u;       /* IP_ADAPTER_IPV4_ENABLED | IP_ADAPTER_DHCP_ENABLED */
-    *(u32 *)(b + 96u)  = 1500u;       /* Mtu */
-    *(u32 *)(b + 100u) = 6u;          /* IF_TYPE_ETHERNET_CSMACD */
-    *(u32 *)(b + 104u) = 1u;          /* IfOperStatusUp */
+    *(u32 *)(b + 92u)  = IP_ADAPTER_IPV4_ENABLED | IP_ADAPTER_DHCP_ENABLED;
+    *(u32 *)(b + 96u)  = ETH_MTU;     /* Mtu */
+    *(u32 *)(b + 100u) = IF_TYPE_ETHERNET_CSMACD;
+    *(u32 *)(b + 104u) = IfOperStatusUp;
     *(u32 *)(b + 108u) = 0u;          /* Ipv6IfIndex = 0 (none) */
     *(u64 *)(b + 184u) = speed_bps;   /* TransmitLinkSpeed */
     *(u64 *)(b + 192u) = speed_bps;   /* ReceiveLinkSpeed */
     *(u64 *)(b + 208u) = has_gw ? gw_va : 0u;
-    *(u64 *)(b + 224u) = (6ull << 48) | (1ull << 24); /* Luid: IfType=6, Index=1 */
+    *(u64 *)(b + 224u) = ((u64)IF_TYPE_ETHERNET_CSMACD << 48) | (1ull << 24); /* Luid: IfType=6, Index=1 */
 
     *(u32 *)sz_va = need;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 u64 ConvertInterfaceIndexToLuid(u64 *a)
 {
     u32 idx = (u32)a[0];
     if (!idx || !a[1] || !uok(a[1], 8, 1)) return ERROR_INVALID_PARAMETER;
-    *(u64 *)a[1] = (6ull << 48) | ((u64)(idx & 0xFFFFFFu) << 24);
+    *(u64 *)a[1] = ((u64)IF_TYPE_ETHERNET_CSMACD << 48) | ((u64)(idx & 0xFFFFFFu) << 24);
     return 0;
 }
 
@@ -2271,18 +2271,18 @@ u64 ConvertInterfaceLuidToIndex(u64 *a)
 }
 
 /* Unpackaged Win32 app model queries (Electron / VS Code). */
-u64 GetCurrentPackageFullName(u64 *a) { (void)a; return 15700ull; /* APPMODEL_ERROR_NO_PACKAGE */ }
-u64 GetPackageFamilyName(u64 *a)      { (void)a; return 15700ull; /* APPMODEL_ERROR_NO_PACKAGE */ }
+u64 GetCurrentPackageFullName(u64 *a) { (void)a; return APPMODEL_ERROR_NO_PACKAGE; }
+u64 GetPackageFamilyName(u64 *a)      { (void)a; return APPMODEL_ERROR_NO_PACKAGE; }
 u64 SetProcessPriorityBoost(u64 *a)   { (void)a; return 1; }
 
 u64 WerGetFlags(u64 *a)
 {
     if (!a[1] || !uok(a[1], 4, 1)) return E_INVALIDARG;
     *(u32 *)a[1] = 0;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
-u64 WerSetFlags(u64 *a) { (void)a; return 0; /* S_OK */ }
+u64 WerSetFlags(u64 *a) { (void)a; return S_OK; }
 
 /* GetModuleBaseNameA/W (hProc, hMod, lpBaseName, nSize) */
 static u64 get_mod_basename(u64 *a, int wide)
@@ -2346,7 +2346,7 @@ u64 NotifyIpInterfaceChange(u64 *a)
 {
     if (!a[4] || !uok(a[4], 8, 1)) return ERROR_INVALID_PARAMETER;
     *(u64 *)a[4] = 0x64400ull;
-    return 0; /* NO_ERROR */
+    return NO_ERROR;
 }
 
 u64 CancelMibChangeNotify2(u64 *a) { (void)a; return 0; }
@@ -2355,7 +2355,7 @@ u64 CancelMibChangeNotify2(u64 *a) { (void)a; return 0; }
 u64 CoRegisterClassObject(u64 *a)
 {
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = 1u;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 CoResumeClassObjects(u64 *a) { (void)a; return 0; }
@@ -2372,7 +2372,7 @@ static int hex_nibble(u16 c)
 
 static u64 uuid_from_str(u64 *a, int wide)
 {
-    if (!a[1] || !uok(a[1], 16, 1)) return 1705ull; /* RPC_S_INVALID_STRING_UUID */
+    if (!a[1] || !uok(a[1], 16, 1)) return RPC_S_INVALID_STRING_UUID;
     if (!a[0]) {
         memset((void *)a[1], 0, 16);
         return 0;
@@ -2380,7 +2380,7 @@ static u64 uuid_from_str(u64 *a, int wide)
     char s[40];
     i64 len = ucopy(a[0], wide, s, sizeof s);
     if (len != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-')
-        return 1705ull;
+        return RPC_S_INVALID_STRING_UUID;
     static const int byte_pos[16] = {
         6, 4, 2, 0,   /* Data1 LE */
         11, 9,        /* Data2 LE */
@@ -2391,11 +2391,11 @@ static u64 uuid_from_str(u64 *a, int wide)
     for (int i = 0; i < 16; i++) {
         int hi = hex_nibble((u8)s[byte_pos[i]]);
         int lo = hex_nibble((u8)s[byte_pos[i] + 1]);
-        if (hi < 0 || lo < 0) return 1705ull;
+        if (hi < 0 || lo < 0) return RPC_S_INVALID_STRING_UUID;
         out[i] = (u8)((hi << 4) | lo);
     }
     memcpy((void *)a[1], out, 16);
-    return 0; /* RPC_S_OK */
+    return RPC_S_OK;
 }
 
 u64 UuidFromStringA(u64 *a) { return uuid_from_str(a, 0); }
@@ -2414,7 +2414,7 @@ u64 SetCurrentProcessExplicitAppUserModelID(u64 *a)
     if (n > 0) memcpy(s_app_user_model_id, (const void *)a[0], (usize)n * 2);
     s_app_user_model_id[n] = 0;
     s_app_user_model_pid = g_proc ? g_proc->pid : 0;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 GetCurrentProcessExplicitAppUserModelID(u64 *a)
@@ -2430,7 +2430,7 @@ u64 GetCurrentProcessExplicitAppUserModelID(u64 *a)
     if (!p) return E_OUTOFMEMORY;
     memcpy((void *)p, s_app_user_model_id, (usize)bytes);
     *(u64 *)a[0] = p;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 /* powrprof.dll: PowerRegisterSuspendResumeNotification(Flags, Recipient, RegistrationHandle) */
@@ -2438,13 +2438,13 @@ u64 PowerRegisterSuspendResumeNotification(u64 *a)
 {
     if (!a[2] || !uok(a[2], 8, 1)) return ERROR_INVALID_PARAMETER;
     *(u64 *)a[2] = 0x64500ull;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 u64 PowerUnregisterSuspendResumeNotification(u64 *a) { (void)a; return 0; }
 
 /* kernel32.dll: SetThreadDescription / GetThreadDescription / IsProcessInJob */
-u64 SetThreadDescription(u64 *a) { (void)a; return 0; /* S_OK */ }
+u64 SetThreadDescription(u64 *a) { (void)a; return S_OK; }
 
 u64 GetThreadDescription(u64 *a)
 {
@@ -2452,7 +2452,7 @@ u64 GetThreadDescription(u64 *a)
     u64 p = heap_alloc(2, HEAP_ZERO_MEMORY);
     if (!p) return E_OUTOFMEMORY;
     *(u64 *)a[1] = p;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 IsProcessInJob(u64 *a)
@@ -2468,17 +2468,17 @@ u64 CertDuplicateHandle(u64 *a)     { return a[0]; }
 u64 CertCompareCertificate(u64 *a)  { return (a[1] && a[1] == a[2]) ? 1 : 0; }
 
 /* user32.dll: DPI awareness contexts & CharPrevExA */
-u64 GetDpiAwarenessContextStub(u64 *a) { (void)a; return (u64)(i64)-3; } /* PER_MONITOR_AWARE */
+u64 GetDpiAwarenessContextStub(u64 *a) { (void)a; return (u64)(i64)DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE; }
 u64 AreDpiAwarenessContextsEqual(u64 *a) { return a[0] == a[1] ? 1 : 0; }
 u64 IsValidDpiAwarenessContext(u64 *a)
 {
     i64 v = (i64)a[0];
-    return (v >= -5 && v <= -1) ? 1 : 0;
+    return (v >= DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED && v <= DPI_AWARENESS_CONTEXT_UNAWARE) ? 1 : 0;
 }
 u64 SetProcessDpiAwarenessContext(u64 *a)
 {
     i64 v = (i64)a[0];
-    return (v >= -5 && v <= -1) ? 1 : fail(ERROR_INVALID_PARAMETER);
+    return (v >= DPI_AWARENESS_CONTEXT_UNAWARE_GDISCALED && v <= DPI_AWARENESS_CONTEXT_UNAWARE) ? 1 : fail(ERROR_INVALID_PARAMETER);
 }
 u64 CharPrevExA(u64 *a) { return a[2] > a[1] ? a[2] - 1 : a[1]; }
 
@@ -2527,7 +2527,7 @@ static void td_read_wstr(u64 p, char *dst, usize cap)
 {
     if (!cap) return;
     dst[0] = 0;
-    if (p < 0x10000ull) return;             /* NULL or MAKEINTRESOURCE */
+    if (IS_INTRESOURCE(p)) return;          /* NULL or MAKEINTRESOURCE */
     i64 n = ucopy(p, 1, dst, cap);
     if (n < 0 && n != -2) dst[0] = 0;
     dst[cap - 1] = 0;
@@ -2541,14 +2541,14 @@ u64 TaskDialogIndirect(u64 *a)
        +72 nDefaultButton, +76 cRadioButtons, +80 pRadioButtons,
        +88 nDefaultRadioButton. */
     u64 cfg = a[0];
-    if (!cfg || !uok(cfg, 76, 0)) return E_INVALIDARG;
+    if (!cfg || !uok(cfg, WIN_OFF(WinTaskDialogConfig, num_radio_buttons), 0)) return E_INVALIDARG;
     u32 cb = *(const u32 *)(cfg + 0);
-    if (cb < 76 || cb > 256 || !uok(cfg, cb, 0)) return E_INVALIDARG;
+    if (cb < (u32)WIN_OFF(WinTaskDialogConfig, num_radio_buttons) || cb > 256 || !uok(cfg, cb, 0)) return E_INVALIDARG;
 
     u32 flags  = *(const u32 *)(cfg + 20);
     /* Progress-bar and timer-driven task dialogs rely on pfCallback / TDM_CLICK_BUTTON
        to close; refuse them with E_NOTIMPL instead of blocking forever on screen. */
-    if (flags & (0x0200u | 0x0400u | 0x0800u)) return E_NOTIMPL;
+    if (flags & (TDF_SHOW_PROGRESS_BAR | TDF_SHOW_MARQUEE_PROGRESS_BAR | TDF_CALLBACK_TIMER)) return E_NOTIMPL;
 
     u32 common = *(const u32 *)(cfg + 24);
     u64 ptitle = *(const u64 *)(cfg + 28);
@@ -2557,11 +2557,11 @@ u64 TaskDialogIndirect(u64 *a)
     u32 cbtns  = *(const u32 *)(cfg + 60);
     u64 pbtns  = *(const u64 *)(cfg + 64);
     i32 def_id = *(const i32 *)(cfg + 72);
-    i32 def_rad = (cb >= 92) ? *(const i32 *)(cfg + 88) : 0;
-    if (def_rad == 0 && !(flags & TDF_NO_DEFAULT_RADIO_BUTTON) && cb >= 88) {
-        u32 crads = *(const u32 *)(cfg + 76);
+    i32 def_rad = (cb >= (u32)WIN_OFF(WinTaskDialogConfig, verification_text)) ? *(const i32 *)(cfg + WIN_OFF(WinTaskDialogConfig, default_radio_button)) : 0;
+    if (def_rad == 0 && !(flags & TDF_NO_DEFAULT_RADIO_BUTTON) && cb >= (u32)WIN_OFF(WinTaskDialogConfig, default_radio_button)) {
+        u32 crads = *(const u32 *)(cfg + WIN_OFF(WinTaskDialogConfig, num_radio_buttons));
         u64 prads = *(const u64 *)(cfg + 80);
-        if (crads > 0 && prads && uok(prads, 12, 0))
+        if (crads > 0 && prads && uok(prads, sizeof(WinTaskDialogButton), 0))
             def_rad = *(const i32 *)(prads + 0);
     }
 
@@ -2584,9 +2584,9 @@ u64 TaskDialogIndirect(u64 *a)
 
     if (cbtns && pbtns) {
         u32 lim = cbtns > 6u ? 6u : cbtns;
-        if (uok(pbtns, (u64)lim * 12ull, 0)) {
+        if (uok(pbtns, (u64)lim * sizeof(WinTaskDialogButton), 0)) {
             for (u32 i = 0; i < lim && nbtn < 6; i++) {
-                u64 bp = pbtns + (u64)i * 12ull;
+                u64 bp = pbtns + (u64)i * sizeof(WinTaskDialogButton);
                 i32 bid = *(const i32 *)(bp + 0);
                 u64 btxt = *(const u64 *)(bp + 4);
                 td_read_wstr(btxt, lblbuf[nbtn], sizeof lblbuf[nbtn]);
@@ -2598,12 +2598,12 @@ u64 TaskDialogIndirect(u64 *a)
         }
     }
     static const struct { u32 bit; int id; const char *lbl; } k_common[] = {
-        { 0x0001u, 1, "OK" },
-        { 0x0002u, 6, "Yes" },
-        { 0x0004u, 7, "No" },
-        { 0x0008u, 2, "Cancel" },
-        { 0x0010u, 4, "Retry" },
-        { 0x0020u, 8, "Close" },
+        { TDCBF_OK_BUTTON,     IDOK,     "OK" },
+        { TDCBF_YES_BUTTON,    IDYES,    "Yes" },
+        { TDCBF_NO_BUTTON,     IDNO,     "No" },
+        { TDCBF_CANCEL_BUTTON, IDCANCEL, "Cancel" },
+        { TDCBF_RETRY_BUTTON,  IDRETRY,  "Retry" },
+        { TDCBF_CLOSE_BUTTON,  IDCLOSE,  "Close" },
     };
     for (usize i = 0; i < sizeof k_common / sizeof k_common[0] && nbtn < 6; i++) {
         if (common & k_common[i].bit) {
@@ -2613,7 +2613,7 @@ u64 TaskDialogIndirect(u64 *a)
         }
     }
     if (!nbtn) {
-        ids[0] = 1;
+        ids[0] = IDOK;
         lbls[0] = "OK";
         nbtn = 1;
     }
@@ -2621,15 +2621,15 @@ u64 TaskDialogIndirect(u64 *a)
     if (!g_gui)
         return E_FAIL; /* desktop not active */
 
-    int allow_cancel = (flags & 0x0008u) != 0; /* TDF_ALLOW_DIALOG_CANCELLATION */
+    int allow_cancel = (flags & TDF_ALLOW_DIALOG_CANCELLATION) != 0;
     int res = gui_msgbox_ex(title, body, ids, lbls, nbtn, def_id, allow_cancel, g_proc);
     if (!res)
         return E_FAIL; /* dialog could not be shown */
 
     if (a[1] && uok(a[1], 4, 1)) *(i32 *)a[1] = res;
     if (a[2] && uok(a[2], 4, 1)) *(i32 *)a[2] = def_rad;
-    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = (flags & 0x0100u) ? 1u : 0u;
-    return 0; /* S_OK */
+    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = (flags & TDF_VERIFICATION_FLAG_CHECKED) ? 1u : 0u;
+    return S_OK;
 }
 
 u64 AuthzAccessCheck(u64 *a)
@@ -2644,7 +2644,7 @@ static u64 sh_create_dir_ex(u64 ppath, int wide)
 {
     char raw[VFS_PATH], full[VFS_PATH];
     if (!ppath || ucopy(ppath, wide, raw, sizeof raw) <= 0) return ERROR_INVALID_PARAMETER;
-    if (!vfs_full(raw, full)) return 161; /* ERROR_BAD_PATHNAME */
+    if (!vfs_full(raw, full)) return ERROR_BAD_PATHNAME;
     FsStat st;
     if (vfs_stat(full, &st) == FS_OK)
         return ERROR_ALREADY_EXISTS;
@@ -2662,7 +2662,7 @@ static u64 sh_create_dir_ex(u64 ppath, int wide)
     int e = vfs_mkdir(full);
     if (e == FS_OK) {
         file32_dir_watch_notify(full, FILE_ACTION_ADDED);
-        return 0; /* ERROR_SUCCESS */
+        return ERROR_SUCCESS;
     }
     if (e == FS_EEXIST) return ERROR_ALREADY_EXISTS;
     return ERROR_ACCESS_DENIED;

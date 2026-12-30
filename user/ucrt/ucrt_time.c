@@ -190,7 +190,7 @@ int __cdecl ucrt_timespec64_get(UCRT_TIMESPEC64 *ts, int base)
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    const uint64_t EPOCH_DIFF = 116444736000000000ULL;
+    const uint64_t EPOCH_DIFF = UCRT_EPOCH_DIFF_100NS;
     if (ticks < EPOCH_DIFF) { ts->tv_sec = 0; ts->tv_nsec = 0; return base; }
     uint64_t rel = ticks - EPOCH_DIFF;
     ts->tv_sec  = (ucrt_time64_t)(rel / 10000000ULL);
@@ -510,7 +510,7 @@ static wchar_t g_w_empty[] = L"";
 static UCRT_LCONV g_c_lconv = {
     g_c_dot, g_c_empty, g_c_empty, g_c_empty, g_c_empty,
     g_c_empty, g_c_empty, g_c_empty, g_c_empty, g_c_empty,
-    127, 127, 127, 127, 127, 127, 127, 127,
+    CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX, CHAR_MAX,
     g_w_dot, g_w_empty, g_w_empty, g_w_empty, g_w_empty, g_w_empty, g_w_empty, g_w_empty
 };
 
@@ -521,9 +521,9 @@ static wchar_t *g_loc_names[6] = { NULL, NULL, NULL, NULL, NULL, NULL };
 int __cdecl ucrt_configthreadlocale(int type)
 {
     UCRT_PTD *ptd = ucrt_get_ptd();
-    int prev = ptd->per_thread_locale ? 1 : 2;
-    if (type == 1) ptd->per_thread_locale = 1;
-    else if (type == 2) ptd->per_thread_locale = 0;
+    int prev = ptd->per_thread_locale ? _ENABLE_PER_THREAD_LOCALE : _DISABLE_PER_THREAD_LOCALE;
+    if (type == _ENABLE_PER_THREAD_LOCALE) ptd->per_thread_locale = 1;
+    else if (type == _DISABLE_PER_THREAD_LOCALE) ptd->per_thread_locale = 0;
     return prev;
 }
 

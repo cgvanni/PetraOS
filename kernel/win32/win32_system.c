@@ -81,7 +81,7 @@ u64 SetProcessWorkingSetSize(u64 *a) { (void)a; return 1; }
 
 u64 GetThreadTimes(u64 *a)
 {
-    u64 now = time_us() * 10ull + 116444736000000000ull;
+    u64 now = time_us() * 10ull + UCRT_EPOCH_DIFF_100NS;
     if (a[1] && uok(a[1], 8, 1)) *(u64 *)a[1] = now;
     if (a[2] && uok(a[2], 8, 1)) *(u64 *)a[2] = 0;
     if (a[3] && uok(a[3], 8, 1)) *(u64 *)a[3] = 0;
@@ -99,7 +99,7 @@ static u64 LocalUnlock(u64 *a) { (void)a; return 1; }
 
 u64 GetProcessMitigationPolicy(u64 *a) { (void)a; return fail(ERROR_NOT_SUPPORTED); }
 
-u64 RegisterApplicationRestart(u64 *a) { (void)a; return 0; /* S_OK */ }
+u64 RegisterApplicationRestart(u64 *a) { (void)a; return S_OK; }
 
 u64 OpenSemaphoreW(u64 *a) { (void)a; return fail(ERROR_FILE_NOT_FOUND); }
 
@@ -115,7 +115,7 @@ u64 FindNLSString(u64 *a)
     if (slen > FIND_NLS_MAX_SRC || vlen > FIND_NLS_MAX_VAL) { set_err(ERROR_INVALID_PARAMETER); return (u64)-1; }
     if (slen < 0 || vlen < 0 || vlen > slen) { set_err(0); return (u64)-1; }
     if (!uok(a[2], (u64)slen * 2, 0) || !uok(a[4], (u64)vlen * 2, 0)) { set_err(ERROR_NOACCESS); return (u64)-1; }
-    int ci = ((u32)a[1] & 1u) != 0;
+    int ci = ((u32)a[1] & NORM_IGNORECASE) != 0;
     const u16 *s = (const u16 *)a[2], *v = (const u16 *)a[4];
     u32 cmps = 0;
     for (i32 i = 0; i <= slen - vlen; i++) {
@@ -160,7 +160,7 @@ u64 FoldStringW(u64 *a)
 
 u64 RegCreateKeyW(u64 *a)
 {
-    u64 ex[9] = { a[0], a[1], 0, 0, 0, 0xF003Full, 0, a[2], 0 };
+    u64 ex[9] = { a[0], a[1], 0, 0, 0, KEY_ALL_ACCESS, 0, a[2], 0 };
     return RegCreateKeyExW(ex);
 }
 
@@ -190,9 +190,9 @@ u64 RegSetKeyValueW(u64 *a)
 
 u64 GetDpiForMonitor(u64 *a)
 {
-    if (a[2] && uok(a[2], 4, 1)) *(u32 *)a[2] = 96;
-    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = 96;
-    return 0; /* S_OK */
+    if (a[2] && uok(a[2], 4, 1)) *(u32 *)a[2] = USER_DEFAULT_SCREEN_DPI;
+    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = USER_DEFAULT_SCREEN_DPI;
+    return S_OK;
 }
 
 u64 WaitForMultipleObjects(u64 *a);
@@ -204,12 +204,12 @@ u64 CoWaitForMultipleHandles(u64 *a)
     if (r == WAIT_TIMEOUT) return RPC_E_TIMEOUT;
     if (r == WAIT_FAILED) return E_INVALIDARG;
     if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = (u32)r;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 u64 VariantInit(u64 *a)
 {
-    if (a[0] && uok(a[0], 24, 1)) memset((void *)a[0], 0, 24);
+    if (a[0] && uok(a[0], sizeof(WinVariant), 1)) memset((void *)a[0], 0, sizeof(WinVariant));
     return 0;
 }
 
@@ -221,9 +221,9 @@ u64 GetVersion(u64 *a)
 
 u64 GetVersionExA(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 148, 1)) return fail(ERROR_NOACCESS);
+    if (!a[0] || !uok(a[0], sizeof(WinOsVersionInfoA), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[0];
-    if (cb < 148 || !uok(a[0], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
+    if (cb < (u32)sizeof(WinOsVersionInfoA) || !uok(a[0], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
     u8 *p = (u8 *)a[0];
     memset(p + 4, 0, cb - 4);
     *(u32 *)(p + 4)  = 10;                  /* dwMajorVersion */
@@ -235,9 +235,9 @@ u64 GetVersionExA(u64 *a)
 
 u64 GetVersionExW(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 276, 1)) return fail(ERROR_NOACCESS);
+    if (!a[0] || !uok(a[0], sizeof(WinOsVersionInfoW), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[0];
-    if (cb < 276 || !uok(a[0], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
+    if (cb < (u32)sizeof(WinOsVersionInfoW) || !uok(a[0], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
     u8 *p = (u8 *)a[0];
     memset(p + 4, 0, cb - 4);
     *(u32 *)(p + 4)  = 10;                  /* dwMajorVersion */
@@ -515,7 +515,7 @@ u64 StringFromGUID2(u64 *a)
 
 u64 CoGetApartmentType(u64 *a)
 {
-    if (a[0] && uok(a[0], 4, 1)) *(u32 *)a[0] = 1; /* APTTYPE_MTA */
+    if (a[0] && uok(a[0], 4, 1)) *(u32 *)a[0] = APTTYPE_MTA;
     if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 0;
     return 0;
 }
@@ -523,7 +523,7 @@ u64 CoGetApartmentType(u64 *a)
 u64 DwmIsCompositionEnabled(u64 *a)
 {
     if (a[0] && uok(a[0], 4, 1)) *(u32 *)a[0] = 0;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 GetUserProfileDirectoryW(u64 *a)
@@ -635,7 +635,7 @@ u64 ApiSetQueryApiSetPresence(u64 *a)
         !kstrnicmp(name, "ext-ms-win-ntuser-", 18)) {
         *(u8 *)a[1] = 1;
     }
-    return 0;                                   /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 u64 IsDBCSLeadByte(u64 *a)    { (void)a; return 0; }
@@ -820,10 +820,10 @@ u64 timeGetTime(u64 *a) { (void)a; return (u32)(time_us() / 1000ull); }
 
 u64 timeGetDevCaps(u64 *a)               /* (LPTIMECAPS ptc, UINT cbtc) */
 {
-    if (!a[0] || (u32)a[1] < 8 || !uok(a[0], 8, 1)) return 97u; /* TIMERR_NOCANDO */
+    if (!a[0] || (u32)a[1] < (u32)sizeof(WinTimeCaps) || !uok(a[0], sizeof(WinTimeCaps), 1)) return TIMERR_NOCANDO;
     u32 tc[2] = { 1u, 1000000u };
     memcpy((void *)a[0], tc, sizeof tc);
-    return 0;                                   /* TIMERR_NOERROR */
+    return TIMERR_NOERROR;
 }
 
 static u64 proc_cpu_mask(void)
@@ -846,9 +846,9 @@ u64 GetProcessGroupAffinity(u64 *a)      /* (hProcess, GroupCount, GroupArray) *
 
 u64 GetThreadGroupAffinity(u64 *a)       /* (hThread, pGroupAffinity) */
 {
-    u32 gsz = IS_WOW64 ? 12u : 16u;
+    u32 gsz = IS_WOW64 ? (u32)sizeof(WinGroupAffinity32) : (u32)sizeof(WinGroupAffinity);
     if (!a[1] || !uok(a[1], gsz, 1)) return fail(ERROR_NOACCESS);
-    u8 ga[16];
+    u8 ga[sizeof(WinGroupAffinity)];
     memset(ga, 0, sizeof ga);
     if (IS_WOW64) {
         *(u32 *)(ga + 0) = (u32)proc_cpu_mask();
@@ -863,11 +863,11 @@ u64 GetThreadGroupAffinity(u64 *a)       /* (hThread, pGroupAffinity) */
 
 u64 SetThreadGroupAffinity(u64 *a)       /* (hThread, pGroupAffinity, pPrevGroupAffinity) */
 {
-    u32 gsz = IS_WOW64 ? 12u : 16u;
+    u32 gsz = IS_WOW64 ? (u32)sizeof(WinGroupAffinity32) : (u32)sizeof(WinGroupAffinity);
     if (!a[1] || !uok(a[1], gsz, 0)) return fail(ERROR_INVALID_PARAMETER);
     if (a[2]) {
         if (!uok(a[2], gsz, 1)) return fail(ERROR_NOACCESS);
-        u8 ga[16];
+        u8 ga[sizeof(WinGroupAffinity)];
         memset(ga, 0, sizeof ga);
         if (IS_WOW64) {
             *(u32 *)(ga + 0) = (u32)proc_cpu_mask();
@@ -884,7 +884,7 @@ u64 SetThreadGroupAffinity(u64 *a)       /* (hThread, pGroupAffinity, pPrevGroup
 u64 GetActiveProcessorCount(u64 *a)      /* (GroupNumber) */
 {
     u16 grp = (u16)a[0];
-    if (grp != 0 && grp != 0xFFFFu) return fail(ERROR_INVALID_PARAMETER);
+    if (grp != 0 && grp != ALL_PROCESSOR_GROUPS) return fail(ERROR_INVALID_PARAMETER);
     u32 nc = (u32)cpu_count();
     return nc ? nc : 1;
 }
@@ -927,7 +927,7 @@ static GAtom s_latoms[MAX_GATOMS];
 static u64 atom_add(GAtom *tbl, Process *owner, u64 p, int wide)
 {
     if (!p) return fail(ERROR_INVALID_PARAMETER);
-    if (p < 0x10000ull) return p;
+    if (IS_INTRESOURCE(p)) return p;
     char name[256];
     i64 n = ucopy(p, wide, name, sizeof name);
     if (n < 0) return fail(ERROR_INVALID_PARAMETER);
@@ -938,7 +938,7 @@ static u64 atom_add(GAtom *tbl, Process *owner, u64 p, int wide)
         for (int i = 1; name[i]; i++) {
             if (name[i] < '0' || name[i] > '9') { ok = 0; break; }
             v = v * 10u + (u32)(name[i] - '0');
-            if (v >= 0xC000u) { ok = 0; break; }
+            if (v >= MAXINTATOM) { ok = 0; break; }
         }
         if (ok && v > 0) return v;
     }
@@ -946,7 +946,7 @@ static u64 atom_add(GAtom *tbl, Process *owner, u64 p, int wide)
     for (int i = 0; i < MAX_GATOMS; i++) {
         if (tbl[i].refs && tbl[i].owner == owner && !kstricmp(tbl[i].name, name)) {
             tbl[i].refs++;
-            return 0xC000u + (u64)i;
+            return ATOM_BASE + (u64)i;
         }
         if (!tbl[i].refs && free_i < 0) free_i = i;
     }
@@ -957,13 +957,13 @@ static u64 atom_add(GAtom *tbl, Process *owner, u64 p, int wide)
     tbl[free_i].refs  = 1;
     tbl[free_i].owner = owner;
     kstrlcpy(tbl[free_i].name, name, sizeof tbl[free_i].name);
-    return 0xC000u + (u64)free_i;
+    return ATOM_BASE + (u64)free_i;
 }
 
 static u64 atom_find(GAtom *tbl, Process *owner, u64 str, int wide)
 {
     if (!str) return fail(ERROR_INVALID_PARAMETER);
-    if (str < 0x10000ull) return str;
+    if (IS_INTRESOURCE(str)) return str;
     char name[256];
     i64 n = ucopy(str, wide, name, sizeof name);
     if (n < 0) return fail(ERROR_NOACCESS);
@@ -974,21 +974,21 @@ static u64 atom_find(GAtom *tbl, Process *owner, u64 str, int wide)
         for (int i = 1; name[i]; i++) {
             if (name[i] < '0' || name[i] > '9') { ok = 0; break; }
             v = v * 10u + (u32)(name[i] - '0');
-            if (v >= 0xC000u) { ok = 0; break; }
+            if (v >= MAXINTATOM) { ok = 0; break; }
         }
         if (ok && v > 0) return v;
     }
     for (int i = 0; i < MAX_GATOMS; i++) {
         if (tbl[i].refs && tbl[i].owner == owner && !kstricmp(tbl[i].name, name))
-            return 0xC000u + (u64)i;
+            return ATOM_BASE + (u64)i;
     }
     return fail(ERROR_FILE_NOT_FOUND);
 }
 
 static u64 atom_delete(GAtom *tbl, Process *owner, u16 atom)
 {
-    if (atom >= 0xC000u && (u32)(atom - 0xC000u) < MAX_GATOMS) {
-        GAtom *g = &tbl[atom - 0xC000u];
+    if (atom >= (u32)ATOM_BASE && (u32)(atom - (u32)ATOM_BASE) < MAX_GATOMS) {
+        GAtom *g = &tbl[atom - (u32)ATOM_BASE];
         if (g->refs && g->owner == owner) {
             if (--g->refs == 0) g->owner = NULL;
         }
@@ -1003,12 +1003,12 @@ static u64 atom_get_name(GAtom *tbl, Process *owner, u64 *a, int wide)
     if (!a[1] || cap <= 0) return fail(ERROR_INVALID_PARAMETER);
     char tmp[256];
     const char *src = NULL;
-    if (atom > 0 && atom < 0xC000u) {
+    if (atom > 0 && atom < MAXINTATOM) {
         ksnprintf(tmp, sizeof tmp, "#%u", (u32)atom);
         src = tmp;
-    } else if (atom >= 0xC000u && (u32)(atom - 0xC000u) < MAX_GATOMS &&
-               tbl[atom - 0xC000u].refs && tbl[atom - 0xC000u].owner == owner) {
-        src = tbl[atom - 0xC000u].name;
+    } else if (atom >= (u32)ATOM_BASE && (u32)(atom - (u32)ATOM_BASE) < MAX_GATOMS &&
+               tbl[atom - (u32)ATOM_BASE].refs && tbl[atom - (u32)ATOM_BASE].owner == owner) {
+        src = tbl[atom - (u32)ATOM_BASE].name;
     } else {
         return fail(ERROR_INVALID_HANDLE);
     }
@@ -1064,13 +1064,13 @@ u64 QueryFullProcessImageNameW(u64 *a)          /* (hProcess, dwFlags, lpExeName
    EXPLICIT_ACCESS_W is 48 bytes on x64. */
 u64 BuildExplicitAccessWithNameW(u64 *a)
 {
-    if (a[0] && uok(a[0], 48, 1)) {
-        u8 ea[48];
+    if (a[0] && uok(a[0], sizeof(WinExplicitAccessW), 1)) {
+        u8 ea[sizeof(WinExplicitAccessW)];
         memset(ea, 0, sizeof ea);
         *(u32 *)(ea + 0)  = (u32)a[2];          /* grfAccessPermissions */
         *(u32 *)(ea + 4)  = (u32)a[3];          /* grfAccessMode */
         *(u32 *)(ea + 8)  = (u32)a[4];          /* grfInheritance */
-        *(u32 *)(ea + 28) = 1;                  /* TRUSTEE_IS_NAME */
+        *(u32 *)(ea + 28) = TRUSTEE_IS_NAME;
         *(u64 *)(ea + 40) = a[1];               /* ptstrName */
         memcpy((void *)a[0], ea, sizeof ea);
     }
@@ -1206,7 +1206,7 @@ static void install_fw_pci_cb(const PciDev *d, const char *cls_name, void *ctx)
 {
     (void)cls_name;
     InstallFwCtx *c = (InstallFwCtx *)ctx;
-    if (d->vendor == 0x1002u) {
+    if (d->vendor == PCI_VENDOR_AMD) {
         if (d->device == PCI_DEV_NAVI21_XTX || d->device == PCI_DEV_NAVI21_XTXH ||
             d->device == PCI_DEV_NAVI21_KXTX || d->device == PCI_DEV_NAVI21_PRO_W68 ||
             d->device == PCI_DEV_NAVI21_PRO_V620 || d->device == PCI_DEV_NAVI21_PRO_W69) {
@@ -1222,21 +1222,21 @@ static void install_fw_pci_cb(const PciDev *d, const char *cls_name, void *ctx)
                            "AMD Radeon 740M graphics",
                            "Needed for games, 3D programs and local AI", NULL);
         }
-    } else if (d->vendor == 0x10DEu && d->device >= 0x2200u && d->device <= 0x223Fu) {
+    } else if (d->vendor == PCI_VENDOR_NVIDIA && d->device >= 0x2200u && d->device <= 0x223Fu) {
         install_fw_add(c, PETRA_FW_DEV_NV_GA102, PETRA_FW_KIND_GPU,
                        "NVIDIA GeForce RTX 3080 graphics",
                        "Needed for games, 3D programs and local AI", NULL);
-    } else if ((d->vendor == 0x14C3u && (d->device == 0x0616u || d->device == 0x7922u)) ||
-               (d->vendor == 0x0E8Du && d->device == 0x7922u)) {
+    } else if ((d->vendor == PCI_VENDOR_MEDIATEK && (d->device == 0x0616u || d->device == 0x7922u)) ||
+               (d->vendor == PCI_VENDOR_ITTIM && d->device == 0x7922u)) {
         install_fw_add(c, PETRA_FW_DEV_MTK_MT7922, PETRA_FW_KIND_WIFI,
                        "MediaTek MT7922 Wi-Fi",
                        "Needed for Wi-Fi. A network cable works without it", NULL);
-    } else if (d->vendor == 0x8086u && d->device == 0x2723u) {
+    } else if (d->vendor == PCI_VENDOR_INTEL && d->device == 0x2723u) {
         install_fw_add(c, PETRA_FW_DEV_IWL_AX200, PETRA_FW_KIND_WIFI,
                        "Intel Wi-Fi 6 AX200",
                        "Needed for Wi-Fi. A network cable works without it",
                        "iwlwifi\\iwlwifi-cc-a0-77.ucode");
-    } else if (d->vendor == 0x8086u &&
+    } else if (d->vendor == PCI_VENDOR_INTEL &&
                (d->device == 0x06F0u || d->device == 0x02F0u || d->device == 0x34F0u ||
                 d->device == 0x3DF0u || d->device == 0x43F0u || d->device == 0x4DF0u ||
                 d->device == 0xA0F0u)) {

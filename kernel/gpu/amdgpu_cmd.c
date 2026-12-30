@@ -253,7 +253,7 @@ int amdgpu_selftest(void)
     u64 pte_h = gpuvm_lookup(&vm, host_gva + GPU_PAGE_SIZE);
     if ((pte_h & GPU_PTE_ADDR_MASK) != hpa + GPU_PAGE_SIZE ||
         !(pte_h & GPU_PTE_SYSTEM) || !(pte_h & GPU_PTE_SNOOPED) ||
-        ((pte_h >> 48) & 7) != GPU_MTYPE_CC)
+        ((pte_h >> AMDGPU_PTE_MTYPE_NV10_SHIFT) & 7) != GPU_MTYPE_CC)
         fail |= 64;
 
     /* Map a real pinned user buffer into GPUVM */
@@ -312,13 +312,13 @@ int amdgpu_selftest(void)
 
         u32 sh_vals[2] = { 0xCAFE0000u, 0x00000001u };
         u64 p0 = r.wptr;
-        pm4_emit_set_sh_reg(&r, 0x2E00u, sh_vals, 2);
-        pm4_emit_acquire_mem(&r, 0x00018000u);
+        pm4_emit_set_sh_reg(&r, AMD_COMPUTE_DISPATCH_INITIATOR, sh_vals, 2);
+        pm4_emit_acquire_mem(&r, GCR_CNTL_GL2_WB | GCR_CNTL_SEQ);
         pm4_emit_dispatch_direct(&r, 64, 1, 1, 1);
-        pm4_emit_release_mem(&r, 0x28u, 0x400000000ull, 0xABCD123400000001ull, 1);
+        pm4_emit_release_mem(&r, BOTTOM_OF_PIPE_TS, 0x400000000ull, 0xABCD123400000001ull, 1);
         if (r.wptr != p0 + 4 + 8 + 5 + 8) fail |= 65536;
         if (r.cpu[p0 & r.dw_mask] != PM4_TYPE3(PM4_OP_SET_SH_REG, 3) ||
-            r.cpu[(p0 + 1) & r.dw_mask] != (0x2E00u - PM4_SH_REG_BASE) ||
+            r.cpu[(p0 + 1) & r.dw_mask] != (AMD_COMPUTE_DISPATCH_INITIATOR - PM4_SH_REG_BASE) ||
             r.cpu[(p0 + 12) & r.dw_mask] != PM4_TYPE3(PM4_OP_DISPATCH_DIRECT, 4) ||
             r.cpu[(p0 + 17) & r.dw_mask] != PM4_TYPE3(PM4_OP_RELEASE_MEM, 7))
             fail |= (1 << 17);
@@ -355,7 +355,7 @@ int amdgpu_selftest(void)
     dh->num_ips = 2;
     u8 *p = disc_buf + die_off + sizeof(AmdDieHdr);
     AmdIpHdr ip0 = { HWID_GC, 0, 2, 10, 3, 0, 0 };
-    u32 b0[2] = { 0x00001260u, 0x0000A000u };
+    u32 b0[2] = { GC_BASE__INST0_SEG0, GC_BASE__INST0_SEG1 };
     memcpy(p, &ip0, sizeof ip0); p += sizeof ip0;
     memcpy(p, b0, sizeof b0);    p += sizeof b0;
     AmdIpHdr ip1 = { HWID_SDMA0, 0, 1, 5, 2, 0, 0 };
@@ -374,7 +374,7 @@ int amdgpu_selftest(void)
     AmdIpTable *ipt = (AmdIpTable *)pages_alloc((sizeof(AmdIpTable) + PAGE_SIZE - 1) / PAGE_SIZE, 1);
     if (!ipt || !amdgpu_parse_ip_discovery(disc_buf, tot_sz, ipt) ||
         ipt->count != 2 || ipt->ips[0].hw_id != HWID_GC || ipt->ips[0].major != 10 ||
-        ipt->ips[0].base[1] != 0x0000A000u || ipt->ips[1].hw_id != HWID_SDMA0 ||
+        ipt->ips[0].base[1] != GC_BASE__INST0_SEG1 || ipt->ips[1].hw_id != HWID_SDMA0 ||
         ipt->ips[1].base[0] != 0x00004980u)
         fail |= (1 << 19);
     /* Corrupt 1 byte and verify checksum rejection */
@@ -422,7 +422,7 @@ int amdgpu_selftest(void)
         PetraGpuDispatchAbi ibd[2];
         memset(ibd, 0, sizeof ibd);
         ibd[0].shader_va = 0x100000000ull;
-        ibd[0].rsrc1 = (1u << 29) | (1u << 30) | (1u << 31);
+        ibd[0].rsrc1 = COMPUTE_PGM_RSRC1_WGP_ORDERED;
         ibd[0].local_x = 32u; ibd[0].grid_x = 4u;
         ibd[1] = ibd[0];
         ibd[1].num_user_sgprs = PETRAGPU_DISPATCH_BARRIER | 2u;

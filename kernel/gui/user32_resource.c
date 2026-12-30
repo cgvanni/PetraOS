@@ -22,22 +22,22 @@ static int rsrc_name_eq(u64 rsrc_va, u64 rsrc_sz, u32 name_off, const char *targ
 
 static int rsrc_dir_find(u64 rsrc_va, u64 rsrc_sz, u32 dir_off, int is_name, const char *name, u32 id, u32 *out_off)
 {
-    if ((u64)dir_off + 16 > rsrc_sz) return 0;
+    if ((u64)dir_off + sizeof(WinImageResourceDir) > rsrc_sz) return 0;
     u16 n_named = *(const u16 *)(rsrc_va + dir_off + 12);
     u16 n_id    = *(const u16 *)(rsrc_va + dir_off + 14);
     u64 total   = (u64)n_named + n_id;
-    if ((u64)dir_off + 16 + total * 8 > rsrc_sz) return 0;
-    const u8 *ent = (const u8 *)(rsrc_va + dir_off + 16);
-    for (u64 i = 0; i < total; i++, ent += 8) {
+    if ((u64)dir_off + sizeof(WinImageResourceDir) + total * sizeof(WinImageResourceDirEntry) > rsrc_sz) return 0;
+    const u8 *ent = (const u8 *)(rsrc_va + dir_off + sizeof(WinImageResourceDir));
+    for (u64 i = 0; i < total; i++, ent += sizeof(WinImageResourceDirEntry)) {
         u32 key = *(const u32 *)(ent + 0);
         u32 off = *(const u32 *)(ent + 4);
         if (is_name) {
-            if ((key & 0x80000000u) && rsrc_name_eq(rsrc_va, rsrc_sz, key & 0x7FFFFFFFu, name)) {
+            if ((key & IMAGE_RESOURCE_NAME_IS_STRING) && rsrc_name_eq(rsrc_va, rsrc_sz, key & 0x7FFFFFFFu, name)) {
                 *out_off = off;
                 return 1;
             }
         } else {
-            if (!(key & 0x80000000u) && key == id) {
+            if (!(key & IMAGE_RESOURCE_NAME_IS_STRING) && key == id) {
                 *out_off = off;
                 return 1;
             }
@@ -49,25 +49,25 @@ static int rsrc_dir_find(u64 rsrc_va, u64 rsrc_sz, u32 dir_off, int is_name, con
 int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, u64 *data_va, u32 *data_sz)
 {
     const Module *m = hinst ? pe_mod_by_base(hinst) : (g_nmods ? &g_mods[0] : NULL);
-    if (!m || !m->base || m->size < 64) return 0;
+    if (!m || !m->base || m->size < sizeof(WinImageDosHeader)) return 0;
     u64 base = m->base;
-    if (!uok(base, 64, 0) || *(const u16 *)base != 0x5A4Du) return 0;
+    if (!uok(base, sizeof(WinImageDosHeader), 0) || *(const u16 *)base != 0x5A4Du) return 0;
     u32 lfa = *(const u32 *)(base + 60);
-    if ((u64)lfa + 24 + OPT64_FIXED + 24 > m->size) return 0;
-    if (!uok(base + lfa, 24 + OPT64_FIXED + 24, 0)) return 0;
+    if ((u64)lfa + WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 24 > m->size) return 0;
+    if (!uok(base + lfa, WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 24, 0)) return 0;
     if (*(const u32 *)(base + lfa) != 0x00004550u) return 0;
-    const OptHdr64 *opt = (const OptHdr64 *)(base + lfa + 24);
-    if (opt->Magic != 0x20Bu || opt->NumberOfRvaAndSizes <= 2) return 0;
-    u32 rsrc_rva = opt->Dir[2].rva, rsrc_sz = opt->Dir[2].size;
+    const OptHdr64 *opt = (const OptHdr64 *)(base + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
+    if (opt->Magic != 0x20Bu || opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) return 0;
+    u32 rsrc_rva = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva, rsrc_sz = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
     if (!rsrc_rva || !rsrc_sz || (u64)rsrc_rva + rsrc_sz > m->size) return 0;
     u64 rsrc_va = base + rsrc_rva;
     if (!uok(rsrc_va, rsrc_sz, 0)) return 0;
 
     u32 off1 = 0, off2 = 0, off3 = 0;
     if (!rsrc_dir_find(rsrc_va, rsrc_sz, 0, 0, NULL, type_id, &off1)) return 0;
-    if (!(off1 & 0x80000000u)) return 0;
+    if (!(off1 & IMAGE_RESOURCE_DATA_IS_DIRECTORY)) return 0;
     if (!rsrc_dir_find(rsrc_va, rsrc_sz, off1 & 0x7FFFFFFFu, is_name, name, id, &off2)) return 0;
-    if (!(off2 & 0x80000000u)) return 0;
+    if (!(off2 & IMAGE_RESOURCE_DATA_IS_DIRECTORY)) return 0;
 
     /* Level 3 (Language): prefer 0x0409 (en-US), else take the first entry. */
     u32 l3 = off2 & 0x7FFFFFFFu;
@@ -77,8 +77,8 @@ int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, 
         if (!n_tot) return 0;
         off3 = *(const u32 *)(rsrc_va + l3 + 20);
     }
-    if (off3 & 0x80000000u) return 0;
-    if ((u64)off3 + 16 > rsrc_sz) return 0;
+    if (off3 & IMAGE_RESOURCE_DATA_IS_DIRECTORY) return 0;
+    if ((u64)off3 + sizeof(WinImageResourceDataEntry) > rsrc_sz) return 0;
     u32 d_rva = *(const u32 *)(rsrc_va + off3);
     u32 d_sz  = *(const u32 *)(rsrc_va + off3 + 4);
     if ((u64)d_rva + d_sz > m->size || !uok(base + d_rva, d_sz, 0)) return 0;
@@ -343,11 +343,11 @@ static u64 update_layered_impl(u64 hwnd, u64 pptDst, u64 psize, u64 hdcSrc, u64 
         src_y = crd(pt[1]);
     }
     if (pblend) {
-        if (!uok(pblend, 4, 0)) return fail(ERROR_NOACCESS);
-        u8 bf[4];
-        memcpy(bf, (const void *)pblend, 4);
-        sca = bf[2];
-        has_sa = bf[3] & 1u;                /* AC_SRC_ALPHA */
+        if (!uok(pblend, sizeof(WinBlendFunction), 0)) return fail(ERROR_NOACCESS);
+        u8 bf[sizeof(WinBlendFunction)];
+        memcpy(bf, (const void *)pblend, sizeof(WinBlendFunction));
+        sca = bf[WIN_OFF(WinBlendFunction, source_constant_alpha)];
+        has_sa = bf[WIN_OFF(WinBlendFunction, alpha_format)] & AC_SRC_ALPHA;
     }
     if (prcDirty) {
         if (!get_rect(prcDirty, &dirty)) return fail(ERROR_NOACCESS);
@@ -459,10 +459,10 @@ u64 UpdateLayeredWindow(u64 *a)
    hdcSrc 32, pptSrc 40, crKey 48, pblend 56, dwFlags 64, prcDirty 72. */
 u64 UpdateLayeredWindowIndirect(u64 *a)
 {
-    if (!a[1] || !uok(a[1], 80, 0)) return fail(ERROR_NOACCESS);
-    u8 raw[80];
+    if (!a[1] || !uok(a[1], sizeof(WinUpdateLayeredWindowInfo), 0)) return fail(ERROR_NOACCESS);
+    u8 raw[sizeof(WinUpdateLayeredWindowInfo)];
     memcpy(raw, (const void *)a[1], sizeof raw);
-    if (*(const u32 *)(raw + 0) != 80u) return fail(ERROR_INVALID_PARAMETER);
+    if (*(const u32 *)(raw + 0) != (u32)sizeof(WinUpdateLayeredWindowInfo)) return fail(ERROR_INVALID_PARAMETER);
     return update_layered_impl(a[0],
                                *(const u64 *)(raw + 16),
                                *(const u64 *)(raw + 24),
@@ -525,10 +525,10 @@ u64 ToAscii(u64 *a)
 {
     u32 vk = (u32)a[0];
     if (!uok(a[3], 2, 1)) return 0;
-    int shift = g_keydown[0x10] != 0;
+    int shift = g_keydown[VK_SHIFT] != 0;
     if (a[2] && uok(a[2], 256, 0)) {
         const u8 *ks = (const u8 *)a[2];
-        shift = ((ks[0x10] | ks[0xA0] | ks[0xA1]) & 0x80) != 0;
+        shift = ((ks[VK_SHIFT] | ks[VK_LSHIFT] | ks[VK_RSHIFT]) & 0x80) != 0;
     }
     char ch = vk_to_ascii_us(vk, shift);
     if (!ch) return 0;

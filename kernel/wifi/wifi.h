@@ -21,6 +21,103 @@
 #define WIFI_MAX_CHANS     64
 #define WIFI_RX_RING_CAP   64
 
+/* 802.11 Frame Control definitions */
+#define FC0_TYPE_MASK        0x0Cu
+#define FC0_TYPE_MGMT        0x00u
+#define FC0_TYPE_CTL         0x04u
+#define FC0_TYPE_DATA        0x08u
+#define FC0_SUBTYPE_MASK     0xF0u
+#define FC0_SUB_ASSOC_REQ    0x00u
+#define FC0_SUB_ASSOC_RESP   0x10u
+#define FC0_SUB_PROBE_REQ    0x40u
+#define FC0_SUB_PROBE_RESP   0x50u
+#define FC0_SUB_BEACON       0x80u
+#define FC0_SUB_DISASSOC     0xA0u
+#define FC0_SUB_AUTH         0xB0u
+#define FC0_SUB_DEAUTH       0xC0u
+#define FC0_SUB_DATA         0x00u
+#define FC0_SUB_QOS_DATA     0x80u
+#define FC0_SUB_NULL         0x40u
+#define FC0_SUB_QOS_NULL     0xC0u
+
+#define FC1_TODS             0x01u
+#define FC1_FROMDS           0x02u
+#define FC1_MORE_FRAG        0x04u
+#define FC1_PROTECTED        0x40u
+#define FC1_ORDER            0x80u
+
+/* 802.11 Information Elements */
+#define IE_SSID              0u
+#define IE_RATES             1u
+#define IE_DS_PARAM          3u
+#define IE_TIM               5u
+#define IE_HT_CAP            45u
+#define IE_RSN               48u
+#define IE_EXT_RATES         50u
+#define IE_HT_OP             61u
+#define IE_VHT_CAP           191u
+#define IE_VENDOR            221u
+
+/* IEEE 802.11 protocol constants */
+#define IEEE80211_QOS_CTL_LEN                 2u
+#define IEEE80211_QOS_CTL_TID_MASK            0x0Fu
+#define IEEE80211_QOS_CTL_TAG1D_MASK          0x07u
+#define IEEE80211_QOS_CTL_A_MSDU_PRESENT      0x80u
+#define IEEE80211_CCMP_HDR_LEN                8u
+#define IEEE80211_CCMP_MIC_LEN                8u
+#define IEEE80211_SN_MASK                     0x0FFFu
+#define IEEE80211_SCTL_FRAG                   0x000Fu
+#define IEEE80211_MAX_DATA_LEN                2304u
+#define IEEE80211_MAX_MPDU_LEN_HT_3839        3839u
+
+#define IEEE80211_HT_CAP_SM_PS                0x000Cu
+#define IEEE80211_HT_CAP_SGI_20               0x0020u
+#define IEEE80211_HT_MAX_AMPDU_64K            0x03u
+#define IEEE80211_HT_AMPDU_PARM_DENSITY_SHIFT 2u
+#define IEEE80211_HT_MPDU_DENSITY_8           6u
+
+#define WLAN_KEY_LEN_CCMP                     16u
+#define WLAN_CAPABILITY_ESS                   0x0001u
+#define WLAN_CAPABILITY_PRIVACY               0x0010u
+#define WLAN_CAPABILITY_SHORT_PREAMBLE        0x0020u
+#define WLAN_CAPABILITY_SHORT_SLOT_TIME       0x0400u
+#define WLAN_AUTH_OPEN                        0u
+#define WLAN_STATUS_SUCCESS                   0u
+#define WLAN_REASON_DEAUTH_LEAVING            3u
+
+#define WLAN_CIPHER_SUITE_CCMP                0x000FAC04u
+#define WLAN_AKM_SUITE_PSK                    0x000FAC02u
+#define WLAN_AKM_SUITE_SAE                    0x000FAC08u
+#define WLAN_OUI_MICROSOFT                    0x0050F2u
+#define WLAN_OUI_TYPE_MICROSOFT_WPA           1u
+#define WLAN_OUI_TYPE_MICROSOFT_WMM           2u
+#define WLAN_SUITE_BYTES(s) \
+    ((u8)((s) >> 24)), ((u8)((s) >> 16)), ((u8)((s) >> 8)), ((u8)(s))
+
+#define LLC_SAP_SNAP                          0xAAu
+#ifndef ETH_P_IP
+#define ETH_P_IP                              0x0800u
+#endif
+
+/* 802.11 header and management body byte offsets */
+#define WIFI_HDR_A1_OFF                       4u
+#define WIFI_HDR_A2_OFF                       10u
+#define WIFI_HDR_A3_OFF                       16u
+#define WIFI_HDR_SEQ_OFF                      22u
+#define WIFI_HDR_A4_OFF                       24u
+#define WIFI_MGMT_AUTH_ALG_OFF                24u
+#define WIFI_MGMT_AUTH_SEQ_OFF                26u
+#define WIFI_MGMT_AUTH_STATUS_OFF             28u
+#define WIFI_MGMT_AUTH_IE_OFF                 30u
+#define WIFI_MGMT_DEAUTH_REASON_OFF           24u
+#define WIFI_MGMT_ASSOC_STATUS_OFF            26u
+#define WIFI_MGMT_ASSOC_AID_OFF               28u
+#define WIFI_MGMT_ASSOC_IE_OFF                30u
+#define WIFI_MGMT_BCN_TSF_OFF                 24u
+#define WIFI_MGMT_BCN_INT_OFF                 32u
+#define WIFI_MGMT_BCN_CAP_OFF                 34u
+#define WIFI_MGMT_BCN_IE_OFF                  36u
+
 /* Security modes */
 #define WIFI_SEC_OPEN      0
 #define WIFI_SEC_WEP       1

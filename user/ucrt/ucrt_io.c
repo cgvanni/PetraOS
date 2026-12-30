@@ -9,7 +9,6 @@ extern int __cdecl ucrt_stdio_common_vswprintf(
 
 /* --------------------------------------------------- Internal constants & state */
 
-#define UCRT_EPOCH_DIFF_100NS  116444736000000000ULL
 #define UCRT_TICKS_PER_SEC     10000000ULL
 
 #define FD_OPEN     0x01u
@@ -114,9 +113,9 @@ void ucrt_io_init(void)
             g_fds[i].peek_byte  = -1;
             g_fds[i].last_read_cr_stripped = 0;
         }
-        fd_bind_std(0, STD_INPUT_HANDLE,  U_O_RDONLY);
-        fd_bind_std(1, STD_OUTPUT_HANDLE, U_O_WRONLY);
-        fd_bind_std(2, STD_ERROR_HANDLE,  U_O_WRONLY);
+        fd_bind_std(STDIN_FILENO,  STD_INPUT_HANDLE,  U_O_RDONLY);
+        fd_bind_std(STDOUT_FILENO, STD_OUTPUT_HANDLE, U_O_WRONLY);
+        fd_bind_std(STDERR_FILENO, STD_ERROR_HANDLE,  U_O_WRONLY);
         ReleaseSRWLockExclusive(&g_fd_lock);
         InterlockedExchange(&g_io_init_state, 2);
     } else {
@@ -213,7 +212,7 @@ errno_t __cdecl ucrt_wsopen_s(int *pfh, const wchar_t *path, int oflag, int shfl
     }
 
     DWORD access = 0;
-    switch (oflag & 3) {
+    switch (oflag & _O_ACCMODE) {
     case U_O_RDONLY: access = GENERIC_READ; break;
     case U_O_WRONLY: access = GENERIC_WRITE; break;
     case U_O_RDWR:   access = GENERIC_READ | GENERIC_WRITE; break;
@@ -230,7 +229,7 @@ errno_t __cdecl ucrt_wsopen_s(int *pfh, const wchar_t *path, int oflag, int shfl
     case U_SH_COMPAT:
     case U_SH_DENYNO: share = FILE_SHARE_READ | FILE_SHARE_WRITE; break;
     case U_SH_SECURE:
-        share = ((oflag & 3) == U_O_RDONLY) ? FILE_SHARE_READ : 0;
+        share = ((oflag & _O_ACCMODE) == U_O_RDONLY) ? FILE_SHARE_READ : 0;
         break;
     default:
         *ucrt_errno_ptr() = U_EINVAL;
@@ -485,7 +484,7 @@ int __cdecl ucrt_read(int fd, void *buf, unsigned int count)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
-    if (count > 0x7FFFFFFFu) count = 0x7FFFFFFFu;
+    if (count > INT_MAX) count = INT_MAX;
 
     int rc = 0;
     AcquireSRWLockExclusive(&g_fds[fd].lock);
@@ -671,7 +670,7 @@ int __cdecl ucrt_write(int fd, const void *buf, unsigned int count)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
-    if (count > 0x7FFFFFFFu) count = 0x7FFFFFFFu;
+    if (count > INT_MAX) count = INT_MAX;
 
     int rc = 0;
     AcquireSRWLockExclusive(&g_fds[fd].lock);
@@ -850,7 +849,7 @@ long __cdecl ucrt_lseek(int fd, long offset, int origin)
 {
     int64_t r = ucrt_lseeki64(fd, (int64_t)offset, origin);
     if (r < 0) return -1L;
-    if (r > 0x7FFFFFFFLL) {
+    if (r > LONG_MAX) {
         *ucrt_errno_ptr() = U_ERANGE;
         return -1L;
     }
@@ -887,7 +886,7 @@ long __cdecl ucrt_filelength(int fd)
 {
     int64_t r = ucrt_filelengthi64(fd);
     if (r < 0) return -1L;
-    if (r > 0x7FFFFFFFLL) {
+    if (r > LONG_MAX) {
         *ucrt_errno_ptr() = U_ERANGE;
         return -1L;
     }
@@ -1083,9 +1082,9 @@ int __cdecl ucrt_dup2(int fd1, int fd2)
     g_fds[fd2].last_read_cr_stripped = 0;
     ReleaseSRWLockExclusive(&g_fd_lock);
 
-    if (fd2 == 0)      SetStdHandle(STD_INPUT_HANDLE,  dup_h);
-    else if (fd2 == 1) SetStdHandle(STD_OUTPUT_HANDLE, dup_h);
-    else if (fd2 == 2) SetStdHandle(STD_ERROR_HANDLE,  dup_h);
+    if (fd2 == STDIN_FILENO)       SetStdHandle(STD_INPUT_HANDLE,  dup_h);
+    else if (fd2 == STDOUT_FILENO) SetStdHandle(STD_OUTPUT_HANDLE, dup_h);
+    else if (fd2 == STDERR_FILENO) SetStdHandle(STD_ERROR_HANDLE,  dup_h);
 
     if (!old_shared_std && old_h != INVALID_HANDLE_VALUE && old_h != NULL) {
         CloseHandle(old_h);
@@ -1884,7 +1883,7 @@ int __cdecl ucrt_stat64(const char *path, UCRT_STAT64 *st)
 
 static int copy_stat64_to_i32(const UCRT_STAT64 *src, UCRT_STAT64I32 *dst)
 {
-    if (src->st_size < 0 || src->st_size > 0x7FFFFFFFLL) {
+    if (src->st_size < 0 || src->st_size > LONG_MAX) {
         *ucrt_errno_ptr() = U_EOVERFLOW;
         return -1;
     }
@@ -2023,7 +2022,7 @@ static void fill_find64_w(const WIN32_FIND_DATAW *wfd, UCRT_FINDDATA64_W *fi)
     fi->time_write  = ucrt_filetime_to_time64(&wfd->ftLastWriteTime);
     fi->size        = ((int64_t)wfd->nFileSizeHigh << 32) | (int64_t)wfd->nFileSizeLow;
     size_t i = 0;
-    while (i < 259 && wfd->cFileName[i]) {
+    while (i < UCRT_PATH_MAX - 1 && wfd->cFileName[i]) {
         fi->name[i] = wfd->cFileName[i];
         i++;
     }
@@ -2038,7 +2037,7 @@ static void fill_find64i32_w(const WIN32_FIND_DATAW *wfd, UCRT_FINDDATA64I32_W *
     fi->time_write  = ucrt_filetime_to_time64(&wfd->ftLastWriteTime);
     fi->size        = wfd->nFileSizeLow;
     size_t i = 0;
-    while (i < 259 && wfd->cFileName[i]) {
+    while (i < UCRT_PATH_MAX - 1 && wfd->cFileName[i]) {
         fi->name[i] = wfd->cFileName[i];
         i++;
     }
@@ -2052,7 +2051,7 @@ static void fill_find64_a(const WIN32_FIND_DATAW *wfd, UCRT_FINDDATA64_A *fi)
     fi->time_access = ucrt_filetime_to_time64(&wfd->ftLastAccessTime);
     fi->time_write  = ucrt_filetime_to_time64(&wfd->ftLastWriteTime);
     fi->size        = ((int64_t)wfd->nFileSizeHigh << 32) | (int64_t)wfd->nFileSizeLow;
-    wname_to_aname(wfd->cFileName, fi->name, 260);
+    wname_to_aname(wfd->cFileName, fi->name, UCRT_PATH_MAX);
 }
 
 static void fill_find64i32_a(const WIN32_FIND_DATAW *wfd, UCRT_FINDDATA64I32_A *fi)
@@ -2062,7 +2061,7 @@ static void fill_find64i32_a(const WIN32_FIND_DATAW *wfd, UCRT_FINDDATA64I32_A *
     fi->time_access = ucrt_filetime_to_time64(&wfd->ftLastAccessTime);
     fi->time_write  = ucrt_filetime_to_time64(&wfd->ftLastWriteTime);
     fi->size        = wfd->nFileSizeLow;
-    wname_to_aname(wfd->cFileName, fi->name, 260);
+    wname_to_aname(wfd->cFileName, fi->name, UCRT_PATH_MAX);
 }
 
 static void set_find_errno(DWORD err)
@@ -2434,22 +2433,22 @@ void __cdecl ucrt_splitpath(const char *path, char *drive, char *dir, char *fnam
     }
 
     if (drive) {
-        size_t n = (drv_n > 2) ? 2 : drv_n;
+        size_t n = (drv_n > _MAX_DRIVE - 1) ? (_MAX_DRIVE - 1) : drv_n;
         ucrt_mcopy(drive, drv_s, n);
         drive[n] = '\0';
     }
     if (dir) {
-        size_t n = (dir_n > 255) ? 255 : dir_n;
+        size_t n = (dir_n > _MAX_DIR - 1) ? (_MAX_DIR - 1) : dir_n;
         ucrt_mcopy(dir, dir_s, n);
         dir[n] = '\0';
     }
     if (fname) {
-        size_t n = (fn_n > 255) ? 255 : fn_n;
+        size_t n = (fn_n > _MAX_FNAME - 1) ? (_MAX_FNAME - 1) : fn_n;
         ucrt_mcopy(fname, fn_s, n);
         fname[n] = '\0';
     }
     if (ext) {
-        size_t n = (ex_n > 255) ? 255 : ex_n;
+        size_t n = (ex_n > _MAX_EXT - 1) ? (_MAX_EXT - 1) : ex_n;
         ucrt_mcopy(ext, ex_s, n);
         ext[n] = '\0';
     }
@@ -2580,7 +2579,7 @@ void __cdecl ucrt_makepath(
     char *path, const char *drive, const char *dir, const char *fname, const char *ext)
 {
     if (!path) return;
-    ucrt_makepath_s(path, 32768, drive, dir, fname, ext);
+    ucrt_makepath_s(path, UNICODE_STRING_MAX_CHARS + 1, drive, dir, fname, ext);
 }
 
 errno_t __cdecl ucrt_wmakepath_s(

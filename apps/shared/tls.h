@@ -23,6 +23,9 @@ typedef enum TlsVerifyStatus {
 #define TLS_OPT_NO_TLS12  0x02u /* Require TLS 1.3 only (disable TLS 1.2 fallback) */
 #define TLS_OPT_NO_CA     0x04u /* Skip default C:\certs.pem / X:\certs.pem auto-load (still checks host/dates/chain) */
 
+#define TLS_VER_1_2       0x0303
+#define TLS_VER_1_3       0x0304
+
 typedef struct TlsConfig {
     unsigned    flags;
     int         timeout_ms;              /* Per-operation socket timeout (0 => 15000 ms) */

@@ -1243,15 +1243,15 @@ int __cdecl ucrt_getmbcp(void)
 
 int __cdecl ucrt_setmbcp(int cp)
 {
-    if (cp == 0 || cp == -4) {
+    if (cp == _MB_CP_SBCS || cp == _MB_CP_LOCALE) {
         g_ucrt_mbcp = 0;
         return 0;
     }
-    if (cp == -3) {
+    if (cp == _MB_CP_ANSI) {
         g_ucrt_mbcp = (int)GetACP();
         return 0;
     }
-    if (cp == -2) {
+    if (cp == _MB_CP_OEM) {
         g_ucrt_mbcp = (int)GetOEMCP();
         return 0;
     }
@@ -1600,7 +1600,7 @@ static size_t ucrt_utf8_decode_one(wchar_t *pwc, const char *s, size_t n)
         cp = ((uint32_t)(b0 & 0x0Fu) << 12) |
              ((uint32_t)((unsigned char)s[1] & 0x3Fu) << 6) |
              (uint32_t)((unsigned char)s[2] & 0x3Fu);
-        if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu))
+        if (cp < 0x800u || (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END))
             return (size_t)-1;
         if (pwc) *pwc = (wchar_t)cp;
         return 3;
@@ -1992,19 +1992,19 @@ static uint64_t ucrt_parse_uint_w(const wchar_t *s, wchar_t **endptr, int radix,
 
 long __cdecl ucrt_strtol(const char *s, char **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 1, 0x7FFFFFFFULL, 0x80000000ULL);
+    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 1, LONG_MAX, 0x80000000ULL);
     return (long)(int32_t)v;
 }
 
 unsigned long __cdecl ucrt_strtoul(const char *s, char **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 0, 0xFFFFFFFFULL, 0ULL);
+    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 0, ULONG_MAX, 0ULL);
     return (unsigned long)(uint32_t)v;
 }
 
 long long __cdecl ucrt_strtoll(const char *s, char **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 1, 0x7FFFFFFFFFFFFFFFULL, 0x8000000000000000ULL);
+    uint64_t v = ucrt_parse_uint_a(s, endptr, radix, 1, LLONG_MAX, 0x8000000000000000ULL);
     return (long long)v;
 }
 
@@ -2025,19 +2025,19 @@ uint64_t __cdecl ucrt_strtoui64(const char *s, char **endptr, int radix)
 
 long __cdecl ucrt_wcstol(const wchar_t *s, wchar_t **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 1, 0x7FFFFFFFULL, 0x80000000ULL);
+    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 1, LONG_MAX, 0x80000000ULL);
     return (long)(int32_t)v;
 }
 
 unsigned long __cdecl ucrt_wcstoul(const wchar_t *s, wchar_t **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 0, 0xFFFFFFFFULL, 0ULL);
+    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 0, ULONG_MAX, 0ULL);
     return (unsigned long)(uint32_t)v;
 }
 
 long long __cdecl ucrt_wcstoll(const wchar_t *s, wchar_t **endptr, int radix)
 {
-    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 1, 0x7FFFFFFFFFFFFFFFULL, 0x8000000000000000ULL);
+    uint64_t v = ucrt_parse_uint_w(s, endptr, radix, 1, LLONG_MAX, 0x8000000000000000ULL);
     return (long long)v;
 }
 
@@ -2710,7 +2710,7 @@ static double ucrt_eval_f64(const ucrt_fp_parsed_t *fp)
     }
     case UCRT_FP_DEC: {
         int mag = fp->exp + fp->ndigits - 1;
-        if (mag > 309) {
+        if (mag > DBL_MAX_10_EXP + 1) {
             ucrt_set_errno_val(U_ERANGE);
             return ucrt_bits_to_f64(sign | (0x7FFULL << 52));
         }
@@ -2776,7 +2776,7 @@ static float ucrt_eval_f32(const ucrt_fp_parsed_t *fp)
     }
     case UCRT_FP_DEC: {
         int mag = fp->exp + fp->ndigits - 1;
-        if (mag > 39) {
+        if (mag > FLT_MAX_10_EXP + 1) {
             ucrt_set_errno_val(U_ERANGE);
             return ucrt_bits_to_f32(sign | (0xFFu << 23));
         }

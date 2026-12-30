@@ -195,7 +195,7 @@ u64 CreatePseudoConsole(u64 *a)
     s_pcons[slot].cols      = cols;
     s_pcons[slot].rows      = rows;
     *(u64 *)phpc = H_PCON0 + (u64)slot * 4ull;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 /* ResizePseudoConsole(HPCON hPC, COORD size) -> HRESULT */
@@ -207,7 +207,7 @@ u64 ResizePseudoConsole(u64 *a)
     u16 rows = (u16)((a[1] >> 16) & 0xFFFFu);
     if (cols) s_pcons[slot].cols = cols;
     if (rows) s_pcons[slot].rows = rows;
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 /* ReleasePseudoConsole(HPCON hPC) -> HRESULT:
@@ -222,7 +222,7 @@ u64 ReleasePseudoConsole(u64 *a)
     s_pcons[slot].h_out_dup = 0;
     if (hin) file32_close(hin);
     if (hout) file32_close(hout);
-    return 0; /* S_OK */
+    return S_OK;
 }
 
 /* ClosePseudoConsole(HPCON hPC) -> void */
@@ -246,9 +246,9 @@ u64 ClosePseudoConsole(u64 *a)
 u64 GetStdHandle(u64 *a)
 {
     switch ((u32)a[0]) {
-    case (u32)-10: return g_proc->w.std_in;
-    case (u32)-11: return g_proc->w.std_out;
-    case (u32)-12: return g_proc->w.std_err;
+    case STD_INPUT_HANDLE:  return g_proc->w.std_in;
+    case STD_OUTPUT_HANDLE: return g_proc->w.std_out;
+    case STD_ERROR_HANDLE:  return g_proc->w.std_err;
     }
     return fail_h(ERROR_INVALID_HANDLE);
 }
@@ -256,9 +256,9 @@ u64 GetStdHandle(u64 *a)
 u64 SetStdHandle(u64 *a)
 {
     switch ((u32)a[0]) {
-    case (u32)-10: g_proc->w.std_in = a[1]; return 1;
-    case (u32)-11: g_proc->w.std_out = a[1]; return 1;
-    case (u32)-12: g_proc->w.std_err = a[1]; return 1;
+    case STD_INPUT_HANDLE:  g_proc->w.std_in = a[1]; return 1;
+    case STD_OUTPUT_HANDLE: g_proc->w.std_out = a[1]; return 1;
+    case STD_ERROR_HANDLE:  g_proc->w.std_err = a[1]; return 1;
     }
     return fail(ERROR_INVALID_PARAMETER);
 }
@@ -289,14 +289,14 @@ static u32 utf16_encode_one_utf8(const u16 *w, u32 rem, u8 out[4], u32 *consumed
 {
     u32 cp = w[0];
     *consumed = 1;
-    if (cp >= 0xD800u && cp <= 0xDBFFu) {
-        if (rem >= 2 && w[1] >= 0xDC00u && w[1] <= 0xDFFFu) {
-            cp = 0x10000u + (((cp - 0xD800u) << 10) | ((u32)w[1] - 0xDC00u));
+    if (cp >= HIGH_SURROGATE_START && cp <= HIGH_SURROGATE_END) {
+        if (rem >= 2 && w[1] >= LOW_SURROGATE_START && w[1] <= LOW_SURROGATE_END) {
+            cp = 0x10000u + (((cp - HIGH_SURROGATE_START) << 10) | ((u32)w[1] - LOW_SURROGATE_START));
             *consumed = 2;
         } else {
             cp = 0xFFFDu;
         }
-    } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+    } else if (cp >= LOW_SURROGATE_START && cp <= LOW_SURROGATE_END) {
         cp = 0xFFFDu;
     }
     if (cp < 0x80u) {
@@ -417,7 +417,7 @@ static u32 utf8_decode_to_utf16(const u8 *src, u32 src_len, u16 *wout, u32 wcap,
             cp = ((u32)(b & 0x1Fu) << 6) | (u32)(src[i + 1] & 0x3Fu);
         } else if (need == 3) {
             cp = ((u32)(b & 0x0Fu) << 12) | ((u32)(src[i + 1] & 0x3Fu) << 6) | (u32)(src[i + 2] & 0x3Fu);
-            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) bad = 1;
+            if (cp < 0x800u || (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END)) bad = 1;
         } else {
             cp = ((u32)(b & 0x07u) << 18) | ((u32)(src[i + 1] & 0x3Fu) << 12) |
                  ((u32)(src[i + 2] & 0x3Fu) << 6) | (u32)(src[i + 3] & 0x3Fu);
@@ -433,8 +433,8 @@ static u32 utf8_decode_to_utf16(const u8 *src, u32 src_len, u16 *wout, u32 wcap,
             wout[wgot++] = (u16)cp;
         } else {
             u32 v = cp - 0x10000u;
-            u16 hi = (u16)(0xD800u + (v >> 10));
-            u16 lo = (u16)(0xDC00u + (v & 0x3FFu));
+            u16 hi = (u16)(HIGH_SURROGATE_START + (v >> 10));
+            u16 lo = (u16)(LOW_SURROGATE_START + (v & 0x3FFu));
             wout[wgot++] = hi;
             if (wgot < wcap) wout[wgot++] = lo;
             else if (surr_out) *surr_out = lo;
@@ -464,7 +464,7 @@ u64 ReadConsoleW(u64 *a)
             wtmp[wgot++] = pc->surr_pend;
             pc->surr_pend = 0;
         }
-        int proc_in = (g_mode_in & 0x01u) != 0;
+        int proc_in = (g_mode_in & ENABLE_PROCESSED_INPUT) != 0;
         int got_ctrl_c = 0;
         while (wgot == 0) {
             /* CON-9: always decode already-buffered bytes FIRST before reading more
@@ -570,7 +570,7 @@ static u64 write_console(u64 *a, int wide)
         } else {
             const u16 *w = (const u16 *)cva;
             /* Never split a UTF-16 surrogate pair across a chunk boundary (FIXUSER-1/FONT-1). */
-            if (done + chunk < n && chunk > 1 && w[chunk - 1] >= 0xD800u && w[chunk - 1] <= 0xDBFFu)
+            if (done + chunk < n && chunk > 1 && w[chunk - 1] >= HIGH_SURROGATE_START && w[chunk - 1] <= HIGH_SURROGATE_END)
                 chunk--;
             for (u32 i = 0; i < chunk;) {
                 u32 k = 0;
@@ -623,7 +623,7 @@ u64 WriteConsoleW(u64 *a)
                 return fail(ERROR_NOACCESS);
             }
             /* Avoid splitting a surrogate pair at the batch boundary. */
-            if (done + rem < n && rem > 1 && w[rem - 1] >= 0xD800u && w[rem - 1] <= 0xDBFFu)
+            if (done + rem < n && rem > 1 && w[rem - 1] >= HIGH_SURROGATE_START && w[rem - 1] <= HIGH_SURROGATE_END)
                 rem--;
             u32 k = 0, i = 0, ncp = 0;
             while (i < rem && k + 4 <= sizeof tmp && ncp < 128u) {
@@ -744,16 +744,16 @@ u64 GetConsoleScreenBufferInfo(u64 *a)
             cols = s_pcons[slot].cols;
             rows = s_pcons[slot].rows;
         }
-        u16 b[11] = { (u16)cols, (u16)rows, 0, 0, 0x07,
+        u16 b[11] = { (u16)cols, (u16)rows, 0, 0, FOREGROUND_RED | FOREGROUND_GREEN | FOREGROUND_BLUE,
                       0, 0, (u16)(cols ? cols - 1 : 0), (u16)(rows ? rows - 1 : 0), (u16)cols, (u16)rows };
-        return uput(a[1], b, 22) ? 1 : fail(ERROR_NOACCESS);
+        return uput(a[1], b, sizeof(WinConsoleScreenBufferInfo)) ? 1 : fail(ERROR_NOACCESS);
     }
     if (!is_con_out(a[0])) return fail(ERROR_INVALID_HANDLE);
     con_get_size(&cols, &rows);
     con_get_cursor(&x, &y);
     u16 b[11] = { (u16)cols, (u16)rows, (u16)x, (u16)y, con_get_attr(),
                   0, 0, (u16)(cols - 1), (u16)(rows - 1), (u16)cols, (u16)rows };
-    return uput(a[1], b, 22) ? 1 : fail(ERROR_NOACCESS);
+    return uput(a[1], b, sizeof(WinConsoleScreenBufferInfo)) ? 1 : fail(ERROR_NOACCESS);
 }
 
 /* COORD by value: X in bits 0..15, Y in bits 16..31. */
@@ -825,7 +825,7 @@ u64 DuplicateHandle(u64 *a)
     if (src_p != g_proc && !(sync_proc_handle_access(a[0]) & PROCESS_DUP_HANDLE))
         return fail(ERROR_ACCESS_DENIED);
     if (!a[3]) {
-        if (opts & 1u) {
+        if (opts & DUPLICATE_CLOSE_SOURCE) {
             if (src_p == g_proc) {
                 u64 ch[1] = { src };
                 CloseHandle(ch);
@@ -854,7 +854,7 @@ u64 DuplicateHandle(u64 *a)
         u64 dup_h = 0;
         int r = file32_dup_between(src_p, dst_p, src, (u32)a[4], opts, &dup_h);
         if (r > 0) {
-            file32_set_handle_info_in(dst_p, dup_h, 1u, inherit);
+            file32_set_handle_info_in(dst_p, dup_h, HANDLE_FLAG_INHERIT, inherit);
             if (!uok(a[3], 8, 1)) {
                 file32_close_in(dst_p, dup_h);
                 if (pin_dst) proc_unpin(dst_p);
@@ -896,7 +896,7 @@ u64 DuplicateHandle(u64 *a)
     int mr = file32_dup_map(src, (u32)a[4], opts, &dup_h);
     if (mr < 0) return 0;
     if (mr > 0) {
-        file32_set_handle_info(dup_h, 1u, inherit);
+        file32_set_handle_info(dup_h, HANDLE_FLAG_INHERIT, inherit);
         *(u64 *)a[3] = dup_h;
         return 1;
     }
@@ -905,16 +905,16 @@ u64 DuplicateHandle(u64 *a)
         int pr = file32_dup_between(g_proc, g_proc, src, (u32)a[4], opts, &dup_h);
         if (pr < 0) return 0;
         if (pr > 0) {
-            file32_set_handle_info(dup_h, 1u, inherit);
+            file32_set_handle_info(dup_h, HANDLE_FLAG_INHERIT, inherit);
             *(u64 *)a[3] = dup_h;
             return 1;
         }
     }
-    if (!(opts & 1u)) {                        /* bump refcount unless DUPLICATE_CLOSE_SOURCE */
+    if (!(opts & DUPLICATE_CLOSE_SOURCE)) {
         if (!file32_dup(src)) sync_dup(src);
     }
-    if ((opts & 1u) || inherit)
-        file32_set_handle_info(src, 1u, inherit);
+    if ((opts & DUPLICATE_CLOSE_SOURCE) || inherit)
+        file32_set_handle_info(src, HANDLE_FLAG_INHERIT, inherit);
     *(u64 *)a[3] = src;
     return 1;
 }

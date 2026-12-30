@@ -160,8 +160,8 @@ int reg_resolve_hkey(u64 h)
 {
     reg_init();
     u32 lo = (u32)h;
-    if (lo >= 0x80000000u && lo <= 0x80000007u && (h == (u64)lo || h == (u64)(i64)(i32)lo))
-        return (int)(lo - 0x80000000u);
+    if (lo >= HKEY_CLASSES_ROOT && lo <= 0x80000007u && (h == (u64)lo || h == (u64)(i64)(i32)lo))
+        return (int)(lo - HKEY_CLASSES_ROOT);
     if (h >= H_REG0 && !((h - H_REG0) & 3)) {
         u64 idx = (h - H_REG0) / 4;
         if (idx < MAX_REG_KEYS && s_reg_keys[idx].used) return (int)idx;
@@ -204,7 +204,7 @@ u64 reg_create_key(u64 *a, int wide)
     int idx = reg_walk(base, sub, 1, &created);
     if (idx < 0) return ERROR_NOT_ENOUGH_MEMORY;
     *(u64 *)a[7] = H_REG0 + (u64)idx * 4;
-    if (a[8]) *(u32 *)a[8] = created ? 1u : 2u; /* REG_CREATED_NEW_KEY / REG_OPENED_EXISTING_KEY */
+    if (a[8]) *(u32 *)a[8] = created ? REG_CREATED_NEW_KEY : REG_OPENED_EXISTING_KEY;
     return 0;
 }
 
@@ -263,16 +263,16 @@ static u64 reg_get_val(u64 *a, int wide)        /* (hkey, subkey, val, flags, pt
     if (a[2] && ucopy(a[2], wide, name, sizeof name) < 0) return ERROR_INVALID_PARAMETER;
     int vi = reg_find_val(key, name);
     if (vi < 0) return ERROR_FILE_NOT_FOUND;
-    u32 flags = (u32)a[3] & 0xFFFFu;
-    if (flags && flags != 0xFFFFu) {
+    u32 flags = (u32)a[3] & RRF_RT_ANY;
+    if (flags && flags != RRF_RT_ANY) {
         u32 t = s_reg_vals[vi].type;
         u32 ok = 0;
-        if (t == REG_SZ && (flags & 0x02u)) ok = 1;
-        else if (t == REG_EXPAND_SZ && (flags & (0x04u | 0x02u))) ok = 1;
-        else if (t == REG_BINARY && (flags & 0x08u)) ok = 1;
-        else if (t == REG_DWORD && (flags & 0x10u)) ok = 1;
-        else if (t == REG_MULTI_SZ && (flags & 0x20u)) ok = 1;
-        else if (t == REG_QWORD && (flags & 0x40u)) ok = 1;
+        if (t == REG_SZ && (flags & RRF_RT_REG_SZ)) ok = 1;
+        else if (t == REG_EXPAND_SZ && (flags & (RRF_RT_REG_EXPAND_SZ | RRF_RT_REG_SZ))) ok = 1;
+        else if (t == REG_BINARY && (flags & RRF_RT_REG_BINARY)) ok = 1;
+        else if (t == REG_DWORD && (flags & RRF_RT_REG_DWORD)) ok = 1;
+        else if (t == REG_MULTI_SZ && (flags & RRF_RT_REG_MULTI_SZ)) ok = 1;
+        else if (t == REG_QWORD && (flags & RRF_RT_REG_QWORD)) ok = 1;
         if (!ok) return ERROR_UNSUPPORTED_TYPE;
     }
     return reg_emit_val(&s_reg_vals[vi], a[4], a[5], a[6], wide);

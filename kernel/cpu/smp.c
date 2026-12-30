@@ -9,6 +9,7 @@
  * started one at a time: the trampoline and g_ap_rsp are shared.
  */
 #include "kernel.h"
+#include "efi.h"
 #include "gpudev.h"
 
 /* arch.asm */
@@ -26,7 +27,6 @@ void lapic_ipi(u32 apic_id, u32 icr_lo);
 void lapic_timer_calibrate(void);
 void udelay(u64 us);
 
-#define LOW_END   0x100000000ull
 #define TRAMP_PREF 0x8000ull            /* preferred trampoline page */
 #define ICR_INIT   0x4500               /* INIT, level assert */
 #define ICR_SIPI   0x4600               /* STARTUP, vector = page number */
@@ -230,12 +230,12 @@ NORETURN void acpi_reboot(void)
     udelay(50000);
     /* Wait for 8042 input buffer empty (bit 1 clear), draining any output byte (bit 0). */
     for (int k = 0; k < 100000; k++) {
-        u8 st = __inbyte(0x64);
+        u8 st = __inbyte(KBD_STATUS);
         if (st == 0xFF) break;          /* no 8042 controller present */
-        if (st & 1) (void)__inbyte(0x60);
-        if (!(st & 2)) break;
+        if (st & ST_OUT_FULL) (void)__inbyte(KBD_DATA);
+        if (!(st & ST_IN_FULL)) break;
     }
-    __outbyte(0x64, 0xFE);              /* pulse the CPU reset line via the 8042 */
+    __outbyte(KBD_STATUS, 0xFE);        /* pulse the CPU reset line via the 8042 */
     udelay(50000);
     __lidt((void *)no_idt);             /* no handler for anything: the breakpoint ends in a triple fault */
     __debugbreak();
@@ -327,7 +327,7 @@ static u64 tramp_page(void)
     for (u64 off = 0; off + sizeof(EfiMemDesc) <= g_boot.mmap_size; off += g_boot.mmap_desc_size) {
         const EfiMemDesc *d = (const EfiMemDesc *)(g_boot.mmap + off);
         u64 lo = (d->phys_start + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1), hi = d->phys_start + d->num_pages * PAGE_SIZE;
-        if (d->type != 7) continue;
+        if (d->type != EfiConventionalMemory) continue;
         if (lo < 0x1000) lo = 0x1000;
         if (hi > 0x9F000) hi = 0x9F000;
         if (lo + PAGE_SIZE > hi) continue;
@@ -461,7 +461,7 @@ void smp_init(void)
         s_tsc_adjust = (r[1] >> 1) & 1;
     }
     __cpuid(r, 0x80000001);
-    if (r[3] & (1 << 20)) t[0x41] |= 0x08;          /* EFER.NXE: the kernel tables use NX */
+    if (r[3] & (1 << 20)) t[0x41] |= (u8)(EFER_NXE >> 8); /* EFER.NXE: the kernel tables use NX */
     put32(t + 0x52, (u64)ap_entry64);
     lapic_timer_calibrate();
 

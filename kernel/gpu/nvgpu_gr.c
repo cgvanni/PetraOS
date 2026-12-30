@@ -103,7 +103,19 @@ typedef struct NvRmPromoteCtxParams {
 
 typedef char nv_promote_ctx_size_assert[(sizeof(NvRmPromoteCtxParams) == 560) ? 1 : -1];
 
-/* Promote buffer IDs (ctrl2080gpu.h 535.113.01) */
+/* Promote buffer IDs & context buffer properties (ctrl0080fifo.h / ctrl2080gpu.h 535.113.01) */
+#define GMMU_APERTURE_VIDEO                                                   1u
+#define NV2080_CTRL_GPU_INITIALIZE_CTX_GPU_CACHEABLE_NO                       4u
+
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS                  0x00u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PAGEPOOL         0x0Du
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PATCH            0x10u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_BUNDLE_CB        0x11u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_ATTRIBUTE_CB     0x13u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_RTV_CB_GLOBAL    0x14u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_FECS_EVENT       0x17u
+#define NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PRIV_ACCESS_MAP  0x18u
+
 #define NV_PROMOTE_BUF_MAIN                    0u
 #define NV_PROMOTE_BUF_PATCH                   2u
 #define NV_PROMOTE_BUF_BUNDLE_CB               3u
@@ -255,15 +267,15 @@ int nvgpu_rm_ctx_alloc(NvCtx *c)
     ctrl.num_levels_to_copy   = 3u;
     ctrl.levels[0].phys_addr  = c->vm.pd3.pa;
     ctrl.levels[0].size       = 0x20ull;
-    ctrl.levels[0].aperture   = 1u; /* GMMU_APERTURE_VIDEO */
+    ctrl.levels[0].aperture   = GMMU_APERTURE_VIDEO;
     ctrl.levels[0].page_shift = 0x2Fu;
     ctrl.levels[1].phys_addr  = c->vm.pd2_0_pa;
     ctrl.levels[1].size       = 0x1000ull;
-    ctrl.levels[1].aperture   = 1u;
+    ctrl.levels[1].aperture   = GMMU_APERTURE_VIDEO;
     ctrl.levels[1].page_shift = 0x26u;
     ctrl.levels[2].phys_addr  = c->vm.pd1_0_pa;
     ctrl.levels[2].size       = 0x1000ull;
-    ctrl.levels[2].aperture   = 1u;
+    ctrl.levels[2].aperture   = GMMU_APERTURE_VIDEO;
     ctrl.levels[2].page_shift = 0x1Du;
 
     if (!nvgpu_gsp_rm_ctrl(h_cli, h_va, NV90F1_CTRL_CMD_VASPACE_COPY_RSVD_PDES,
@@ -525,7 +537,7 @@ static int nv_gr_promote_common(NvCtx *c, u32 h_chan, u64 va_base,
         if (ent->b_initialize) {
             ent->gpu_phys_addr = vram_off;
             ent->size          = sp->size;
-            ent->phys_attr     = 4u;
+            ent->phys_attr     = NV2080_CTRL_GPU_INITIALIZE_CTX_GPU_CACHEABLE_NO;
         }
 
         if (out_bufs && rec_cnt < NV_GR_MAX_CTXBUFS) {
@@ -599,14 +611,14 @@ int nvgpu_gr_init_golden(void)
         u8  need_init;
         u8  read_only;
     } k_map[8] = {
-        { 0x00u, NV_PROMOTE_BUF_MAIN,            0u, 1u, 0u },
-        { 0x10u, NV_PROMOTE_BUF_PATCH,           0u, 1u, 0u },
-        { 0x11u, NV_PROMOTE_BUF_BUNDLE_CB,       1u, 0u, 0u },
-        { 0x0Du, NV_PROMOTE_BUF_PAGEPOOL,        1u, 0u, 0u },
-        { 0x13u, NV_PROMOTE_BUF_ATTRIBUTE_CB,    1u, 0u, 0u },
-        { 0x14u, NV_PROMOTE_BUF_RTV_CB_GLOBAL,   1u, 0u, 0u },
-        { 0x17u, NV_PROMOTE_BUF_FECS_EVENT,      1u, 1u, 0u },
-        { 0x18u, NV_PROMOTE_BUF_PRIV_ACCESS_MAP, 1u, 1u, 1u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS,                 NV_PROMOTE_BUF_MAIN,            0u, 1u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PATCH,           NV_PROMOTE_BUF_PATCH,           0u, 1u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_BUNDLE_CB,       NV_PROMOTE_BUF_BUNDLE_CB,       1u, 0u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PAGEPOOL,        NV_PROMOTE_BUF_PAGEPOOL,        1u, 0u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_ATTRIBUTE_CB,    NV_PROMOTE_BUF_ATTRIBUTE_CB,    1u, 0u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_RTV_CB_GLOBAL,   NV_PROMOTE_BUF_RTV_CB_GLOBAL,   1u, 0u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_FECS_EVENT,      NV_PROMOTE_BUF_FECS_EVENT,      1u, 1u, 0u },
+        { NV0080_CTRL_FIFO_GET_ENGINE_CONTEXT_PROPERTIES_ENGINE_ID_GRAPHICS_PRIV_ACCESS_MAP, NV_PROMOTE_BUF_PRIV_ACCESS_MAP, 1u, 1u, 1u },
     };
 
     memset(&s_nv_gr, 0, sizeof s_nv_gr);
@@ -677,8 +689,9 @@ int nvgpu_gr_init_golden(void)
 
     /* Write PDB into golden instance block (VRAM aperture = 0). */
     u64 *ginst = (u64 *)(g_nv_bar1 + inst_vram);
-    ginst[0x200u >> 3] = (gc->vm.pd3.pa & ~0xFFFull) | (1ull << 2) | (1ull << 10) | (1ull << 11);
-    ginst[0x208u >> 3] = NV_GMMU_VA_LIMIT - 1ull;
+    ginst[NV_INST_PDB_LO_QW]    = (gc->vm.pd3.pa & ~0xFFFull) | NV_RAMIN_PAGE_DIR_BASE_VOL_TRUE |
+                                  NV_RAMIN_USE_NEW_PT_FORMAT_TRUE | NV_RAMIN_BIG_PAGE_SIZE_64KB;
+    ginst[NV_INST_PDB_LIMIT_QW] = NV_GMMU_VA_LIMIT - 1ull;
     _mm_sfence();
     nv_fb_flush();
 
@@ -688,27 +701,28 @@ int nvgpu_gr_init_golden(void)
 
     args->gp_fifo_offset  = 0ull;
     args->gp_fifo_entries = 0x1000u / 8u;
-    /* PRIVILEGED_CHANNEL (1<<5) | USERD_PAGE=255 (reserved for golden init) | USERD_INDEX_PAGE_FIXED (1<<21) */
-    args->flags           = (1u << 5) | (255u << 12) | (1u << 21);
+    args->flags           = NVOS04_FLAGS_PRIVILEGED_CHANNEL_TRUE |
+                            (255u << NVOS04_FLAGS_USERD_PAGE_SHIFT) |
+                            NVOS04_FLAGS_USERD_PAGE_FIXED;
     args->cid             = (255u << 3);
     args->h_va_space      = gc->vm.rm_vaspace_handle;
     args->engine_type     = NV_ENG_TYPE_GR0;
     args->instance_mem.base          = inst_vram;
     args->instance_mem.size          = 0x1000ull;
-    args->instance_mem.address_space = 2u;
-    args->instance_mem.cache_attrib  = 1u;
+    args->instance_mem.address_space = ADDR_FBMEM;
+    args->instance_mem.cache_attrib  = NV_MEMORY_UNCACHED;
     args->ramfc_mem.base             = inst_vram;
-    args->ramfc_mem.size             = 0x200ull;
-    args->ramfc_mem.address_space    = 2u;
-    args->ramfc_mem.cache_attrib     = 1u;
+    args->ramfc_mem.size             = NV_RAMFC_SIZE_VAL;
+    args->ramfc_mem.address_space    = ADDR_FBMEM;
+    args->ramfc_mem.cache_attrib     = NV_MEMORY_UNCACHED;
     args->userd_mem.base             = inst_vram + 0x1000ull;
     args->userd_mem.size             = 0x200ull;
-    args->userd_mem.address_space    = 2u;
-    args->userd_mem.cache_attrib     = 1u;
+    args->userd_mem.address_space    = ADDR_FBMEM;
+    args->userd_mem.cache_attrib     = NV_MEMORY_UNCACHED;
     args->mthdbuf_mem.base           = inst_vram + 0x2000ull;
     args->mthdbuf_mem.size           = 0x5000ull;
-    args->mthdbuf_mem.address_space  = 2u;
-    args->mthdbuf_mem.cache_attrib   = 1u;
+    args->mthdbuf_mem.address_space  = ADDR_FBMEM;
+    args->mthdbuf_mem.cache_attrib   = NV_MEMORY_UNCACHED;
     /* PRIVILEGE_ADMIN (1) | ERROR_NOTIFIER_NONE (1<<2) | ECC_NOTIFIER_NONE (1<<4) */
     args->internal_flags = 0x15u;
 

@@ -18,6 +18,72 @@
 #define STAGE_SDMA_WB_OFF    0x01104000ull      /* 4 KB SDMA0 rptr/wptr/test/fence  */
 #define STAGE_VM_SCRATCH_OFF 0x01105000ull      /* 4 KB system-aperture default page*/
 
+/* PSP 11/13, GCVM, and SDMA 5.2/6.0 register bit fields (gc_10_3_0_sh_mask.h / psp_gfx_if.h) */
+#define GFX_CMD_STATUS_MASK                                                   0xFFFFu
+#define PSP_TMR_SIZE                                                          0x400000u
+#define PSP_TMR_ALIGNMENT                                                     0x100000u
+#define CP_MEC_ISA_CNTL__ISA_MODE_MASK                                        1u
+
+#define GCVM_INVALIDATE_ENG0_ADDR_RANGE_HI32__LOGI_PAGE_ADDR_RANGE_HI5_MASK   0x0000001Fu
+#define GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PTES_MASK                     (1u << 19)
+#define GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE0_MASK                     (1u << 20)
+#define GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE1_MASK                     (1u << 21)
+#define GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE2_MASK                     (1u << 22)
+#define GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L1_PTES_MASK                     (1u << 23)
+
+#define GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR__SHIFT                  1
+#define GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS__SHIFT             4
+#define GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR__SHIFT                 8
+#define GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT                           9
+#define GCVM_L2_PROTECTION_FAULT_STATUS__RW__SHIFT                            18
+
+#define GCVM_CONTEXT1_PAGE_TABLE_END_ADDR_HI32__LOGICAL_PAGE_NUMBER_HI4_MASK  0x0000000Fu
+#define GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_HI32__LOGICAL_PAGE_NUMBER_HI4_MASK 0x0000000Fu
+#define GCMC_VM_AGP_BOT__AGP_BOT_MASK                                         0x00FFFFFFu
+
+#define GCVM_L2_PROTECTION_FAULT_CNTL2__ACTIVE_PAGE_MIGRATION_PTE_READ_RETRY_MASK (1u << 18)
+#define GCVM_L2_PROTECTION_FAULT_CNTL__CRASH_ON_NO_RETRY_FAULT_MASK           (1u << 30)
+#define GCVM_L2_PROTECTION_FAULT_CNTL__CRASH_ON_RETRY_FAULT_MASK              (1u << 31)
+
+#define GCVM_L2_CNTL__ENABLE_L2_CACHE_MASK                                    (1u << 0)
+#define GCVM_L2_CNTL__ENABLE_L2_FRAGMENT_PROCESSING_MASK                      (1u << 1)
+#define GCVM_L2_CNTL__ENABLE_DEFAULT_PAGE_OUT_TO_SYSTEM_MEMORY_MASK           (1u << 11)
+#define GCVM_L2_CNTL__PDE_FAULT_CLASSIFICATION_MASK                           (1u << 18)
+#define GCVM_L2_CNTL__CONTEXT1_IDENTITY_ACCESS_MODE__SHIFT                    19u
+#define GCVM_L2_CNTL__CONTEXT1_IDENTITY_ACCESS_MODE_MASK                      (3u << 19)
+#define GCVM_L2_CNTL__IDENTITY_MODE_FRAGMENT_SIZE_MASK                        (0x1Fu << 21)
+
+#define GCVM_L2_CNTL2__INVALIDATE_ALL_L1_TLBS_MASK                            (1u << 0)
+#define GCVM_L2_CNTL2__INVALIDATE_L2_CACHE_MASK                               (1u << 1)
+
+#define mmGCVM_L2_CNTL3_DEFAULT                                               0x80100007u
+#define GCVM_L2_CNTL3__BANK_SELECT_MASK                                       0x3Fu
+#define GCVM_L2_CNTL3__L2_CACHE_BIGK_FRAGMENT_SIZE__SHIFT                     15u
+#define GCVM_L2_CNTL3__L2_CACHE_BIGK_FRAGMENT_SIZE_MASK                       (0x1Fu << 15)
+
+#define mmGCVM_L2_CNTL4_DEFAULT                                               0x000000c1u
+#define GCVM_L2_CNTL4__VMC_TAP_PDE_REQUEST_PHYSICAL_MASK                      (1u << 6)
+#define GCVM_L2_CNTL4__VMC_TAP_PTE_REQUEST_PHYSICAL_MASK                      (1u << 7)
+
+#define mmGCVM_L2_CNTL5_DEFAULT                                               0x00003fe0u
+#define GCVM_L2_CNTL5__L2_CACHE_SMALLK_FRAGMENT_SIZE_MASK                     0x1Fu
+
+#define GCVM_CONTEXT0_CNTL__ENABLE_CONTEXT_MASK                               1u
+#define GCVM_CONTEXT0_CNTL__PAGE_TABLE_DEPTH_MASK                             (3u << 1)
+#define GCVM_CONTEXT0_CNTL__RETRY_PERMISSION_OR_INVALID_PAGE_FAULT_MASK       (1u << 7)
+
+#define SDMA_PKT_GCR_REQ_PAYLOAD2_gcr_control_15_0_mask                       0xFFFFu
+#define SDMA_PKT_GCR_REQ_PAYLOAD3_gcr_control_18_16_mask                      7u
+#define SDMA0_CNTL__UTC_L1_ENABLE_MASK                                        (1u << 1)
+#define SDMA0_CNTL__MIDCMD_PREEMPT_ENABLE_MASK                                (1u << 5)
+#define SDMA0_CNTL__AUTO_CTXSW_ENABLE_MASK                                    (1u << 18)
+#define SDMA0_GFX_RB_CNTL__RB_SIZE__SHIFT                                     1u
+#define SDMA0_GFX_RB_CNTL__RB_SIZE_MASK                                       0x3Eu
+#define SDMA0_GFX_RB_CNTL__RPTR_WRITEBACK_ENABLE_MASK                         (1u << 12)
+#define SDMA0_GFX_RB_WPTR_POLL_CNTL__F32_POLL_ENABLE_MASK                     (1u << 2)
+#define BIF_SDMA0_DOORBELL_RANGE__SIZE__SHIFT                                 16u
+#define SDMA0_UTCL1_PAGE__LLC_NOALLOC_MASK                                    (1u << 24)
+
 static void *s_dummy_fault_va;
 static u64   s_dummy_fault_pa;
 static void *s_empty_pd_va;
@@ -166,14 +232,14 @@ static int psp_ring_create_km(void)
         ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_71, 4096u);
         ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64, PSP_RING_TYPE_KM << 16);
         amdgpu_sleep_ms(20u, &s_psp_fence);
-        if (psp_wait_reg(MP0_C2PMSG_64, PSP_C2PMSG_READY | 0xFFFFu, PSP_C2PMSG_READY, 1500)) {
+        if (psp_wait_reg(MP0_C2PMSG_64, PSP_C2PMSG_READY | GFX_CMD_STATUS_MASK, PSP_C2PMSG_READY, 1500)) {
             s_psp_ring_ready = 1;
             s_psp_fence = 0;
             return 1;
         }
         u32 st = ip_r32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64);
         /* If a prior kernel/run left a KM ring open, destroy it and retry once. */
-        if (attempt == 0 && (st & PSP_C2PMSG_READY) && (st & 0xFFFFu) != 0u) {
+        if (attempt == 0 && (st & PSP_C2PMSG_READY) && (st & GFX_CMD_STATUS_MASK) != 0u) {
             kprintf("    PSP KM ring create returned C2P64=0x%08x; destroying stale ring and retrying...\n", st);
             ip_w32(HWID_MP0, s_regs.mp0_base_idx, MP0_C2PMSG_64, PSP_CTRL_DESTROY_RINGS);
             amdgpu_sleep_ms(20u, &s_psp_fence);
@@ -362,7 +428,7 @@ static int amdgpu_pspboot_phoenix_locked(void)
     if (!psp_ring_create_km()) return 0;
 
     /* 2. Load standalone TOC blob to query required TMR size. */
-    u32 tmr_sz = 0x400000u;
+    u32 tmr_sz = PSP_TMR_SIZE;
     {
         u32 toc_off = toc_img->hdr.ucode_array_offset_bytes;
         u32 toc_sz  = toc_img->hdr.ucode_size_bytes;
@@ -388,7 +454,7 @@ static int amdgpu_pspboot_phoenix_locked(void)
         kprintf("    PSP LOAD_TOC: status=0x%x  tmr_size=%u KB\n",
                 s_psp_cmd_tmp.resp.status, tmr_sz >> 10);
     }
-    tmr_sz = (tmr_sz + 0xFFFFFu) & ~0xFFFFFu;
+    tmr_sz = (tmr_sz + (PSP_TMR_ALIGNMENT - 1u)) & ~(PSP_TMR_ALIGNMENT - 1u);
     u64 tmr_vram_off = 0;
     if (!tmr_sz || tmr_sz > (64u << 20)) {
         kprintf("  pspboot(phoenix): invalid requested TMR size %u KB (max 64 MB)\n", tmr_sz >> 10);
@@ -404,7 +470,7 @@ static int amdgpu_pspboot_phoenix_locked(void)
                     s_vram_total_bytes >> 20, tmr_sz >> 20);
             return 0;
         }
-        tmr_vram_off = (s_vram_total_bytes - LIVE_VRAM_TOP_RSV - (u64)tmr_sz) & ~0xFFFFFull;
+        tmr_vram_off = (s_vram_total_bytes - LIVE_VRAM_TOP_RSV - (u64)tmr_sz) & ~((u64)PSP_TMR_ALIGNMENT - 1ull);
         if (tmr_vram_off < LIVE_VRAM_MIN_OFF + (64ull << 20)) {
             kprintf("  pspboot(phoenix): high-VRAM TMR offset 0x%llx overlaps staging/visible VRAM\n",
                     tmr_vram_off);
@@ -668,7 +734,7 @@ int amdgpu_pspboot_locked(void)
                 return 0;
             }
             u32 isa = ip_r32(HWID_GC, 1, GC11_CP_MEC_ISA_CNTL);
-            s_regs.use_rs64 = (isa != 0xFFFFFFFFu && (isa & 1u)) ? 1 : 0;
+            s_regs.use_rs64 = (isa != 0xFFFFFFFFu && (isa & CP_MEC_ISA_CNTL__ISA_MODE_MASK)) ? 1 : 0;
         }
         if (!amdgpu_setup_gart()) {
             kprintf("  pspboot: warm-reload failed to initialize GCVM/GART\n");
@@ -770,7 +836,7 @@ int amdgpu_pspboot_locked(void)
     kprintf("    PSP KM ring ready (C2P64=0x%08x)\n", ip_r32(HWID_MP0, 0, MP0_C2PMSG_64));
 
     /* 3. Load TOC to obtain exact TMR size needed for RLC autoload. */
-    u32 tmr_sz = 0x400000u;                     /* default 4 MB */
+    u32 tmr_sz = PSP_TMR_SIZE;                  /* default 4 MB */
     if (toc_p && toc_sz) {
         if ((u64)toc_sz > STAGE_PSP_PRI_SIZE) {
             kprintf("    PSP LOAD_TOC: TOC size %u exceeds %llu B staging limit\n",
@@ -792,7 +858,7 @@ int amdgpu_pspboot_locked(void)
         kprintf("    PSP LOAD_TOC: status=0x%x  tmr_size=%u KB\n",
                 s_psp_cmd_tmp.resp.status, tmr_sz >> 10);
     }
-    tmr_sz = (tmr_sz + 0xFFFFFu) & ~0xFFFFFu;
+    tmr_sz = (tmr_sz + (PSP_TMR_ALIGNMENT - 1u)) & ~(PSP_TMR_ALIGNMENT - 1u);
     if (tmr_sz > STAGE_PSP_TMR_MAX) tmr_sz = (u32)STAGE_PSP_TMR_MAX;
 
     u64 ipfw_cur = STAGE_PSP_IPFW_OFF;
@@ -956,9 +1022,14 @@ int amdgpu_flush_gcvm_tlb(u32 vmid)
 {
     amdgpu_hdp_flush();
     ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_lo, 0xFFFFFFFFu);
-    ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi, 0x0000001Fu);
+    ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi,
+           GCVM_INVALIDATE_ENG0_ADDR_RANGE_HI32__LOGI_PAGE_ADDR_RANGE_HI5_MASK);
     u32 req = (1u << (vmid & 15u)) |
-              (1u << 19) | (1u << 20) | (1u << 21) | (1u << 22) | (1u << 23);
+              GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PTES_MASK |
+              GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE0_MASK |
+              GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE1_MASK |
+              GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L2_PDE2_MASK |
+              GCVM_INVALIDATE_ENG0_REQ__INVALIDATE_L1_PTES_MASK;
     ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_req, req);
     u64 t0 = time_us();
     for (;;) {
@@ -987,7 +1058,7 @@ static void amdgpu_capture_hw_fault(void)
     u32 lo = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
     u32 hi = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
     u64 faddr = (((u64)hi << 32) | (u64)lo) << 12;
-    u32 vmid = (st >> 20) & 0xFu;
+    u32 vmid = (st >> GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT) & 0xFu;
     if (vmid < 8u && !s_vmid_fault[vmid].valid) {
         s_vmid_fault[vmid].valid = 1;
         s_vmid_fault[vmid].status = st;
@@ -995,8 +1066,12 @@ static void amdgpu_capture_hw_fault(void)
         s_vmid_fault[vmid].fault_addr = faddr;
         s_last_fault_vmid = vmid;
         kprintf("amdgpu: GCVM L2 fault vmid=%u addr=0x%012llx status=0x%08x (cid=0x%x walker=%u perm=0x%x map=%u rw=%u)\n",
-                vmid, faddr, st, (st >> 9) & 0x1FFu, (st >> 1) & 7u,
-                (st >> 4) & 0xFu, (st >> 8) & 1u, (st >> 18) & 1u);
+                vmid, faddr, st,
+                (st >> GCVM_L2_PROTECTION_FAULT_STATUS__CID__SHIFT) & 0x1FFu,
+                (st >> GCVM_L2_PROTECTION_FAULT_STATUS__WALKER_ERROR__SHIFT) & 7u,
+                (st >> GCVM_L2_PROTECTION_FAULT_STATUS__PERMISSION_FAULTS__SHIFT) & 0xFu,
+                (st >> GCVM_L2_PROTECTION_FAULT_STATUS__MAPPING_ERROR__SHIFT) & 1u,
+                (st >> GCVM_L2_PROTECTION_FAULT_STATUS__RW__SHIFT) & 1u);
     }
     u32 fc = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL);
     ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL, fc | GCVM_FAULT_CNTL_CLEAR);
@@ -1018,7 +1093,8 @@ int amdgpu_vmid_set_pd(u32 vmid, u64 pdb2_pa)
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_lo + 2u * vmid, 0u);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_hi + 2u * vmid, 0u);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_lo + 2u * vmid, 0xFFFFFFFFu);
-    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * vmid, 0x0000000Fu);
+    ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * vmid,
+           GCVM_CONTEXT1_PAGE_TABLE_END_ADDR_HI32__LOGICAL_PAGE_NUMBER_HI4_MASK);
     ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + vmid,
            (cur_cntl & ~GCVM_CTX_CNTL_LOW_MASK) | GCVM_CTX_CNTL_4LEVEL);
 
@@ -1113,7 +1189,7 @@ int amdgpu_setup_gart(void)
             ip_w32(HWID_GC, 0, s_regs.mc_vm_fb_offset,   (u32)(s_vram_base_off >> 24));
         }
         ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_base, 0u);
-        ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_bot,  0x00FFFFFFu);
+        ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_bot,  GCMC_VM_AGP_BOT__AGP_BOT_MASK);
         ip_w32(HWID_GC, 0, s_regs.mc_vm_agp_top,  0u);
         ip_w32(HWID_GC, 0, s_regs.mc_vm_sys_aper_lo, (u32)(s_fb_start >> 18));
         ip_w32(HWID_GC, 0, s_regs.mc_vm_sys_aper_hi, (u32)(s_fb_end >> 18));
@@ -1137,7 +1213,8 @@ int amdgpu_setup_gart(void)
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_DEF_LO32, (u32)(s_dummy_fault_pa >> 12));
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_DEF_HI32, (u32)(s_dummy_fault_pa >> 44));
         u32 fc2 = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL2);
-        ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL2, fc2 | (1u << 18));
+        ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL2,
+               fc2 | GCVM_L2_PROTECTION_FAULT_CNTL2__ACTIVE_PAGE_MIGRATION_PTE_READ_RETRY_MASK);
         /* Enable default-page redirect on VM faults so shader/memory client faults log
            FAULT_STATUS and land on s_dummy_fault_pa. On GFX11, also disable CPG halt
            on UTCL1 error (gfxhub_v3_0_set_fault_enable_default). */
@@ -1146,7 +1223,8 @@ int amdgpu_setup_gart(void)
             ip_w32(HWID_GC, 0, GC_CP_DEBUG, cpd | CP_DEBUG_UTCL1_HALT_DIS);
         }
         u32 fc1 = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL);
-        fc1 &= ~(3u << 30);
+        fc1 &= ~(GCVM_L2_PROTECTION_FAULT_CNTL__CRASH_ON_NO_RETRY_FAULT_MASK |
+                 GCVM_L2_PROTECTION_FAULT_CNTL__CRASH_ON_RETRY_FAULT_MASK);
         fc1 |= GCVM_FAULT_CNTL_DEFAULT_EN;
         ip_w32(HWID_GC, 0, GC_VM_L2_FAULT_CNTL, fc1);
 
@@ -1166,17 +1244,29 @@ int amdgpu_setup_gart(void)
         ip_w32(HWID_GC, 0, s_regs.mc_vm_l1_tlb_cntl, l1);
 
         u32 l2 = ip_r32(HWID_GC, 0, GC_VM_L2_CNTL);
-        l2 &= ~((1u << 1) | (1u << 18) | (3u << 19) | (0x1Fu << 21));
-        l2 |= (1u << 0) | (1u << 11) | (1u << 19);
+        l2 &= ~(GCVM_L2_CNTL__ENABLE_L2_FRAGMENT_PROCESSING_MASK |
+                GCVM_L2_CNTL__PDE_FAULT_CLASSIFICATION_MASK |
+                GCVM_L2_CNTL__CONTEXT1_IDENTITY_ACCESS_MODE_MASK |
+                GCVM_L2_CNTL__IDENTITY_MODE_FRAGMENT_SIZE_MASK);
+        l2 |= GCVM_L2_CNTL__ENABLE_L2_CACHE_MASK |
+              GCVM_L2_CNTL__ENABLE_DEFAULT_PAGE_OUT_TO_SYSTEM_MEMORY_MASK |
+              (1u << GCVM_L2_CNTL__CONTEXT1_IDENTITY_ACCESS_MODE__SHIFT);
         ip_w32(HWID_GC, 0, GC_VM_L2_CNTL, l2);
 
         u32 l2c2 = ip_r32(HWID_GC, 0, GC_VM_L2_CNTL2);
-        ip_w32(HWID_GC, 0, GC_VM_L2_CNTL2, l2c2 | 3u);
+        ip_w32(HWID_GC, 0, GC_VM_L2_CNTL2,
+               l2c2 | GCVM_L2_CNTL2__INVALIDATE_ALL_L1_TLBS_MASK |
+               GCVM_L2_CNTL2__INVALIDATE_L2_CACHE_MASK);
 
         /* GCVM_L2_CNTL3/4/5 (critical: CNTL4 reset default has VMC_TAP_*_PHYSICAL=1!). */
-        u32 l2c3 = (0x80100007u & ~(0x3Fu | (0x1Fu << 15))) | 9u | (6u << 15);
-        u32 l2c4 = 0x000000c1u & ~((1u << 6) | (1u << 7));
-        u32 l2c5 = 0x00003fe0u & ~0x1Fu;
+        u32 l2c3 = (mmGCVM_L2_CNTL3_DEFAULT &
+                    ~(GCVM_L2_CNTL3__BANK_SELECT_MASK |
+                      GCVM_L2_CNTL3__L2_CACHE_BIGK_FRAGMENT_SIZE_MASK)) |
+                   9u | (6u << GCVM_L2_CNTL3__L2_CACHE_BIGK_FRAGMENT_SIZE__SHIFT);
+        u32 l2c4 = mmGCVM_L2_CNTL4_DEFAULT &
+                   ~(GCVM_L2_CNTL4__VMC_TAP_PDE_REQUEST_PHYSICAL_MASK |
+                     GCVM_L2_CNTL4__VMC_TAP_PTE_REQUEST_PHYSICAL_MASK);
+        u32 l2c5 = mmGCVM_L2_CNTL5_DEFAULT & ~GCVM_L2_CNTL5__L2_CACHE_SMALLK_FRAGMENT_SIZE_MASK;
         ip_w32(HWID_GC, 0, GC_VM_L2_CNTL3, l2c3);
         ip_w32(HWID_GC, 0, GC_VM_L2_CNTL4, l2c4);
         ip_w32(HWID_GC, 0, s_regs.vm_l2_cntl5, l2c5);
@@ -1184,7 +1274,8 @@ int amdgpu_setup_gart(void)
         /* Disable identity aperture on GFXHUB 2.1 (not present on GFXHUB 3.0.3). */
         if (s_regs.has_vm_id_aper) {
             ip_w32(HWID_GC, 0, GC_VM_L2_ID_APER_LO_LO32, 0xFFFFFFFFu);
-            ip_w32(HWID_GC, 0, GC_VM_L2_ID_APER_LO_HI32, 0x0000000Fu);
+            ip_w32(HWID_GC, 0, GC_VM_L2_ID_APER_LO_HI32,
+                   GCVM_L2_CONTEXT1_IDENTITY_APERTURE_LOW_ADDR_HI32__LOGICAL_PAGE_NUMBER_HI4_MASK);
             ip_w32(HWID_GC, 0, GC_VM_L2_ID_APER_HI_LO32, 0u);
             ip_w32(HWID_GC, 0, GC_VM_L2_ID_APER_HI_HI32, 0u);
             ip_w32(HWID_GC, 0, GC_VM_L2_ID_PHYS_OFF_LO32, 0u);
@@ -1192,8 +1283,9 @@ int amdgpu_setup_gart(void)
         }
 
         u32 c0 = ip_r32(HWID_GC, 0, s_regs.vm_ctx0_cntl);
-        c0 &= ~((3u << 1) | (1u << 7));
-        c0 |= 1u;                               /* ENABLE_CONTEXT=1, DEPTH=0 (1-level) */
+        c0 &= ~(GCVM_CONTEXT0_CNTL__PAGE_TABLE_DEPTH_MASK |
+                GCVM_CONTEXT0_CNTL__RETRY_PERMISSION_OR_INVALID_PAGE_FAULT_MASK);
+        c0 |= GCVM_CONTEXT0_CNTL__ENABLE_CONTEXT_MASK; /* ENABLE_CONTEXT=1, DEPTH=0 (1-level) */
         ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl, c0);
 
         /* Pre-program VMID 1..7 context config and all 18 invalidation engine ranges
@@ -1208,13 +1300,15 @@ int amdgpu_setup_gart(void)
                 ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_lo + 2u * v, 0u);
                 ip_w32(HWID_GC, 0, s_regs.vm_ctx0_start_hi + 2u * v, 0u);
                 ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_lo + 2u * v, 0xFFFFFFFFu);
-                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * v, 0x0000000Fu);
+                ip_w32(HWID_GC, 0, s_regs.vm_ctx0_end_hi + 2u * v,
+                       GCVM_CONTEXT1_PAGE_TABLE_END_ADDR_HI32__LOGICAL_PAGE_NUMBER_HI4_MASK);
                 ip_w32(HWID_GC, 0, s_regs.vm_ctx0_cntl + v,
                        (cv & ~GCVM_CTX_CNTL_LOW_MASK) | GCVM_CTX_CNTL_4LEVEL);
             }
             for (u32 eng = 0; eng < 18u; eng++) {
                 ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_lo + 2u * eng, 0xFFFFFFFFu);
-                ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi + 2u * eng, 0x0000001Fu);
+                ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi + 2u * eng,
+                       GCVM_INVALIDATE_ENG0_ADDR_RANGE_HI32__LOGI_PAGE_ADDR_RANGE_HI5_MASK);
             }
         }
 
@@ -1234,7 +1328,8 @@ int amdgpu_setup_gart(void)
         /* Program all 18 invalidation engine address ranges. */
         for (u32 eng = 0; eng < 18u; eng++) {
             ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_lo + eng * 2u, 0xFFFFFFFFu);
-            ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi + eng * 2u, 0x0000001Fu);
+            ip_w32(HWID_GC, 0, s_regs.vm_inv_eng0_range_hi + eng * 2u,
+                   GCVM_INVALIDATE_ENG0_ADDR_RANGE_HI32__LOGI_PAGE_ADDR_RANGE_HI5_MASK);
         }
 
         amdgpu_flush_gcvm_tlb(0);
@@ -1313,8 +1408,8 @@ static void sdma0_emit_gcr(u32 gcr_cntl)
     /* SDMA 5.2 GCR_REQ packet (Linux sdma_v5_2_ring_emit_mem_sync / navi10_sdma_pkt_open.h). */
     sdma0_push(SDMA_OP_GCR_REQ);
     sdma0_push(0u);
-    sdma0_push((gcr_cntl & 0xFFFFu) << 16);
-    sdma0_push((gcr_cntl >> 16) & 7u);
+    sdma0_push((gcr_cntl & SDMA_PKT_GCR_REQ_PAYLOAD2_gcr_control_15_0_mask) << 16);
+    sdma0_push((gcr_cntl >> 16) & SDMA_PKT_GCR_REQ_PAYLOAD3_gcr_control_18_16_mask);
     sdma0_push(0u);
 }
 
@@ -1782,14 +1877,15 @@ int amdgpu_sdma0_init(void)
     /* 3. Unhalt F32 & enable auto ctxsw (matching sdma_v5_2_start / sdma_v6_0_start). */
     ip_w32(HWID_GC, s_regs.sdma0_f32_cntl_base, s_regs.sdma0_f32_cntl,
            ip_r32(HWID_GC, s_regs.sdma0_f32_cntl_base, s_regs.sdma0_f32_cntl) & ~SDMA0_F32_HALT);
-    ip_w32(HWID_GC, 0, SDMA0_CNTL, ip_r32(HWID_GC, 0, SDMA0_CNTL) | (1u << 18));
+    ip_w32(HWID_GC, 0, SDMA0_CNTL, ip_r32(HWID_GC, 0, SDMA0_CNTL) | SDMA0_CNTL__AUTO_CTXSW_ENABLE_MASK);
 
     /* 4. Configure SDMA0 GFX ring (sdma_v5_2_gfx_resume / sdma_v6_0_gfx_resume). */
     if (!s_regs.is_gfx11)
         ip_w32(HWID_GC, 0, SDMA0_SEM_WAIT_TIMER_CNTL, 0u);
 
     u32 rb_cntl = ip_r32(HWID_GC, 0, SDMA0_GFX_RB_CNTL);
-    rb_cntl = (rb_cntl & ~(SDMA0_RB_ENABLE | 0x3Eu)) | (12u << 1);  /* 2^12 = 4096 dwords = 16 KB */
+    rb_cntl = (rb_cntl & ~(SDMA0_RB_ENABLE | SDMA0_GFX_RB_CNTL__RB_SIZE_MASK)) |
+              (12u << SDMA0_GFX_RB_CNTL__RB_SIZE__SHIFT);  /* 2^12 = 4096 dwords = 16 KB */
     if (s_regs.is_gfx11)
         rb_cntl |= SDMA6_RB_PRIV;
     ip_w32(HWID_GC, 0, SDMA0_GFX_RB_CNTL, rb_cntl);
@@ -1807,13 +1903,14 @@ int amdgpu_sdma0_init(void)
     ip_w32(HWID_GC, 0, SDMA0_GFX_RB_WPTR_POLL_HI, (u32)(wptr_mc >> 32));
     if (!s_regs.is_gfx11) {
         u32 poll_cntl = ip_r32(HWID_GC, 0, SDMA0_GFX_RB_WPTR_POLL_CNTL);
-        ip_w32(HWID_GC, 0, SDMA0_GFX_RB_WPTR_POLL_CNTL, poll_cntl | (1u << 2));
+        ip_w32(HWID_GC, 0, SDMA0_GFX_RB_WPTR_POLL_CNTL,
+               poll_cntl | SDMA0_GFX_RB_WPTR_POLL_CNTL__F32_POLL_ENABLE_MASK);
     }
 
     ip_w32(HWID_GC, 0, SDMA0_GFX_RB_RPTR_ADDR_HI, (u32)(rptr_mc >> 32));
     ip_w32(HWID_GC, 0, SDMA0_GFX_RB_RPTR_ADDR_LO, (u32)rptr_mc & ~3u);
 
-    rb_cntl |= (1u << 12);                              /* RPTR_WRITEBACK_ENABLE = 1 */
+    rb_cntl |= SDMA0_GFX_RB_CNTL__RPTR_WRITEBACK_ENABLE_MASK; /* RPTR_WRITEBACK_ENABLE = 1 */
     if (s_regs.is_gfx11)
         rb_cntl |= SDMA6_RB_F32_WPTR_POLL_EN;
     ip_w32(HWID_GC, 0, SDMA0_GFX_RB_BASE,    (u32)(ring_mc >> 8));
@@ -1832,14 +1929,16 @@ int amdgpu_sdma0_init(void)
     if (s_regs.is_gfx11) {
         nbio77_set_sdma_doorbell_range(AMD_DB_SDMA0_IDX, AMD_DB_SDMA_RANGE_SIZE);
     } else {
-        u32 nbio_db = (AMD_DB_SDMA0_IDX << 2) | (AMD_DB_SDMA_RANGE_SIZE << 16);
+        u32 nbio_db = (AMD_DB_SDMA0_IDX << 2) | (AMD_DB_SDMA_RANGE_SIZE << BIF_SDMA0_DOORBELL_RANGE__SIZE__SHIFT);
         ip_w32(HWID_NBIF, 2, NBIO_SDMA0_DOORBELL_RANGE, nbio_db);
     }
 
     ip_w32(HWID_GC, 0, SDMA0_GFX_MINOR_PTR_UPDATE, 0u);
 
     if (!s_regs.is_gfx11) {
-        u32 cntl = ip_r32(HWID_GC, 0, SDMA0_CNTL) | (1u << 1) | (1u << 5);
+        u32 cntl = ip_r32(HWID_GC, 0, SDMA0_CNTL) |
+                   SDMA0_CNTL__UTC_L1_ENABLE_MASK |
+                   SDMA0_CNTL__MIDCMD_PREEMPT_ENABLE_MASK;
         ip_w32(HWID_GC, 0, SDMA0_CNTL, cntl);
     }
 
@@ -1847,7 +1946,8 @@ int amdgpu_sdma0_init(void)
     utcl1 = (utcl1 & ~((7u << 9) | (0x1Fu << 1))) | (3u << 9) | (9u << 1);
     ip_w32(HWID_GC, 0, SDMA0_UTCL1_CNTL, utcl1);
 
-    u32 upage = (ip_r32(HWID_GC, 0, s_regs.sdma0_utcl1_page) & 0xFF0FFFu) | (1u << 24);
+    u32 upage = (ip_r32(HWID_GC, 0, s_regs.sdma0_utcl1_page) & 0xFF0FFFu) |
+                SDMA0_UTCL1_PAGE__LLC_NOALLOC_MASK;
     ip_w32(HWID_GC, 0, s_regs.sdma0_utcl1_page, upage);
 
     ip_w32(HWID_GC, s_regs.sdma0_f32_cntl_base, s_regs.sdma0_f32_cntl,

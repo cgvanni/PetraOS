@@ -7,6 +7,13 @@
  */
 #pragma once
 #include "disk.h"
+#include "efi.h"
+
+/* Shared exFAT on-disk format constants (exfat.c and exfat_ro.c). */
+#define EOC      0xFFFFFFFFu        /* FAT: end of chain                 */
+#define MAX_SET  19                 /* File + Stream + 17 secondaries    */
+#define MAX_DIR  (256u << 20)       /* largest directory the spec allows */
+#define E_STREAM 0xC0
 
 static __inline u16 fs_rd16(const u8 *p) { return *(const u16 *)p; }
 static __inline u32 fs_rd32(const u8 *p) { return *(const u32 *)p; }
@@ -235,7 +242,7 @@ static __inline int fs_table_matches_boot_part(const FsDiskTable *tbl, const FsP
                                                u64 part_lba, u64 part_len)
 {
     if (!tbl || tbl->read_err) return 0;
-    if (part_type == 2u) {
+    if (part_type == EFI_HD_SIG_GUID) {
         if (tbl->kind != 2u) return 0;
         u8 any = 0;
         for (int i = 0; i < 16; i++) any |= sig[i];
@@ -246,7 +253,7 @@ static __inline int fs_table_matches_boot_part(const FsDiskTable *tbl, const FsP
         }
         return 0;
     }
-    if (part_type == 1u) {
+    if (part_type == EFI_HD_SIG_MBR) {
         u32 want_sig = fs_rd32(sig);
         if (tbl->kind != 3u || !want_sig || tbl->mbr_sig != want_sig) return 0;
         for (int i = 0; i < np; i++) {

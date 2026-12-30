@@ -651,7 +651,7 @@ int tx_commit(u32 id)
         tx_ensure_parent_dirs_raw(e->orig);
         if (tx_commit_file_safe(e->stage, e->orig) == FS_OK) {
             applied++;
-            file32_dir_watch_notify_ex(e->orig, e->kind == TX_OP_CREATE ? 1u : 3u, 0);
+            file32_dir_watch_notify_ex(e->orig, e->kind == TX_OP_CREATE ? FILE_ACTION_ADDED : FILE_ACTION_MODIFIED, 0);
             if (vfs_same_path(e->orig, "C:\\Home\\.petra\\apps.cfg")) apps_cfg = 1;
             tx_entry_applied(tx, e);
         } else {
@@ -665,7 +665,7 @@ int tx_commit(u32 id)
         int re = fs_remove(e->orig + 2);
         if (re == FS_OK || re == FS_ENOENT) {
             applied++;
-            file32_dir_watch_notify_ex(e->orig, 2u, 0);
+            file32_dir_watch_notify_ex(e->orig, FILE_ACTION_REMOVED, 0);
             tx_entry_applied(tx, e);
         } else {
             failed++;

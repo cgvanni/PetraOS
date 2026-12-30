@@ -27,6 +27,13 @@ static __forceinline void *vcrt_memset_large_avx2(unsigned char *d, int c, size_
 void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, size_t n);
 void *__cdecl vcrt_memset_large_avx2(unsigned char *d, int c, size_t n);
 
+#ifndef XSTATE_MASK_LEGACY_SSE
+#define XSTATE_MASK_LEGACY_SSE  (1ULL << 1)
+#endif
+#ifndef XSTATE_MASK_AVX
+#define XSTATE_MASK_AVX         (1ULL << 2)
+#endif
+
 /* 0 = uninitialized, 1 = AVX2 + OSXSAVE + XCR0[2:1]==3 supported, -1 = SSE2 only */
 static volatile long g_vcrt_avx2_cap = 0;
 
@@ -39,7 +46,8 @@ static __declspec(noinline) int vcrt_detect_avx2(void)
         __cpuid(info, 1);
         /* ECX bit 27 = OSXSAVE, bit 28 = AVX */
         if ((info[2] & ((1 << 27) | (1 << 28))) == ((1 << 27) | (1 << 28))) {
-            if ((_xgetbv(0) & 6ULL) == 6ULL) {
+            if ((_xgetbv(0) & (XSTATE_MASK_LEGACY_SSE | XSTATE_MASK_AVX)) ==
+                (XSTATE_MASK_LEGACY_SSE | XSTATE_MASK_AVX)) {
                 __cpuidex(info, 7, 0);
                 /* EBX bit 5 = AVX2 */
                 if (info[1] & (1 << 5))

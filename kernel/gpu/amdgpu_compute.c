@@ -103,11 +103,136 @@ static const u32 k_gfx1030_q8_0_gemv_x4[] = {
 #define STAGE_GFX_MQD_OFF     0x01662000ull     /* 4 KB v10_gfx_mqd (async GFX ring)*/
 #define STAGE_MEC_W_OFF       0x01700000ull     /* 8 MB GEMV weights / VecAdd C     */
 
+/* GC 10.3 / 11.0 register bit fields, golden offsets, and KIQ packet macros (nvd.h / gc_10_3_0_sh_mask.h) */
+#define GRBM_GFX_CNTL__MEID__SHIFT                          2u
+#define GRBM_GFX_CNTL__VMID__SHIFT                          4u
+#define GRBM_GFX_CNTL__QUEUEID__SHIFT                       8u
+#define CP_PQ_WPTR_POLL_CNTL__EN_MASK                       (1u << 31)
+#define CP_HQD_ACTIVE__ACTIVE_MASK                          1u
+#define CP_HQD_EOP_CONTROL__EOP_SIZE_MASK                   0x3Fu
+#define CP_HQD_PQ_CONTROL__QUEUE_SIZE__SHIFT                0u
+#define CP_HQD_PERSISTENT_STATE__PRELOAD_SIZE__SHIFT        8u
+#define CP_PQ_STATUS__DOORBELL_ENABLE_MASK                  (1u << 1)
+#define GRBM_CAM_DATA__CAM_REMAPADDR__SHIFT                 16u
+#define DEFAULT_SH_MEM_CONFIG                               0x0000C00Cu
+#define GRBM_GFX_INDEX__SA_INDEX__SHIFT                     8u
+#define GRBM_GFX_INDEX__SE_INDEX__SHIFT                     16u
+#define GRBM_GFX_INDEX__SA_BROADCAST_WRITES_MASK            (1u << 29)
+#define GRBM_GFX_INDEX__INSTANCE_BROADCAST_WRITES_MASK      (1u << 30)
+#define GRBM_GFX_INDEX__SE_BROADCAST_WRITES_MASK            (1u << 31)
+#define CC_GC_SHADER_ARRAY_CONFIG__INACTIVE_WGPS__SHIFT     16u
+#define GC_USER_SHADER_ARRAY_CONFIG__INACTIVE_WGPS__SHIFT   16u
+#define GRBM_CNTL__READ_TIMEOUT_MASK                        0xFFu
+#define RLC_SPM_MC_CNTL__RLC_SPM_VMID_MASK                  0xFu
+#define CP_GFX_HQD_ACTIVE__ACTIVE_MASK                      1u
+#define CP_GFX_HQD_QUANTUM__QUANTUM_EN_MASK                 1u
+#define CP_GFX_HQD_CNTL__RB_BUFSZ_MASK                      0x3Fu
+#define CP_GFX_HQD_CNTL__RB_BLKSZ__SHIFT                    8u
+#define CP_GFX_MQD_CONTROL__VMID_MASK                       0xFu
+#define CP_GFX_MQD_CONTROL__PRIV_STATE_MASK                 (1u << 8)
+#define CP_GFX_MQD_CONTROL__CACHE_POLICY_MASK               (3u << 24)
+#define CP_MAX_CONTEXT__MAX_CONTEXT_MASK                    7u
+
+/* KIQ UNMAP_QUEUES / MAP_QUEUES actions & bit fields (nvd.h) */
+#define PREEMPT_QUEUES                                      0u
+#define RESET_QUEUES                                        1u
+#define PACKET3_UNMAP_QUEUES_ENGINE_SEL(x)                  (((u32)(x)) << 26)
+#define PACKET3_UNMAP_QUEUES_NUM_QUEUES(x)                  (((u32)(x)) << 29)
+#define PACKET3_UNMAP_QUEUES_DOORBELL_OFFSET0(x)            (((u32)(x)) << 2)
+#define PACKET3_MAP_QUEUES_QUEUE_SEL(x)                     (((u32)(x)) << 4)
+#define PACKET3_MAP_QUEUES_VMID(x)                          (((u32)(x)) << 8)
+#define PACKET3_MAP_QUEUES_QUEUE(x)                         (((u32)(x)) << 13)
+#define PACKET3_MAP_QUEUES_PIPE(x)                          (((u32)(x)) << 16)
+#define PACKET3_MAP_QUEUES_ME(x)                            (((u32)(x)) << 18)
+#define PACKET3_MAP_QUEUES_QUEUE_TYPE(x)                    (((u32)(x)) << 21)
+#define PACKET3_MAP_QUEUES_ALLOC_FORMAT(x)                  (((u32)(x)) << 24)
+#define PACKET3_MAP_QUEUES_ENGINE_SEL(x)                    (((u32)(x)) << 26)
+#define PACKET3_MAP_QUEUES_NUM_QUEUES(x)                    (((u32)(x)) << 29)
+#define PACKET3_MAP_QUEUES_DOORBELL_OFFSET(x)               (((u32)(x)) << 2)
+
+/* struct v10_gfx_mqd dword indices (v10_structs.h) */
+#define V10_GFX_MQD_CP_MQD_BASE_ADDR                        0x80
+#define V10_GFX_MQD_CP_MQD_BASE_ADDR_HI                     0x81
+#define V10_GFX_MQD_CP_GFX_HQD_ACTIVE                       0x82
+#define V10_GFX_MQD_CP_GFX_HQD_VMID                         0x83
+#define V10_GFX_MQD_CP_GFX_HQD_PRIORITY                     0x86
+#define V10_GFX_MQD_CP_GFX_HQD_QUANTUM                      0x87
+#define V10_GFX_MQD_CP_GFX_HQD_BASE                         0x88
+#define V10_GFX_MQD_CP_GFX_HQD_BASE_HI                      0x89
+#define V10_GFX_MQD_CP_GFX_HQD_RPTR                         0x8A
+#define V10_GFX_MQD_CP_GFX_HQD_RPTR_ADDR                    0x8B
+#define V10_GFX_MQD_CP_GFX_HQD_RPTR_ADDR_HI                 0x8C
+#define V10_GFX_MQD_CP_RB_WPTR_POLL_ADDR_LO                 0x8D
+#define V10_GFX_MQD_CP_RB_WPTR_POLL_ADDR_HI                 0x8E
+#define V10_GFX_MQD_CP_RB_DOORBELL_CONTROL                  0x8F
+#define V10_GFX_MQD_CP_GFX_HQD_CNTL                         0x91
+#define V10_GFX_MQD_CP_GFX_HQD_WPTR                         0x95
+#define V10_GFX_MQD_CP_GFX_HQD_WPTR_HI                      0x96
+#define V10_GFX_MQD_CP_GFX_MQD_CONTROL                      0xA2
+
+/* GC 10.3.0 golden, perfcounter, and GRBM CAM register offsets (gc_10_3_0_offset.h) */
+#define mmCGTT_SPI_CS_CLK_CTRL                              0x507Cu
+#define mmCGTT_SPI_PS_CLK_CTRL                              0x507Du
+#define mmCGTT_SPI_RA0_CLK_CTRL                             0x507Au
+#define mmCGTT_SPI_RA1_CLK_CTRL                             0x507Bu
+#define mmCPF_GCR_CNTL                                      0x1F53u
+#define mmDB_DEBUG3                                         0x13AEu
+#define mmDB_DEBUG4                                         0x13AFu
+#define mmDB_EXCEPTION_CONTROL                              0x13BFu
+#define mmGCEA_SDP_TAG_RESERVE0                             0x189Bu
+#define mmGCEA_SDP_TAG_RESERVE1                             0x189Cu
+#define mmGCR_GENERAL_CNTL                                  0x1580u
+#define mmGCUTCL2_CGTT_CLK_CTRL                             0x16F3u
+#define mmGCVM_L2_CGTT_CLK_CTRL                             0x15DBu
+#define mmGE_PC_CNTL                                        0x0FE5u
+#define mmGL2A_ADDR_MATCH_MASK                              0x2E21u
+#define mmGL2C_ADDR_MATCH_MASK                              0x2E03u
+#define mmGL2C_CM_CTRL1                                     0x2E08u
+#define mmGL2C_CTRL3                                        0x2E0Cu
+#define mmLDS_CONFIG                                        0x10A2u
+#define mmPA_CL_ENHANCE                                     0x1025u
+#define mmPA_SC_BINNER_TIMEOUT_COUNTER                      0x1070u
+#define mmPA_SC_ENHANCE_2                                   0x107Cu
+#define mmSPI_CONFIG_CNTL_1                                 0x11EFu
+#define mmSQ_CONFIG                                         0x10A0u
+#define mmSX_DEBUG_1                                        0x11B8u
+#define mmTA_CNTL_AUX                                       0x12E2u
+#define mmUTCL1_CTRL                                        0x1588u
+#define mmSQ_PERFCOUNTER0_SELECT                            0x39C0u
+#define mmVGT_TF_RING_SIZE_UMD                              0x224Eu
+#define mmVGT_TF_RING_SIZE                                  0x0FC3u
+#define mmVGT_TF_MEMORY_BASE_UMD                            0x2250u
+#define mmVGT_TF_MEMORY_BASE                                0x0FC5u
+#define mmVGT_TF_MEMORY_BASE_HI_UMD                         0x2261u
+#define mmVGT_TF_MEMORY_BASE_HI                             0x0FC6u
+#define mmVGT_HS_OFFCHIP_PARAM_UMD                          0x224Fu
+#define mmVGT_HS_OFFCHIP_PARAM                              0x0FC4u
+#define mmVGT_ESGS_RING_SIZE_UMD                            0x2240u
+#define mmVGT_ESGS_RING_SIZE                                0x0FC1u
+#define mmVGT_GSVS_RING_SIZE_UMD                            0x2241u
+#define mmVGT_GSVS_RING_SIZE                                0x0FC2u
+#define mmSPI_CONFIG_CNTL_REMAP                             0x2440u
+#define mmSPI_CONFIG_CNTL                                   0x11ECu
+
+/* GC 11.0.1 golden register offsets (gc_11_0_0_offset.h) */
+#define regCGTT_GS_NGG_CLK_CTRL                             0x5087u
+#define regCPF_GCR_CNTL                                     0x1F53u
+#define regGL2C_CTRL3                                       0x2E0Cu
+#define regPA_CL_ENHANCE                                    0x1025u
+#define regPA_SC_ENHANCE_3                                  0x0944u
+#define regPA_SC_VRS_SURFACE_CNTL_1                         0x0960u
+#define regTA_CNTL_AUX                                      0x12E2u
+#define regTCP_CNTL2                                        0x19A3u
+#define regTCP_CNTL                                         0x19A2u
+
 /* ------------------------------------------- Live MEC1 Compute Queue & gfx1030 Shaders */
 
 static void grbm_select(u32 me, u32 pipe, u32 queue, u32 vmid)
 {
-    u32 v = (pipe & 3u) | ((me & 3u) << 2) | ((vmid & 0xFu) << 4) | ((queue & 7u) << 8);
+    u32 v = (pipe & 3u) |
+            ((me & 3u) << GRBM_GFX_CNTL__MEID__SHIFT) |
+            ((vmid & 0xFu) << GRBM_GFX_CNTL__VMID__SHIFT) |
+            ((queue & 7u) << GRBM_GFX_CNTL__QUEUEID__SHIFT);
     ip_w32(HWID_GC, s_regs.grbm_gfx_cntl_base, s_regs.grbm_gfx_cntl, v);
     (void)ip_r32(HWID_GC, s_regs.grbm_gfx_cntl_base, s_regs.grbm_gfx_cntl);
 }
@@ -145,8 +270,11 @@ void mec0_release_mem64(u64 dst_mc, u64 seq)
 {
     /* GFX10.3 RELEASE_MEM: CACHE_FLUSH_AND_INV_TS_EVENT (0x14), EOP (5),
        GL2_WB | GLM_WB | GLM_INV | GCR_SEQ | CACHE_POLICY(3), 64-bit imm write. */
-    u32 dw1 = 0x14u | (5u << 8) | (1u << 12) | (1u << 13) | (1u << 21) | (1u << 22) | (3u << 25);
-    u32 dw2 = (2u << 29);                       /* DATA_SEL=2 (64-bit imm), INT_SEL=0 */
+    u32 dw1 = CACHE_FLUSH_AND_INV_TS_EVENT | PACKET3_RELEASE_MEM_EVENT_INDEX(5u) |
+              PACKET3_RELEASE_MEM_GCR_GLM_WB | PACKET3_RELEASE_MEM_GCR_GLM_INV |
+              PACKET3_RELEASE_MEM_GCR_GL2_WB | PACKET3_RELEASE_MEM_GCR_SEQ |
+              PACKET3_RELEASE_MEM_CACHE_POLICY(3u);
+    u32 dw2 = PACKET3_RELEASE_MEM_DATA_SEL(2u); /* DATA_SEL=2 (64-bit imm), INT_SEL=0 */
     mec0_push(PM4_TYPE3(PM4_OP_RELEASE_MEM, 7u));
     mec0_push(dw1);
     mec0_push(dw2);
@@ -254,8 +382,11 @@ u64 mec0_emit_barrier_fence(void)
     u64 seq = ++s_mec_fence_seq;
     u64 dst_mc = mec0_fence_mc();
     /* CACHE_FLUSH_AND_INV_TS_EVENT (0x14), EOP (5), GLM_WB|GLM_INV|GL2_INV|GL2_WB|GCR_SEQ */
-    u32 dw1 = 0x14u | (5u << 8) | (1u << 12) | (1u << 13) | (1u << 20) | (1u << 21) | (1u << 22) | (3u << 25);
-    u32 dw2 = (2u << 29);
+    u32 dw1 = CACHE_FLUSH_AND_INV_TS_EVENT | PACKET3_RELEASE_MEM_EVENT_INDEX(5u) |
+              PACKET3_RELEASE_MEM_GCR_GLM_WB | PACKET3_RELEASE_MEM_GCR_GLM_INV |
+              PACKET3_RELEASE_MEM_GCR_GL2_INV | PACKET3_RELEASE_MEM_GCR_GL2_WB |
+              PACKET3_RELEASE_MEM_GCR_SEQ | PACKET3_RELEASE_MEM_CACHE_POLICY(3u);
+    u32 dw2 = PACKET3_RELEASE_MEM_DATA_SEL(2u);
     mec0_push(PM4_TYPE3(PM4_OP_RELEASE_MEM, 7u));
     mec0_push(dw1);
     mec0_push(dw2);
@@ -321,25 +452,25 @@ int amdgpu_mec0_init(void)
 
     /* Disable wptr polling & dequeue if active. */
     ip_w32(HWID_GC, 0, GC_CP_PQ_WPTR_POLL_CNTL,
-           ip_r32(HWID_GC, 0, GC_CP_PQ_WPTR_POLL_CNTL) & ~(1u << 31));
-    if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+           ip_r32(HWID_GC, 0, GC_CP_PQ_WPTR_POLL_CNTL) & ~CP_PQ_WPTR_POLL_CNTL__EN_MASK);
+    if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
         ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 1u);
         u64 t0 = time_us();
         for (;;) {
-            if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u)) break;
+            if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK)) break;
             if (time_us() - t0 >= 10000ull) break;
             amdgpu_poll_pause(t0, 10u, &s_mec_ready);
         }
         /* If drain timed out on an already-active HQD (e.g. after warm reload), force wavefront reset (DEQUEUE_REQ=2). */
-        if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+        if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
             ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 2u);
             t0 = time_us();
             for (;;) {
-                if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u)) break;
+                if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK)) break;
                 if (time_us() - t0 >= 50000ull) break;
                 amdgpu_poll_pause(t0, 10u, &s_mec_ready);
             }
-            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
                 ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 0u);
                 grbm_select(0, 0, 0, 0);
                 kprintf("amdgpu: MEC0 HQD dequeue timed out (still active)\n");
@@ -358,7 +489,7 @@ int amdgpu_mec0_init(void)
     ip_w32(HWID_GC, 0, GC_CP_HQD_EOP_BASE_LO, (u32)(eop_mc >> 8));
     ip_w32(HWID_GC, 0, GC_CP_HQD_EOP_BASE_HI, (u32)(eop_mc >> 40));
     ip_w32(HWID_GC, 0, GC_CP_HQD_EOP_CONTROL,
-           (ip_r32(HWID_GC, 0, GC_CP_HQD_EOP_CONTROL) & ~0x3Fu) | 9u); /* 2^(9+1)=1024 dw */
+           (ip_r32(HWID_GC, 0, GC_CP_HQD_EOP_CONTROL) & ~CP_HQD_EOP_CONTROL__EOP_SIZE_MASK) | 9u); /* 2^(9+1)=1024 dw */
 
     ip_w32(HWID_GC, 0, GC_CP_MQD_BASE_LO, (u32)mqd_mc & ~3u);
     ip_w32(HWID_GC, 0, GC_CP_MQD_BASE_HI, (u32)(mqd_mc >> 32));
@@ -368,7 +499,7 @@ int amdgpu_mec0_init(void)
     ip_w32(HWID_GC, 0, GC_CP_HQD_PQ_BASE_HI, (u32)(ring_mc >> 40));
 
     /* QUEUE_SIZE=15 (2^16=65536 dw = 256 KB), RPTR_BLOCK=9, UNORD_DISPATCH|PRIV|KMD_QUEUE. */
-    u32 pq_cntl = 15u | (9u << HQD_PQ_RPTR_BLOCK_SHIFT) |
+    u32 pq_cntl = (15u << CP_HQD_PQ_CONTROL__QUEUE_SIZE__SHIFT) | (9u << HQD_PQ_RPTR_BLOCK_SHIFT) |
                   HQD_PQ_UNORD_DISPATCH | HQD_PQ_PRIV_STATE | HQD_PQ_KMD_QUEUE;
     ip_w32(HWID_GC, 0, GC_CP_HQD_PQ_CONTROL, pq_cntl);
 
@@ -387,11 +518,13 @@ int amdgpu_mec0_init(void)
     ip_w32(HWID_GC, 0, GC_CP_HQD_PQ_WPTR_LO, 0u);
     ip_w32(HWID_GC, 0, GC_CP_HQD_PQ_WPTR_HI, 0u);
     ip_w32(HWID_GC, 0, GC_CP_HQD_VMID, 0u);
-    ip_w32(HWID_GC, 0, GC_CP_HQD_PERSISTENT_STATE, (0x53u << 8)); /* PRELOAD_SIZE = 0x53 */
+    ip_w32(HWID_GC, 0, GC_CP_HQD_PERSISTENT_STATE,
+           (0x53u << CP_HQD_PERSISTENT_STATE__PRELOAD_SIZE__SHIFT)); /* PRELOAD_SIZE = 0x53 */
     ip_w32(HWID_GC, 0, GC_CP_HQD_IB_CONTROL, (3u << HQD_IB_MIN_IB_AVAIL_SHIFT));
 
-    ip_w32(HWID_GC, 0, GC_CP_HQD_ACTIVE, 1u);
-    ip_w32(HWID_GC, 0, GC_CP_PQ_STATUS, ip_r32(HWID_GC, 0, GC_CP_PQ_STATUS) | (1u << 1));
+    ip_w32(HWID_GC, 0, GC_CP_HQD_ACTIVE, CP_HQD_ACTIVE__ACTIVE_MASK);
+    ip_w32(HWID_GC, 0, GC_CP_PQ_STATUS,
+           ip_r32(HWID_GC, 0, GC_CP_PQ_STATUS) | CP_PQ_STATUS__DOORBELL_ENABLE_MASK);
 
     grbm_select(0, 0, 0, 0);
     s_mec_ready = 1;
@@ -545,7 +678,7 @@ int mec0_submit_dispatch_ex(const PetraGpuDispatchAbi *d, int emit_fence, u64 *f
     u32 gx = d->grid_x ? d->grid_x : 1u;
     u32 gy = d->grid_y ? d->grid_y : 1u;
     u32 gz = d->grid_z ? d->grid_z : 1u;
-    int barrier = (d->num_user_sgprs & 0x80000000u) != 0;
+    int barrier = (d->num_user_sgprs & PETRAGPU_DISPATCH_BARRIER) != 0;
     u32 n_ud = (d->num_user_sgprs & 0xFFu) <= 16u ? (d->num_user_sgprs & 0xFFu) : 16u;
 
     /* 80 dw covers the largest dispatch: barrier 10 + static state 31 + user data 18
@@ -807,7 +940,7 @@ void amdgpu_cmd_compute(void)
     memset(&disp, 0, sizeof disp);
     disp.shader_va      = stage_mc_addr(STAGE_MEC_CODE_OFF + 0x100);
     disp.rsrc1          = COMPUTE_PGM_RSRC1_WGP_ORDERED;
-    disp.rsrc2          = (2u << 1);                            /* USER_SGPR = 2 */
+    disp.rsrc2          = (2u << COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT); /* USER_SGPR = 2 */
     disp.local_x        = 32u; disp.local_y = 1u; disp.local_z = 1u;
     disp.grid_x         = 1u;  disp.grid_y  = 1u; disp.grid_z  = 1u;
     disp.num_user_sgprs = 2u;
@@ -852,7 +985,7 @@ void amdgpu_cmd_compute(void)
     memset(&disp, 0, sizeof disp);
     disp.shader_va      = stage_mc_addr(STAGE_MEC_CODE_OFF + 0x200);
     disp.rsrc1          = COMPUTE_PGM_RSRC1_WGP_ORDERED;
-    disp.rsrc2          = (6u << 1) | (1u << 7);                /* USER_SGPR=6 | TGID_X_EN */
+    disp.rsrc2          = (6u << COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT) | COMPUTE_PGM_RSRC2_TGID_X_EN; /* USER_SGPR=6 | TGID_X_EN */
     disp.local_x        = 32u; disp.local_y = 1u; disp.local_z = 1u;
     disp.grid_x         = va_n / 32u; disp.grid_y = 1u; disp.grid_z = 1u;
     disp.num_user_sgprs = 6u;
@@ -912,8 +1045,8 @@ void amdgpu_cmd_compute(void)
     u32 se_all = 0xFFFFFFFFu;
     u32 g_pgm[2]  = { (u32)(stage_mc_addr(STAGE_MEC_CODE_OFF + 0x300) >> 8),
                       (u32)(stage_mc_addr(STAGE_MEC_CODE_OFF + 0x300) >> 40) };
-    u32 g_rsrc[2] = { (1u << 6) | COMPUTE_PGM_RSRC1_WGP_ORDERED,        /* SGPRS=1 (16 SGPRs) */
-                      (8u << 1) | (1u << 7) };                          /* USER_SGPR=8 | TGID_X_EN */
+    u32 g_rsrc[2] = { (1u << COMPUTE_PGM_RSRC1_SGPRS_SHIFT) | COMPUTE_PGM_RSRC1_WGP_ORDERED, /* SGPRS=1 (16 SGPRs) */
+                      (8u << COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT) | COMPUTE_PGM_RSRC2_TGID_X_EN }; /* USER_SGPR=8 | TGID_X_EN */
     u32 g_rsrc3 = 0u, g_rlim = 0u;
     u32 g_nt[3] = { 32u, 1u, 1u };
     u32 g_ud[8] = { (u32)w_mc, (u32)(w_mc >> 32),
@@ -1009,8 +1142,8 @@ void amdgpu_cmd_compute(void)
     u64 qsc_mc = stage_mc_addr(STAGE_MEC_W_OFF + (2u << 20));
     u32 q_pgm[2]  = { (u32)(stage_mc_addr(STAGE_MEC_CODE_OFF + 0x400) >> 8),
                       (u32)(stage_mc_addr(STAGE_MEC_CODE_OFF + 0x400) >> 40) };
-    u32 q_rsrc[2] = { (1u << 0) | (5u << 6) | COMPUTE_PGM_RSRC1_WGP_ORDERED,
-                      (10u << 1) | (1u << 7) };                 /* VGPRS=16, SGPRS=48 */
+    u32 q_rsrc[2] = { (1u << 0) | (5u << COMPUTE_PGM_RSRC1_SGPRS_SHIFT) | COMPUTE_PGM_RSRC1_WGP_ORDERED,
+                      (10u << COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT) | COMPUTE_PGM_RSRC2_TGID_X_EN }; /* VGPRS=16, SGPRS=48 */
     u32 q_ud[10]  = { (u32)qqs_mc, (u32)(qqs_mc >> 32),
                       (u32)qsc_mc, (u32)(qsc_mc >> 32),
                       (u32)x_mc,   (u32)(x_mc >> 32),
@@ -1124,8 +1257,11 @@ static void gfx0_release_mem64(u64 dst_mc, u64 seq)
 {
     /* GFX10.3 RELEASE_MEM: CACHE_FLUSH_AND_INV_TS_EVENT (0x14), EOP (5),
        GL2_WB | GLM_WB | GLM_INV | GCR_SEQ | CACHE_POLICY(3), 64-bit imm write. */
-    u32 dw1 = 0x14u | (5u << 8) | (1u << 12) | (1u << 13) | (1u << 21) | (1u << 22) | (3u << 25);
-    u32 dw2 = (2u << 29);
+    u32 dw1 = CACHE_FLUSH_AND_INV_TS_EVENT | PACKET3_RELEASE_MEM_EVENT_INDEX(5u) |
+              PACKET3_RELEASE_MEM_GCR_GLM_WB | PACKET3_RELEASE_MEM_GCR_GLM_INV |
+              PACKET3_RELEASE_MEM_GCR_GL2_WB | PACKET3_RELEASE_MEM_GCR_SEQ |
+              PACKET3_RELEASE_MEM_CACHE_POLICY(3u);
+    u32 dw2 = PACKET3_RELEASE_MEM_DATA_SEL(2u);
     gfx0_push(PM4_TYPE3(PM4_OP_RELEASE_MEM, 7u));
     gfx0_push(dw1);
     gfx0_push(dw2);
@@ -1197,8 +1333,11 @@ u64 gfx0_emit_barrier_fence(void)
         ? (s_host_fence_gva + PETRAGPU_FENCE_GFX_OFF)
         : stage_mc_addr(STAGE_GFX_WB_OFF + 0xC0);
     /* CACHE_FLUSH_AND_INV_TS_EVENT (0x14), EOP (5), GLM_WB|GLM_INV|GL2_INV|GL2_WB|GCR_SEQ */
-    u32 dw1 = 0x14u | (5u << 8) | (1u << 12) | (1u << 13) | (1u << 20) | (1u << 21) | (1u << 22) | (3u << 25);
-    u32 dw2 = (2u << 29);
+    u32 dw1 = CACHE_FLUSH_AND_INV_TS_EVENT | PACKET3_RELEASE_MEM_EVENT_INDEX(5u) |
+              PACKET3_RELEASE_MEM_GCR_GLM_WB | PACKET3_RELEASE_MEM_GCR_GLM_INV |
+              PACKET3_RELEASE_MEM_GCR_GL2_INV | PACKET3_RELEASE_MEM_GCR_GL2_WB |
+              PACKET3_RELEASE_MEM_GCR_SEQ | PACKET3_RELEASE_MEM_CACHE_POLICY(3u);
+    u32 dw2 = PACKET3_RELEASE_MEM_DATA_SEL(2u);
     gfx0_push(PM4_TYPE3(PM4_OP_RELEASE_MEM, 7u));
     gfx0_push(dw1);
     gfx0_push(dw2);
@@ -1351,33 +1490,33 @@ int gfx0_wait_fence(u64 expect, u32 timeout_ms)
 static void gfx0_init_golden_registers(void)
 {
     static const struct { u8 base; u32 off, mask, val; } k_golden[] = {
-        { 1, 0x507Cu, 0x78000000u, 0x78000100u }, /* CGTT_SPI_CS_CLK_CTRL */
-        { 1, 0x507Du, 0xFF7F0FFFu, 0x78000100u }, /* CGTT_SPI_PS_CLK_CTRL */
-        { 1, 0x507Au, 0xFF7F0FFFu, 0x30000100u }, /* CGTT_SPI_RA0_CLK_CTRL */
-        { 1, 0x507Bu, 0xFF7F0FFFu, 0x7E000100u }, /* CGTT_SPI_RA1_CLK_CTRL */
-        { 0, 0x1F53u, 0x0007FFFFu, 0x0000C000u }, /* CPF_GCR_CNTL */
-        { 0, 0x13AEu, 0xFFFFFFFFu, 0x00000280u }, /* DB_DEBUG3 */
-        { 0, 0x13AFu, 0xFFFFFFFFu, 0x00800000u }, /* DB_DEBUG4 */
-        { 0, 0x13BFu, 0x7FFF0F1Fu, 0x00B80000u }, /* DB_EXCEPTION_CONTROL */
-        { 0, 0x189Bu, 0xFFFFFFFFu, 0x10100100u }, /* GCEA_SDP_TAG_RESERVE0 */
-        { 0, 0x189Cu, 0xFFFFFFFFu, 0x17000088u }, /* GCEA_SDP_TAG_RESERVE1 */
-        { 0, 0x1580u, 0x1FF1FFFFu, 0x00000500u }, /* GCR_GENERAL_CNTL */
-        { 0, 0x16F3u, 0xFF000000u, 0xFF008080u }, /* GCUTCL2_CGTT_CLK_CTRL */
-        { 0, 0x15DBu, 0xFF000000u, 0xFF008080u }, /* GCVM_L2_CGTT_CLK_CTRL */
-        { 0, 0x0FE5u, 0x003FFFFFu, 0x00280400u }, /* GE_PC_CNTL */
-        { 1, 0x2E21u, 0xFFFFFFFFu, 0xFFFFFFCFu }, /* GL2A_ADDR_MATCH_MASK */
-        { 1, 0x2E03u, 0xFFFFFFFFu, 0xFFFFFFCFu }, /* GL2C_ADDR_MATCH_MASK */
-        { 1, 0x2E08u, 0xFF8FFF0Fu, 0x580F1008u }, /* GL2C_CM_CTRL1 */
-        { 1, 0x2E0Cu, 0xF7FFFFFFu, 0x10F80988u }, /* GL2C_CTRL3 */
-        { 0, 0x10A2u, 0x00000020u, 0x00000020u }, /* LDS_CONFIG */
-        { 0, 0x1025u, 0xF17FFFFFu, 0x01200007u }, /* PA_CL_ENHANCE */
-        { 0, 0x1070u, 0xFFFFFFFFu, 0x00000800u }, /* PA_SC_BINNER_TIMEOUT_COUNTER */
-        { 0, 0x107Cu, 0xFFFFFFBFu, 0x00000820u }, /* PA_SC_ENHANCE_2 */
-        { 0, 0x11EFu, 0xFFFFFFFFu, 0x00070104u }, /* SPI_CONFIG_CNTL_1 */
-        { 0, 0x10A0u, 0xE07DF47Fu, 0x00180070u }, /* SQ_CONFIG */
-        { 0, 0x11B8u, 0x00010000u, 0x00010020u }, /* SX_DEBUG_1 */
-        { 0, 0x12E2u, 0xFFF7FFFFu, 0x01030000u }, /* TA_CNTL_AUX */
-        { 0, 0x1588u, 0xFFBFFFFFu, 0x00A00000u }, /* UTCL1_CTRL */
+        { 1, mmCGTT_SPI_CS_CLK_CTRL,         0x78000000u, 0x78000100u },
+        { 1, mmCGTT_SPI_PS_CLK_CTRL,         0xFF7F0FFFu, 0x78000100u },
+        { 1, mmCGTT_SPI_RA0_CLK_CTRL,        0xFF7F0FFFu, 0x30000100u },
+        { 1, mmCGTT_SPI_RA1_CLK_CTRL,        0xFF7F0FFFu, 0x7E000100u },
+        { 0, mmCPF_GCR_CNTL,                 0x0007FFFFu, 0x0000C000u },
+        { 0, mmDB_DEBUG3,                    0xFFFFFFFFu, 0x00000280u },
+        { 0, mmDB_DEBUG4,                    0xFFFFFFFFu, 0x00800000u },
+        { 0, mmDB_EXCEPTION_CONTROL,         0x7FFF0F1Fu, 0x00B80000u },
+        { 0, mmGCEA_SDP_TAG_RESERVE0,        0xFFFFFFFFu, 0x10100100u },
+        { 0, mmGCEA_SDP_TAG_RESERVE1,        0xFFFFFFFFu, 0x17000088u },
+        { 0, mmGCR_GENERAL_CNTL,             0x1FF1FFFFu, 0x00000500u },
+        { 0, mmGCUTCL2_CGTT_CLK_CTRL,        0xFF000000u, 0xFF008080u },
+        { 0, mmGCVM_L2_CGTT_CLK_CTRL,        0xFF000000u, 0xFF008080u },
+        { 0, mmGE_PC_CNTL,                   0x003FFFFFu, 0x00280400u },
+        { 1, mmGL2A_ADDR_MATCH_MASK,         0xFFFFFFFFu, 0xFFFFFFCFu },
+        { 1, mmGL2C_ADDR_MATCH_MASK,         0xFFFFFFFFu, 0xFFFFFFCFu },
+        { 1, mmGL2C_CM_CTRL1,                0xFF8FFF0Fu, 0x580F1008u },
+        { 1, mmGL2C_CTRL3,                   0xF7FFFFFFu, 0x10F80988u },
+        { 0, mmLDS_CONFIG,                   0x00000020u, 0x00000020u },
+        { 0, mmPA_CL_ENHANCE,                0xF17FFFFFu, 0x01200007u },
+        { 0, mmPA_SC_BINNER_TIMEOUT_COUNTER, 0xFFFFFFFFu, 0x00000800u },
+        { 0, mmPA_SC_ENHANCE_2,              0xFFFFFFBFu, 0x00000820u },
+        { 0, mmSPI_CONFIG_CNTL_1,            0xFFFFFFFFu, 0x00070104u },
+        { 0, mmSQ_CONFIG,                    0xE07DF47Fu, 0x00180070u },
+        { 0, mmSX_DEBUG_1,                   0x00010000u, 0x00010020u },
+        { 0, mmTA_CNTL_AUX,                  0xFFF7FFFFu, 0x01030000u },
+        { 0, mmUTCL1_CTRL,                   0xFFBFFFFFu, 0x00A00000u },
     };
     for (u32 i = 0; i < ARRAY_LEN(k_golden); i++) {
         u32 v = ip_r32(HWID_GC, k_golden[i].base, k_golden[i].off);
@@ -1385,8 +1524,8 @@ static void gfx0_init_golden_registers(void)
         ip_w32(HWID_GC, k_golden[i].base, k_golden[i].off, v);
     }
     for (u32 i = 0; i < 16u; i++) {
-        u32 v = ip_r32(HWID_GC, 1, 0x39C0u + i);
-        ip_w32(HWID_GC, 1, 0x39C0u + i, v & ~0xF0F001FFu);
+        u32 v = ip_r32(HWID_GC, 1, mmSQ_PERFCOUNTER0_SELECT + i);
+        ip_w32(HWID_GC, 1, mmSQ_PERFCOUNTER0_SELECT + i, v & ~0xF0F001FFu);
     }
 }
 
@@ -1394,20 +1533,20 @@ static void gfx0_init_golden_registers(void)
 static void gfx0_init_grbm_cam(void)
 {
     static const struct { u8 ab, bb; u32 ao, bo; } k_cam[] = {
-        { 1, 0, 0x224Eu, 0x0FC3u }, /* VGT_TF_RING_SIZE_UMD       -> VGT_TF_RING_SIZE */
-        { 1, 0, 0x2250u, 0x0FC5u }, /* VGT_TF_MEMORY_BASE_UMD     -> VGT_TF_MEMORY_BASE */
-        { 1, 0, 0x2261u, 0x0FC6u }, /* VGT_TF_MEMORY_BASE_HI_UMD  -> VGT_TF_MEMORY_BASE_HI */
-        { 1, 0, 0x224Fu, 0x0FC4u }, /* VGT_HS_OFFCHIP_PARAM_UMD   -> VGT_HS_OFFCHIP_PARAM */
-        { 1, 0, 0x2240u, 0x0FC1u }, /* VGT_ESGS_RING_SIZE_UMD     -> VGT_ESGS_RING_SIZE */
-        { 1, 0, 0x2241u, 0x0FC2u }, /* VGT_GSVS_RING_SIZE_UMD     -> VGT_GSVS_RING_SIZE */
-        { 1, 0, 0x2440u, 0x11ECu }, /* SPI_CONFIG_CNTL_REMAP      -> SPI_CONFIG_CNTL */
+        { 1, 0, mmVGT_TF_RING_SIZE_UMD,      mmVGT_TF_RING_SIZE },
+        { 1, 0, mmVGT_TF_MEMORY_BASE_UMD,    mmVGT_TF_MEMORY_BASE },
+        { 1, 0, mmVGT_TF_MEMORY_BASE_HI_UMD, mmVGT_TF_MEMORY_BASE_HI },
+        { 1, 0, mmVGT_HS_OFFCHIP_PARAM_UMD,  mmVGT_HS_OFFCHIP_PARAM },
+        { 1, 0, mmVGT_ESGS_RING_SIZE_UMD,    mmVGT_ESGS_RING_SIZE },
+        { 1, 0, mmVGT_GSVS_RING_SIZE_UMD,    mmVGT_GSVS_RING_SIZE },
+        { 1, 0, mmSPI_CONFIG_CNTL_REMAP,     mmSPI_CONFIG_CNTL },
     };
     ip_w32(HWID_GC, 1, GC_GRBM_CAM_INDEX, 0u);
     for (u32 i = 0; i < ARRAY_LEN(k_cam); i++) {
         u32 a_abs = 0, b_abs = 0;
         if (ip_reg(HWID_GC, 0, k_cam[i].ab, k_cam[i].ao, &a_abs) &&
             ip_reg(HWID_GC, 0, k_cam[i].bb, k_cam[i].bo, &b_abs)) {
-            u32 data = (a_abs & 0xFFFFu) | ((b_abs & 0xFFFFu) << 16);
+            u32 data = (a_abs & 0xFFFFu) | ((b_abs & 0xFFFFu) << GRBM_CAM_DATA__CAM_REMAPADDR__SHIFT);
             ip_w32(HWID_GC, 1, GC_GRBM_CAM_DATA_UPPER, 0u);
             ip_w32(HWID_GC, 1, GC_GRBM_CAM_DATA, data);
         }
@@ -1420,15 +1559,15 @@ static void gfx0_init_grbm_cam(void)
 static void gfx11_init_golden_registers(void)
 {
     static const struct { u8 base; u32 off, mask, val; } k_golden11[] = {
-        { 1, 0x5087u, 0x9FFF8FFFu, 0x00000010u }, /* CGTT_GS_NGG_CLK_CTRL */
-        { 0, 0x1F53u, 0x0007FFFFu, 0x0000C200u }, /* CPF_GCR_CNTL */
-        { 1, 0x2E0Cu, 0xFFFF001Bu, 0x00F01988u }, /* GL2C_CTRL3 */
-        { 0, 0x1025u, 0xF0FFFFFFu, 0x00880007u }, /* PA_CL_ENHANCE */
-        { 1, 0x0944u, 0xFFFFFFFDu, 0x00000008u }, /* PA_SC_ENHANCE_3 */
-        { 1, 0x0960u, 0xFFF891FFu, 0x55480100u }, /* PA_SC_VRS_SURFACE_CNTL_1 */
-        { 0, 0x12E2u, 0xF7F7FFFFu, 0x01030000u }, /* TA_CNTL_AUX */
-        { 1, 0x19A3u, 0xFCFFFFFFu, 0x0000000Au }, /* TCP_CNTL2 */
-        { 1, 0x19A2u, 0x20000000u, 0x20000000u }, /* TCP_CNTL (gc_11_0) */
+        { 1, regCGTT_GS_NGG_CLK_CTRL,     0x9FFF8FFFu, 0x00000010u },
+        { 0, regCPF_GCR_CNTL,             0x0007FFFFu, 0x0000C200u },
+        { 1, regGL2C_CTRL3,               0xFFFF001Bu, 0x00F01988u },
+        { 0, regPA_CL_ENHANCE,            0xF0FFFFFFu, 0x00880007u },
+        { 1, regPA_SC_ENHANCE_3,          0xFFFFFFFDu, 0x00000008u },
+        { 1, regPA_SC_VRS_SURFACE_CNTL_1, 0xFFF891FFu, 0x55480100u },
+        { 0, regTA_CNTL_AUX,              0xF7F7FFFFu, 0x01030000u },
+        { 1, regTCP_CNTL2,                0xFCFFFFFFu, 0x0000000Au },
+        { 1, regTCP_CNTL,                 0x20000000u, 0x20000000u },
     };
     for (u32 i = 0; i < ARRAY_LEN(k_golden11); i++) {
         u32 v = ip_r32(HWID_GC, k_golden11[i].base, k_golden11[i].off);
@@ -1485,8 +1624,8 @@ static void gfx11_config_rs64(void)
 static void gfx0_init_sh_mem(void)
 {
     /* ADDRESS_MODE_64(0) | ALIGNMENT_MODE_UNALIGNED(3<<2) | RETRY_ALL(0<<12) | PREFETCH(3<<14) */
-    const u32 sh_cfg = 0x0000C00Cu;
-    for (u32 vmid = 0; vmid < 16u; vmid++) {
+    const u32 sh_cfg = DEFAULT_SH_MEM_CONFIG;
+    for (u32 vmid = 0; vmid < AMDGPU_NUM_VMID; vmid++) {
         grbm_select(0, 0, 0, vmid);
         ip_w32(HWID_GC, s_regs.sh_mem_config_base, s_regs.sh_mem_config, sh_cfg);
         if (vmid >= 1u && vmid < 8u)
@@ -1500,9 +1639,11 @@ static void gfx0_init_sh_mem(void)
 static void gfx0_select_se_sh(u32 se, u32 sa, u32 inst)
 {
     u32 d = 0;
-    d |= (inst == 0xFFFFFFFFu) ? (1u << 30) : (inst & 0xFFu);
-    d |= (sa   == 0xFFFFFFFFu) ? (1u << 29) : ((sa & 0xFFu) << 8);
-    d |= (se   == 0xFFFFFFFFu) ? (1u << 31) : ((se & 0xFFu) << 16);
+    d |= (inst == 0xFFFFFFFFu) ? GRBM_GFX_INDEX__INSTANCE_BROADCAST_WRITES_MASK : (inst & 0xFFu);
+    d |= (sa   == 0xFFFFFFFFu) ? GRBM_GFX_INDEX__SA_BROADCAST_WRITES_MASK
+                               : ((sa & 0xFFu) << GRBM_GFX_INDEX__SA_INDEX__SHIFT);
+    d |= (se   == 0xFFFFFFFFu) ? GRBM_GFX_INDEX__SE_BROADCAST_WRITES_MASK
+                               : ((se & 0xFFu) << GRBM_GFX_INDEX__SE_INDEX__SHIFT);
     ip_w32(HWID_GC, 1, GC_GRBM_GFX_INDEX, d);
 }
 
@@ -1572,9 +1713,9 @@ void amdgpu_query_hw_info(PetraGpuHwInfoAbi *out)
         out->pci_bus   = info.pci.bus;
         out->pci_dev   = info.pci.dev;
         out->pci_func  = info.pci.fn;
-        out->pci_rev   = (u16)(pci_read32(&info.pci, 0x08u) & 0xFFu);
+        out->pci_rev   = (u16)(pci_read32(&info.pci, AMD_PCI_CFG_REV_ID) & 0xFFu);
         out->vram_size = s_vram_total_bytes ? s_vram_total_bytes : info.vram_size;
-        out->vram_vis_size = (info.vram_size > (128ull << 20)) ? (info.vram_size - (128ull << 20)) : 0;
+        out->vram_vis_size = (info.vram_size > LIVE_VRAM_MIN_OFF) ? (info.vram_size - LIVE_VRAM_MIN_OFF) : 0;
         out->gart_size = s_gart_size ? s_gart_size : (512ull << 20);
         out->vram_base_va = s_fb_start;
     } else {
@@ -1595,8 +1736,10 @@ void amdgpu_query_hw_info(PetraGpuHwInfoAbi *out)
         for (u32 se = 0; se < out->num_se && se < 4u; se++) {
             for (u32 sa = 0; sa < out->num_sa_per_se && sa < 2u; sa++) {
                 gfx0_select_se_sh(se, sa, 0xFFFFFFFFu);
-                u32 efuse = (ip_r32(HWID_GC, 0, GC_CC_GC_SHADER_ARRAY_CFG) >> 16) & 0xFFFFu;
-                u32 vbios = (ip_r32(HWID_GC, s_regs.user_sa_cfg_base, s_regs.user_sa_cfg) >> 16) & 0xFFFFu;
+                u32 efuse = (ip_r32(HWID_GC, 0, GC_CC_GC_SHADER_ARRAY_CFG) >>
+                             CC_GC_SHADER_ARRAY_CONFIG__INACTIVE_WGPS__SHIFT) & 0xFFFFu;
+                u32 vbios = (ip_r32(HWID_GC, s_regs.user_sa_cfg_base, s_regs.user_sa_cfg) >>
+                             GC_USER_SHADER_ARRAY_CONFIG__INACTIVE_WGPS__SHIFT) & 0xFFFFu;
                 u32 inactive_wgp = efuse | vbios | ~wgp_mask;
                 u32 active_wgp = (~inactive_wgp) & wgp_mask;
                 u32 cu_mask = 0;
@@ -1668,7 +1811,8 @@ int amdgpu_gc_common_init(void)
     if (!s_regs.is_gfx11)
         ip_w32(HWID_GC, 1, GC_RLC_PG_CNTL, rlc_pg | RLC_PG_CNTL_GFXOFF_DISABLE);
     u32 grbm_cntl = ip_r32(HWID_GC, 0, GC_GRBM_CNTL);
-    ip_w32(HWID_GC, 0, GC_GRBM_CNTL, (grbm_cntl & ~0xFFu) | 0xFFu);
+    ip_w32(HWID_GC, 0, GC_GRBM_CNTL,
+           (grbm_cntl & ~GRBM_CNTL__READ_TIMEOUT_MASK) | GRBM_CNTL__READ_TIMEOUT_MASK);
 
     /* Program per-ASIC golden registers, GRBM CAM (GC 10.3), SH_MEM apertures,
        and clear GDS/GWS/OA for VMIDs 1..15 BEFORE bringing up MEC0 or GFX0. */
@@ -1679,7 +1823,7 @@ int amdgpu_gc_common_init(void)
         gfx0_init_grbm_cam();
     }
     gfx0_init_sh_mem();
-    for (u32 vmid = 1u; vmid < 16u; vmid++) {
+    for (u32 vmid = 1u; vmid < AMDGPU_NUM_VMID; vmid++) {
         ip_w32(HWID_GC, 0, GC_GDS_VMID0_BASE + 2u * vmid, 0u);
         ip_w32(HWID_GC, 0, GC_GDS_VMID0_SIZE + 2u * vmid, 0u);
         ip_w32(HWID_GC, 0, GC_GDS_GWS_VMID0 + vmid, 0u);
@@ -1696,7 +1840,8 @@ int amdgpu_gc_common_init(void)
     ip_w32(HWID_GC, 1, s_regs.rlc_csib_len, s_csb_dw);
 
     u32 spm = ip_r32(HWID_GC, 1, s_regs.rlc_spm_mc_cntl);
-    ip_w32(HWID_GC, 1, s_regs.rlc_spm_mc_cntl, (spm & ~0xFu) | 0xFu);
+    ip_w32(HWID_GC, 1, s_regs.rlc_spm_mc_cntl,
+           (spm & ~RLC_SPM_MC_CNTL__RLC_SPM_VMID_MASK) | RLC_SPM_MC_CNTL__RLC_SPM_VMID_MASK);
 
     u32 srm = ip_r32(HWID_GC, 1, GC_RLC_SRM_CNTL);
     ip_w32(HWID_GC, 1, GC_RLC_SRM_CNTL, srm | RLC_SRM_CNTL_ENABLE);
@@ -1710,8 +1855,10 @@ static int gfx0_kiq_unmap(u32 action)
 {
     if (!mec0_ensure_space(20u)) return 0;
     mec0_push(PM4_TYPE3(PM4_OP_UNMAP_QUEUES, 5u));
-    mec0_push((action & 3u) | (0u << 4) | (4u << 26) | (1u << 29));
-    mec0_push(AMD_DB_GFX0_IDX << 2);
+    mec0_push((action & 3u) | (0u << 4) |
+              PACKET3_UNMAP_QUEUES_ENGINE_SEL(4u) |
+              PACKET3_UNMAP_QUEUES_NUM_QUEUES(1u));
+    mec0_push(PACKET3_UNMAP_QUEUES_DOORBELL_OFFSET0(AMD_DB_GFX0_IDX));
     mec0_push(0u);
     mec0_push(0u);
     mec0_push(0u);
@@ -1738,10 +1885,11 @@ int amdgpu_kexec_quiesce(u32 timeout_ms)
     u32 halt_mask = s_regs.is_gfx11 ? CP_ME_CNTL_GFX11_HALT : CP_ME_CNTL_ALL_HALT;
     if (s_gfx_ready) {
         grbm_select(0, 0, 0, 0);
-        if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u) {
-            if (!gfx0_kiq_unmap(0u) || (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u))
-                gfx0_kiq_unmap(1u);
-            if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u) {
+        if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & CP_GFX_HQD_ACTIVE__ACTIVE_MASK) {
+            if (!gfx0_kiq_unmap(PREEMPT_QUEUES) ||
+                (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & CP_GFX_HQD_ACTIVE__ACTIVE_MASK))
+                gfx0_kiq_unmap(RESET_QUEUES);
+            if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & CP_GFX_HQD_ACTIVE__ACTIVE_MASK) {
                 kprintf("amdgpu: kexec quiesce GFX0 HQD still active after unmap\n");
                 all_ok = 0;
             }
@@ -1758,20 +1906,20 @@ int amdgpu_kexec_quiesce(u32 timeout_ms)
             all_ok = 0;
         }
         grbm_select(1, 0, 0, 0);
-        if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+        if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
             ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 1u);
             for (int t = 0; t < 200; t++) {
-                if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u)) break;
+                if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK)) break;
                 udelay(50);
             }
-            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
                 ip_w32(HWID_GC, 0, GC_CP_HQD_DEQUEUE_REQ, 2u);
                 for (int t = 0; t < 200; t++) {
-                    if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u)) break;
+                    if (!(ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK)) break;
                     udelay(50);
                 }
             }
-            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & 1u) {
+            if (ip_r32(HWID_GC, 0, GC_CP_HQD_ACTIVE) & CP_HQD_ACTIVE__ACTIVE_MASK) {
                 kprintf("amdgpu: kexec quiesce MEC0 HQD still active after dequeue\n");
                 all_ok = 0;
             }
@@ -1871,11 +2019,12 @@ int amdgpu_gfx0_init(void)
     /* Warm reload recovery: if a previous kernel left GFX0 HQD active or unhalted,
        unmap it via KIQ and halt PFP/ME(/CE) BEFORE zeroing ring/WB/MQD in VRAM. */
     grbm_select(0, 0, 0, 0);
-    if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u) {
+    if (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & CP_GFX_HQD_ACTIVE__ACTIVE_MASK) {
         kprintf("amdgpu: gfx0_init warm-unmap active GFX0 HQD\n");
-        if (!gfx0_kiq_unmap(0u) || (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & 1u)) {
+        if (!gfx0_kiq_unmap(PREEMPT_QUEUES) ||
+            (ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_ACTIVE) & CP_GFX_HQD_ACTIVE__ACTIVE_MASK)) {
             kprintf("amdgpu: gfx0_init PREEMPT left HQD active; trying RESET_QUEUES\n");
-            gfx0_kiq_unmap(1u);
+            gfx0_kiq_unmap(RESET_QUEUES);
         }
         u32 me = ip_r32(HWID_GC, s_regs.cp_me_cntl_base, s_regs.cp_me_cntl);
         ip_w32(HWID_GC, s_regs.cp_me_cntl_base, s_regs.cp_me_cntl, me | halt_mask);
@@ -1933,32 +2082,37 @@ int amdgpu_gfx0_init(void)
     grbm_select(0, 0, 0, 0);
 
     volatile u32 *mqd = (volatile u32 *)(s_stage_cpu + STAGE_GFX_MQD_OFF);
-    mqd[0x80] = (u32)(mqd_mc & ~3ull);                          /* cp_mqd_base_addr */
-    mqd[0x81] = (u32)(mqd_mc >> 32);                            /* cp_mqd_base_addr_hi */
-    mqd[0x82] = 1u;                                             /* cp_gfx_hqd_active */
-    mqd[0x83] = 0u;                                             /* cp_gfx_hqd_vmid */
-    mqd[0x86] = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_PRIORITY) & ~0xFu;
-    mqd[0x87] = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_QUANTUM) | 1u; /* QUANTUM_EN = 1 */
+    mqd[V10_GFX_MQD_CP_MQD_BASE_ADDR]        = (u32)(mqd_mc & ~3ull);
+    mqd[V10_GFX_MQD_CP_MQD_BASE_ADDR_HI]     = (u32)(mqd_mc >> 32);
+    mqd[V10_GFX_MQD_CP_GFX_HQD_ACTIVE]       = CP_GFX_HQD_ACTIVE__ACTIVE_MASK;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_VMID]         = 0u;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_PRIORITY]     = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_PRIORITY) & ~0xFu;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_QUANTUM]      = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_QUANTUM) |
+                                               CP_GFX_HQD_QUANTUM__QUANTUM_EN_MASK; /* QUANTUM_EN = 1 */
     u64 hqd_base = ring_mc >> 8;
-    mqd[0x88] = (u32)hqd_base;                                  /* cp_gfx_hqd_base */
-    mqd[0x89] = (u32)(hqd_base >> 32);                          /* cp_gfx_hqd_base_hi */
-    mqd[0x8A] = 0u;                                             /* cp_gfx_hqd_rptr */
-    mqd[0x8B] = (u32)(rptr_mc & ~3ull);                         /* cp_gfx_hqd_rptr_addr */
-    mqd[0x8C] = (u32)(rptr_mc >> 32) & 0xFFFFu;                 /* cp_gfx_hqd_rptr_addr_hi */
-    mqd[0x8D] = (u32)(wptr_mc & ~3ull);                         /* cp_rb_wptr_poll_addr_lo */
-    mqd[0x8E] = (u32)(wptr_mc >> 32) & 0xFFFFu;                 /* cp_rb_wptr_poll_addr_hi */
+    mqd[V10_GFX_MQD_CP_GFX_HQD_BASE]         = (u32)hqd_base;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_BASE_HI]      = (u32)(hqd_base >> 32);
+    mqd[V10_GFX_MQD_CP_GFX_HQD_RPTR]         = 0u;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_RPTR_ADDR]    = (u32)(rptr_mc & ~3ull);
+    mqd[V10_GFX_MQD_CP_GFX_HQD_RPTR_ADDR_HI] = (u32)(rptr_mc >> 32) & 0xFFFFu;
+    mqd[V10_GFX_MQD_CP_RB_WPTR_POLL_ADDR_LO] = (u32)(wptr_mc & ~3ull);
+    mqd[V10_GFX_MQD_CP_RB_WPTR_POLL_ADDR_HI] = (u32)(wptr_mc >> 32) & 0xFFFFu;
     u32 db_ctl = ip_r32(HWID_GC, 0, GC_CP_RB_DOORBELL_CNTL);
-    db_ctl = (db_ctl & ~(0x0FFFFFFCu | (1u << 30))) | (AMD_DB_GFX0_IDX << 2) | (1u << 30);
-    mqd[0x8F] = db_ctl;                                         /* cp_rb_doorbell_control */
+    db_ctl = (db_ctl & ~(0x0FFFFFFCu | HQD_DB_ENABLE)) | (AMD_DB_GFX0_IDX << 2) | HQD_DB_ENABLE;
+    mqd[V10_GFX_MQD_CP_RB_DOORBELL_CONTROL]  = db_ctl;
     /* 256 KB ring = 65536 dw -> rb_bufsz = log2(65536)-1 = 15, rb_blksz = 13. */
     u32 hqd_ctl = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_CNTL);
-    hqd_ctl = (hqd_ctl & ~(0x3Fu | (0x3Fu << 8))) | 15u | (13u << 8);
-    mqd[0x91] = hqd_ctl;                                        /* cp_gfx_hqd_cntl */
-    mqd[0x95] = 0u;                                             /* cp_gfx_hqd_wptr */
-    mqd[0x96] = 0u;                                             /* cp_gfx_hqd_wptr_hi */
+    hqd_ctl = (hqd_ctl & ~(CP_GFX_HQD_CNTL__RB_BUFSZ_MASK | (0x3Fu << CP_GFX_HQD_CNTL__RB_BLKSZ__SHIFT))) |
+              15u | (13u << CP_GFX_HQD_CNTL__RB_BLKSZ__SHIFT);
+    mqd[V10_GFX_MQD_CP_GFX_HQD_CNTL]         = hqd_ctl;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_WPTR]         = 0u;
+    mqd[V10_GFX_MQD_CP_GFX_HQD_WPTR_HI]      = 0u;
     u32 mqd_ctl = ip_r32(HWID_GC, 0, GC_CP_GFX_MQD_CONTROL);
-    mqd_ctl = (mqd_ctl & ~(0xFu | (1u << 8) | (3u << 24))) | (1u << 8); /* VMID=0, PRIV_STATE=1 */
-    mqd[0xA2] = mqd_ctl;                                        /* cp_gfx_mqd_control */
+    mqd_ctl = (mqd_ctl & ~(CP_GFX_MQD_CONTROL__VMID_MASK |
+                           CP_GFX_MQD_CONTROL__PRIV_STATE_MASK |
+                           CP_GFX_MQD_CONTROL__CACHE_POLICY_MASK)) |
+              CP_GFX_MQD_CONTROL__PRIV_STATE_MASK; /* VMID=0, PRIV_STATE=1 */
+    mqd[V10_GFX_MQD_CP_GFX_MQD_CONTROL]      = mqd_ctl;
 
     /* GFX0 Doorbell range (gfx_v10_0_cp_gfx_set_doorbell for async_gfx_ring=1). */
     ip_w32(HWID_GC, 0, GC_CP_RB_DB_RANGE_LO, AMD_DB_GFX0_IDX << 2);
@@ -1982,18 +2136,18 @@ int amdgpu_gfx0_init(void)
     mec0_push(0u);
 
     /* PACKET3_MAP_QUEUES (gfx10_kiq_map_queues): engine_sel=4 (GFX), me=1, pipe=0, q=0, num=1. */
-    u32 map_ctl1 = (0u << 4)  | /* QUEUE_SEL = 0 */
-                   (0u << 8)  | /* VMID = 0 */
-                   (0u << 13) | /* QUEUE = 0 */
-                   (0u << 16) | /* PIPE = 0 */
-                   (1u << 18) | /* ME = (ring->me == 1 ? 0 : 1) = 1 for GFX me=0 */
-                   (0u << 21) | /* QUEUE_TYPE = 0 */
-                   (0u << 24) | /* ALLOC_FORMAT = 0 */
-                   (4u << 26) | /* ENGINE_SEL = 4 (GFX) */
-                   (1u << 29);  /* NUM_QUEUES = 1 */
+    u32 map_ctl1 = PACKET3_MAP_QUEUES_QUEUE_SEL(0u)    | /* QUEUE_SEL = 0 */
+                   PACKET3_MAP_QUEUES_VMID(0u)         | /* VMID = 0 */
+                   PACKET3_MAP_QUEUES_QUEUE(0u)        | /* QUEUE = 0 */
+                   PACKET3_MAP_QUEUES_PIPE(0u)         | /* PIPE = 0 */
+                   PACKET3_MAP_QUEUES_ME(1u)           | /* ME = (ring->me == 1 ? 0 : 1) = 1 for GFX me=0 */
+                   PACKET3_MAP_QUEUES_QUEUE_TYPE(0u)   | /* QUEUE_TYPE = 0 */
+                   PACKET3_MAP_QUEUES_ALLOC_FORMAT(0u) | /* ALLOC_FORMAT = 0 */
+                   PACKET3_MAP_QUEUES_ENGINE_SEL(4u)   | /* ENGINE_SEL = 4 (GFX) */
+                   PACKET3_MAP_QUEUES_NUM_QUEUES(1u);    /* NUM_QUEUES = 1 */
     mec0_push(PM4_TYPE3(PM4_OP_MAP_QUEUES, 6u));
     mec0_push(map_ctl1);
-    mec0_push(AMD_DB_GFX0_IDX << 2);
+    mec0_push(PACKET3_MAP_QUEUES_DOORBELL_OFFSET(AMD_DB_GFX0_IDX));
     mec0_push((u32)mqd_mc);
     mec0_push((u32)(mqd_mc >> 32));
     mec0_push((u32)wptr_mc);
@@ -2021,14 +2175,14 @@ int amdgpu_gfx0_init(void)
     u32 hqd_hi  = ip_r32(HWID_GC, 0, GC_CP_GFX_HQD_BASE_HI);
     kprintf("amdgpu: KIQ MAP_QUEUES done: HQD_ACT=%u HQD_BASE=0x%08x_%08x (exp 0x%08x_%08x)\n",
             hqd_act, hqd_hi, hqd_lo, (u32)(hqd_base >> 32), (u32)hqd_base);
-    if ((hqd_act & 1u) == 0u || hqd_lo != (u32)hqd_base || hqd_hi != (u32)(hqd_base >> 32)) {
+    if ((hqd_act & CP_GFX_HQD_ACTIVE__ACTIVE_MASK) == 0u || hqd_lo != (u32)hqd_base || hqd_hi != (u32)(hqd_base >> 32)) {
         kprintf("amdgpu: gfx0_init KIQ did not map GFX0 HQD\n");
         gfx0_dump_cpg("KIQ_UNMAPPED");
         s_gfx_failed = 1;
         return 0;
     }
 
-    ip_w32(HWID_GC, 0, GC_CP_MAX_CONTEXT, 7u);
+    ip_w32(HWID_GC, 0, GC_CP_MAX_CONTEXT, CP_MAX_CONTEXT__MAX_CONTEXT_MASK);
     ip_w32(HWID_GC, 0, GC_CP_DEVICE_ID, 1u);
 
     /* Unhalt PFP, ME (and CE on GFX10) via read-modify-write. */
@@ -2110,7 +2264,8 @@ int gfx0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
             ? PM4_OP_INDIRECT_BUFFER_CNST
             : PM4_OP_INDIRECT_BUFFER;
         /* Linux gfx_v10_0_ring_emit_ib_gfx: omit INDIRECT_BUFFER_VALID (bit 23) on GFX0. */
-        u32 ctrl = (ibs[i].dw_count & 0xFFFFFu) | ((vmid & 0xFu) << 24);
+        u32 ctrl = (ibs[i].dw_count & PACKET3_INDIRECT_BUFFER__IB_SIZE) |
+                   PACKET3_INDIRECT_BUFFER__VMID(vmid);
         gfx0_push(PM4_TYPE3(op, 3u));
         gfx0_push((u32)(ibs[i].ib_va & ~3ull));
         gfx0_push((u32)(ibs[i].ib_va >> 32));
@@ -2129,7 +2284,7 @@ int gfx0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
 
 int mec0_submit_vmid0_ib(u64 ib_mc, u32 dw_count, u64 *fence_out)
 {
-    if (!s_mec_ready || s_mec_failed || !dw_count || dw_count > 0xFFFFFu || (ib_mc & 3ull))
+    if (!s_mec_ready || s_mec_failed || !dw_count || dw_count > PACKET3_INDIRECT_BUFFER__IB_SIZE || (ib_mc & 3ull))
         return 0;
     if (!mec0_ensure_space_ex(24u, 0))
         return 0;
@@ -2137,7 +2292,7 @@ int mec0_submit_vmid0_ib(u64 ib_mc, u32 dw_count, u64 *fence_out)
     mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
     mec0_push((u32)(ib_mc & ~3ull));
     mec0_push((u32)(ib_mc >> 32));
-    mec0_push(PM4_IB_VALID | (dw_count & 0xFFFFFu)); /* explicit VMID = 0 */
+    mec0_push(PM4_IB_VALID | (dw_count & PACKET3_INDIRECT_BUFFER__IB_SIZE)); /* explicit VMID = 0 */
     s_mec_static_init = 0;
 
     u64 fseq = ++s_mec_fence_seq;
@@ -2174,7 +2329,8 @@ int mec0_submit_ibs(u32 vmid, const PetraGpuCsIbAbi *ibs, u32 count, u64 *fence_
     mec0_push(gcr);
 
     for (u32 i = 0; i < count; i++) {
-        u32 ctrl = PM4_IB_VALID | (ibs[i].dw_count & 0xFFFFFu) | ((vmid & 0xFu) << 24);
+        u32 ctrl = PM4_IB_VALID | (ibs[i].dw_count & PACKET3_INDIRECT_BUFFER__IB_SIZE) |
+                   PACKET3_INDIRECT_BUFFER__VMID(vmid);
         mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
         mec0_push((u32)(ibs[i].ib_va & ~3ull));
         mec0_push((u32)(ibs[i].ib_va >> 32));

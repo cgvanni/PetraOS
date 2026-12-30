@@ -104,37 +104,37 @@ PETRANV_LIST(DECL)
 SOCK32_LIST(DECL, DECL_STUB, DECL)
 
 static u64 stub_ret_a0(u64 *a) { return a[0]; }
-static u64 stub_joy_unplugged(u64 *a) { (void)a; return 167; } /* JOYERR_UNPLUGGED */
+static u64 stub_joy_unplugged(u64 *a) { (void)a; return JOYERR_UNPLUGGED; }
 static u64 stub_dummy_accel(u64 *a) { (void)a; return 0x61001ull; }
 static u64 RegOpenKeyA_w(u64 *a)
 {
-    u64 b[5] = { a[0], a[1], 0, 0x20019ull, a[2] };
+    u64 b[5] = { a[0], a[1], 0, KEY_READ, a[2] };
     return RegOpenKeyExA(b);
 }
 
 static u64 OpenFile_w(u64 *a) /* (lpFileName, lpReOpenBuff, uStyle) */
 {
     u32 style = (u32)a[2];
-    if (!a[0] || !a[1] || !uok(a[1], 136, 1)) {
+    if (!a[0] || !a[1] || !uok(a[1], sizeof(WinOfStruct), 1)) {
         set_err(ERROR_INVALID_PARAMETER);
         return (u64)(u32)-1;
     }
-    memset((void *)a[1], 0, 136);
-    *(u8 *)(a[1] + 0) = 136;
-    char path[128];
+    memset((void *)a[1], 0, sizeof(WinOfStruct));
+    *(u8 *)(a[1] + 0) = (u8)sizeof(WinOfStruct);
+    char path[OFS_MAXPATHNAME];
     if (ucopy(a[0], 0, path, sizeof path) < 0) {
         set_err(ERROR_INVALID_PARAMETER);
         return (u64)(u32)-1;
     }
-    kstrlcpy((char *)(a[1] + 8), path, 128);
+    kstrlcpy((char *)(a[1] + WIN_OFF(WinOfStruct, path_name)), path, OFS_MAXPATHNAME);
     if (style & OF_DELETE) {
         u64 da[1] = { a[0] };
         return DeleteFileA(da) ? 0 : (u64)(u32)-1;
     }
-    u32 rw = style & 3u;
-    u32 access = (rw == 1u) ? GENERIC_WRITE : (rw == 2u ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ);
+    u32 rw = style & (OF_WRITE | OF_READWRITE);
+    u32 access = (rw == OF_WRITE) ? GENERIC_WRITE : (rw == OF_READWRITE ? (GENERIC_READ | GENERIC_WRITE) : GENERIC_READ);
     u32 disp = (style & OF_CREATE) ? CREATE_ALWAYS : OPEN_EXISTING;
-    u64 ca[7] = { a[0], access, 3u, 0, disp, FILE_ATTRIBUTE_NORMAL, 0 };
+    u64 ca[7] = { a[0], access, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, disp, FILE_ATTRIBUTE_NORMAL, 0 };
     u64 h = CreateFileA(ca);
     if (h == INVALID_HANDLE_VAL) {
         u32 le = uok(proc_teb() + TEB_LAST_ERROR, 4, 0) ? *(const u32 *)(proc_teb() + TEB_LAST_ERROR) : ERROR_FILE_NOT_FOUND;
@@ -2019,7 +2019,7 @@ u64 syscall_dispatch(u64 nr, u64 *args)
     }
     if (nr == SYS_CBRET && t->cb_ctx) cb_resume(t->cb_ctx, args[0]);
     if (nr == SYS_THREAD_ATTACH) { proc_tls_attach(); return 0; }
-    con_set_attr(0x0C);
+    con_set_attr(FOREGROUND_RED | FOREGROUND_INTENSITY);
     con_get_cursor(&x, &y);
     if (x) con_putc('\n');
     if (nr >= SYS_UNIMPL_BASE && nr - SYS_UNIMPL_BASE < g_nunimpl) {

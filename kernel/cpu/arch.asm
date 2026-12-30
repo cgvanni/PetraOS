@@ -28,6 +28,8 @@ SEL_TSS     EQU 30h
 SEL_UFS32   EQU 43h
 USER_MAX    EQU 00007FFFFFFF0000h
 WOW64_MAX   EQU 7FFF0000h
+DMAP_BASE   EQU 0FFFF800000000000h
+DLL_PROCESS_ATTACH EQU 1
 
 CPU_KSTACK    EQU 08h          ; Cpu.kstack_top (kernel.h)
 CPU_URSP      EQU 10h          ; Cpu.user_rsp
@@ -228,7 +230,7 @@ trap_nmi_entry:
         mov     r13, 0                  ; r13 = DMAP delta subtracted from rsp
         bt      rbx, 63
         jnc     @F
-        mov     r13, 0FFFF800000000000h
+        mov     r13, DMAP_BASE
         sub     rbx, r13
         mov     rsp, rbx
 @@:     mov     rax, OFFSET trap_nmi_body
@@ -777,7 +779,7 @@ us_next:
         test    rax, rax
         jz      us_skip
         mov     rcx, [rsi+8]            ; hinstDLL = dll[i].base
-        mov     edx, 1                  ; DLL_PROCESS_ATTACH
+        mov     edx, DLL_PROCESS_ATTACH
         xor     r8d, r8d                ; lpReserved
         call    rax
 us_skip:

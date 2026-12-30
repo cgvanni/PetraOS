@@ -36,17 +36,17 @@ static u64 ver_info_fill(u64 buf, u32 len)
     if (len < 64 || !uok(buf, 64, 1)) return fail(ERROR_INSUFFICIENT_BUFFER);
     u8 *p = (u8 *)buf;
     memset(p, 0, 64);
-    *(u32 *)(p + 0)  = 0xFEEF04BDu;         /* dwSignature */
-    *(u32 *)(p + 4)  = 0x00010000u;         /* dwStrucVersion */
+    *(u32 *)(p + 0)  = VS_FFI_SIGNATURE;    /* dwSignature */
+    *(u32 *)(p + 4)  = VS_FFI_STRUCVERSION; /* dwStrucVersion */
     *(u32 *)(p + 8)  = 0x000A0000u;         /* dwFileVersionMS (10.0) */
     *(u32 *)(p + 12) = 0x4A650000u;         /* dwFileVersionLS (19045.0) */
     *(u32 *)(p + 16) = 0x000A0000u;         /* dwProductVersionMS */
     *(u32 *)(p + 20) = 0x4A650000u;         /* dwProductVersionLS */
-    *(u32 *)(p + 24) = 0x0000003Fu;         /* dwFileFlagsMask */
-    *(u32 *)(p + 32) = 0x00040004u;         /* VOS_NT_WINDOWS32 */
-    *(u32 *)(p + 36) = 0x00000001u;         /* VFT_APP */
+    *(u32 *)(p + 24) = VS_FFI_FILEFLAGSMASK; /* dwFileFlagsMask */
+    *(u32 *)(p + 32) = VOS_NT_WINDOWS32;
+    *(u32 *)(p + 36) = VFT_APP;
     *(u16 *)(p + 56) = 0x0409u;             /* VarFileInfo\Translation: lang en-US */
-    *(u16 *)(p + 58) = 0x04B0u;             /* codepage Unicode (1200) */
+    *(u16 *)(p + 58) = CP_WINUNICODE;       /* codepage Unicode (1200) */
     return 1;
 }
 
@@ -60,11 +60,11 @@ static u64 ver_query_value(u64 *a, int wide)
 {
     char sub[64];
     if (!a[0] || !a[1] || !a[2] || !a[3]) return fail(ERROR_INVALID_PARAMETER);
-    if (!uok(a[0], 52, 0) || !uok(a[2], 8, 1) || !uok(a[3], 4, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[0], sizeof(WinVsFixedFileInfo), 0) || !uok(a[2], 8, 1) || !uok(a[3], 4, 1)) return fail(ERROR_NOACCESS);
     if (ucopy(a[1], wide, sub, sizeof sub) < 0) return fail(ERROR_NOACCESS);
     if (!kstrcmp(sub, "\\")) {
         *(u64 *)a[2] = a[0];
-        *(u32 *)a[3] = 52;
+        *(u32 *)a[3] = (u32)sizeof(WinVsFixedFileInfo);
         return 1;
     }
     if (!kstricmp(sub, "\\VarFileInfo\\Translation")) {
@@ -106,7 +106,7 @@ u64 StrRetToBufW(u64 *a)
     u32 utype = *(const u32 *)a[0];
     u16 *out = (u16 *)a[2];
     out[0] = 0;
-    if (utype == 0u) {                          /* STRRET_WSTR */
+    if (utype == STRRET_WSTR) {
         u64 p = *(const u64 *)(a[0] + 8);
         if (!p) return E_INVALIDARG;
         i64 n = ulen(p, 1, cap - 1);
@@ -118,7 +118,7 @@ u64 StrRetToBufW(u64 *a)
         CoTaskMemFree(f);
         return 0;
     }
-    if (utype == 2u) {                          /* STRRET_CSTR */
+    if (utype == STRRET_CSTR) {
         char tmp[260];
         i64 n = ucopy(a[0] + 8, 0, tmp, sizeof tmp);
         if (n < 0) n = 0;
@@ -127,7 +127,7 @@ u64 StrRetToBufW(u64 *a)
         out[n] = 0;
         return 0;
     }
-    if (utype == 1u && a[1]) {                  /* STRRET_OFFSET */
+    if (utype == STRRET_OFFSET && a[1]) {
         u32 off = *(const u32 *)(a[0] + 8);
         char tmp[260];
         i64 n = ucopy(a[1] + off, 0, tmp, sizeof tmp);

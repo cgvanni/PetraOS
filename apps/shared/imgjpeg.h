@@ -12,6 +12,10 @@
 #pragma once
 #include "imgdec.h"
 
+#ifndef PropertyTagOrientation
+#define PropertyTagOrientation 0x0112
+#endif
+
 typedef struct JHuff {
     U16 fast[512];          /* index of the symbol for codes of up to 9 bits; 0xFFFF: a longer code */
     U16 code[256];
@@ -415,7 +419,7 @@ static void j_exif(Jpeg *j, const U8 *s, int n)
     cnt = (int)(le ? rd16le(s + off) : rd16be(s + off));
     for (i = 0; i < cnt && off + 2 + (U32)(i + 1) * 12 <= (U32)n; i++) {
         const U8 *e = s + off + 2 + i * 12;
-        if ((le ? rd16le(e) : rd16be(e)) == 0x0112) {
+        if ((le ? rd16le(e) : rd16be(e)) == PropertyTagOrientation) {
             U32 v = le ? rd16le(e + 8) : rd16be(e + 8);
             if (v >= 1 && v <= 8) j->orient = (int)v;
             return;

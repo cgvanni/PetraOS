@@ -538,13 +538,13 @@ u64 WSAStartup(u64 *a)                         /* (version, WSADATA *) */
         u8 d32[400];
         if (!a[1] || !w32_uok(a[1], sizeof d32, 1)) return WSAEFAULT;
         if (!(sp = sp_get())) return WSA_NOT_ENOUGH_MEMORY;
-        use = (v & 0xFF) >= 2 ? 0x0202 : v;
+        use = (v & 0xFF) >= 2 ? WINSOCK_VERSION : v;
         if ((v & 0xFF) == 2 && (v >> 8) < 2) use = v;
         memset(d32, 0, sizeof d32);
         *(u16 *)(d32 + 0) = use;
-        *(u16 *)(d32 + 2) = 0x0202;
-        kstrlcpy((char *)d32 + 4, "WinSock 2.0", 257);
-        kstrlcpy((char *)d32 + 4 + 257, "Running", 129);
+        *(u16 *)(d32 + 2) = WINSOCK_VERSION;
+        kstrlcpy((char *)d32 + 4, "WinSock 2.0", WSADESCRIPTION_LEN + 1);
+        kstrlcpy((char *)d32 + 4 + WSADESCRIPTION_LEN + 1, "Running", WSASYS_STATUS_LEN + 1);
         *(u16 *)(d32 + 390) = 32767;
         *(u16 *)(d32 + 392) = 65467;
         memcpy((void *)a[1], d32, sizeof d32);
@@ -554,13 +554,13 @@ u64 WSAStartup(u64 *a)                         /* (version, WSADATA *) */
     }
     if (!a[1] || !w32_uok(a[1], WSADATA_SIZE, 1)) return WSAEFAULT;
     if (!(sp = sp_get())) return WSA_NOT_ENOUGH_MEMORY;
-    use = (v & 0xFF) >= 2 ? 0x0202 : v;        /* the highest version we offer is 2.2 */
+    use = (v & 0xFF) >= 2 ? WINSOCK_VERSION : v; /* the highest version we offer is 2.2 */
     if ((v & 0xFF) == 2 && (v >> 8) < 2) use = v;
     memset(d, 0, sizeof d);
     *(u16 *)d = use;
-    *(u16 *)(d + 2) = 0x0202;
-    kstrlcpy((char *)d + 16, "WinSock 2.0", 257);
-    kstrlcpy((char *)d + 16 + 257, "Running", 129);
+    *(u16 *)(d + 2) = WINSOCK_VERSION;
+    kstrlcpy((char *)d + 16, "WinSock 2.0", WSADESCRIPTION_LEN + 1);
+    kstrlcpy((char *)d + 16 + WSADESCRIPTION_LEN + 1, "Running", WSASYS_STATUS_LEN + 1);
     memcpy((void *)a[1], d, sizeof d);
     if ((v & 0xFF) < 1 || ((v & 0xFF) == 1 && (v >> 8) < 1)) return WSAVERNOTSUPPORTED;
     sp->started++;
@@ -622,9 +622,9 @@ static u64 wsa_socket(u64 *a)                  /* (af, type, proto, lpProtocolIn
         i32 info[24];                          /* first 96 bytes of WSAPROTOCOL_INFOA/W */
         if (!w32_uok(a[3], sizeof info, 0)) return fail(WSAEFAULT);
         memcpy(info, (const void *)a[3], sizeof info);
-        if (af == -1) af = info[19];           /* iAddressFamily (+76) */
-        if (type == -1) type = info[22];       /* iSocketType (+88) */
-        if (proto == -1) proto = info[23];     /* iProtocol (+92) */
+        if (af == -1) af = info[WIN_OFF(WinWsaProtocolInfoW, address_family) / 4];
+        if (type == -1) type = info[WIN_OFF(WinWsaProtocolInfoW, socket_type) / 4];
+        if (proto == -1) proto = info[WIN_OFF(WinWsaProtocolInfoW, protocol) / 4];
     }
     b[0] = (u64)(i64)af;
     b[1] = (u64)(i64)type;
@@ -793,7 +793,7 @@ u64 connect(u64 *a)                            /* (s, name, namelen) */
     u16 port;
     int r;
     if (!e) return SOCKET_ERROR;
-    if (e->type == NS_UDP && a[1] && (i32)a[2] >= 2 && w32_uok(a[1], 2, 0) && *(const u16 *)a[1] == 0) {
+    if (e->type == NS_UDP && a[1] && (i32)a[2] >= 2 && w32_uok(a[1], 2, 0) && *(const u16 *)a[1] == AF_UNSPEC) {
         ns_connect(e->id, 0, 0);               /* AF_UNSPEC: remove the default peer */
         return 0;
     }
@@ -1238,8 +1238,8 @@ u64 WSARecvMsg(u64 *a)                         /* (s, lpMsg, &recvd, ov, comp) *
     memcpy(&msg, (const void *)a[1], sizeof msg);
     /* No ancillary control headers are emitted; zero Control.len per Winsock spec. */
     *(u32 *)(a[1] + 32) = 0;
-    return wsa_recv(a[0], msg.lpBuffers, msg.dwBufferCount, a[2], a[1] + 48,
-                    msg.name, msg.name ? (a[1] + 8) : 0, a[3], a[4], 1);
+    return wsa_recv(a[0], msg.lpBuffers, msg.dwBufferCount, a[2], a[1] + WIN_OFF(WsaMsg64, dwFlags),
+                    msg.name, msg.name ? (a[1] + WIN_OFF(WsaMsg64, namelen)) : 0, a[3], a[4], 1);
 }
 
 u64 shutdown(u64 *a)                           /* (s, how) */
@@ -1247,7 +1247,7 @@ u64 shutdown(u64 *a)                           /* (s, how) */
     SockEnt *e = sk(a[0]);
     int r;
     if (!e) return SOCKET_ERROR;
-    if ((u32)a[1] > 2) return fail(WSAEINVAL);
+    if ((u32)a[1] > SD_BOTH) return fail(WSAEINVAL);
     if ((r = ns_shutdown(e->id, (int)(u32)a[1])) < 0) return fail((u32)wsa_err(r));
     return 0;
 }
@@ -1394,10 +1394,10 @@ u64 WSAPoll(u64 *a)                            /* (fds, n, timeout ms) */
     u8 bad[MAX_SELECT];
     if (!sp || !sp->started) return fail(WSANOTINITIALISED);
     if (!n || n > MAX_SELECT) return fail(WSAEINVAL);
-    if (!w32_uok(a[0], 16ull * n, 1)) return fail(WSAEFAULT);
+    if (!w32_uok(a[0], sizeof(WinWsaPollFd) * n, 1)) return fail(WSAEFAULT);
     for (u32 i = 0; i < n; i++) {
-        u64 h = *(const u64 *)(a[0] + 16ull * i), k = (h - SOCK_HANDLE0) / 4;
-        ev[i] = *(const u16 *)(a[0] + 16ull * i + 8);
+        u64 h = *(const u64 *)(a[0] + sizeof(WinWsaPollFd) * i), k = (h - SOCK_HANDLE0) / 4;
+        ev[i] = *(const u16 *)(a[0] + sizeof(WinWsaPollFd) * i + 8);
         bad[i] = (i64)h < 0 ? 2 : (h < SOCK_HANDLE0 || (h & 3) || k >= MAX_PROC_SOCKETS || !sp->s[k].used);
         idx[i] = bad[i] ? 0 : (u16)k;
         ser[i] = bad[i] ? 0 : (u16)sp->s[k].serial;
@@ -1424,8 +1424,8 @@ u64 WSAPoll(u64 *a)                            /* (fds, n, timeout ms) */
         }
         u64 ticks = 0;
         if (cnt || !rem_ticks(end, &ticks)) {
-            if (!w32_uok(a[0], 16ull * n, 1)) return fail(WSAEFAULT);
-            for (u32 i = 0; i < n; i++) *(u16 *)(a[0] + 16ull * i + 10) = rev[i];
+            if (!w32_uok(a[0], sizeof(WinWsaPollFd) * n, 1)) return fail(WSAEFAULT);
+            for (u32 i = 0; i < n; i++) *(u16 *)(a[0] + sizeof(WinWsaPollFd) * i + 10) = rev[i];
             if (nval) return fail(WSAENOTSOCK);  /* as measured on Windows: -1, revents POLLNVAL */
             return (u64)cnt;
         }
@@ -1505,8 +1505,8 @@ u64 WSAIoctl(u64 *a)
         ret = 4;
         break;
     case SIO_KEEPALIVE_VALS:
-        if (inlen < 12 || !w32_uok(a[2], 12, 0)) return fail(WSAEFAULT);
-        memcpy(v, (const void *)a[2], 12);
+        if (inlen < (u32)sizeof(WinTcpKeepalive) || !w32_uok(a[2], sizeof(WinTcpKeepalive), 0)) return fail(WSAEFAULT);
+        memcpy(v, (const void *)a[2], sizeof(WinTcpKeepalive));
         keepalive_vals(e, v[0], v[1], v[2]);
         break;
     case SIO_UDP_CONNRESET:
@@ -1643,7 +1643,7 @@ u64 getsockopt(u64 *a)                         /* (s, level, name, val, &len) */
         case SO_SNDTIMEO:   v = e->sndtimeo; break;
         case SO_RCVTIMEO:   v = e->rcvtimeo; break;
         case SO_TYPE:       v = e->type == NS_TCP ? SOCK_STREAM : SOCK_DGRAM; break;
-        case SO_MAX_MSG_SIZE: v = 65507u; break;
+        case SO_MAX_MSG_SIZE: v = UDP_MAX; break;
         case SO_ERROR: {
             int er = ns_error(e->id, 1);
             v = er ? (u32)wsa_err(er) : 0;
@@ -1663,7 +1663,7 @@ u64 getsockopt(u64 *a)                         /* (s, level, name, val, &len) */
         switch (opt) {
         case IP_TTL: ns_getopt(e->id, NO_TTL, &v); break;
         case IP_TOS: case IP_DONTFRAGMENT: case IP_ECN: v = 0; break;
-        case IP_MTU: v = 1500u; break;
+        case IP_MTU: v = ETH_MTU; break;
         default: return fail(WSAENOPROTOOPT);
         }
     } else return fail(WSAENOPROTOOPT);
@@ -1892,8 +1892,8 @@ static u64 do_getaddrinfo_ex(u64 node_p, u64 serv_p, u64 hints_p, u64 res_p, int
     u16 port = 0;
     u64 blk;
     usize cn_chars = 0;
-    u64 ai_sz = ex ? 72ull : (u64)AI_SIZE;
-    u64 next_off = ex ? 64ull : 40ull;
+    u64 ai_sz = ex ? sizeof(WinAddrInfoExW) : (u64)AI_SIZE;
+    u64 next_off = ex ? WIN_OFF(WinAddrInfoExW, next) : WIN_OFF(WinAddrInfoW, next);
     SockProc *sp = sp_cur();
 #define GAI_FAIL(e) do { w32_set_err(e); return (e); } while (0)
     if (!sp || !sp->started) GAI_FAIL(WSANOTINITIALISED);
@@ -1903,10 +1903,10 @@ static u64 do_getaddrinfo_ex(u64 node_p, u64 serv_p, u64 hints_p, u64 res_p, int
     if (hints_p) {
         if (!w32_uok(hints_p, 16, 0)) GAI_FAIL(WSAEINVAL);
         memcpy(hints, (const void *)hints_p, 16);
-        flags = (u32)hints[0];
+        flags = (u32)hints[WIN_OFF(WinAddrInfoW, flags) / 4];
     }
-    if (hints[1] != 0 && hints[1] != AF_INET) GAI_FAIL(WSAEAFNOSUPPORT);
-    if (hints[2] != 0 && hints[2] != SOCK_STREAM && hints[2] != SOCK_DGRAM) GAI_FAIL(WSAESOCKTNOSUPPORT);
+    if (hints[WIN_OFF(WinAddrInfoW, family) / 4] != 0 && hints[WIN_OFF(WinAddrInfoW, family) / 4] != AF_INET) GAI_FAIL(WSAEAFNOSUPPORT);
+    if (hints[WIN_OFF(WinAddrInfoW, socktype) / 4] != 0 && hints[WIN_OFF(WinAddrInfoW, socktype) / 4] != SOCK_STREAM && hints[WIN_OFF(WinAddrInfoW, socktype) / 4] != SOCK_DGRAM) GAI_FAIL(WSAESOCKTNOSUPPORT);
     if (!have_node && !serv_p) GAI_FAIL(WSAHOST_NOT_FOUND);
     if (serv_p && (r = service_port(serv, (flags & AI_NUMERICSERV) != 0, &port)) != 0) GAI_FAIL(r);
     if (!have_node) {
@@ -1941,10 +1941,12 @@ static u64 do_getaddrinfo_ex(u64 node_p, u64 serv_p, u64 hints_p, u64 res_p, int
     if (!(blk = w32_valloc(size))) GAI_FAIL(WSA_NOT_ENOUGH_MEMORY);
     for (int i = 0; i < naddr; i++) {
         u8 *ai = (u8 *)blk + (u64)i * ai_sz, *sa = (u8 *)blk + (u64)naddr * ai_sz + (u64)i * SIN_SIZE;
-        i32 proto = hints[3] ? hints[3] : hints[2] == SOCK_STREAM ? IPPROTO_TCP_ : hints[2] == SOCK_DGRAM ? IPPROTO_UDP_ : 0;
+        i32 proto = hints[WIN_OFF(WinAddrInfoW, protocol) / 4] ? hints[WIN_OFF(WinAddrInfoW, protocol) / 4]
+                  : hints[WIN_OFF(WinAddrInfoW, socktype) / 4] == SOCK_STREAM ? IPPROTO_TCP_
+                  : hints[WIN_OFF(WinAddrInfoW, socktype) / 4] == SOCK_DGRAM ? IPPROTO_UDP_ : 0;
         memset(ai, 0, (usize)ai_sz);
         *(i32 *)(ai + 4) = AF_INET;
-        *(i32 *)(ai + 8) = hints[2];
+        *(i32 *)(ai + 8) = hints[WIN_OFF(WinAddrInfoW, socktype) / 4];
         *(i32 *)(ai + 12) = proto;
         *(u64 *)(ai + 16) = SIN_SIZE;
         *(u64 *)(ai + 32) = (u64)sa;

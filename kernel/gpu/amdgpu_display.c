@@ -29,6 +29,148 @@
 #define DCN3_OTG_POS_X_SHIFT            16u
 #define DCN3_OTG_POS_MASK               0x7FFFu
 
+/* DCN 3.0 / 3.1.4 AUX, DP, DIG, HDMI, AFMT, Azalia, DENTIST, HUBP, OTG, and VTG bit fields */
+#define PSP_1_MEG                       0x100000ull
+#define DC_EDID_BLOCK_SIZE              128u
+
+#define DP_AUX0_AUX_CONTROL__AUX_EN_MASK                                      1u
+#define DP_AUX0_AUX_ARB_CONTROL__AUX_REG_RW_CNTL_STATUS__SHIFT                2u
+#define DP_AUX0_AUX_ARB_CONTROL__AUX_SW_USE_AUX_REG_REQ_MASK                  (1u << 16)
+#define DP_AUX0_AUX_ARB_CONTROL__AUX_SW_DONE_USING_AUX_REG_MASK               (1u << 17)
+#define DP_AUX0_AUX_INTERRUPT_CONTROL__AUX_SW_DONE_ACK_MASK                   (1u << 1)
+#define DP_AUX0_AUX_SW_DATA__AUX_SW_DATA_RW_MASK                              1u
+#define DP_AUX0_AUX_SW_DATA__AUX_SW_DATA__SHIFT                               8u
+#define DP_AUX0_AUX_SW_DATA__AUX_SW_INDEX__SHIFT                              16u
+#define DP_AUX0_AUX_SW_DATA__AUX_SW_AUTOINCREMENT_DISABLE_MASK                (1u << 31)
+#define DP_AUX0_AUX_SW_CONTROL__AUX_SW_GO_MASK                                1u
+#define DP_AUX0_AUX_SW_CONTROL__AUX_SW_WR_BYTES__SHIFT                        16u
+#define DP_AUX0_AUX_SW_STATUS__AUX_SW_DONE_MASK                               1u
+#define DP_AUX0_AUX_SW_STATUS__AUX_SW_RX_TIMEOUT_MASK                         (1u << 7)
+#define DP_AUX0_AUX_SW_STATUS__AUX_SW_HPD_DISCON_MASK                         (1u << 9)
+#define DP_AUX0_AUX_SW_STATUS__AUX_SW_RX_RECV_NO_DET_MASK                     (1u << 20)
+#define DP_AUX0_AUX_SW_STATUS__AUX_SW_REPLY_BYTE_COUNT__SHIFT                 24u
+
+#define I2CAUX_TRANSACTION_ACTION_DP_READ                                     0x90u
+#define I2CAUX_TRANSACTION_ACTION_I2C_READ                                    0x10u
+#define I2CAUX_TRANSACTION_ACTION_I2C_WRITE_MOT                               0x40u
+#define I2CAUX_TRANSACTION_ACTION_I2C_READ_MOT                                0x50u
+#define AUX_TRANSACTION_REPLY_AUX_DEFER                                       0x02u
+#define AUX_TRANSACTION_REPLY_I2C_OVER_AUX_DEFER                              0x08u
+
+#define DPCD_REG_REV                                                          0x0000
+#define DPCD_REG_TRAINING_AUX_RD_INTERVAL                                     0x0E
+#define DPCD_REG_LINK_BW_SET                                                  0x0100
+#define DPCD_REG_LANE0_1_STATUS                                               0x0202
+#define DPCD_REG_EXT_CAP_REV                                                  0x2200
+
+#define VTG0_CONTROL__VTG0_FP2_MASK                                           0x7FFFu
+#define VTG0_CONTROL__VTG0_ENABLE__SHIFT                                      31u
+#define VTG0_CONTROL__VTG0_ENABLE_MASK                                        (1u << 31)
+#define OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK                          0x3FFu
+#define OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK                             0xFFFFu
+#define OTG0_PIXEL_RATE_CNTL__OTG0_PIXEL_RATE_SOURCE_MASK                     3u
+#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE__SHIFT                           4u
+#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK                             (1u << 4)
+#define OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK                         (3u << 8)
+#define OTG0_OTG_CONTROL__OTG_CURRENT_MASTER_EN_STATE_MASK                    (1u << 16)
+#define OTG0_OTG_CLOCK_CONTROL__OTG_BUSY_MASK                                 (1u << 16)
+#define OTG0_OTG_MASTER_UPDATE_LOCK__OTG_MASTER_UPDATE_LOCK_MASK              1u
+#define OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK                         1u
+#define OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK                         1u
+
+#define DSCL0_RECOUT_START__RECOUT_START_X_MASK                               0x1FFFu
+#define HUBP0_DCHUBP_CNTL__HUBP_NO_OUTSTANDING_REQ_MASK                       (1u << 1)
+#define HUBP0_DCHUBP_CNTL__HUBP_TTU_DISABLE_MASK                              (1u << 12)
+#define HUBP0_DCHUBP_CNTL__HUBP_TIMEOUT_STATUS_CLEAR_MASK                     (1u << 26)
+#define HUBP0_DCHUBP_CNTL__HUBP_UNDERFLOW_CLEAR_MASK                          (1u << 31)
+
+#define DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK                                  1u
+#define PHYASYMCLK_CNTL__PHYASYMCLK_FORCE_EN_MASK                             1u
+#define DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT                         8u
+#define DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT                                     16u
+#define DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT                               28u
+#define DIG_BE_DP_SST_MODE                                                    0u
+#define DIG_BE_TMDS_DVI_MODE                                                  2u
+#define DIG_BE_TMDS_HDMI_MODE                                                 3u
+#define DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK                              7u
+#define DIG0_DIG_FE_CNTL__DIG_START_MASK                                      (1u << 10)
+#define DIG0_DIG_FE_CNTL__DIG_SYMCLK_FE_ON_MASK                               (1u << 24)
+
+#define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK                     1u
+#define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_DIS_DEFER__SHIFT                8u
+#define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_DIS_DEFER_MASK                  (3u << 8)
+#define DP_VID_STREAM_DIS_DEFER_TO_VBLANK                                     2u
+#define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_STATUS_MASK                     (1u << 16)
+#define DP0_DP_STEER_FIFO__DP_STEER_FIFO_RESET_MASK                           1u
+#define DP0_DP_STEER_FIFO__DP_STEER_OVERFLOW_ACK_MASK                         (1u << 6)
+#define DP0_DP_STEER_FIFO__DP_TU_OVERFLOW_ACK_MASK                            (1u << 12)
+#define DP0_DP_VID_TIMING__DP_VID_M_N_GEN_EN_MASK                             (1u << 8)
+#define DP0_DP_VID_M__DP_VID_M_MASK                                           0xFFFFFFu
+#define DP0_DP_VID_N__DP_VID_N_MASK                                           0xFFFFFFu
+#define DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK                      0x7FFFu
+#define DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCPOLARITY__SHIFT                 15u
+#define DP0_DP_MSA_TIMING_PARAM3__DP_MSA_HSYNCPOLARITY__SHIFT                 31u
+
+#define DCCG_AUDIO_DTO_SOURCE__DCCG_AUDIO_DTO0_SOURCE_SEL_MASK                7u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX__AZALIA_ENDPOINT_REG_INDEX_MASK 0x3FFFu
+#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_DIS_MASK                             1u
+#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_FORCE_MASK                           (3u << 4)
+#define DIG0_AFMT_CNTL__AFMT_AUDIO_CLOCK_EN_MASK                              1u
+#define DIG0_HDMI_CONTROL__HDMI_KEEPOUT_MODE_MASK                             (1u << 0)
+#define DIG0_HDMI_CONTROL__HDMI_NO_EXTRA_NULL_PACKET_FILLED_MASK              (1u << 3)
+#define DIG0_HDMI_CONTROL__HDMI_PACKET_GEN_VERSION_MASK                       (1u << 4)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_NULL_SEND_MASK                     (1u << 0)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_SEND_MASK                       (1u << 4)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_CONT_MASK                       (1u << 5)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_ACP_SEND_MASK                      (1u << 12)
+#define DIG0_HDMI_GC__HDMI_GC_AVMUTE_MASK                                     1u
+#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN__SHIFT            4u
+#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN_MASK              (3u << 4)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_SOURCE_MASK                    (1u << 8)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUTO_SEND_MASK                 (1u << 12)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUDIO_PRIORITY_MASK            (1u << 31)
+#define DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT                            12u
+#define DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK                                0xFFFFFu
+#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_SEND_MASK               (1u << 4)
+#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_CONT_MASK               (1u << 5)
+#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE__SHIFT             8u
+#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE_MASK               (0x3Fu << 8)
+#define AFMT0_AFMT_AUDIO_SRC_CONTROL__AFMT_AUDIO_SRC_SELECT_MASK              7u
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_LAYOUT_OVRD_MASK         (1u << 0)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE__SHIFT    8u
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE_MASK      (0xFFu << 8)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_60958_OSF_OVRD_MASK            (1u << 28)
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L__SHIFT             20u
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L_MASK               (0xFu << 20)
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CLOCK_ACCURACY_MASK                 (3u << 28)
+#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R__SHIFT             20u
+#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R_MASK               (0xFu << 20)
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_3__SHIFT             4u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_4__SHIFT             8u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_5__SHIFT             12u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_6__SHIFT             16u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_7__SHIFT             20u
+#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK            (1u << 6)
+#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK            (1u << 7)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK          (1u << 0)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_60958_CS_UPDATE_MASK            (1u << 26)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK 1u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK        (1u << 31)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK    0x7Fu
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK       (1u << 16)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK         (1u << 17)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES__SHIFT        8u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__DESCRIPTOR_BYTE_2__SHIFT            16u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES_STEREO__SHIFT 24u
+
+#define DENTIST_DIVIDER_RANGE_SCALE_FACTOR                                    4u
+#define DENTIST_BASE_DID_2                                                    64u
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK                   0x7Fu
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER__SHIFT                 8u
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_CHG_DONE_MASK                   (1u << 19)
+#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_CHG_DONE_MASK                    (1u << 20)
+#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT                  24u
+
 /* Compositor shader slots inside STAGE_COMP_CODE_OFF (16 KB, generated by tools/rdna2_asm.py). */
 #define COMP_SH_BLIT_OFF    (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_BLIT_RECT_OFF)
 #define COMP_SH_SHADOW_OFF  (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_SHADOW_RECT_OFF)
@@ -46,14 +188,6 @@ typedef char comp_shader_region_fits[(COMP_SHADER_TOTAL_BYTES <= (STAGE_COMP_LUT
 #define COMP_LUT_CORNER_OFF (STAGE_COMP_LUT_OFF + 0x3000ull)    /* 121 u32 +512 ring  */
 #define COMP_LUT_CURSOR_OFF (STAGE_COMP_LUT_OFF + 0x3400ull)    /* 5*24*24 u32 = 11520 B */
 
-/* GFX10.3 COMPUTE_PGM_RSRC1/2 bit fields (gc_10_3_0_sh_mask.h). */
-#define COMPUTE_PGM_RSRC1_SGPRS_SHIFT       6u
-#define COMPUTE_PGM_RSRC1_WGP_MODE          (1u << 29)
-#define COMPUTE_PGM_RSRC1_MEM_ORDERED       (1u << 30)
-#define COMPUTE_PGM_RSRC1_FWD_PROGRESS      (1u << 31)
-#define COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT   1u
-#define COMPUTE_PGM_RSRC2_TGID_X_EN         (1u << 7)
-#define COMPUTE_PGM_RSRC2_TGID_Y_EN         (1u << 8)
 #define COMP_ROUNDED_SWAP_RB_BIT            (1u << 31)
 
 #define RSRC1_BASE          (COMPUTE_PGM_RSRC1_WGP_MODE | COMPUTE_PGM_RSRC1_MEM_ORDERED | COMPUTE_PGM_RSRC1_FWD_PROGRESS)
@@ -892,7 +1026,7 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
 
     u64 row_bytes = (u64)pitch * 4ull;
     u64 fb_bytes  = row_bytes * (u64)height;
-    u64 buf1_off  = (fb_bytes + 0xFFFFFull) & ~0xFFFFFull; /* 1 MB aligned */
+    u64 buf1_off  = (fb_bytes + (PSP_1_MEG - 1ull)) & ~(PSP_1_MEG - 1ull); /* 1 MB aligned */
     if (fb_bytes == 0 || fb_bytes > (128ull << 20)) return 0;
 
     kmutex_lock(&s_gpu_mtx);
@@ -1546,58 +1680,71 @@ static int dcn3_aux_xfer(u32 aux, const u8 *tx, u32 tx_len, u8 *rx, u32 rx_cap, 
 
     /* Ensure AUX engine is enabled */
     u32 ctl = ip_r32(HWID_DMU, 2, DCN3_AUX_CONTROL(aux));
-    if (!(ctl & 1u))
-        ip_w32(HWID_DMU, 2, DCN3_AUX_CONTROL(aux), ctl | 1u);
+    if (!(ctl & DP_AUX0_AUX_CONTROL__AUX_EN_MASK))
+        ip_w32(HWID_DMU, 2, DCN3_AUX_CONTROL(aux), ctl | DP_AUX0_AUX_CONTROL__AUX_EN_MASK);
 
     /* Acquire SW semaphore on AUX_ARB_CONTROL (bit 16 = SW_USE_AUX_REG_REQ) */
     u32 arb = ip_r32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux));
-    ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux), arb | (1u << 16));
+    ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux),
+           arb | DP_AUX0_AUX_ARB_CONTROL__AUX_SW_USE_AUX_REG_REQ_MASK);
     int owned = 0;
     for (int i = 0; i < 200; i++) {
-        u32 st = (ip_r32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux)) >> 2) & 3u;
+        u32 st = (ip_r32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux)) >>
+                  DP_AUX0_AUX_ARB_CONTROL__AUX_REG_RW_CNTL_STATUS__SHIFT) & 3u;
         if (st == 1u) { owned = 1; break; }
         dcn3_poll_delay(50);
     }
     if (!owned) {
-        ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux), arb | (1u << 17));
+        ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux),
+               arb | DP_AUX0_AUX_ARB_CONTROL__AUX_SW_DONE_USING_AUX_REG_MASK);
         return -2;
     }
 
     /* Clear any prior SW_DONE interrupt flag */
     u32 ic = ip_r32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux));
-    ip_w32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux), ic | (1u << 1));
+    ip_w32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux),
+           ic | DP_AUX0_AUX_INTERRUPT_CONTROL__AUX_SW_DONE_ACK_MASK);
 
     /* Load TX bytes into AUX_SW_DATA (explicit index per byte with autoincrement disabled) */
     for (u32 i = 0; i < tx_len; i++) {
-        u32 v = (1u << 31) | (i << 16) | ((u32)tx[i] << 8);
+        u32 v = DP_AUX0_AUX_SW_DATA__AUX_SW_AUTOINCREMENT_DISABLE_MASK |
+                (i << DP_AUX0_AUX_SW_DATA__AUX_SW_INDEX__SHIFT) |
+                ((u32)tx[i] << DP_AUX0_AUX_SW_DATA__AUX_SW_DATA__SHIFT);
         ip_w32(HWID_DMU, 2, DCN3_AUX_SW_DATA(aux), v);
     }
 
     /* Trigger SW transaction: AUX_SW_WR_BYTES = tx_len, AUX_SW_GO = 1 */
-    ip_w32(HWID_DMU, 2, DCN3_AUX_SW_CONTROL(aux), (tx_len << 16) | 1u);
+    ip_w32(HWID_DMU, 2, DCN3_AUX_SW_CONTROL(aux),
+           (tx_len << DP_AUX0_AUX_SW_CONTROL__AUX_SW_WR_BYTES__SHIFT) |
+           DP_AUX0_AUX_SW_CONTROL__AUX_SW_GO_MASK);
 
     u32 swst = 0;
     int done = 0;
     for (int i = 0; i < 400; i++) {
         swst = ip_r32(HWID_DMU, 2, DCN3_AUX_SW_STATUS(aux));
-        if (swst & 1u) { done = 1; break; }
+        if (swst & DP_AUX0_AUX_SW_STATUS__AUX_SW_DONE_MASK) { done = 1; break; }
         dcn3_poll_delay(50);
     }
 
     int rc = -3;
     if (done) {
-        if (swst & ((1u << 7) | (1u << 9) | (1u << 20))) {
+        if (swst & (DP_AUX0_AUX_SW_STATUS__AUX_SW_RX_TIMEOUT_MASK |
+                    DP_AUX0_AUX_SW_STATUS__AUX_SW_HPD_DISCON_MASK |
+                    DP_AUX0_AUX_SW_STATUS__AUX_SW_RX_RECV_NO_DET_MASK)) {
             rc = -4; /* timeout / HPD disconnect / no reply */
         } else {
-            u32 rcnt = (swst >> 24) & 0x1Fu;
+            u32 rcnt = (swst >> DP_AUX0_AUX_SW_STATUS__AUX_SW_REPLY_BYTE_COUNT__SHIFT) & 0x1Fu;
             if (rcnt > 0) {
                 /* Read RX bytes using explicit index per byte (RW=1, AUTOINCREMENT_DISABLE=1) */
                 u32 got = 0;
                 for (u32 i = 0; i < rcnt; i++) {
-                    ip_w32(HWID_DMU, 2, DCN3_AUX_SW_DATA(aux), (1u << 31) | (i << 16) | 1u);
+                    ip_w32(HWID_DMU, 2, DCN3_AUX_SW_DATA(aux),
+                           DP_AUX0_AUX_SW_DATA__AUX_SW_AUTOINCREMENT_DISABLE_MASK |
+                           (i << DP_AUX0_AUX_SW_DATA__AUX_SW_INDEX__SHIFT) |
+                           DP_AUX0_AUX_SW_DATA__AUX_SW_DATA_RW_MASK);
                     u32 d = ip_r32(HWID_DMU, 2, DCN3_AUX_SW_DATA(aux));
                     if (rx && i < rx_cap) {
-                        rx[i] = (u8)((d >> 8) & 0xFFu);
+                        rx[i] = (u8)((d >> DP_AUX0_AUX_SW_DATA__AUX_SW_DATA__SHIFT) & 0xFFu);
                         got++;
                     }
                 }
@@ -1609,9 +1756,11 @@ static int dcn3_aux_xfer(u32 aux, const u8 *tx, u32 tx_len, u8 *rx, u32 rx_cap, 
 
     /* Acknowledge SW_DONE and release SW semaphore (bit 17 = SW_DONE_USING_AUX_REG) */
     ic = ip_r32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux));
-    ip_w32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux), ic | (1u << 1));
+    ip_w32(HWID_DMU, 2, DCN3_AUX_INT_CONTROL(aux),
+           ic | DP_AUX0_AUX_INTERRUPT_CONTROL__AUX_SW_DONE_ACK_MASK);
     arb = ip_r32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux));
-    ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux), arb | (1u << 17));
+    ip_w32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux),
+           arb | DP_AUX0_AUX_ARB_CONTROL__AUX_SW_DONE_USING_AUX_REG_MASK);
     return rc;
 }
 
@@ -1623,7 +1772,7 @@ static int dcn3_dpcd_read(u32 aux, u32 addr, u8 *buf, u32 len)
         if (chunk > 16u) chunk = 16u;
         u32 a = addr + off;
         u8 tx[4] = {
-            (u8)(0x90u | ((a >> 16) & 0x0Fu)),
+            (u8)(I2CAUX_TRANSACTION_ACTION_DP_READ | ((a >> 16) & 0x0Fu)),
             (u8)((a >> 8) & 0xFFu),
             (u8)(a & 0xFFu),
             (u8)(chunk - 1u)
@@ -1639,7 +1788,7 @@ static int dcn3_dpcd_read(u32 aux, u32 addr, u8 *buf, u32 len)
                     ok = 1;
                     break;
                 }
-                if (ack == 0x20u) { dcn3_poll_delay(600); continue; } /* AUX_DEFER */
+                if (ack == (AUX_TRANSACTION_REPLY_AUX_DEFER << 4)) { dcn3_poll_delay(600); continue; } /* AUX_DEFER */
             }
             dcn3_poll_delay(600);
         }
@@ -1681,7 +1830,8 @@ static int dcn3_i2c_aux_cmd(u32 aux, u8 cmd4, u16 i2c_addr, const u8 *wdata, u32
                 return 1;
             }
             /* AUX_DEFER (0x20) or I2C_DEFER (0x80) */
-            if ((reply & 0xF0u) == 0x20u || (reply & 0xF0u) == 0x80u) {
+            if ((reply & 0xF0u) == (AUX_TRANSACTION_REPLY_AUX_DEFER << 4) ||
+                (reply & 0xF0u) == (AUX_TRANSACTION_REPLY_I2C_OVER_AUX_DEFER << 4)) {
                 dcn3_poll_delay(800);
                 continue;
             }
@@ -1692,25 +1842,25 @@ static int dcn3_i2c_aux_cmd(u32 aux, u8 cmd4, u16 i2c_addr, const u8 *wdata, u32
     return 0;
 }
 
-static int dcn3_read_edid_block(u32 aux, u32 block, u8 out128[128])
+static int dcn3_read_edid_block(u32 aux, u32 block, u8 out128[DC_EDID_BLOCK_SIZE])
 {
     u8 seg = (u8)(block >> 1);
-    u8 off = (u8)((block & 1u) * 128u);
+    u8 off = (u8)((block & 1u) * DC_EDID_BLOCK_SIZE);
     if (seg > 0)
-        dcn3_i2c_aux_cmd(aux, 0x04u, 0x30u, &seg, 1, NULL, 0);
-    if (!dcn3_i2c_aux_cmd(aux, 0x04u, 0x50u, &off, 1, NULL, 0))
+        dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_WRITE_MOT >> 4, 0x30u, &seg, 1, NULL, 0);
+    if (!dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_WRITE_MOT >> 4, 0x50u, &off, 1, NULL, 0))
         return 0;
-    for (u32 i = 0; i < 128; i += 16) {
-        if (!dcn3_i2c_aux_cmd(aux, 0x05u, 0x50u, NULL, 0, out128 + i, 16)) {
-            dcn3_i2c_aux_cmd(aux, 0x01u, 0x50u, NULL, 0, NULL, 0);
+    for (u32 i = 0; i < DC_EDID_BLOCK_SIZE; i += 16) {
+        if (!dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_READ_MOT >> 4, 0x50u, NULL, 0, out128 + i, 16)) {
+            dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_READ >> 4, 0x50u, NULL, 0, NULL, 0);
             return 0;
         }
     }
     /* I2C STOP (MOT=0, address-only read) */
-    dcn3_i2c_aux_cmd(aux, 0x01u, 0x50u, NULL, 0, NULL, 0);
+    dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_READ >> 4, 0x50u, NULL, 0, NULL, 0);
     /* Verify 128-byte EDID block checksum (sum of all 128 bytes mod 256 == 0). */
     u32 sum = 0;
-    for (u32 i = 0; i < 128; i++) sum += out128[i];
+    for (u32 i = 0; i < DC_EDID_BLOCK_SIZE; i++) sum += out128[i];
     if ((sum & 0xFFu) != 0u) {
         kprintf("amdgpu: EDID block %u checksum error (sum=0x%02x); rejecting\n", block, sum & 0xFFu);
         return 0;
@@ -1801,10 +1951,10 @@ void amdgpu_disp_cmd_edid(void)
 
     for (u32 o = 0; o < DCN3_NUM_PIPES; o++) {
         if (!(ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(o)) & DCN3_OTG_MASTER_EN)) continue;
-        u32 htot = (ip_r32(HWID_DMU, 2, DCN3_OTG_H_TOTAL(o)) & 0x7FFFu) + 1u;
+        u32 htot = (ip_r32(HWID_DMU, 2, DCN3_OTG_H_TOTAL(o)) & DCN3_OTG_TOTAL_MASK) + 1u;
         u32 hblk = ip_r32(HWID_DMU, 2, DCN3_OTG_H_BLANK(o));
         u32 hsyn = ip_r32(HWID_DMU, 2, DCN3_OTG_H_SYNC_A(o));
-        u32 vtot = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(o)) & 0x7FFFu) + 1u;
+        u32 vtot = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(o)) & DCN3_OTG_TOTAL_MASK) + 1u;
         u32 vblk = ip_r32(HWID_DMU, 2, DCN3_OTG_V_BLANK(o));
         u32 vsyn = ip_r32(HWID_DMU, 2, DCN3_OTG_V_SYNC_A(o));
         u32 prc  = ip_r32(HWID_DMU, 1, DCN3_OTG_PIXEL_RATE_CNTL(o));
@@ -1819,16 +1969,20 @@ void amdgpu_disp_cmd_edid(void)
         u32 vtg  = ip_r32(HWID_DMU, 2, DCN3_VTG_CONTROL(o));
         u32 octl = ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(o));
         kprintf("  OTG%u: H_TOT=%u H_BLK=[%u..%u] H_SYN=[%u..%u] octl=0x%x\n",
-                o, htot, hblk & 0x7FFFu, (hblk >> 16) & 0x7FFFu,
-                hsyn & 0x7FFFu, (hsyn >> 16) & 0x7FFFu, octl);
+                o, htot, hblk & DCN3_OTG_TOTAL_MASK, (hblk >> 16) & DCN3_OTG_TOTAL_MASK,
+                hsyn & DCN3_OTG_TOTAL_MASK, (hsyn >> 16) & DCN3_OTG_TOTAL_MASK, octl);
         kprintf("        V_TOT=%u V_BLK=[%u..%u] V_SYN=[%u..%u] vmin=%u vmax=%u vctl=0x%x\n",
-                vtot, vblk & 0x7FFFu, (vblk >> 16) & 0x7FFFu,
-                vsyn & 0x7FFFu, (vsyn >> 16) & 0x7FFFu, vmin & 0x7FFFu, vmax & 0x7FFFu, vctl);
+                vtot, vblk & DCN3_OTG_TOTAL_MASK, (vblk >> 16) & DCN3_OTG_TOTAL_MASK,
+                vsyn & DCN3_OTG_TOTAL_MASK, (vsyn >> 16) & DCN3_OTG_TOTAL_MASK,
+                vmin & DCN3_OTG_TOTAL_MASK, vmax & DCN3_OTG_TOTAL_MASK, vctl);
         kprintf("        VTG=0x%08x (en=%u vinit=%u fp2=%u) VSTARTUP=%u VUPDATE=0x%x VREADY=%u\n",
-                vtg, (vtg >> 31) & 1u, (vtg >> 16) & 0x7FFFu, vtg & 0x7FFFu,
-                vsta & 0x3FFu, vupd, vrdy & 0xFFFFu);
+                vtg, (vtg >> VTG0_CONTROL__VTG0_ENABLE__SHIFT) & 1u,
+                (vtg >> 16) & DCN3_OTG_TOTAL_MASK, vtg & DCN3_OTG_TOTAL_MASK,
+                vsta & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK, vupd,
+                vrdy & OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK);
         kprintf("        PIX_RATE=0x%08x (src=%u dto=%u) DP_DTO=%u/%u\n",
-                prc, prc & 3u, (prc >> 4) & 1u, ph, mod);
+                prc, prc & OTG0_PIXEL_RATE_CNTL__OTG0_PIXEL_RATE_SOURCE_MASK,
+                (prc >> OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE__SHIFT) & 1u, ph, mod);
     }
 
     if (s_disp_active) {
@@ -1841,11 +1995,13 @@ void amdgpu_disp_cmd_edid(void)
         u32 recsz = ip_r32(HWID_DMU, 2, DCN3_DSCL_RECOUT_SIZE(p));
         u32 mpcsz = ip_r32(HWID_DMU, 2, DCN3_DSCL_MPC_SIZE(p));
         kprintf("  PIPE%u: pitch=%u vp=(%u,%u %ux%u) dscl_mode=0x%x recout=(%u,%u %ux%u) mpc=%ux%u\n",
-                p, pitch & 0xFFFFu, vp_st & 0x3FFFu, (vp_st >> 16) & 0x3FFFu,
-                vp_dm & 0x3FFFu, (vp_dm >> 16) & 0x3FFFu, sclm,
-                recst & 0x1FFFu, (recst >> 16) & 0x1FFFu,
-                recsz & 0x3FFFu, (recsz >> 16) & 0x3FFFu,
-                mpcsz & 0x3FFFu, (mpcsz >> 16) & 0x3FFFu);
+                p, pitch & 0xFFFFu,
+                vp_st & DCN3_HUBP_VP_WIDTH_MASK, (vp_st >> 16) & DCN3_HUBP_VP_WIDTH_MASK,
+                vp_dm & DCN3_HUBP_VP_WIDTH_MASK, (vp_dm >> 16) & DCN3_HUBP_VP_WIDTH_MASK, sclm,
+                recst & DSCL0_RECOUT_START__RECOUT_START_X_MASK,
+                (recst >> 16) & DSCL0_RECOUT_START__RECOUT_START_X_MASK,
+                recsz & DCN3_HUBP_VP_WIDTH_MASK, (recsz >> 16) & DCN3_HUBP_VP_WIDTH_MASK,
+                mpcsz & DCN3_HUBP_VP_WIDTH_MASK, (mpcsz >> 16) & DCN3_HUBP_VP_WIDTH_MASK);
     }
 
     /* 2. Dump active DIG / DP / HDMI encoders, AFMT & Azalia audio state */
@@ -1857,19 +2013,23 @@ void amdgpu_disp_cmd_edid(void)
         u32 fe    = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(i));
         u32 vs    = ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(i));
         u32 psym  = ip_r32(HWID_DMU, 2, DCN3_PHYSYMCLK_CNTL(i));
-        if ((be_en & 1u) || (vs & 1u) || (psym & 1u)) {
-            u32 mode = (be >> 16) & 7u;
+        if ((be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK) ||
+            (vs & DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK) ||
+            (psym & PHYASYMCLK_CNTL__PHYASYMCLK_FORCE_EN_MASK)) {
+            u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & 7u;
             kprintf("  DIG%u: be_en=0x%x be=0x%08x (mode=%u fe_sel=0x%x hpd=%u) fe=0x%08x physym=0x%x\n",
-                    i, be_en, be, mode, (be >> 8) & 0x7Fu, (be >> 28) & 7u, fe, psym);
-            if (mode == 2u || mode == 3u) {
+                    i, be_en, be, mode,
+                    (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & 0x7Fu,
+                    (be >> DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT) & 7u, fe, psym);
+            if (mode == DIG_BE_TMDS_DVI_MODE || mode == DIG_BE_TMDS_HDMI_MODE) {
                 kprintf("        HDMI%u: ctl=0x%08x vbi=0x%08x apkt=0x%08x acr=0x%08x acr48=%u/%u if0=0x%08x gc=0x%08x\n",
                         i,
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_CONTROL(i, sh)),
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(i, sh)),
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(i, sh)),
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(i, sh)),
-                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_0(i, sh)) >> 12,
-                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_1(i, sh)) & 0xFFFFFu,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_0(i, sh)) >> DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_48_1(i, sh)) & DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK,
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(i, sh)),
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_GC(i, sh)));
                 kprintf("        AFMT%u: ctl=0x%x pwr=0x%x src=0x%x pkt=0x%08x pkt2=0x%08x if0=0x%x\n",
@@ -1881,8 +2041,8 @@ void amdgpu_disp_cmd_edid(void)
                         ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(i)),
                         ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(i)));
             } else {
-                u32 vid_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(i)) & 0xFFFFFFu;
-                u32 vid_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(i)) & 0xFFFFFFu;
+                u32 vid_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(i)) & DP0_DP_VID_M__DP_VID_M_MASK;
+                u32 vid_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(i)) & DP0_DP_VID_N__DP_VID_N_MASK;
                 u32 pfmt  = ip_r32(HWID_DMU, 2, DCN3_DP_PIXEL_FORMAT(i));
                 u32 msa1  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING1(i));
                 u32 msa2  = ip_r32(HWID_DMU, 2, DCN3_DP_MSA_TIMING2(i));
@@ -1908,7 +2068,7 @@ void amdgpu_disp_cmd_edid(void)
         u32 aarb = ip_r32(HWID_DMU, 2, DCN3_AUX_ARB_CONTROL(aux));
         u8 dpcd[16], cfg[4], lstat[6];
         memset(dpcd, 0, sizeof dpcd);
-        if (!dcn3_dpcd_read(aux, 0x0000, dpcd, 16)) {
+        if (!dcn3_dpcd_read(aux, DPCD_REG_REV, dpcd, 16)) {
             u32 ast = ip_r32(HWID_DMU, 2, DCN3_AUX_SW_STATUS(aux));
             kprintf("  AUX%u: no reply (ctl=0x%08x arb=0x%08x swst=0x%08x)\n", aux, actl, aarb, ast);
             continue;
@@ -1918,17 +2078,17 @@ void amdgpu_disp_cmd_edid(void)
                 ip_r32(HWID_DMU, 2, DCN3_AUX_SW_STATUS(aux)));
         memset(cfg, 0, sizeof cfg);
         memset(lstat, 0, sizeof lstat);
-        dcn3_dpcd_read(aux, 0x0100, cfg, 4);
-        dcn3_dpcd_read(aux, 0x0202, lstat, 6);
+        dcn3_dpcd_read(aux, DPCD_REG_LINK_BW_SET, cfg, 4);
+        dcn3_dpcd_read(aux, DPCD_REG_LANE0_1_STATUS, lstat, 6);
         kprintf("  AUX%u DPCD v%u.%u: max=%s x%u (ext_cap=%u) | ACTIVE=%s x%u (enh=%u) | lane_st=%02x %02x align=%02x\n",
                 aux, dpcd[0] >> 4, dpcd[0] & 0xFu,
-                dp_rate_str(dpcd[1]), dpcd[2] & 0x1Fu, (dpcd[0x0E] >> 7) & 1u,
+                dp_rate_str(dpcd[1]), dpcd[2] & 0x1Fu, (dpcd[DPCD_REG_TRAINING_AUX_RD_INTERVAL] >> 7) & 1u,
                 dp_rate_str(cfg[0]), cfg[1] & 0x1Fu, (cfg[1] >> 7) & 1u,
                 lstat[0], lstat[1], lstat[2]);
-        if (dpcd[0x0E] & 0x80u) {
+        if (dpcd[DPCD_REG_TRAINING_AUX_RD_INTERVAL] & 0x80u) {
             u8 ext_cap[4];
             memset(ext_cap, 0, sizeof ext_cap);
-            if (dcn3_dpcd_read(aux, 0x2200, ext_cap, 4)) {
+            if (dcn3_dpcd_read(aux, DPCD_REG_EXT_CAP_REV, ext_cap, 4)) {
                 kprintf("  AUX%u DPCD-EXT v%u.%u: max=%s x%u (raw=%02x %02x %02x %02x)\n",
                         aux, ext_cap[0] >> 4, ext_cap[0] & 0xFu,
                         dp_rate_str(ext_cap[1]), ext_cap[2] & 0x1Fu,
@@ -1936,7 +2096,7 @@ void amdgpu_disp_cmd_edid(void)
             }
         }
 
-        u8 edid[128];
+        u8 edid[DC_EDID_BLOCK_SIZE];
         if (!dcn3_read_edid_block(aux, 0, edid)) {
             kprintf("  AUX%u: EDID read failed\n", aux);
             continue;
@@ -1977,7 +2137,7 @@ void amdgpu_disp_cmd_edid(void)
 
         /* Extension blocks (CEA-861 = 0x02, DisplayID = 0x70) */
         for (u8 eb = 1; eb <= nexts && eb <= 3; eb++) {
-            u8 ext[128];
+            u8 ext[DC_EDID_BLOCK_SIZE];
             if (!dcn3_read_edid_block(aux, eb, ext)) continue;
             if (ext[0] == 0x02) {
                 u8 dtd_off = ext[2];
@@ -2012,7 +2172,7 @@ static void dcn3_mode_add(const Dcn3Timing *t)
 {
     if (t->h_active == 0 || t->v_active == 0 || t->h_total <= t->h_active || t->v_total <= t->v_active)
         return;
-    if (t->h_total > 0x7FFFu || t->v_total > 0x7FFFu)
+    if (t->h_total > DCN3_OTG_TOTAL_MASK || t->v_total > DCN3_OTG_TOTAL_MASK)
         return;
     if (t->h_sync_w == 0 || t->v_sync_w == 0 || t->pclk_khz == 0)
         return;
@@ -2154,7 +2314,7 @@ static void dcn3_capture_regs(u32 otg, u32 fe, Dcn3SavedRegs *r)
     r->vid_timing    = ip_r32(HWID_DMU, 2, DCN3_DP_VID_TIMING(fe));
     r->vid_m         = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(fe));
     r->vid_n         = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(fe));
-    r->vtotal_lines  = (r->v_total & 0x7FFFu) + 1u;
+    r->vtotal_lines  = (r->v_total & DCN3_OTG_TOTAL_MASK) + 1u;
     r->hz            = s_disp_hz;
 }
 
@@ -2162,10 +2322,10 @@ static void dcn3_save_orig_regs(u32 otg, u32 fe)
 {
     if (s_orig_regs.valid) return;
     dcn3_capture_regs(otg, fe, &s_orig_regs);
-    u32 orig_htot = (s_orig_regs.h_total & 0x7FFFu) + 1u;
+    u32 orig_htot = (s_orig_regs.h_total & DCN3_OTG_TOTAL_MASK) + 1u;
     u32 orig_vtot = s_orig_regs.vtotal_lines;
     u32 orig_hz   = 0;
-    if ((s_orig_regs.pix_rate_cntl & (1u << 4)) &&
+    if ((s_orig_regs.pix_rate_cntl & OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK) &&
         s_orig_regs.dto_phase >= 10000000u && s_orig_regs.dto_modulo >= 100000000u) {
         orig_hz = dcn3_calc_hz(s_orig_regs.dto_phase / 1000u, orig_htot, orig_vtot);
     }
@@ -2199,7 +2359,9 @@ static void dcn3_discover_modes(void)
     for (u32 i = 0; i < DCN3_NUM_PIPES; i++) {
         u32 fe = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(i));
         u32 vs = ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(i));
-        if ((fe & (1u << 24)) && (fe & 7u) == otg && (vs & 1u)) {
+        if ((fe & DIG0_DIG_FE_CNTL__DIG_SYMCLK_FE_ON_MASK) &&
+            (fe & DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK) == otg &&
+            (vs & DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK)) {
             fe_found = (int)i;
             break;
         }
@@ -2214,19 +2376,21 @@ static void dcn3_discover_modes(void)
     for (u32 i = 0; i < DCN3_NUM_PIPES; i++) {
         u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
         u32 be    = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
-        if ((be_en & 1u) && (((be >> 16) & 7u) == 0u) && (((be >> 8) & 0x7Fu) & (1u << s_dp_fe))) {
-            hpd_hint = (be >> 28) & 7u;
+        if ((be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK) &&
+            (((be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & 7u) == DIG_BE_DP_SST_MODE) &&
+            (((be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & 0x7Fu) & (1u << s_dp_fe))) {
+            hpd_hint = (be >> DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT) & 7u;
             break;
         }
     }
 
     u8 dpcd[16], cfg[4];
     int aux_found = -1;
-    if (hpd_hint < DCN3_NUM_PIPES && dcn3_dpcd_read(hpd_hint, 0x0000, dpcd, 16))
+    if (hpd_hint < DCN3_NUM_PIPES && dcn3_dpcd_read(hpd_hint, DPCD_REG_REV, dpcd, 16))
         aux_found = (int)hpd_hint;
     if (aux_found < 0) {
         for (u32 a = 0; a < DCN3_NUM_PIPES; a++) {
-            if (dcn3_dpcd_read(a, 0x0000, dpcd, 16)) {
+            if (dcn3_dpcd_read(a, DPCD_REG_REV, dpcd, 16)) {
                 aux_found = (int)a;
                 break;
             }
@@ -2236,7 +2400,7 @@ static void dcn3_discover_modes(void)
     s_dp_aux = (u32)aux_found;
 
     memset(cfg, 0, sizeof cfg);
-    if (!dcn3_dpcd_read(s_dp_aux, 0x0100, cfg, 4))
+    if (!dcn3_dpcd_read(s_dp_aux, DPCD_REG_LINK_BW_SET, cfg, 4))
         goto out_done;
 
     s_dp_link_rate_khz = dp_bw_code_to_khz(cfg[0]);
@@ -2255,7 +2419,7 @@ static void dcn3_discover_modes(void)
     if (clk_max_khz < s_dp_max_pclk_khz) s_dp_max_pclk_khz = clk_max_khz;
 
     /* Parse EDID base + extension blocks for exact monitor timings. */
-    u8 edid[128];
+    u8 edid[DC_EDID_BLOCK_SIZE];
     if (dcn3_read_edid_block(s_dp_aux, 0, edid) &&
         edid[0] == 0x00 && edid[1] == 0xFF && edid[7] == 0x00) {
         for (int d = 0; d < 4; d++) {
@@ -2279,7 +2443,7 @@ static void dcn3_discover_modes(void)
         }
         u8 nexts = edid[126];
         for (u8 eb = 1; eb <= nexts && eb <= 3; eb++) {
-            u8 ext[128];
+            u8 ext[DC_EDID_BLOCK_SIZE];
             if (!dcn3_read_edid_block(s_dp_aux, eb, ext)) continue;
             if (ext[0] == 0x02) {
                 u8 dtd_off = ext[2];
@@ -2356,13 +2520,15 @@ out_done:
 
 static u32 dcn3_az_read(u32 az, u32 idx)
 {
-    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az), idx & 0x3FFFu);
+    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az),
+           idx & AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX__AZALIA_ENDPOINT_REG_INDEX_MASK);
     return ip_r32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_DATA(az));
 }
 
 static void dcn3_az_write(u32 az, u32 idx, u32 val)
 {
-    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az), idx & 0x3FFFu);
+    ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_INDEX(az),
+           idx & AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX__AZALIA_ENDPOINT_REG_INDEX_MASK);
     ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_DATA(az), val);
 }
 
@@ -2380,16 +2546,16 @@ static int dcn3_hdmi_audio_init(void)
 
     for (u32 i = 0; i < ndigs; i++) {
         u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
-        if (!(be_en & 1u)) continue;
+        if (!(be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK)) continue;
         u32 be = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
-        u32 mode = (be >> 16) & 7u;
-        if (mode != 2u && mode != 3u) continue; /* TMDS-DVI (2) or TMDS-HDMI (3) */
-        u32 fe_mask = (be >> 8) & 0x7Fu;
+        u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & 7u;
+        if (mode != DIG_BE_TMDS_DVI_MODE && mode != DIG_BE_TMDS_HDMI_MODE) continue; /* TMDS-DVI (2) or TMDS-HDMI (3) */
+        u32 fe_mask = (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & 0x7Fu;
         if (!fe_mask) continue;
         for (u32 f = 0; f < ndigs; f++) {
             if (!(fe_mask & (1u << f))) continue;
             u32 fe_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(f));
-            if ((fe_ctl & 7u) == otg) {
+            if ((fe_ctl & DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK) == otg) {
                 be_found = (int)i;
                 fe_found = (int)f;
                 be_mode  = mode;
@@ -2425,43 +2591,54 @@ static int dcn3_hdmi_audio_init(void)
 
     /* 1. Program DCCG Azalia wall-clock DTO0 (source select MUST precede module/phase). */
     u32 dto_src = ip_r32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO_SOURCE);
-    dto_src = (dto_src & ~0x77u) | (otg & 7u); /* DTO0_SOURCE_SEL = otg, DTO_SEL = 0 */
+    dto_src = (dto_src & ~0x77u) | (otg & DCCG_AUDIO_DTO_SOURCE__DCCG_AUDIO_DTO0_SOURCE_SEL_MASK); /* DTO0_SOURCE_SEL = otg, DTO_SEL = 0 */
     ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO_SOURCE, dto_src);
     ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_MODULE, pclk_100hz);
     ip_w32(HWID_DMU, 1, DCN3_DCCG_AUDIO_DTO0_PHASE,  240000u); /* 24 MHz in 100 Hz units */
 
     /* 2. Power on AFMT memory (DCN 3.1.4) and enable AFMT audio clock. */
     u32 pwr = ip_r32(HWID_DMU, 2, DCN3_AFMT_MEM_PWR(fe));
-    pwr = (pwr & ~(3u << 4)) | 1u; /* AFMT_MEM_PWR_DIS = 1, AFMT_MEM_PWR_FORCE = 0 */
+    pwr = (pwr & ~AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_FORCE_MASK) |
+          AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_DIS_MASK; /* AFMT_MEM_PWR_DIS = 1, AFMT_MEM_PWR_FORCE = 0 */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_MEM_PWR(fe), pwr);
 
     u32 actl = ip_r32(HWID_DMU, 2, DCN3_AFMT_CNTL(fe, sh));
-    ip_w32(HWID_DMU, 2, DCN3_AFMT_CNTL(fe, sh), actl | 1u); /* AFMT_AUDIO_CLOCK_EN = 1 */
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_CNTL(fe, sh), actl | DIG0_AFMT_CNTL__AFMT_AUDIO_CLOCK_EN_MASK); /* AFMT_AUDIO_CLOCK_EN = 1 */
 
     /* 3. Configure HDMI packet engine, VBI/GC, ACR (32/44.1/48 kHz), and Audio InfoFrame
      *    before enabling HDMI framing on DIG_BE_CNTL. */
     u32 hctl = pre_hdmi;
     /* Keep existing scramble / clock-rate / deep-color bits from UEFI GOP intact. */
-    hctl |= (1u << 0) | (1u << 3) | (1u << 4); /* KEEPOUT_MODE | NO_EXTRA_NULL | PKT_GEN_VER=1 */
+    hctl |= DIG0_HDMI_CONTROL__HDMI_KEEPOUT_MODE_MASK |
+            DIG0_HDMI_CONTROL__HDMI_NO_EXTRA_NULL_PACKET_FILLED_MASK |
+            DIG0_HDMI_CONTROL__HDMI_PACKET_GEN_VERSION_MASK; /* KEEPOUT_MODE | NO_EXTRA_NULL | PKT_GEN_VER=1 */
     ip_w32(HWID_DMU, 2, DCN3_HDMI_CONTROL(fe, sh), hctl);
 
     u32 vbi = ip_r32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(fe, sh));
-    vbi = (vbi & ~(1u << 12)) | (1u << 0) | (1u << 4) | (1u << 5); /* NULL|GC_SEND|GC_CONT, !ACP */
+    vbi = (vbi & ~DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_ACP_SEND_MASK) |
+          DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_NULL_SEND_MASK |
+          DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_SEND_MASK |
+          DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_CONT_MASK; /* NULL|GC_SEND|GC_CONT, !ACP */
     ip_w32(HWID_DMU, 2, DCN3_HDMI_VBI_PKT_CTL(fe, sh), vbi);
 
     u32 gc = ip_r32(HWID_DMU, 2, DCN3_HDMI_GC(fe, sh));
-    ip_w32(HWID_DMU, 2, DCN3_HDMI_GC(fe, sh), gc & ~1u); /* HDMI_GC_AVMUTE = 0 */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_GC(fe, sh), gc & ~DIG0_HDMI_GC__HDMI_GC_AVMUTE_MASK); /* HDMI_GC_AVMUTE = 0 */
 
     u32 hap = ip_r32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(fe, sh));
-    hap = (hap & ~(3u << 4)) | (1u << 4); /* HDMI_AUDIO_DELAY_EN = 1 */
+    hap = (hap & ~DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN_MASK) |
+          (1u << DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN__SHIFT); /* HDMI_AUDIO_DELAY_EN = 1 */
     ip_w32(HWID_DMU, 2, DCN3_HDMI_AUDIO_PKT_CTL(fe, sh), hap);
 
     u32 acr = ip_r32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(fe, sh));
-    acr = (acr & ~((1u << 8) | (1u << 31))) | (1u << 12); /* AUTO_SEND=1, SOURCE=0(HW), PRIO=0 */
+    acr = (acr & ~(DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_SOURCE_MASK |
+                   DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUDIO_PRIORITY_MASK)) |
+          DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUTO_SEND_MASK; /* AUTO_SEND=1, SOURCE=0(HW), PRIO=0 */
     ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_PKT_CTL(fe, sh), acr);
 
-    u32 cts48 = (pclk_khz & 0xFFFFFu) << 12;
-    u32 cts44 = ((u32)(((u64)pclk_khz * 10ull + 4ull) / 9ull) & 0xFFFFFu) << 12;
+    u32 cts48 = (pclk_khz & DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK) <<
+                DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT;
+    u32 cts44 = ((u32)(((u64)pclk_khz * 10ull + 4ull) / 9ull) & DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK) <<
+                DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT;
     ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_32_0(fe, sh), cts48);
     ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_32_1(fe, sh), 4096u);
     ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_44_0(fe, sh), cts44);
@@ -2470,56 +2647,81 @@ static int dcn3_hdmi_audio_init(void)
     ip_w32(HWID_DMU, 2, DCN3_HDMI_ACR_48_1(fe, sh), 6144u);
 
     u32 if0 = ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(fe, sh));
-    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(fe, sh), if0 | (1u << 4) | (1u << 5)); /* SEND|CONT */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(fe, sh),
+           if0 | DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_SEND_MASK |
+           DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_CONT_MASK); /* SEND|CONT */
     u32 if1 = ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL1(fe, sh));
-    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL1(fe, sh), (if1 & ~(0x3Fu << 8)) | (2u << 8)); /* LINE=2 */
+    ip_w32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL1(fe, sh),
+           (if1 & ~DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE_MASK) |
+           (2u << DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE__SHIFT)); /* LINE=2 */
 
     /* 4. Wire AFMT{fe} to Azalia endpoint `az` and set stereo IEC60958 channel status. */
-    ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_SRC_CTL(fe), az & 7u);
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_SRC_CTL(fe),
+           az & AFMT0_AFMT_AUDIO_SRC_CONTROL__AFMT_AUDIO_SRC_SELECT_MASK);
 
     u32 ap2 = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(fe));
-    ap2 &= ~((1u << 0) | (1u << 28) | (0xFFu << 8)); /* LAYOUT_OVRD=0, OSF_OVRD=0 */
-    ap2 |= (0x03u << 8); /* AFMT_AUDIO_CHANNEL_ENABLE = FL | FR */
+    ap2 &= ~(AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_LAYOUT_OVRD_MASK |
+             AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_60958_OSF_OVRD_MASK |
+             AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE_MASK); /* LAYOUT_OVRD=0, OSF_OVRD=0 */
+    ap2 |= (0x03u << AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE__SHIFT); /* AFMT_AUDIO_CHANNEL_ENABLE = FL | FR */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL2(fe), ap2);
 
     u32 cs0 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_0(fe));
-    cs0 = (cs0 & ~((0xFu << 20) | (3u << 28))) | (1u << 20); /* CH_L=1, CLK_ACC=0 */
+    cs0 = (cs0 & ~(AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L_MASK |
+                   AFMT0_AFMT_60958_0__AFMT_60958_CS_CLOCK_ACCURACY_MASK)) |
+          (1u << AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L__SHIFT); /* CH_L=1, CLK_ACC=0 */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_0(fe), cs0);
 
     u32 cs1 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_1(fe));
-    cs1 = (cs1 & ~(0xFu << 20)) | (2u << 20); /* CH_R=2 */
+    cs1 = (cs1 & ~AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R_MASK) |
+          (2u << AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R__SHIFT); /* CH_R=2 */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_1(fe), cs1);
 
     u32 cs2 = ip_r32(HWID_DMU, 2, DCN3_AFMT_60958_2(fe));
-    cs2 = (cs2 & ~0x00FFFFFFu) | 3u | (4u << 4) | (5u << 8) | (6u << 12) | (7u << 16) | (8u << 20);
+    cs2 = (cs2 & ~0x00FFFFFFu) | 3u |
+          (4u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_3__SHIFT) |
+          (5u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_4__SHIFT) |
+          (6u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_5__SHIFT) |
+          (7u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_6__SHIFT) |
+          (8u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_7__SHIFT);
     ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_2(fe), cs2);
 
     u32 aif = ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe));
-    aif = (aif & ~(1u << 6)) | (1u << 7); /* AUDIO_INFO_SOURCE=0(AZ), AUDIO_INFO_UPDATE=1 */
+    aif = (aif & ~AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK) |
+          AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK; /* AUDIO_INFO_SOURCE=0(AZ), AUDIO_INFO_UPDATE=1 */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe), aif);
 
     /* 5. Switch TMDS-DVI (2) to TMDS-HDMI (3) now that packets are configured, then unmute AFMT. */
-    if (be_mode == 2u) {
+    if (be_mode == DIG_BE_TMDS_DVI_MODE) {
         u32 be_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(be, sh));
-        be_ctl = (be_ctl & ~(7u << 16)) | (3u << 16);
+        be_ctl = (be_ctl & ~(7u << DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT)) |
+                 (DIG_BE_TMDS_HDMI_MODE << DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT);
         ip_w32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(be, sh), be_ctl);
     }
 
     u32 ap1 = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe));
-    ap1 |= (1u << 26) | (1u << 0); /* 60958_CS_UPDATE=1, AUDIO_SAMPLE_SEND=1 */
+    ap1 |= AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_60958_CS_UPDATE_MASK |
+           AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK; /* 60958_CS_UPDATE=1, AUDIO_SAMPLE_SEND=1 */
     ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe), ap1);
 
     /* 6. Configure Azalia endpoint (stereo 48 kHz 16-bit LPCM, HDMI) and assert AUDIO_ENABLED. */
     u32 hp = dcn3_az_read(az, DCN3_AZ_IX_HOT_PLUG_CONTROL);
-    hp |= 1u; /* CLOCK_GATING_DISABLE = 1 */
+    hp |= AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK; /* CLOCK_GATING_DISABLE = 1 */
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
 
     u32 spk = dcn3_az_read(az, DCN3_AZ_IX_CHANNEL_SPEAKER);
-    spk = (spk & ~(0x7Fu | (1u << 16) | (1u << 17) | (1u << 18))) | 0x01u | (1u << 16); /* FL/FR + HDMI */
+    spk = (spk & ~(AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK |
+                   AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK |
+                   AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK |
+                   (1u << 18))) |
+          0x01u | AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK; /* FL/FR + HDMI */
     dcn3_az_write(az, DCN3_AZ_IX_CHANNEL_SPEAKER, spk);
 
     /* LPCM descriptor: max_ch=1 (2ch), freqs=0x04 (48 kHz), 16-bit=0x01, stereo_freqs=0x04 */
-    u32 desc0 = 1u | (0x04u << 8) | (0x01u << 16) | (0x04u << 24);
+    u32 desc0 = 1u |
+                (0x04u << AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES__SHIFT) |
+                (0x01u << AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__DESCRIPTOR_BYTE_2__SHIFT) |
+                (0x04u << AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES_STEREO__SHIFT);
     dcn3_az_write(az, DCN3_AZ_IX_AUDIO_DESC0, desc0);
     for (u32 d = 1u; d < 14u; d++)
         dcn3_az_write(az, DCN3_AZ_IX_AUDIO_DESC0 + d, 0u);
@@ -2527,9 +2729,9 @@ static int dcn3_hdmi_audio_init(void)
     dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO1, 4u);
     dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO4, (u32)'H' | ((u32)'D' << 8) | ((u32)'M' << 16) | ((u32)'I' << 24));
 
-    hp |= (1u << 31); /* AUDIO_ENABLED = 1 */
+    hp |= AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK; /* AUDIO_ENABLED = 1 */
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
-    hp &= ~1u;        /* CLOCK_GATING_DISABLE = 0 */
+    hp &= ~AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK; /* CLOCK_GATING_DISABLE = 0 */
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
 
     kprintf("amdgpu: DCN3.%u HDMI audio enabled (be=%u fe=%u az=%u otg=%u mode=%u->3 pclk=%u.%u kHz, "
@@ -2586,9 +2788,9 @@ static u32 dcn3_dentist_did_for_khz(u32 req_khz)
        Floor DID so actual clock >= req_khz. */
     if (req_khz < 240000u) req_khz = 240000u;
     if (req_khz > 1200000u) req_khz = 1200000u;
-    u32 did = (3650000u * 4u) / req_khz;
+    u32 did = (3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / req_khz;
     if (did < 12u) did = 12u; /* cap at 1216 MHz */
-    if (did > 63u) did = 63u;
+    if (did > (DENTIST_BASE_DID_2 - 1u)) did = (DENTIST_BASE_DID_2 - 1u);
     return did;
 }
 
@@ -2609,27 +2811,35 @@ typedef struct Dcn3ClkPlan {
 static void dcn3_write_dentist(u32 target_disp_did, u32 target_dpp_did)
 {
     u32 cur = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-    u32 cur_disp_did = cur & 0x7Fu;
-    u32 cur_dpp_did  = (cur >> 24) & 0x7Fu;
+    u32 cur_disp_did = cur & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
+    u32 cur_dpp_did  = (cur >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                       DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
 
     if (target_disp_did != cur_disp_did) {
-        u32 v = (cur & ~0x7Fu) | (target_disp_did & 0x7Fu);
+        u32 v = (cur & ~DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) |
+                (target_disp_did & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK);
         ip_w32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL, v);
         u64 t0 = time_us();
         while (time_us() - t0 < 50000ull) {
             u32 r = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-            if (((r >> 8) & 0x7Fu) == target_disp_did && (r & (1u << 19)))
+            if (((r >> DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER__SHIFT) &
+                 DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) == target_disp_did &&
+                (r & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_CHG_DONE_MASK))
                 break;
             dcn3_poll_delay(25);
         }
     }
     if (target_dpp_did != cur_dpp_did) {
         u32 v = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        v = (v & ~(0x7Fu << 24)) | ((target_dpp_did & 0x7Fu) << 24);
+        v = (v & ~(DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK <<
+                   DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT)) |
+            ((target_dpp_did & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) <<
+             DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT);
         ip_w32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL, v);
         u64 t0 = time_us();
         while (time_us() - t0 < 50000ull) {
-            if (ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL) & (1u << 20))
+            if (ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL) &
+                DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_CHG_DONE_MASK)
                 break;
             dcn3_poll_delay(25);
         }
@@ -2658,21 +2868,24 @@ static int dcn3_preflight_disp_clocks(u32 req_pclk_khz, u32 exact_dentist_reg, D
 {
     memset(p, 0, sizeof *p);
     u32 cur = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-    p->cur_disp_did = cur & 0x7Fu;
-    p->cur_dpp_did  = (cur >> 24) & 0x7Fu;
+    p->cur_disp_did = cur & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
+    p->cur_dpp_did  = (cur >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                      DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
 
     if (exact_dentist_reg != 0u) {
-        p->target_disp_did = exact_dentist_reg & 0x7Fu;
-        p->target_dpp_did  = (exact_dentist_reg >> 24) & 0x7Fu;
+        p->target_disp_did = exact_dentist_reg & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
+        p->target_dpp_did  = (exact_dentist_reg >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                             DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK;
         if (!p->target_disp_did) p->target_disp_did = p->cur_disp_did;
         if (!p->target_dpp_did)  p->target_dpp_did  = p->cur_dpp_did;
-        p->req_mhz = p->target_disp_did ? ((3650000u * 4u) / (p->target_disp_did * 1000u)) : 365u;
+        p->req_mhz = p->target_disp_did ?
+                     ((3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (p->target_disp_did * 1000u)) : 365u;
     } else {
         u32 req_khz = req_pclk_khz + (req_pclk_khz / 10u) + 20000u;
         if (req_khz < 365000u) req_khz = 365000u;
         p->target_disp_did = dcn3_dentist_did_for_khz(req_khz);
         p->target_dpp_did  = p->target_disp_did;
-        p->req_mhz = (3650000u * 4u) / (p->target_disp_did * 1000u);
+        p->req_mhz = (3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (p->target_disp_did * 1000u);
     }
 
     p->dcef_mhz = (p->req_mhz > 500u) ? 600u : 417u;
@@ -2709,7 +2922,7 @@ static int dcn3_preflight_disp_clocks(u32 req_pclk_khz, u32 exact_dentist_reg, D
             int ok_disp = ok_pix  && dcn3_dalsmc_send(DALSMC_MSG_SET_HARD_MIN_FREQ, (DAL_PPCLK_DISPCLK << 16) | p->req_mhz,  &p->r_disp, &resp);
             if (!ok_disp) {
                 /* DISP-5: undo any floors already raised before returning -1. */
-                u32 cur_mhz  = p->cur_disp_did ? ((3650000u * 4u) / (p->cur_disp_did * 1000u)) : 365u;
+                u32 cur_mhz  = p->cur_disp_did ? ((3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (p->cur_disp_did * 1000u)) : 365u;
                 u32 cur_dcef = (cur_mhz > 500u) ? 600u : 417u;
                 u32 dummy = 0, r2 = 0;
                 if (ok_pix)
@@ -2766,7 +2979,7 @@ static int dcn3_apply_disp_clocks(Dcn3ClkPlan *p)
     int ok_pix  = ok_disp && dcn3_dalsmc_send(DALSMC_MSG_SET_HARD_MIN_FREQ, (DAL_PPCLK_PIXCLK  << 16) | p->req_mhz,  &p->r_pix,  &resp);
     int ok_dcef = ok_pix  && dcn3_dalsmc_send(DALSMC_MSG_SET_HARD_MIN_FREQ, (DAL_PPCLK_DCEFCLK << 16) | p->dcef_mhz, &p->r_dcef, &resp);
     if (!ok_dcef) {
-        u32 cur_mhz  = p->cur_disp_did ? ((3650000u * 4u) / (p->cur_disp_did * 1000u)) : 365u;
+        u32 cur_mhz  = p->cur_disp_did ? ((3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (p->cur_disp_did * 1000u)) : 365u;
         u32 cur_dcef = (cur_mhz > 500u) ? 600u : 417u;
         int safe_to_restore = !ok_disp;
         if (ok_disp) {
@@ -2795,45 +3008,56 @@ static void dcn3_stop_pipe(u32 otg, u32 fe, u32 pipe, u32 octl_base)
 {
     /* 1. Blank DP video stream cleanly at VBLANK (exact enc1_stream_encoder_dp_blank). */
     u32 vs = ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe));
-    vs = (vs & ~(3u << 8)) | (2u << 8);   /* DP_VID_STREAM_DIS_DEFER = 2 (VBLANK) */
-    vs &= ~1u;                             /* DP_VID_STREAM_ENABLE = 0 */
+    vs = (vs & ~DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_DIS_DEFER_MASK) |
+         (DP_VID_STREAM_DIS_DEFER_TO_VBLANK << DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_DIS_DEFER__SHIFT); /* DP_VID_STREAM_DIS_DEFER = 2 (VBLANK) */
+    vs &= ~DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK; /* DP_VID_STREAM_ENABLE = 0 */
     ip_w32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe), vs);
 
     u64 t0 = time_us();
-    while (ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe)) & (1u << 16)) {
+    while (ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe)) &
+           DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_STATUS_MASK) {
         if (time_us() - t0 > 120000ull) break;
         dcn3_poll_delay(50);
     }
 
     /* Hold DP steer FIFO in reset while OTG switches. */
     u32 sf = ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe));
-    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), sf | 1u);
+    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), sf | DP0_DP_STEER_FIFO__DP_STEER_FIFO_RESET_MASK);
 
     /* 2. Blank HUBP and cleanly STOP OTG + VTG (exact hubp1_set_blank + optc1_disable_crtc). */
     u32 hc = ip_r32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe));
-    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe), hc | DCN3_HUBP_CNTL_BLANK_EN | (1u << 12));
+    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe),
+           hc | DCN3_HUBP_CNTL_BLANK_EN | HUBP0_DCHUBP_CNTL__HUBP_TTU_DISABLE_MASK);
     t0 = time_us();
-    while (!(ip_r32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe)) & (1u << 1))) {
+    while (!(ip_r32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe)) &
+             HUBP0_DCHUBP_CNTL__HUBP_NO_OUTSTANDING_REQ_MASK)) {
         if (time_us() - t0 > 30000ull) break;
         dcn3_poll_delay(50);
     }
 
-    ip_w32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg), (octl_base & ~(3u << 8) & ~1u) | (3u << 8));
+    ip_w32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg),
+           (octl_base & ~OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK & ~DCN3_OTG_MASTER_EN) |
+           OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK);
     u32 vtg_cur = ip_r32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg));
-    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg), vtg_cur & ~(1u << 31));
+    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg), vtg_cur & ~VTG0_CONTROL__VTG0_ENABLE_MASK);
 
     /* Wait for OTG to finish current frame and stop (OTG_BUSY == 0). */
     t0 = time_us();
-    while ((ip_r32(HWID_DMU, 2, DCN3_OTG_CLOCK_CTRL(otg)) & (1u << 16)) ||
-           (ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg)) & (1u << 16))) {
+    while ((ip_r32(HWID_DMU, 2, DCN3_OTG_CLOCK_CTRL(otg)) & OTG0_OTG_CLOCK_CONTROL__OTG_BUSY_MASK) ||
+           (ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg)) &
+            OTG0_OTG_CONTROL__OTG_CURRENT_MASTER_EN_STATE_MASK)) {
         if (time_us() - t0 > 60000ull) break;
         dcn3_poll_delay(50);
     }
 
     /* Clear any sticky HUBP timeout/underflow status while stopped. */
     hc = ip_r32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe));
-    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe), hc | (1u << 26) | (1u << 31));
-    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe), hc & ~((1u << 26) | (1u << 31)));
+    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe),
+           hc | HUBP0_DCHUBP_CNTL__HUBP_TIMEOUT_STATUS_CLEAR_MASK |
+           HUBP0_DCHUBP_CNTL__HUBP_UNDERFLOW_CLEAR_MASK);
+    ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe),
+           hc & ~(HUBP0_DCHUBP_CNTL__HUBP_TIMEOUT_STATUS_CLEAR_MASK |
+                  HUBP0_DCHUBP_CNTL__HUBP_UNDERFLOW_CLEAR_MASK));
 }
 
 static int dcn3_write_and_enable_timing(
@@ -2865,11 +3089,13 @@ static int dcn3_write_and_enable_timing(
     ip_w32(HWID_DMU, 2, DCN3_OTG_V_BLANK(otg),         v_blank_reg);
     ip_w32(HWID_DMU, 2, DCN3_OTG_V_SYNC_A_CNTL(otg),   v_sync_cntl_reg);
     ip_w32(HWID_DMU, 2, DCN3_OTG_VSTARTUP_PARAM(otg),  vstartup_reg);
-    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg),         vtg_base_reg & ~(1u << 31));
+    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg),         vtg_base_reg & ~VTG0_CONTROL__VTG0_ENABLE_MASK);
 
     /* 6. Re-enable VTG FIRST, then OTG (exact optc1_enable_crtc HW workaround!). */
-    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg), vtg_base_reg | (1u << 31));
-    ip_w32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg), (octl_base & ~(3u << 8)) | (3u << 8) | 1u);
+    ip_w32(HWID_DMU, 2, DCN3_VTG_CONTROL(otg), vtg_base_reg | VTG0_CONTROL__VTG0_ENABLE_MASK);
+    ip_w32(HWID_DMU, 2, DCN3_OTG_CONTROL(otg),
+           (octl_base & ~OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK) |
+           OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK | DCN3_OTG_MASTER_EN);
 
     /* Wait 1 OTG frame so VTG and OTG lock cleanly, then unblank HUBP! */
     u32 fc0 = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
@@ -2879,9 +3105,10 @@ static int dcn3_write_and_enable_timing(
         dcn3_poll_delay(50);
     }
 
-    ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(otg), 1u);
+    ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(otg),
+           OTG0_OTG_MASTER_UPDATE_LOCK__OTG_MASTER_UPDATE_LOCK_MASK);
     u32 hc = ip_r32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe));
-    hc &= ~(DCN3_HUBP_CNTL_BLANK_EN | (1u << 12));
+    hc &= ~(DCN3_HUBP_CNTL_BLANK_EN | HUBP0_DCHUBP_CNTL__HUBP_TTU_DISABLE_MASK);
     ip_w32(HWID_DMU, 2, DCN3_HUBP_CNTL(pipe), hc);
     ip_w32(HWID_DMU, 2, DCN3_OTG_MASTER_LOCK(otg), 0u);
 
@@ -2900,32 +3127,39 @@ static int dcn3_write_and_enable_timing(
     ip_w32(HWID_DMU, 2, DCN3_DP_MSA_TIMING4(fe), msa4);
 
     /* 8. Unblank DP video stream (exact enc2_stream_encoder_dp_unblank sequence). */
-    ip_w32(HWID_DMU, 2, DCN3_DP_VID_TIMING(fe), vid_timing_base & ~(1u << 8));
+    ip_w32(HWID_DMU, 2, DCN3_DP_VID_TIMING(fe),
+           vid_timing_base & ~DP0_DP_VID_TIMING__DP_VID_M_N_GEN_EN_MASK);
     ip_w32(HWID_DMU, 2, DCN3_DP_VID_N(fe), vid_n);
     ip_w32(HWID_DMU, 2, DCN3_DP_VID_M(fe), vid_m);
-    ip_w32(HWID_DMU, 2, DCN3_DP_VID_TIMING(fe), vid_timing_base | (1u << 8));
+    ip_w32(HWID_DMU, 2, DCN3_DP_VID_TIMING(fe),
+           vid_timing_base | DP0_DP_VID_TIMING__DP_VID_M_N_GEN_EN_MASK);
 
     /* Pulse DIG_START (bit 10) to resync DIG front-end FIFO. */
     u32 fe_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe));
-    ip_w32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe), fe_ctl | (1u << 10));
+    ip_w32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe), fe_ctl | DIG0_DIG_FE_CNTL__DIG_START_MASK);
     udelay(2);
-    ip_w32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe), fe_ctl & ~(1u << 10));
+    ip_w32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe), fe_ctl & ~DIG0_DIG_FE_CNTL__DIG_START_MASK);
 
     /* Pulse DP_STEER_FIFO_RESET and clear sticky overflow flags (bits 6 & 12). */
     u32 sf = ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe));
-    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), (sf | 1u));
+    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), (sf | DP0_DP_STEER_FIFO__DP_STEER_FIFO_RESET_MASK));
     udelay(10);
-    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), (sf & ~1u) | (1u << 6) | (1u << 12));
+    ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe),
+           (sf & ~DP0_DP_STEER_FIFO__DP_STEER_FIFO_RESET_MASK) |
+           DP0_DP_STEER_FIFO__DP_STEER_OVERFLOW_ACK_MASK |
+           DP0_DP_STEER_FIFO__DP_TU_OVERFLOW_ACK_MASK);
     udelay(100);
 
     /* Enable DP video stream (HW latches cleanly on next rising VBLANK edge). */
     u32 vs = ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe));
-    ip_w32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe), vs | 1u);
+    ip_w32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe),
+           vs | DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK);
 
     t0 = time_us();
     int stream_up = 0;
     while (time_us() - t0 < 120000ull) {
-        if (ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe)) & (1u << 16)) {
+        if (ip_r32(HWID_DMU, 2, DCN3_DP_VID_STREAM_CNTL(fe)) &
+            DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_STATUS_MASK) {
             stream_up = 1;
             break;
         }
@@ -2943,7 +3177,10 @@ static int dcn3_write_and_enable_timing(
         }
         if (f == 0) {
             u32 sfa = ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe));
-            ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe), (sfa & ~1u) | (1u << 6) | (1u << 12));
+            ip_w32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe),
+                   (sfa & ~DP0_DP_STEER_FIFO__DP_STEER_FIFO_RESET_MASK) |
+                   DP0_DP_STEER_FIFO__DP_STEER_OVERFLOW_ACK_MASK |
+                   DP0_DP_STEER_FIFO__DP_TU_OVERFLOW_ACK_MASK);
         }
     }
     return stream_up;
@@ -2999,8 +3236,8 @@ static int dcn3_program_raw_timing(
         vid_m, vid_n, vid_timing_base);
     pipe_stopped = 0;
 
-    u32 htot = (h_total_reg & 0x7FFFu) + 1u;
-    u32 vtot = (v_total_reg & 0x7FFFu) + 1u;
+    u32 htot = (h_total_reg & DCN3_OTG_TOTAL_MASK) + 1u;
+    u32 vtot = (v_total_reg & DCN3_OTG_TOTAL_MASK) + 1u;
     u32 calc_hz = req_pclk_khz ? dcn3_calc_hz(req_pclk_khz, htot, vtot) : s_orig_regs.hz;
     u32 meas = dcn3_measure_hz(otg);
     u32 steer_post = ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(fe));
@@ -3030,8 +3267,11 @@ restore_prev:
     int clk_restore_fail = 0;
     if (clk_plan.lowering) {
         u32 live = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        if ((live & 0x7Fu) != clk_plan.cur_disp_did || ((live >> 24) & 0x7Fu) != clk_plan.cur_dpp_did) {
-            u32 cur_mhz  = clk_plan.cur_disp_did ? ((3650000u * 4u) / (clk_plan.cur_disp_did * 1000u)) : 365u;
+        if ((live & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) != clk_plan.cur_disp_did ||
+            ((live >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+             DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) != clk_plan.cur_dpp_did) {
+            u32 cur_mhz  = clk_plan.cur_disp_did ?
+                           ((3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (clk_plan.cur_disp_did * 1000u)) : 365u;
             u32 cur_dcef = (cur_mhz > 500u) ? 600u : 417u;
             u32 dummy = 0, r2 = 0;
             smu_enter();
@@ -3051,10 +3291,13 @@ restore_prev:
         /* Undo clock raise: restore DENTIST (higher DID = lower clock) FIRST while
            voltage is still elevated, then relax SMU hard-min floors if raised. */
         u32 live = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        if ((live & 0x7Fu) != clk_plan.cur_disp_did || ((live >> 24) & 0x7Fu) != clk_plan.cur_dpp_did)
+        if ((live & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) != clk_plan.cur_disp_did ||
+            ((live >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+             DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) != clk_plan.cur_dpp_did)
             dcn3_write_dentist(clk_plan.cur_disp_did, clk_plan.cur_dpp_did);
         if (clk_plan.smu_acked) {
-            u32 cur_mhz  = clk_plan.cur_disp_did ? ((3650000u * 4u) / (clk_plan.cur_disp_did * 1000u)) : 365u;
+            u32 cur_mhz  = clk_plan.cur_disp_did ?
+                           ((3650000u * DENTIST_DIVIDER_RANGE_SCALE_FACTOR) / (clk_plan.cur_disp_did * 1000u)) : 365u;
             u32 cur_dcef = (cur_mhz > 500u) ? 600u : 417u;
             u32 dummy = 0, r2 = 0;
             smu_enter();
@@ -3074,7 +3317,8 @@ restore_prev:
     const Dcn3SavedRegs *fb = &prev;
     if (clk_restore_fail && s_orig_regs.valid) {
         u32 live_d = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        if ((s_orig_regs.dentist & 0x7Fu) >= (live_d & 0x7Fu)) {
+        if ((s_orig_regs.dentist & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) >=
+            (live_d & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK)) {
             fb = &s_orig_regs;
             kprintf("amdgpu: DCN3 restore_prev falling back to UEFI baseline timing (%u Hz) to fit lowered DISPCLK\n",
                     s_orig_regs.hz);
@@ -3087,11 +3331,15 @@ restore_prev:
         fb->v_blank, fb->v_sync_a, fb->v_sync_cntl,
         fb->vstartup, fb->vtg_cntl, fb->pix_rate_cntl, fb->dto_phase, fb->dto_modulo,
         fb->msa1, fb->msa2, fb->msa3, fb->msa4,
-        fb->vid_m & 0xFFFFFFu, fb->vid_n & 0xFFFFFFu, fb->vid_timing);
+        fb->vid_m & DP0_DP_VID_M__DP_VID_M_MASK, fb->vid_n & DP0_DP_VID_N__DP_VID_N_MASK, fb->vid_timing);
     if (s_orig_regs.valid) {
         u32 live_d = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        if ((live_d & 0x7Fu) != (s_orig_regs.dentist & 0x7Fu) ||
-            ((live_d >> 24) & 0x7Fu) != ((s_orig_regs.dentist >> 24) & 0x7Fu))
+        if ((live_d & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) !=
+                (s_orig_regs.dentist & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) ||
+            ((live_d >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+             DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) !=
+                ((s_orig_regs.dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                 DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK))
             s_timing_modified = 1;
     }
     s_disp_vtotal = fb->vtotal_lines;
@@ -3110,8 +3358,12 @@ static int dcn3_revert_timing_locked(int force)
     if (!s_orig_regs.valid) return 0;
     if (!force && !s_timing_modified) {
         u32 live_d = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        if ((live_d & 0x7Fu) == (s_orig_regs.dentist & 0x7Fu) &&
-            ((live_d >> 24) & 0x7Fu) == ((s_orig_regs.dentist >> 24) & 0x7Fu))
+        if ((live_d & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) ==
+                (s_orig_regs.dentist & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) &&
+            ((live_d >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+             DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) ==
+                ((s_orig_regs.dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                 DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK))
             return 1;
     }
     const Dcn3SavedRegs *r = &s_orig_regs;
@@ -3123,11 +3375,15 @@ static int dcn3_revert_timing_locked(int force)
         r->v_blank, r->v_sync_a, r->v_sync_cntl,
         r->vstartup, r->vtg_cntl, r->pix_rate_cntl, r->dto_phase, r->dto_modulo,
         r->msa1, r->msa2, r->msa3, r->msa4,
-        r->vid_m & 0xFFFFFFu, r->vid_n & 0xFFFFFFu, r->vid_timing);
+        r->vid_m & DP0_DP_VID_M__DP_VID_M_MASK, r->vid_n & DP0_DP_VID_N__DP_VID_N_MASK, r->vid_timing);
     if (rc > 0) {
         u32 live_d = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
-        int dentist_match = ((live_d & 0x7Fu) == (r->dentist & 0x7Fu)) &&
-                            (((live_d >> 24) & 0x7Fu) == ((r->dentist >> 24) & 0x7Fu));
+        int dentist_match = ((live_d & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) ==
+                             (r->dentist & DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK)) &&
+                            (((live_d >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                              DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK) ==
+                             ((r->dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
+                              DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK));
         s_timing_modified = dentist_match ? 0 : 1;
         kprintf("amdgpu: reverted DCN3 timing to UEFI baseline (%u Hz, vtot=%u)\n",
                 s_disp_hz, s_disp_vtotal);
@@ -3230,15 +3486,18 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     u32 h_pol = m->h_pos_pol ? 0u : 1u;
     u32 v_pol = m->v_pos_pol ? 0u : 1u;
 
-    u32 h_sync_cntl = (s_orig_regs.h_sync_cntl & ~1u) | h_pol;
-    u32 v_sync_cntl = (s_orig_regs.v_sync_cntl & ~1u) | v_pol;
+    u32 h_sync_cntl = (s_orig_regs.h_sync_cntl & ~OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK) | h_pol;
+    u32 v_sync_cntl = (s_orig_regs.v_sync_cntl & ~OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK) | v_pol;
     u32 vstartup    = s_orig_regs.vstartup;
-    if ((vstartup & 0x3FFu) > v_blank_end - 2u && v_blank_end > 4u)
-        vstartup = (vstartup & ~0x3FFu) | (v_blank_end - 2u);
+    if ((vstartup & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK) > v_blank_end - 2u && v_blank_end > 4u)
+        vstartup = (vstartup & ~OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK) | (v_blank_end - 2u);
 
     u32 msa1 = (m->h_total << 16) | (m->v_total & 0xFFFFu);
     u32 msa2 = (h_blank_end << 16) | (v_blank_end & 0xFFFFu);
-    u32 msa3 = (h_pol << 31) | ((m->h_sync_w & 0x7FFFu) << 16) | (v_pol << 15) | (m->v_sync_w & 0x7FFFu);
+    u32 msa3 = (h_pol << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_HSYNCPOLARITY__SHIFT) |
+               ((m->h_sync_w & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK) << 16) |
+               (v_pol << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCPOLARITY__SHIFT) |
+               (m->v_sync_w & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK);
     u32 msa4 = (m->h_active << 16) | (m->v_active & 0xFFFFu);
 
     u32 vid_n = 0x8000u;
@@ -3246,10 +3505,11 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     u32 dto_phase = m->pclk_khz * 1000u;
 
     /* Exact optc1_set_vtg_params: VCOUNT_INIT = v_blank_start, FP2 = 0 if vstartup <= v_blank_end. */
-    u32 vstart_lines = vstartup & 0x3FFu;
+    u32 vstart_lines = vstartup & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK;
     i32 vline_start  = (i32)v_blank_end - (i32)vstart_lines + 1;
     u32 v_fp2        = (vline_start < 0) ? (u32)(-vline_start) : 0u;
-    u32 vtg_reg      = ((v_blank_start & 0x7FFFu) << 16) | (v_fp2 & 0x7FFFu);
+    u32 vtg_reg      = ((v_blank_start & VTG0_CONTROL__VTG0_FP2_MASK) << 16) |
+                       (v_fp2 & VTG0_CONTROL__VTG0_FP2_MASK);
 
     kprintf("amdgpu: switching %ux%u -> %u Hz (%s, pclk=%u.%02u MHz, tot=%ux%u, vtg_init=%u, M=%u/N=%u)...\n",
             m->h_active, m->v_active, m->hz, m->from_edid ? "EDID" : "synth",
@@ -3261,19 +3521,19 @@ int amdgpu_disp_set_refresh(u32 target_hz)
         s_disp_otg, s_dp_fe,
         m->pclk_khz, 0u,
         m->h_total - 1u,
-        (h_blank_end << 16) | (h_blank_start & 0x7FFFu),
+        (h_blank_end << 16) | (h_blank_start & DCN3_OTG_TOTAL_MASK),
         (m->h_sync_w << 16),
         h_sync_cntl,
         m->v_total - 1u,
         m->v_total - 1u,
         m->v_total - 1u,
         s_orig_regs.v_total_ctrl,
-        (v_blank_end << 16) | (v_blank_start & 0x7FFFu),
+        (v_blank_end << 16) | (v_blank_start & DCN3_OTG_TOTAL_MASK),
         (m->v_sync_w << 16),
         v_sync_cntl,
         vstartup,
         vtg_reg,
-        s_orig_regs.pix_rate_cntl | (1u << 4),
+        s_orig_regs.pix_rate_cntl | OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK,
         dto_phase,
         s_dispclk_hz,
         msa1, msa2, msa3, msa4,
@@ -3288,8 +3548,8 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     }
     s_timing_modified = 1;
 
-    u32 live_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(s_dp_fe)) & 0xFFFFFFu;
-    u32 live_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(s_dp_fe)) & 0xFFFFFFu;
+    u32 live_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(s_dp_fe)) & DP0_DP_VID_M__DP_VID_M_MASK;
+    u32 live_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(s_dp_fe)) & DP0_DP_VID_N__DP_VID_N_MASK;
     kprintf("amdgpu: display now %ux%u @ %u Hz (live M=%u N=%u, steer=0x%x)\n",
             s_disp_w, s_disp_h, s_disp_hz, live_m, live_n,
             ip_r32(HWID_DMU, 2, DCN3_DP_STEER_FIFO(s_dp_fe)));

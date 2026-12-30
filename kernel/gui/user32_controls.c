@@ -12,10 +12,10 @@
 
 /* COLOR_* 0..30, a light theme for client areas. */
 const u32 g_syscolor[31] = {
-    0xCCD0DA, 0x1E1E2E, 0x181825, 0x313244, 0xE6E9EF, 0xEFF1F5, 0x6C7086, 0x000000,
-    0x000000, 0xCDD6F4, 0xBCC0CC, 0xBCC0CC, 0x9CA0B0, 0x1E66F5, 0xFFFFFF, 0xE6E9EF,
-    0x9CA0B0, 0x6C6F85, 0x000000, 0x6C7086, 0xFFFFFF, 0x5C5F77, 0xDCE0E8, 0x000000,
-    0xFFFFE1, 0x000000, 0x1E66F5, 0x181825, 0x313244, 0x1E66F5, 0xE6E9EF };
+    0xCCD0DA, C_BASE, C_MANTLE, C_SURFACE0, 0xE6E9EF, 0xEFF1F5, C_OVERLAY0, 0x000000,
+    0x000000, C_TEXT, 0xBCC0CC, 0xBCC0CC, 0x9CA0B0, 0x1E66F5, 0xFFFFFF, 0xE6E9EF,
+    0x9CA0B0, 0x6C6F85, 0x000000, C_OVERLAY0, 0xFFFFFF, 0x5C5F77, 0xDCE0E8, 0x000000,
+    0xFFFFE1, 0x000000, 0x1E66F5, C_MANTLE, C_SURFACE0, 0x1E66F5, 0xE6E9EF };
 
 /* ------------------------------------------- Built-in Standard Controls */
 
@@ -110,7 +110,7 @@ static void edit_paint(Win *w, u64 hdc)
     GuiProc *gp = gp_cur();
     int focused = (gp && gp->focus_hwnd == hwnd_of(w));
     u32 bg = (w->disabled || es->readonly) ? 0xE6E9EF : 0xFFFFFF;
-    u32 bd = focused ? 0x1E66F5 : 0x6C7086;
+    u32 bd = focused ? 0x1E66F5 : C_OVERLAY0;
     gfx_fill(&t.s, &t.clip, r, bg);
     gfx_frame(&t.s, &t.clip, r, bd);
 
@@ -134,7 +134,7 @@ static void edit_paint(Win *w, u64 hdc)
         if (row >= es->scroll_y && py < inner.y1 && px < inner.x1) {
             char dc_ch = pass ? '*' : (c == '\t' ? ' ' : c);
             int sel = (i >= s0 && i < s1);
-            u32 fg = w->disabled ? 0x6C7086 : (sel ? 0xFFFFFF : 0x000000);
+            u32 fg = w->disabled ? C_OVERLAY0 : (sel ? 0xFFFFFF : 0x000000);
             i64 cbg = sel ? 0x1E66F5 : -1;
             gfx_text(&t.s, &inner, px, py, f, &dc_ch, 1, fg, cbg);
         }
@@ -363,7 +363,7 @@ static void button_paint(Win *w, u64 hdc)
     GuiProc *gp = gp_cur();
     int focused = (gp && gp->focus_hwnd == hwnd_of(w));
     const Font *f = &font_mono;
-    u32 fg = w->disabled ? 0x6C7086 : 0x000000;
+    u32 fg = w->disabled ? C_OVERLAY0 : 0x000000;
     char lbl[128];
     int j = 0;
     for (int i = 0; w->text[i] && j < 127; i++) {
@@ -372,25 +372,25 @@ static void button_paint(Win *w, u64 hdc)
     }
     lbl[j] = 0;
 
-    if (bs == 7u) {                         /* BS_GROUPBOX */
+    if (bs == BS_GROUPBOX) {
         i32 ty = r.y0 + f->height / 2;
         gfx_frame(&t.s, &t.clip, rect(r.x0, ty, r.x1, r.y1), 0x9CA0B0);
         if (j > 0) {
             i32 tw = j * f->advance + 8;
-            gfx_fill(&t.s, &t.clip, rect_wh(r.x0 + 8, r.y0, tw, f->height), g_syscolor[15]);
+            gfx_fill(&t.s, &t.clip, rect_wh(r.x0 + 8, r.y0, tw, f->height), g_syscolor[COLOR_BTNFACE]);
             gfx_text(&t.s, &t.clip, r.x0 + 12, r.y0, f, lbl, j, fg, -1);
         }
-    } else if (bs == 2u || bs == 3u || bs == 4u || bs == 9u) { /* CHECKBOX / RADIO */
-        gfx_fill(&t.s, &t.clip, r, g_syscolor[15]);
+    } else if (bs == BS_CHECKBOX || bs == BS_AUTOCHECKBOX || bs == BS_RADIOBUTTON || bs == BS_AUTORADIOBUTTON) {
+        gfx_fill(&t.s, &t.clip, r, g_syscolor[COLOR_BTNFACE]);
         i32 by = r.y0 + (r.y1 - r.y0 - 13) / 2;
         Rect box = rect_wh(r.x0 + 2, by, 13, 13);
-        if (bs == 4u || bs == 9u) {
+        if (bs == BS_RADIOBUTTON || bs == BS_AUTORADIOBUTTON) {
             gfx_ellipse(&t.s, &t.clip, box, 0xFFFFFF, 1, 0x5C5F77, 1);
-            if (w->btn_check == 1) gfx_ellipse(&t.s, &t.clip, rect_grow(box, -4), 0x1E66F5, 1, 0, 0);
+            if (w->btn_check == BST_CHECKED) gfx_ellipse(&t.s, &t.clip, rect_grow(box, -4), 0x1E66F5, 1, 0, 0);
         } else {
             gfx_fill(&t.s, &t.clip, box, 0xFFFFFF);
             gfx_frame(&t.s, &t.clip, box, 0x5C5F77);
-            if (w->btn_check == 1) {
+            if (w->btn_check == BST_CHECKED) {
                 gfx_line(&t.s, &t.clip, box.x0 + 3, box.y0 + 6, box.x0 + 5, box.y0 + 9, 2, 0x1E66F5);
                 gfx_line(&t.s, &t.clip, box.x0 + 5, box.y0 + 9, box.x0 + 10, box.y0 + 3, 2, 0x1E66F5);
             }
@@ -405,7 +405,7 @@ static void button_paint(Win *w, u64 hdc)
         gfx_fill(&t.s, &t.clip, rect(r.x0, r.y0, r.x0 + 1, r.y1), hi);
         gfx_fill(&t.s, &t.clip, rect(r.x0, r.y1 - 1, r.x1, r.y1), lo);
         gfx_fill(&t.s, &t.clip, rect(r.x1 - 1, r.y0, r.x1, r.y1), lo);
-        if (bs == 1u || focused) gfx_frame(&t.s, &t.clip, rect_grow(r, -1), 0x1E66F5);
+        if (bs == BS_DEFPUSHBUTTON || focused) gfx_frame(&t.s, &t.clip, rect_grow(r, -1), 0x1E66F5);
         i32 tw = j * f->advance;
         i32 tx = r.x0 + (r.x1 - r.x0 - tw) / 2 + (w->btn_pressed ? 1 : 0);
         i32 ty = r.y0 + (r.y1 - r.y0 - f->height) / 2 + (w->btn_pressed ? 1 : 0);
@@ -417,17 +417,17 @@ static void button_paint(Win *w, u64 hdc)
 static void button_do_click(Win *w)
 {
     u32 bs = w->style & 0xFu;
-    if (bs == 3u) w->btn_check = w->btn_check ? 0 : 1; /* BS_AUTOCHECKBOX */
-    else if (bs == 9u) {                    /* BS_AUTORADIOBUTTON */
+    if (bs == BS_AUTOCHECKBOX) w->btn_check = w->btn_check ? 0 : BST_CHECKED;
+    else if (bs == BS_AUTORADIOBUTTON) {
         for (int i = 0; i < MAX_GUI_WIN; i++) {
             Win *s = &g_wins[i];
             if (s->used && s->is_child && s->parent == w->parent &&
-                s->builtin_ctrl == CTRL_BUTTON && (s->style & 0xFu) == 9u && s != w) {
+                s->builtin_ctrl == CTRL_BUTTON && (s->style & 0xFu) == BS_AUTORADIOBUTTON && s != w) {
                 s->btn_check = 0;
                 invalidate(s, win_client(s), 1);
             }
         }
-        w->btn_check = 1;
+        w->btn_check = BST_CHECKED;
     }
     invalidate(w, win_client(w), 1);
     notify_parent(w, BN_CLICKED);
@@ -480,15 +480,15 @@ static u64 ctrl_static_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             Target t;
             if (draw_dc(hdc, &t)) {
                 Rect cr = win_client(w), r = rect_move(cr, t.ox, t.oy);
-                gfx_fill(&t.s, &t.clip, r, g_syscolor[15]);
-                if (w->style & (WS_BORDER | 0x1000u)) gfx_frame(&t.s, &t.clip, r, 0x6C7086);
+                gfx_fill(&t.s, &t.clip, r, g_syscolor[COLOR_BTNFACE]);
+                if (w->style & (WS_BORDER | SS_SUNKEN)) gfx_frame(&t.s, &t.clip, r, C_OVERLAY0);
                 u32 ss = w->style & 0x1Fu;
-                u32 fmt = DT_WORDBREAK | (ss == 1 ? DT_CENTER : ss == 2 ? DT_RIGHT : 0);
+                u32 fmt = DT_WORDBREAK | (ss == SS_CENTER ? DT_CENTER : ss == SS_RIGHT ? DT_RIGHT : 0);
                 const Font *f = &font_mono;
                 i32 len = (i32)kstrlen(w->text), lw = len * f->advance;
                 i32 x = (fmt & DT_CENTER) ? r.x0 + (r.x1 - r.x0 - lw) / 2
                       : (fmt & DT_RIGHT)  ? r.x1 - lw : r.x0 + 2;
-                gfx_text(&t.s, &t.clip, x, r.y0 + 2, f, w->text, len, w->disabled ? 0x6C7086 : 0x000000, -1);
+                gfx_text(&t.s, &t.clip, x, r.y0 + 2, f, w->text, len, w->disabled ? C_OVERLAY0 : 0x000000, -1);
                 damage(&t, r);
             }
             dc_release(hdc, 0);
@@ -514,7 +514,7 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             if (draw_dc(hdc, &t)) {
                 Rect cr = win_client(w), r = rect_move(cr, t.ox, t.oy);
                 gfx_fill(&t.s, &t.clip, r, 0xFFFFFF);
-                gfx_frame(&t.s, &t.clip, r, 0x6C7086);
+                gfx_frame(&t.s, &t.clip, r, C_OVERLAY0);
                 Rect inner = rect_and(t.clip, rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2));
                 const Font *f = &font_mono;
                 for (i32 idx = ls->top_idx; idx < (i32)ls->count; idx++) {
@@ -619,14 +619,14 @@ static u64 ctrl_scrollbar_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 i32 off = (span > 0 && track > th) ? (i32)((i64)(sb->pos - sb->min) * (track - th) / span) : 0;
                 Rect thumb = vert ? rect(r.x0 + 2, r.y0 + off, r.x1 - 2, r.y0 + off + th)
                                   : rect(r.x0 + off, r.y0 + 2, r.x0 + off + th, r.y1 - 2);
-                gfx_fill(&t.s, &t.clip, thumb, 0x7F849C);
+                gfx_fill(&t.s, &t.clip, thumb, C_OVERLAY1);
                 damage(&t, r);
             }
             dc_release(hdc, 0);
         }
         return 0;
     }
-    if (msg == WM_LBUTTONDOWN || (msg == WM_MOUSEMOVE && (wp & 1u))) {
+    if (msg == WM_LBUTTONDOWN || (msg == WM_MOUSEMOVE && (wp & MK_LBUTTON))) {
         Rect cr = win_client(w);
         i32 coord = vert ? (i32)(i16)(lp >> 16) : (i32)(i16)(lp & 0xFFFFu);
         i32 track = vert ? (cr.y1 - cr.y0) : (cr.x1 - cr.x0);
@@ -638,7 +638,7 @@ static u64 ctrl_scrollbar_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             invalidate(w, cr, 1);
             Win *par = w->parent ? win_mine(w->parent) : NULL;
             if (par) {
-                u64 swp = (msg == WM_MOUSEMOVE ? 5u : 4u) | ((u64)(u16)npos << 16);
+                u64 swp = (u32)(msg == WM_MOUSEMOVE ? SB_THUMBTRACK : SB_THUMBPOSITION) | ((u64)(u16)npos << 16);
                 win_call_proc(par, vert ? WM_VSCROLL : WM_HSCROLL, swp, h, 1);
             }
         }
@@ -666,7 +666,7 @@ u64 def_dlg_proc_impl(Win *w, u32 msg, u64 wp, u64 lp, int wide)
     if (msg == WM_ERASEBKGND) {
         Target t;
         if (draw_dc(wp, &t)) {
-            gfx_fill(&t.s, &t.clip, t.clip, g_syscolor[15]);
+            gfx_fill(&t.s, &t.clip, t.clip, g_syscolor[COLOR_BTNFACE]);
             damage(&t, t.clip);
             return 1;
         }

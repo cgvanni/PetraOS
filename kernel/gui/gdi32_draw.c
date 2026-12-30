@@ -207,14 +207,15 @@ u64 GradientFill(u64 *a)
     DC *dc = draw_dc(a[0], &t);
     u32 nv = (u32)a[2], nm = (u32)a[4], mode = (u32)a[5];
     if (!dc || t.bpp == 8 || !nv || !nm || nv > 4096 || nm > 4096) return 0;
-    if (mode != 0 && mode != 1) return 0;   /* RECT_H / RECT_V */
-    if (!a[1] || !a[3] || !uok(a[1], (u64)nv * 16, 0) || !uok(a[3], (u64)nm * 8, 0)) return 0;
+    if (mode != GRADIENT_FILL_RECT_H && mode != GRADIENT_FILL_RECT_V) return 0;
+    if (!a[1] || !a[3] || !uok(a[1], (u64)nv * sizeof(WinTriVertex), 0) ||
+        !uok(a[3], (u64)nm * sizeof(WinGradientRect), 0)) return 0;
     const u8 *verts = (const u8 *)a[1];
     const u32 *mesh = (const u32 *)a[3];
     for (u32 m = 0; m < nm; m++) {
         u32 i0 = mesh[2 * m], i1 = mesh[2 * m + 1];
         if (i0 >= nv || i1 >= nv) continue;
-        const u8 *v0 = verts + (u64)i0 * 16, *v1 = verts + (u64)i1 * 16;
+        const u8 *v0 = verts + (u64)i0 * sizeof(WinTriVertex), *v1 = verts + (u64)i1 * sizeof(WinTriVertex);
         i32 x0 = tx_of(dc, &t, *(const i32 *)(v0 + 0));
         i32 y0 = ty_of(dc, &t, *(const i32 *)(v0 + 4));
         i32 x1 = tx_of(dc, &t, *(const i32 *)(v1 + 0));
@@ -224,12 +225,12 @@ u64 GradientFill(u64 *a)
         Rect rc = sorted(x0, y0, x1, y1);
         Rect c = rect_and(rc, t.clip);
         if (rect_empty(c)) continue;
-        i32 span = (mode == 0) ? (rc.x1 - rc.x0) : (rc.y1 - rc.y0);
+        i32 span = (mode == GRADIENT_FILL_RECT_H) ? (rc.x1 - rc.x0) : (rc.y1 - rc.y0);
         if (span < 1) span = 1;
         for (i32 y = c.y0; y < c.y1; y++) {
             i32 dst_y = t.bottom_up ? t.s.h - 1 - y : y;
             u32 *dr = t.s.px + (i64)dst_y * t.s.pitch;
-            if (mode == 1) {
+            if (mode == GRADIENT_FILL_RECT_V) {
                 i32 k = y - rc.y0;
                 u32 cr = (u32)(r0 + (r1 - r0) * k / span);
                 u32 cg = (u32)(g0 + (g1 - g0) * k / span);
@@ -260,7 +261,7 @@ u64 AlphaBlend(u64 *a)
     i32 sx = A32(6), sy = A32(7), sw = A32(8), sh = A32(9);
     u32 bf = (u32)a[10];
     u32 sca = (bf >> 16) & 0xFFu;
-    u32 has_sa = (bf >> 24) & 1u;           /* AC_SRC_ALPHA (premultiplied) */
+    u32 has_sa = (bf >> 24) & AC_SRC_ALPHA; /* premultiplied */
     if (!has_sa && sca == 255u) {
         u64 b[11] = { a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], SRCCOPY };
         return StretchBlt(b);
@@ -379,9 +380,9 @@ u64 SetPixel(u64 *a)
 {
     Target t;
     DC *dc = draw_dc(a[0], &t);
-    if (!dc || t.bpp == 8) return 0xFFFFFFFF;
+    if (!dc || t.bpp == 8) return CLR_INVALID;
     i32 x = tx_of(dc, &t, A32(1)), y = ty_of(dc, &t, A32(2));
-    if (!rect_has(t.clip, x, y)) return 0xFFFFFFFF;
+    if (!rect_has(t.clip, x, y)) return CLR_INVALID;
     i32 py = t.bottom_up ? t.s.h - 1 - y : y;
     t.s.px[(i64)py * t.s.pitch + x] = rgb(a[3]);
     damage(&t, rect_wh(x, y, 1, 1));
@@ -406,9 +407,9 @@ u64 GetPixel(u64 *a)
 {
     Target t;
     DC *dc = read_dc(a[0], &t);
-    if (!dc || t.bpp == 8) return 0xFFFFFFFF;
+    if (!dc || t.bpp == 8) return CLR_INVALID;
     i32 x = tx_of(dc, &t, A32(1)), y = ty_of(dc, &t, A32(2));
-    if (!rect_has(rect(0, 0, t.s.w, t.s.h), x, y)) return 0xFFFFFFFF;
+    if (!rect_has(rect(0, 0, t.s.w, t.s.h), x, y)) return CLR_INVALID;
     i32 py = t.bottom_up ? t.s.h - 1 - y : y;
     return rgb(t.s.px[(i64)py * t.s.pitch + x]);
 }
@@ -426,12 +427,12 @@ typedef struct Dib {
 /* BITMAPINFOHEADER: biSize 0, biWidth 4, biHeight 8, biBitCount 14, biCompression 16. */
 static int dib_open(Dib *d, u64 bmi, u64 bits, i64 scan0, i64 nscan)   /* nscan < 0: the whole bitmap */
 {
-    const i32 *h = (const i32 *)bmi;
-    if (!uok(bmi, 40, 0) || (u32)h[0] < 40 || h[4] != 0) return 0;
-    d->w = h[1];
-    d->h = h[2] < 0 ? -h[2] : h[2];
-    d->top_down = h[2] < 0;
-    d->bpp = *(const u16 *)(bmi + 14);
+    const WinBitmapInfoHeader *h = (const WinBitmapInfoHeader *)bmi;
+    if (!uok(bmi, sizeof(WinBitmapInfoHeader), 0) || h->size < sizeof(WinBitmapInfoHeader) || h->compression != BI_RGB) return 0;
+    d->w = h->width;
+    d->h = h->height < 0 ? -h->height : h->height;
+    d->top_down = h->height < 0;
+    d->bpp = h->bit_count;
     if (d->w <= 0 || d->h <= 0 || d->w > 32768 || d->h > 32768 || (d->bpp != 24 && d->bpp != 32)) return 0;
     d->stride = d->bpp == 32 ? (u64)d->w * 4 : ((u64)d->w * 3 + 3) & ~3ull;
     if (nscan < 0) scan0 = 0, nscan = d->h;
@@ -551,24 +552,24 @@ u64 ExtCreatePen(u64 *a)
     u64 h = 0;
     Obj *o = obj_alloc(GOBJ_PEN, &h);
     if (!o) return 0;
-    o->null = ((u32)a[0] & 0xFu) == 5u;
+    o->null = ((u32)a[0] & PS_STYLE_MASK) == PS_NULL;
     i32 w = (i32)a[1];
     o->width = w < 1 ? 1 : w > 64 ? 64 : w;
-    if (a[2] && uok(a[2], 12, 0)) o->color = rgb(*(const u32 *)(a[2] + 4));
+    if (a[2] && uok(a[2], WIN_OFF(WinLogBrush, hatch) + 4, 0)) o->color = rgb(*(const u32 *)(a[2] + WIN_OFF(WinLogBrush, color)));
     else o->color = 0;
     return h;
 }
 
 static u64 create_font_indirect(u64 p, int wide)
 {
-    if (!uok(p, 28, 0)) return fail(ERROR_NOACCESS);
+    if (!uok(p, WIN_OFF(WinLogFontW, face_name), 0)) return fail(ERROR_NOACCESS);
     i32 height = *(const i32 *)(p + 0);
     i32 weight = *(const i32 *)(p + 16);
     u32 pitch = *(const u8 *)(p + 27);
     u64 h = 0;
     Obj *o = obj_alloc(GOBJ_FONT, &h);
     if (!o) return 0;
-    if (w32_ucopy(p + 28, wide, o->face, sizeof o->face) <= 0)
+    if (w32_ucopy(p + WIN_OFF(WinLogFontW, face_name), wide, o->face, sizeof o->face) <= 0)
         o->face[0] = 0;
     o->font = pick_font(height, weight, pitch, o->face);
     if (!o->face[0]) kstrlcpy(o->face, "JetBrains Mono", sizeof o->face);
@@ -579,7 +580,7 @@ u64 CreateFontIndirectA(u64 *a) { return create_font_indirect(a[0], 0); }
 
 u64 CreateFontIndirectW(u64 *a) { return create_font_indirect(a[0], 1); }
 
-u64 GetBkMode(u64 *a) { DC *dc = dc_get(a[0]); return dc ? (dc->opaque ? 2 : 1) : 0; }
+u64 GetBkMode(u64 *a) { DC *dc = dc_get(a[0]); return dc ? (dc->opaque ? OPAQUE : TRANSPARENT) : 0; }
 
 u64 ExtTextOutW(u64 *a)
 {
@@ -617,24 +618,24 @@ u64 GetTextExtentPoint32W(u64 *a) { return text_extent(a, 1); }
 u64 GetTextMetricsW(u64 *a)
 {
     DC *dc = dc_get(a[0]);
-    if (!dc || !uok(a[1], 60, 1)) return 0;
+    if (!dc || !uok(a[1], sizeof(WinTextMetricW), 1)) return 0;
     const Font *f = font_of(dc->font);
     u8 *p = (u8 *)a[1];
-    memset(p, 0, 60);
+    memset(p, 0, sizeof(WinTextMetricW));
     *(i32 *)(p + 0)  = f->height;
     *(i32 *)(p + 4)  = f->ascent;
     *(i32 *)(p + 8)  = f->height - f->ascent;
     *(i32 *)(p + 20) = f->advance;
     *(i32 *)(p + 24) = gfx_char_w(f, 'W');
     *(i32 *)(p + 28) = font_weight_of(f);
-    *(i32 *)(p + 36) = 96;                  /* tmDigitizedAspectX */
-    *(i32 *)(p + 40) = 96;                  /* tmDigitizedAspectY */
+    *(i32 *)(p + 36) = USER_DEFAULT_SCREEN_DPI; /* tmDigitizedAspectX */
+    *(i32 *)(p + 40) = USER_DEFAULT_SCREEN_DPI; /* tmDigitizedAspectY */
     *(u16 *)(p + 44) = 0x20;                /* tmFirstChar */
     *(u16 *)(p + 46) = 0x7E;                /* tmLastChar */
     *(u16 *)(p + 48) = '?';                 /* tmDefaultChar */
     *(u16 *)(p + 50) = ' ';                 /* tmBreakChar */
     p[55] = 0x31;                           /* tmPitchAndFamily */
-    p[56] = 0;                              /* ANSI_CHARSET */
+    p[WIN_OFF(WinTextMetricW, char_set)] = ANSI_CHARSET;
     return 1;
 }
 
@@ -694,14 +695,14 @@ static u64 enum_fonts_impl(u64 cb, u64 lparam, int wide)
     u64 lf_va = buf;
     u64 tm_va = buf + 256;
     if (wide) {
-        fill_logfontw((u8 *)lf_va, -14, 400);
+        fill_logfontw((u8 *)lf_va, -14, FW_NORMAL);
     } else {
-        memset((void *)lf_va, 0, 60);
+        memset((void *)lf_va, 0, sizeof(WinLogFontA));
         *(i32 *)(lf_va + 0)  = -14;
-        *(i32 *)(lf_va + 16) = 400;
-        *(u8 *)(lf_va + 23)  = 1;
-        *(u8 *)(lf_va + 27)  = 0x31;
-        kstrlcpy((char *)(lf_va + 28), "Consolas", 32);
+        *(i32 *)(lf_va + 16) = FW_NORMAL;
+        *(u8 *)(lf_va + 23)  = DEFAULT_CHARSET;
+        *(u8 *)(lf_va + 27)  = FIXED_PITCH | FF_MODERN;
+        kstrlcpy((char *)(lf_va + WIN_OFF(WinLogFontA, face_name)), "Consolas", 32);
     }
     memset((void *)tm_va, 0, 128);
     *(i32 *)(tm_va + 0)  = font_mono.height;
@@ -709,7 +710,7 @@ static u64 enum_fonts_impl(u64 cb, u64 lparam, int wide)
     *(i32 *)(tm_va + 8)  = font_mono.height - font_mono.ascent;
     *(i32 *)(tm_va + 20) = font_mono.advance;
     *(i32 *)(tm_va + 24) = font_mono.advance;
-    *(i32 *)(tm_va + 28) = 400;
+    *(i32 *)(tm_va + 28) = FW_NORMAL;
     u64 r = call_user(cb, lf_va, tm_va, TRUETYPE_FONTTYPE, lparam);
     w32_vfree(buf);
     return r;
@@ -779,13 +780,13 @@ u64 GetGlyphOutlineW(u64 *a)
     /* Return GGO_METRICS cleanly (with or without GGO_GLYPH_INDEX/GGO_UNHINTED);
        for outline/bitmap queries return GDI_ERROR so callers use ExtTextOutW. */
     DC *dc = dc_get(a[0]);
-    if (!dc) return 0xFFFFFFFFu;
+    if (!dc) return GDI_ERROR;
     const Font *f = font_of(dc->font);
     u32 ch = (u32)a[1];
     i32 adv = gfx_cp_w(f, ch);
-    if (a[3] && uok(a[3], 20, 1)) {
+    if (a[3] && uok(a[3], sizeof(WinGlyphMetrics), 1)) {
         u8 *gm = (u8 *)a[3];
-        memset(gm, 0, 20);
+        memset(gm, 0, sizeof(WinGlyphMetrics));
         *(u32 *)(gm + 0)  = (u32)adv;       /* gmBlackBoxX */
         *(u32 *)(gm + 4)  = (u32)f->height; /* gmBlackBoxY */
         *(i32 *)(gm + 8)  = 0;              /* gmptGlyphOrigin.x */
@@ -794,10 +795,10 @@ u64 GetGlyphOutlineW(u64 *a)
         *(i16 *)(gm + 18) = 0;
     }
     if (((u32)a[2] & 0x7Fu) == 0u) return 0; /* GGO_METRICS (incl. GGO_GLYPH_INDEX) */
-    return 0xFFFFFFFFu;                      /* GDI_ERROR -> caller falls back to ExtTextOutW */
+    return GDI_ERROR;                        /* caller falls back to ExtTextOutW */
 }
 
-u64 GetFontData(u64 *a) { (void)a; return 0xFFFFFFFFu; } /* GDI_ERROR */
+u64 GetFontData(u64 *a) { (void)a; return GDI_ERROR; }
 
 u64 AddFontMemResourceEx(u64 *a) { (void)a; return 0x70010ull; }
 
@@ -813,25 +814,25 @@ u64 GetObjectW(u64 *a)
     Obj *o = obj_get(a[0], 0);
     if (!o) {
         if (handle_type(a[0]) == GOBJ_FONT) {
-            if (!a[2]) return 92;
+            if (!a[2]) return sizeof(WinLogFontW);
             u32 cb = (u32)a[1];
-            if (cb > 92) cb = 92;
+            if (cb > (u32)sizeof(WinLogFontW)) cb = (u32)sizeof(WinLogFontW);
             if (!uok(a[2], cb, 1)) return fail(ERROR_NOACCESS);
-            u8 lf[92];
-            fill_logfontw(lf, -14, 400);
+            u8 lf[sizeof(WinLogFontW)];
+            fill_logfontw(lf, -14, FW_NORMAL);
             memcpy((void *)a[2], lf, cb);
             return cb;
         }
         return 0;
     }
     if (o->type == GOBJ_FONT) {
-        if (!a[2]) return 92;
+        if (!a[2]) return sizeof(WinLogFontW);
         u32 cb = (u32)a[1];
-        if (cb > 92) cb = 92;
+        if (cb > (u32)sizeof(WinLogFontW)) cb = (u32)sizeof(WinLogFontW);
         if (!uok(a[2], cb, 1)) return fail(ERROR_NOACCESS);
-        u8 lf[92];
+        u8 lf[sizeof(WinLogFontW)];
         const Font *f = o->font ? o->font : &font_mono;
-        fill_logfontw(lf, -f->height, f == &font_bold ? 700 : 400);
+        fill_logfontw(lf, -f->height, f == &font_bold ? FW_BOLD : FW_NORMAL);
         memcpy((void *)a[2], lf, cb);
         return cb;
     }
@@ -843,7 +844,7 @@ u64 GetDIBits(u64 *a)
 {
     /* GetDIBits(hdc, hbm, start, cLines, lpvBits, lpbmi, usage) */
     Obj *o = obj_get(a[1], GOBJ_BITMAP);
-    if (!o || !uok(a[5], 40, 1)) return 0;
+    if (!o || !uok(a[5], sizeof(WinBitmapInfoHeader), 1)) return 0;
     u8 *bmi = (u8 *)a[5];
     u16 src_bpp = (o->dib_uva && o->dib_bpp) ? o->dib_bpp : 32u;
     i32 src_stride = (o->dib_uva && o->dib_stride) ? o->dib_stride : o->surf.w * 4;
@@ -1118,7 +1119,7 @@ u64 CreatePatternBrush(u64 *a)
 u64 CreateDIBitmap(u64 *a)
 {
     /* (hdc, lpbmih, fdwInit, lpbInit, lpbmi, fuUsage) */
-    if (!uok(a[1], 40, 0)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], sizeof(WinBitmapInfoHeader), 0)) return fail(ERROR_NOACCESS);
     i32 w = *(const i32 *)(a[1] + 4), raw_h = *(const i32 *)(a[1] + 8);
     i32 h = raw_h < 0 ? -raw_h : raw_h;
     if (w <= 0 || h <= 0 || w > MAX_BITMAP || h > MAX_BITMAP) return fail(ERROR_INVALID_PARAMETER);
@@ -1262,7 +1263,7 @@ u64 GetTextExtentPointW(u64 *a) { return GetTextExtentPoint32W(a); }
 
 u64 GetTextCharset(u64 *a)      { (void)a; return 0; }
 
-u64 GetNearestColor(u64 *a)     { return dc_get(a[0]) ? (a[1] & 0xFFFFFFull) : 0xFFFFFFFFu; }
+u64 GetNearestColor(u64 *a)     { return dc_get(a[0]) ? (a[1] & 0xFFFFFFull) : CLR_INVALID; }
 
 u64 GetNearestPaletteIndex(u64 *a) { (void)a; return 0; }
 
@@ -1324,10 +1325,10 @@ u64 OffsetClipRgn(u64 *a)
 {
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
-    if (!dc->has_user_clip) return 2;
+    if (!dc->has_user_clip) return SIMPLEREGION;
     if (!rect_empty(dc->user_clip))
         dc->user_clip = rect_move(dc->user_clip, A32(1), A32(2));
-    return rect_empty(dc->user_clip) ? 1 : 2;
+    return rect_empty(dc->user_clip) ? NULLREGION : SIMPLEREGION;
 }
 
 u64 RectInRegion(u64 *a)
@@ -1355,18 +1356,18 @@ u64 SetBrushOrgEx(u64 *a)
     return 1;
 }
 
-u64 SetROP2(u64 *a)           { return dc_get(a[0]) ? 13 : 0; }
+u64 SetROP2(u64 *a)           { return dc_get(a[0]) ? R2_COPYPEN : 0; }
 
 u64 StrokeAndFillPath(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
 
 u64 TranslateCharsetInfo(u64 *a)
 {
-    if (!uok(a[1], 32, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], sizeof(WinCharsetInfo), 1)) return fail(ERROR_NOACCESS);
     u32 *cs = (u32 *)a[1];
-    memset(cs, 0, 32);
-    cs[0] = 0;                              /* ANSI_CHARSET */
+    memset(cs, 0, sizeof(WinCharsetInfo));
+    cs[0] = ANSI_CHARSET;
     cs[1] = 1252;                           /* Windows-1252 ACP */
-    cs[6] = 1;                              /* fsCsb[0]: CP 1252 */
+    cs[6] = FS_LATIN1;                      /* fsCsb[0]: CP 1252 */
     return 1;
 }
 
@@ -1386,9 +1387,9 @@ u64 GetCurrentObject(u64 *a)
     }
 }
 
-u64 SetStretchBltMode(u64 *a) { return dc_get(a[0]) ? 3 : 0; }        /* COLORONCOLOR */
+u64 SetStretchBltMode(u64 *a) { return dc_get(a[0]) ? COLORONCOLOR : 0; }
 
-u64 GetGraphicsMode(u64 *a)   { return dc_get(a[0]) ? 1 : 0; }        /* GM_COMPATIBLE */
+u64 GetGraphicsMode(u64 *a)   { return dc_get(a[0]) ? GM_COMPATIBLE : 0; }
 
 u64 UnrealizeObject(u64 *a)   { (void)a; return 1; }
 
@@ -1402,7 +1403,7 @@ u64 GetICMProfileW(u64 *a)    { (void)a; return fail(ERROR_FILE_NOT_FOUND); }
 
 u64 GetWorldTransform(u64 *a)              /* XFORM = 6 floats (24 bytes) */
 {
-    if (!dc_get(a[0]) || !a[1] || !uok(a[1], 24, 1)) return 0;
+    if (!dc_get(a[0]) || !a[1] || !uok(a[1], sizeof(WinXform), 1)) return 0;
     u32 xf[6] = { 0x3F800000u, 0, 0, 0x3F800000u, 0, 0 };  /* identity: 1,0,0,1,0,0 */
     memcpy((void *)a[1], xf, sizeof xf);
     return 1;
@@ -1441,7 +1442,7 @@ u64 ExtSelectClipRgn(u64 *a)
         default: return 0;
         }
     }
-    return rect_empty(dc->user_clip) ? 1 : 2;
+    return rect_empty(dc->user_clip) ? NULLREGION : SIMPLEREGION;
 }
 
 u64 GetRandomRgn(u64 *a)
@@ -1451,7 +1452,7 @@ u64 GetRandomRgn(u64 *a)
     if (!dc || !o) return (u64)(i64)-1;
     u32 num = (u32)a[2];
     if (num == 1) return GetClipRgn(a);     /* CLIPRGN */
-    if (num == 4) {                         /* SYSRGN: screen coordinates on WinXP+ */
+    if (num == SYSRGN) {                    /* screen coordinates on WinXP+ */
         Rect r;
         Win *w = dc_win(dc);
         if (w && w->wm) {
@@ -1471,29 +1472,30 @@ u64 GetRegionData(u64 *a)                  /* RGNDATAHEADER (32 B) + N RECTs */
     if (!o) return 0;
     const Rect *rs = NULL;
     u32 cnt = rgn_rects_of(o, &rs);
-    u32 need = 32u + cnt * 16u;
+    u32 need = (u32)sizeof(WinRgnDataHeader) + cnt * (u32)sizeof(WinRect);
     if (!a[2]) return need;
     if ((u32)a[1] < need || !uok(a[2], need, 1)) return 0;
-    u8 hdr[32];
+    u8 hdr[sizeof(WinRgnDataHeader)];
     memset(hdr, 0, sizeof hdr);
-    *(u32 *)(hdr + 0)  = 32;               /* dwSize */
-    *(u32 *)(hdr + 4)  = 1;                /* iType = RDH_RECTANGLES */
+    *(u32 *)(hdr + 0)  = (u32)sizeof(WinRgnDataHeader); /* dwSize */
+    *(u32 *)(hdr + 4)  = RDH_RECTANGLES;   /* iType */
     *(u32 *)(hdr + 8)  = cnt;              /* nCount */
-    *(u32 *)(hdr + 12) = cnt * 16u;        /* nRgnSize */
-    if (cnt) memcpy(hdr + 16, &o->rgn, 16);/* rcBound */
-    memcpy((void *)a[2], hdr, 32);
-    if (cnt) memcpy((void *)(a[2] + 32), rs, (size_t)cnt * 16u);
+    *(u32 *)(hdr + 12) = cnt * (u32)sizeof(WinRect); /* nRgnSize */
+    if (cnt) memcpy(hdr + 16, &o->rgn, sizeof(WinRect)); /* rcBound */
+    memcpy((void *)a[2], hdr, sizeof(WinRgnDataHeader));
+    if (cnt) memcpy((void *)(a[2] + sizeof(WinRgnDataHeader)), rs, (size_t)cnt * sizeof(WinRect));
     return need;
 }
 
 u64 ExtCreateRegion(u64 *a)                /* (lpXform, nCount, lpRgnData) */
 {
     u32 cb = (u32)a[1];
-    if (cb < 32 || !a[2] || !uok(a[2], 32, 0)) return 0;
+    if (cb < (u32)sizeof(WinRgnDataHeader) || !a[2] || !uok(a[2], sizeof(WinRgnDataHeader), 0)) return 0;
     u32 nrect = *(const u32 *)(a[2] + 8);
     if (!nrect) return rgn_alloc_rect(rect(0, 0, 0, 0));
-    if (nrect <= 256u && nrect <= (cb - 32u) / 16u && uok(a[2] + 32, (u64)nrect * 16u, 0))
-        return rgn_alloc_rects((const Rect *)(a[2] + 32), nrect);
+    if (nrect <= MAX_RGN_RECTS && nrect <= (cb - (u32)sizeof(WinRgnDataHeader)) / (u32)sizeof(WinRect) &&
+        uok(a[2] + sizeof(WinRgnDataHeader), (u64)nrect * sizeof(WinRect), 0))
+        return rgn_alloc_rects((const Rect *)(a[2] + sizeof(WinRgnDataHeader)), nrect);
     Rect r;
     memcpy(&r, (const void *)(a[2] + 16), 16); /* rcBound fallback for >256 rects */
     return rgn_alloc_rect(r);
@@ -1519,12 +1521,12 @@ static int font_has_cp(const Font *f, u32 cp)
 u64 GetGlyphIndicesW(u64 *a)               /* (hdc, lpstr, c, pgi, fl) */
 {
     DC *dc = dc_get(a[0]);
-    if (!dc) return 0xFFFFFFFFu;
+    if (!dc) return GDI_ERROR;
     i32 c = (i32)a[2];
-    if (c < 0 || !a[1] || !a[3]) return 0xFFFFFFFFu;
+    if (c < 0 || !a[1] || !a[3]) return GDI_ERROR;
     if (c == 0) return 0;
     if (c > 65536) c = 65536;
-    if (!uok(a[1], (u64)c * 2, 0) || !uok(a[3], (u64)c * 2, 1)) return 0xFFFFFFFFu;
+    if (!uok(a[1], (u64)c * 2, 0) || !uok(a[3], (u64)c * 2, 1)) return GDI_ERROR;
     const Font *f = font_of(dc->font);
     const u16 *src = (const u16 *)a[1];
     u16 *dst = (u16 *)a[3];
@@ -1589,7 +1591,7 @@ u64 GetFontUnicodeRanges(u64 *a)           /* GLYPHSET (16 B header + cRanges * 
         nranges++;
         nglyphs += end - start;
     }
-    u32 need = 16u + nranges * 4u;
+    u32 need = (u32)WIN_OFF(WinGlyphSet, ranges) + nranges * (u32)sizeof(WinWcRange);
     if (!a[1]) return need;
     if (!uok(a[1], need, 1)) return 0;
     u32 *g = (u32 *)a[1];
@@ -1597,7 +1599,7 @@ u64 GetFontUnicodeRanges(u64 *a)           /* GLYPHSET (16 B header + cRanges * 
     g[1] = 0;                              /* flAccel */
     g[2] = nglyphs;                        /* cGlyphsSupported */
     g[3] = nranges;                        /* cRanges */
-    u16 *wr = (u16 *)(a[1] + 16);
+    u16 *wr = (u16 *)(a[1] + WIN_OFF(WinGlyphSet, ranges));
     u32 r = 0;
     wr[r * 2 + 0] = 0x0020u; wr[r * 2 + 1] = 95u; r++;
     wr[r * 2 + 0] = 0x00A0u; wr[r * 2 + 1] = 96u; r++;

@@ -135,12 +135,12 @@ static void paint_form_controls(BrowserLH *lh, HDC dc, int top_y, int view_h,
     if (lh->ctrls.empty()) return;
     HFONT uif = lh->get_ui_font();
     bool page_light = (color_luma(vp_bg) >= 128000);
-    COLORREF c_bg     = page_light ? RGB(255, 255, 255) : RGB(24, 24, 37);
-    COLORREF c_btn_bg = page_light ? RGB(238, 240, 244) : RGB(49, 50, 68);
-    COLORREF c_fg     = page_light ? RGB(30, 32, 48)    : RGB(205, 214, 244);
-    COLORREF c_muted  = page_light ? RGB(118, 122, 138) : RGB(127, 132, 156);
-    COLORREF c_bord   = page_light ? RGB(180, 186, 200) : RGB(88, 91, 112);
-    COLORREF c_accent = page_light ? RGB(30, 102, 245)  : RGB(137, 180, 250);
+    COLORREF c_bg     = page_light ? RGB(255, 255, 255) : C_MANTLE;
+    COLORREF c_btn_bg = page_light ? RGB(238, 240, 244) : C_SURFACE0;
+    COLORREF c_fg     = page_light ? RGB(30, 32, 48)    : C_TEXT;
+    COLORREF c_muted  = page_light ? RGB(118, 122, 138) : C_OVERLAY1;
+    COLORREF c_bord   = page_light ? RGB(180, 186, 200) : C_SURFACE2;
+    COLORREF c_accent = page_light ? RGB(30, 102, 245)  : C_BLUE;
     int vy0 = top_y, vy1 = top_y + view_h;
 
     for (size_t i = 0; i < lh->ctrls.size(); i++) {
@@ -216,7 +216,7 @@ static void paint_form_controls(BrowserLH *lh, HDC dc, int top_y, int view_h,
                     SIZE s0 = { 0, 0 }, s1 = { 0, 0 };
                     if (slo > 0) GetTextExtentPoint32A(dc, l1.c_str(), slo, &s0);
                     if (shi > 0) GetTextExtentPoint32A(dc, l1.c_str(), shi, &s1);
-                    HBRUSH sbr = lh->gdi.get_brush(page_light ? RGB(196, 218, 252) : RGB(69, 71, 90));
+                    HBRUSH sbr = lh->gdi.get_brush(page_light ? RGB(196, 218, 252) : C_SURFACE1);
                     if (sbr) {
                         RECT sr = { sx + pad_x + (int)s0.cx - scroll_px, ty,
                                     sx + pad_x + (int)s1.cx - scroll_px, ty + lh->ui_font_h };
@@ -244,7 +244,7 @@ static void paint_form_controls(BrowserLH *lh, HDC dc, int top_y, int view_h,
                 SelectObject(dc, op); SelectObject(dc, ob);
             }
             if (c.checked) {
-                HBRUSH chk = lh->gdi.get_brush(page_light ? RGB(255, 255, 255) : RGB(17, 17, 27));
+                HBRUSH chk = lh->gdi.get_brush(page_light ? RGB(255, 255, 255) : C_CRUST);
                 if (chk) {
                     RECT inner = { bx + 4, by + 4, bx + sz - 4, by + sz - 4 };
                     FillRect(dc, &inner, chk);

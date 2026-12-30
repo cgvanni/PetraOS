@@ -511,15 +511,16 @@ static int prot_flags(u32 prot, u64 *fl)
 
 static int prot_needs_ov(u32 prot)
 {
-    return (prot & 0xFFu) == 0x01u || (prot & 0x100u) != 0;
+    return (prot & 0xFFu) == PAGE_NOACCESS || (prot & 0x100u) != 0;
 }
 
 static u32 pte_to_prot(u64 pte, const VadAux *v, u64 page)
 {
     u32 ov = vad_ov_at(v, page);
     if (ov) return ov;
-    if (!pte) return 0x01u;
-    return (pte & PTE_NX) ? ((pte & PTE_W) ? 0x04u : 0x02u) : ((pte & PTE_W) ? 0x40u : 0x20u);
+    if (!pte) return PAGE_NOACCESS;
+    return (pte & PTE_NX) ? ((pte & PTE_W) ? PAGE_READWRITE : PAGE_READONLY)
+                          : ((pte & PTE_W) ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ);
 }
 
 static u64 regions_pages(u32 cap)
@@ -591,7 +592,7 @@ static u64 virtual_alloc_impl(u64 *a, int kernel_owned)
                 return fail(ERROR_NOT_ENOUGH_MEMORY);
             if (prot_needs_ov(prot)) vad_ov_set(v, lo, hi, prot);
             else vad_ov_clear(v, lo, hi);
-            if (!kernel_owned && g_proc && ((prot & 0xF0u) != 0u || !(pte_fl & PTE_NX)))
+            if (!kernel_owned && g_proc && ((prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0u || !(pte_fl & PTE_NX)))
                 proc_taint_code(g_proc);
             return lo;
         }
@@ -614,7 +615,7 @@ static u64 virtual_alloc_impl(u64 *a, int kernel_owned)
         return fail(ERROR_NOT_ENOUGH_MEMORY);
     }
     if ((type & MEM_COMMIT) && prot_needs_ov(prot)) vad_ov_set(v, lo, hi, prot);
-    if (!kernel_owned && g_proc && ((prot & 0xF0u) != 0u || !(pte_fl & PTE_NX)))
+    if (!kernel_owned && g_proc && ((prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0u || !(pte_fl & PTE_NX)))
         proc_taint_code(g_proc);
     return lo;
 }
@@ -669,8 +670,8 @@ u64 GlobalMemoryStatusEx(u64 *a)
 {
     u64 total = mm_total_pages() * PAGE_SIZE, avail = mm_free_pages() * PAGE_SIZE;
     u64 commit = mm_charged_pages() * PAGE_SIZE;
-    if (!uok(a[0], 64, 1)) return fail(ERROR_NOACCESS);
-    if (*(const u32 *)a[0] != 64) return fail(ERROR_INVALID_PARAMETER);
+    if (!uok(a[0], sizeof(WinMemoryStatusEx), 1)) return fail(ERROR_NOACCESS);
+    if (*(const u32 *)a[0] != (u32)sizeof(WinMemoryStatusEx)) return fail(ERROR_INVALID_PARAMETER);
     u64 *m = (u64 *)a[0];
     *(u32 *)(a[0] + 4) = (u32)((total - avail) * 100 / total);     /* dwMemoryLoad */
     m[1] = total;                              /* ullTotalPhys     */
@@ -688,10 +689,10 @@ u64 GlobalMemoryStatus(u64 *a)
 {
     u64 total = mm_total_pages() * PAGE_SIZE, avail = mm_free_pages() * PAGE_SIZE;
     u64 commit = mm_charged_pages() * PAGE_SIZE;
-    if (!uok(a[0], 56, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[0], sizeof(WinMemoryStatus), 1)) return fail(ERROR_NOACCESS);
     u32 *d = (u32 *)a[0];
     u64 *m = (u64 *)a[0];
-    d[0] = 56;
+    d[0] = (u32)sizeof(WinMemoryStatus);
     d[1] = (u32)((total - avail) * 100 / total);
     m[1] = total;
     m[2] = avail;
@@ -761,7 +762,7 @@ u64 VirtualProtect(u64 *a)
     if (!vm_protect(lo, (hi - lo) / PAGE_SIZE, pte_fl)) return fail(ERROR_INVALID_ADDRESS);
     if (prot_needs_ov(prot)) vad_ov_set(v, lo, hi, prot);
     else vad_ov_clear(v, lo, hi);
-    if (g_proc && ((prot & 0xF0u) != 0u || !(pte_fl & PTE_NX)))
+    if (g_proc && ((prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0u || !(pte_fl & PTE_NX)))
         proc_taint_code(g_proc);
     return uput(po, &old, 4) ? 1 : fail(ERROR_NOACCESS);   /* po may now be read-only */
 }
@@ -813,7 +814,7 @@ u64 VirtualQuery(u64 *a)
     *(u64 *)(mbi + 0) = addr;                  /* BaseAddress */
     if (r >= 0) {
         u32 rp = g_region_prot[r] & REG_PROT_MASK;
-        u32 ap = rp ? rp : 0x04u;
+        u32 ap = rp ? rp : PAGE_READWRITE;
         *(u64 *)(mbi + 8)  = g_regions[r].lo;  /* AllocationBase */
         *(u32 *)(mbi + 16) = ap;               /* AllocationProtect */
         *(u64 *)(mbi + 24) = rsz;              /* RegionSize */
@@ -821,7 +822,7 @@ u64 VirtualQuery(u64 *a)
         *(u32 *)(mbi + 36) = pte ? pte_to_prot(pte, v, addr) : 0u;
         *(u32 *)(mbi + 40) = MEM_PRIVATE;
     } else {
-        u32 prot = pte ? pte_to_prot(pte, v, addr) : 0x01u;
+        u32 prot = pte ? pte_to_prot(pte, v, addr) : PAGE_NOACCESS;
         u64 abase = pte ? addr : 0;
         u32 mtype = pte ? MEM_PRIVATE : 0;
         if (pte) {
@@ -844,7 +845,7 @@ u64 VirtualQuery(u64 *a)
                     u64 m_hi = m_lo + ((g_mods[i].size + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1));
                     if (addr >= m_lo && addr < m_hi) {
                         abase = m_lo;
-                        mtype = 0x1000000u;    /* MEM_IMAGE */
+                        mtype = MEM_IMAGE;
                         if (addr + rsz > m_hi) rsz = m_hi - addr;
                         break;
                     }

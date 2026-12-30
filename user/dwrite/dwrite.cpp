@@ -13,6 +13,7 @@ typedef LONG NTSTATUS;
 #define DWRITE_EXPORT
 #include <dwrite_3.h>
 #include <stdint.h>
+#include <limits.h>
 #include <intrin.h>
 #include <emmintrin.h>
 
@@ -196,8 +197,8 @@ static float dw_fabsf(float x)
 static int dw_ifloor(double x)
 {
     if (x != x) return 0;
-    if (x >= 2147483647.0) return 2147483647;
-    if (x <= -2147483648.0) return (-2147483647 - 1);
+    if (x >= 2147483647.0) return INT_MAX;
+    if (x <= -2147483648.0) return INT_MIN;
     int i = (int)x;
     return (x < (double)i) ? (i - 1) : i;
 }
@@ -205,8 +206,8 @@ static int dw_ifloor(double x)
 static int dw_iceil(double x)
 {
     if (x != x) return 0;
-    if (x >= 2147483647.0) return 2147483647;
-    if (x <= -2147483648.0) return (-2147483647 - 1);
+    if (x >= 2147483647.0) return INT_MAX;
+    if (x <= -2147483648.0) return INT_MIN;
     int i = (int)x;
     return (x > (double)i) ? (i + 1) : i;
 }
@@ -406,7 +407,7 @@ enum {
 struct LoadedFont {
     WCHAR family_name[128];
     WCHAR filename[128];
-    WCHAR path[260];
+    WCHAR path[MAX_PATH];
     DWRITE_FONT_WEIGHT weight;
     DWRITE_FONT_STYLE style;
     uint8_t *data;
@@ -1054,8 +1055,8 @@ static bool init_loaded_font_data(LoadedFont *f, const WCHAR *full_path, uint8_t
     f->font_offset = (size_t)off;
     f->is_cff = is_cff_sfnt(d, sz, (size_t)off);
     f->is_mapped = is_mapped;
-    dw_wcsncpy(f->path, full_path, 259);
-    f->path[259] = 0;
+    dw_wcsncpy(f->path, full_path, MAX_PATH - 1);
+    f->path[MAX_PATH - 1] = 0;
     init_font_metrics(f);
     f->loaded = true;
     return true;
@@ -1135,8 +1136,8 @@ static void scan_dynamic_fonts(const WCHAR *dir, const WCHAR *pattern)
             break;
         }
 
-        WCHAR full[260];
-        build_font_path(full, 260, dir, fd.cFileName);
+        WCHAR full[MAX_PATH];
+        build_font_path(full, MAX_PATH, dir, fd.cFileName);
         uint8_t *d = nullptr;
         size_t sz = 0;
         bool mapped = false;
@@ -1153,8 +1154,8 @@ static void scan_dynamic_fonts(const WCHAR *dir, const WCHAR *pattern)
         memset(&slot, 0, sizeof slot);
         dw_wcsncpy(slot.filename, fd.cFileName, 127);
         slot.filename[127] = 0;
-        dw_wcsncpy(slot.path, full, 259);
-        slot.path[259] = 0;
+        dw_wcsncpy(slot.path, full, MAX_PATH - 1);
+        slot.path[MAX_PATH - 1] = 0;
         extract_sfnt_metadata(d, sz, (size_t)off,
                               slot.family_name, 128, &slot.weight, &slot.style);
         free_ttf_data(d, mapped);
@@ -1178,7 +1179,7 @@ static void ensure_fonts_loaded()
             memset(&f, 0, sizeof f);
             dw_wcsncpy(f.family_name, kBuiltinFonts[i].family, 127);
             dw_wcsncpy(f.filename, kBuiltinFonts[i].filename, 127);
-            build_font_path(f.path, 260, L"C:\\PetraOS\\fonts", kBuiltinFonts[i].filename);
+            build_font_path(f.path, MAX_PATH, L"C:\\PetraOS\\fonts", kBuiltinFonts[i].filename);
             f.weight = kBuiltinFonts[i].weight;
             f.style = kBuiltinFonts[i].style;
         }
@@ -1210,8 +1211,8 @@ static bool ensure_font_ready(UINT32 idx)
         } else {
             static const WCHAR *const kSearchDirs[2] = { L"C:\\PetraOS\\fonts", L"C:\\PetraOS\\system\\fonts" };
             for (UINT32 d_idx = 0; d_idx < 2; d_idx++) {
-                WCHAR try_path[260];
-                build_font_path(try_path, 260, kSearchDirs[d_idx], f.filename);
+                WCHAR try_path[MAX_PATH];
+                build_font_path(try_path, MAX_PATH, kSearchDirs[d_idx], f.filename);
                 uint8_t *buf = nullptr;
                 size_t sz = 0;
                 bool mapped = false;
@@ -1455,7 +1456,7 @@ struct DwFontFile final : IDWriteFontFile {
     bool owned_mapped_ = false;
     const uint8_t *data_ = nullptr;
     size_t size_ = 0;
-    WCHAR path_[260];
+    WCHAR path_[MAX_PATH];
     IDWriteFontFileLoader *custom_loader_ = nullptr;
     uint8_t *custom_key_ = nullptr;
     UINT32 custom_key_sz_ = 0;
@@ -1463,13 +1464,13 @@ struct DwFontFile final : IDWriteFontFile {
     DwFontFile(const LoadedFont *lf) {
         data_ = lf->data;
         size_ = lf->size;
-        dw_wcsncpy(path_, lf->path, 259);
-        path_[259] = 0;
+        dw_wcsncpy(path_, lf->path, MAX_PATH - 1);
+        path_[MAX_PATH - 1] = 0;
     }
     DwFontFile(const WCHAR *path, uint8_t *owned, size_t sz, bool mapped = false)
         : owned_data_(owned), owned_mapped_(mapped), data_(owned), size_(sz) {
-        dw_wcsncpy(path_, path ? path : L"", 259);
-        path_[259] = 0;
+        dw_wcsncpy(path_, path ? path : L"", MAX_PATH - 1);
+        path_[MAX_PATH - 1] = 0;
     }
     DwFontFile(const void *key, UINT32 keySz, IDWriteFontFileLoader *loader)
         : custom_loader_(loader), custom_key_sz_(keySz) {
@@ -2501,14 +2502,14 @@ struct DwGdiInterop final : IDWriteGdiInterop {
         if (lf) g_sys_collection.FindFamilyName(lf->lfFaceName, &fam, &ex);
         if (!ex || fam >= g_nfamilies) fam = 0;
         DwFontFamily ff(fam);
-        DWRITE_FONT_WEIGHT w = (lf && lf->lfWeight >= 600) ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_REGULAR;
+        DWRITE_FONT_WEIGHT w = (lf && lf->lfWeight >= DWRITE_FONT_WEIGHT_SEMI_BOLD) ? DWRITE_FONT_WEIGHT_BOLD : DWRITE_FONT_WEIGHT_REGULAR;
         DWRITE_FONT_STYLE st = (lf && lf->lfItalic) ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
         return ff.GetFirstMatchingFont(w, DWRITE_FONT_STRETCH_NORMAL, st, font);
     }
     HRESULT STDMETHODCALLTYPE ConvertFontToLOGFONT(IDWriteFont *font, LOGFONTW *lf, BOOL *isSys) override {
         if (!lf) return E_POINTER;
         memset(lf, 0, sizeof *lf);
-        lf->lfWeight = font ? (LONG)font->GetWeight() : 400;
+        lf->lfWeight = font ? (LONG)font->GetWeight() : FW_NORMAL;
         lf->lfItalic = (font && font->GetStyle() != DWRITE_FONT_STYLE_NORMAL) ? 1 : 0;
         dw_wcscpy(lf->lfFaceName, L"Segoe UI");
         if (font) {
@@ -2572,10 +2573,10 @@ struct Utf16SourceReader {
     UINT32 decode_at(UINT32 rel_off, UINT32 *out_cp) {
         WCHAR c0 = 0;
         if (!get_unit(rel_off, &c0)) return 0;
-        if (c0 >= 0xD800u && c0 <= 0xDBFFu) {
+        if (c0 >= HIGH_SURROGATE_START && c0 <= HIGH_SURROGATE_END) {
             WCHAR c1 = 0;
-            if (get_unit(rel_off + 1, &c1) && c1 >= 0xDC00u && c1 <= 0xDFFFu) {
-                *out_cp = 0x10000u + (((UINT32)(c0 - 0xD800u)) << 10) + (UINT32)(c1 - 0xDC00u);
+            if (get_unit(rel_off + 1, &c1) && c1 >= LOW_SURROGATE_START && c1 <= LOW_SURROGATE_END) {
+                *out_cp = 0x10000u + (((UINT32)(c0 - HIGH_SURROGATE_START)) << 10) + (UINT32)(c1 - LOW_SURROGATE_START);
                 return 2;
             }
         }
@@ -2871,7 +2872,7 @@ struct DwGlyphRunAnalysis final : IDWriteGlyphRunAnalysis {
         int64_t w64 = (int64_t)bounds->right - (int64_t)bounds->left;
         int64_t h64 = (int64_t)bounds->bottom - (int64_t)bounds->top;
         if (w64 <= 0 || h64 <= 0) return S_OK;
-        if (w64 > 0x7FFFFFFF || h64 > 0x7FFFFFFF) return E_NOT_SUFFICIENT_BUFFER;
+        if (w64 > INT_MAX || h64 > INT_MAX) return E_NOT_SUFFICIENT_BUFFER;
         int w = (int)w64;
         int h = (int)h64;
         int bpp = (type == DWRITE_TEXTURE_CLEARTYPE_3x1) ? 3 : 1;

@@ -25,6 +25,8 @@ extern "C" {
 #pragma warning(disable: 4244) /* litehtml v0.10 pixel_t (float) <-> Win32 GDI int */
 #endif
 #include "browser_lh.h"
+#define UI_COLORS_ONLY
+#include "ui.h"
 
 #include <litehtml.h>
 #include <litehtml/num_cvt.h>
@@ -941,7 +943,7 @@ void blh_paint(BrowserLH *lh, HDC dc, unsigned int *bb_px, int bb_w, int bb_h,
     IntersectClipRect(dc, vx0, vy0, vx1, vy1);
 
     try {
-        COLORREF vp_bg = lh->light_theme ? RGB(255, 255, 255) : RGB(30, 30, 46);
+        COLORREF vp_bg = lh->light_theme ? RGB(255, 255, 255) : C_BASE;
         if (lh->doc && lh->doc->root()) {
             litehtml::web_color hc = lh->doc->root()->css().get_bg().m_color;
             if (hc.alpha == 255) vp_bg = RGB(hc.red, hc.green, hc.blue);

@@ -337,7 +337,7 @@ u64 PetraNvQueryMem(u64 *a)
         mem.vram_vis_total = NV_SIM_VRAM_SIZE;
         mem.vram_vis_free  = NV_SIM_VRAM_SIZE;
     }
-    mem.gtt_budget = 2048ull << 20; /* 2 GB host-RAM pin budget */
+    mem.gtt_budget = NV_MAX_PROC_PIN_PAGES * PAGE_SIZE; /* 2 GB host-RAM pin budget */
     kmutex_unlock(&g_nv_mtx);
 
     if (!w32_uok(out_u, sizeof(PetraNvMemInfoAbi), 1))
@@ -793,7 +793,7 @@ static int nv_pte_kind_allowed(u32 kind)
 {
     /* Allow pitch linear (0x00), uncompressed Z/S (0x01..0x05), and generic
        uncompressed block-linear (0x06, 0xFE); reject compressible kinds. */
-    return (kind <= 0x06u || kind == 0xFEu);
+    return (kind <= NV_MMU_PTE_KIND_GENERIC_MEMORY || kind == 0xFEu);
 }
 
 u64 PetraNvVmMapVram(u64 *a)
@@ -1246,7 +1246,7 @@ u64 PetraNvWaitFence(u64 *a)
         if (!done && time_us() >= deadline) {
             if (timeout_ms >= 1000u) {
                 NvChannel *ch2 = &c2->chans[ch_h - 1];
-                u32 gp_get = ch2->userd_cpu ? (ch2->userd_cpu[0x88u >> 2] & NV_GPFIFO_MASK) : 0u;
+                u32 gp_get = ch2->userd_cpu ? (ch2->userd_cpu[NV_USERD_GPGET_DW] & NV_GPFIFO_MASK) : 0u;
                 kprintf("nvgpu: PetraNvWaitFence timeout ch=%u tok=0x%x want=%llu got=%llu GPGet=%u GPPut=%u\n",
                         ch2->chid, ch2->doorbell_token, fence, *fv, gp_get, ch2->gp_put);
             }

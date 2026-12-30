@@ -51,6 +51,8 @@ int _fltused = 1;
 
 #define UKEY_DOWN              0x80000000u
 #define UKEY_PRESSES           0x3FFFFFFFu
+#define NtCurrentThread()      ((HANDLE)(LONG_PTR)-2)
+#define FILE_WRITE_TO_END_OF_FILE 0xFFFFFFFFu
 
 typedef struct _PETRA_TIME_PAGE {
     volatile ULONG seq;
@@ -155,7 +157,7 @@ VOID  NTAPI  RtlSetLastWin32Error(DWORD err) { teb_set_last_error(err); }
 DWORD WINAPI GetCurrentThreadId(VOID)  { return __readfsdword(TEB32_OFF_TID); }
 DWORD WINAPI GetCurrentProcessId(VOID) { return __readfsdword(TEB32_OFF_PID); }
 HANDLE WINAPI GetCurrentProcess(VOID)  { return (HANDLE)(LONG_PTR)-1; }
-HANDLE WINAPI GetCurrentThread(VOID)   { return (HANDLE)(LONG_PTR)-2; }
+HANDLE WINAPI GetCurrentThread(VOID)   { return NtCurrentThread(); }
 
 PVOID NTAPI RtlGetCurrentPeb(VOID)
 {
@@ -611,7 +613,7 @@ LONG NTAPI RtlWaitOnAddress(volatile VOID *Address, PVOID CompareAddress, SIZE_T
         else if (v < 0) ms = (DWORD)((-v + 9999LL) / 10000LL);
         else ms = 0;
     }
-    return WaitOnAddress(Address, CompareAddress, AddressSize, ms) ? 0 : (LONG)0x00000102L;
+    return WaitOnAddress(Address, CompareAddress, AddressSize, ms) ? STATUS_SUCCESS : STATUS_TIMEOUT;
 }
 
 VOID NTAPI RtlWakeAddressSingle(PVOID Address) { WakeByAddressSingle(Address); }
@@ -629,7 +631,7 @@ BOOL WINAPI InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD dwSpinCount
     cs->RecursionCount = 0;
     cs->OwningThread   = NULL;
     cs->LockSemaphore  = NULL;
-    cs->SpinCount      = dwSpinCount & 0x00FFFFFFu;
+    cs->SpinCount      = dwSpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS;
     return TRUE;
 }
 
@@ -647,7 +649,7 @@ DWORD WINAPI SetCriticalSectionSpinCount(LPCRITICAL_SECTION cs, DWORD dwSpinCoun
 {
     if (!cs) return 0;
     DWORD old = (DWORD)cs->SpinCount;
-    cs->SpinCount = dwSpinCount & 0x00FFFFFFu;
+    cs->SpinCount = dwSpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS;
     return old;
 }
 
@@ -894,23 +896,20 @@ LONG NTAPI RtlSleepConditionVariableCS(PCONDITION_VARIABLE cv, PCRITICAL_SECTION
 {
     DWORD ms = INFINITE;
     if (Timeout && Timeout->QuadPart < 0) ms = (DWORD)((-Timeout->QuadPart + 9999LL) / 10000LL);
-    return SleepConditionVariableCS(cv, cs, ms) ? 0 : (LONG)0x00000102L;
+    return SleepConditionVariableCS(cv, cs, ms) ? STATUS_SUCCESS : STATUS_TIMEOUT;
 }
 LONG NTAPI RtlSleepConditionVariableSRW(PCONDITION_VARIABLE cv, PSRWLOCK srw, PLARGE_INTEGER Timeout, ULONG Flags)
 {
     DWORD ms = INFINITE;
     if (Timeout && Timeout->QuadPart < 0) ms = (DWORD)((-Timeout->QuadPart + 9999LL) / 10000LL);
-    return SleepConditionVariableSRW(cv, srw, ms, Flags) ? 0 : (LONG)0x00000102L;
+    return SleepConditionVariableSRW(cv, srw, ms, Flags) ? STATUS_SUCCESS : STATUS_TIMEOUT;
 }
 
 /* InitOnce (32-bit: 0 = uninit, 1 = pending, 2 = done, or (ctx | 2) for completed) */
-#define IO_PENDING 1L
-#define IO_DONE    2L
-
-VOID WINAPI InitOnceInitialize(PINIT_ONCE once)
-{
-    if (once) once->Ptr = NULL;
-}
+#define IO_STATE_MASK ((1L << INIT_ONCE_CTX_RESERVED_BITS) - 1L)
+#define IO_PENDING    1L
+#define IO_DONE       2L
+VOID WINAPI InitOnceInitialize(PINIT_ONCE once) { if (once) once->Ptr = NULL; }
 
 BOOL WINAPI InitOnceBeginInitialize(LPINIT_ONCE once, DWORD dwFlags, PBOOL fPending, LPVOID *lpContext)
 {
@@ -921,9 +920,9 @@ BOOL WINAPI InitOnceBeginInitialize(LPINIT_ONCE once, DWORD dwFlags, PBOOL fPend
     volatile LONG *p = (volatile LONG *)&once->Ptr;
     for (;;) {
         LONG cur = *p;
-        if ((cur & 3L) == IO_DONE) {
+        if ((cur & IO_STATE_MASK) == IO_DONE) {
             *fPending = FALSE;
-            if (lpContext) *lpContext = (LPVOID)(ULONG_PTR)(cur & ~3L);
+            if (lpContext) *lpContext = (LPVOID)(ULONG_PTR)(cur & ~IO_STATE_MASK);
             return TRUE;
         }
         if (dwFlags & INIT_ONCE_CHECK_ONLY) {
@@ -951,7 +950,7 @@ BOOL WINAPI InitOnceComplete(LPINIT_ONCE once, DWORD dwFlags, LPVOID lpContext)
         WakeByAddressAll((PVOID)p);
         return TRUE;
     }
-    LONG val = ((LONG)(ULONG_PTR)lpContext & ~3L) | IO_DONE;
+    LONG val = ((LONG)(ULONG_PTR)lpContext & ~IO_STATE_MASK) | IO_DONE;
     _InterlockedExchange(p, val);
     WakeByAddressAll((PVOID)p);
     return TRUE;
@@ -1218,7 +1217,7 @@ VOID NTAPI RtlInitUnicodeString(PPETRA_UNICODE_STRING DestinationString, PCWSTR 
         return;
     }
     SIZE_T n = 0;
-    while (SourceString[n] && n < 32766u) n++;
+    while (SourceString[n] && n < (UNICODE_STRING_MAX_CHARS - 1u)) n++;
     DestinationString->Length = (USHORT)(n * 2u);
     DestinationString->MaximumLength = (USHORT)((n + 1u) * 2u);
     DestinationString->Buffer = (PWSTR)SourceString;
@@ -1234,7 +1233,7 @@ VOID NTAPI RtlInitAnsiString(PPETRA_ANSI_STRING DestinationString, PCSTR SourceS
         return;
     }
     SIZE_T n = 0;
-    while (SourceString[n] && n < 65534u) n++;
+    while (SourceString[n] && n < (SIZE_T)UNICODE_STRING_MAX_BYTES) n++;
     DestinationString->Length = (USHORT)n;
     DestinationString->MaximumLength = (USHORT)(n + 1u);
     DestinationString->Buffer = (PSTR)SourceString;
@@ -1351,7 +1350,7 @@ typedef struct _PETRA_IO_STATUS_BLOCK32 {
 static LONG dos_to_ntstatus32(DWORD e)
 {
     switch (e) {
-    case 0: return 0;
+    case ERROR_SUCCESS: return STATUS_SUCCESS;
     case ERROR_FILE_NOT_FOUND:     return STATUS_NO_SUCH_FILE;
     case ERROR_PATH_NOT_FOUND:     return STATUS_OBJECT_PATH_NOT_FOUND;
     case ERROR_ACCESS_DENIED:      return STATUS_ACCESS_DENIED;
@@ -1438,9 +1437,8 @@ LONG NTAPI NtWriteFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutine, PVOID 
     DWORD wrote = 0;
     BOOL ok;
     if (ftype == FILE_TYPE_DISK && ByteOffset && ByteOffset->QuadPart == -1LL) {
-        /* FILE_WRITE_TO_END_OF_FILE (-1): append via OVERLAPPED ~0ull offset */
-        ov.Offset = 0xFFFFFFFFu;
-        ov.OffsetHigh = 0xFFFFFFFFu;
+        ov.Offset = FILE_WRITE_TO_END_OF_FILE;
+        ov.OffsetHigh = FILE_WRITE_TO_END_OF_FILE;
         ok = WriteFile(FileHandle, Buffer, Length, &wrote, &ov);
         if (ok) {
             LARGE_INTEGER zero;

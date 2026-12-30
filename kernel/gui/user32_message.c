@@ -176,12 +176,12 @@ static void ks_take(GuiProc *gp, const Msg *m)
     switch (m->msg) {
     case WM_KEYDOWN: case WM_SYSKEYDOWN:         vk = (u8)m->wp; down = 1; break;
     case WM_KEYUP:   case WM_SYSKEYUP:           vk = (u8)m->wp; down = 0; break;
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:  vk = 1; down = 1; break;
-    case WM_LBUTTONUP:                           vk = 1; down = 0; break;
-    case WM_RBUTTONDOWN:                         vk = 2; down = 1; break;
-    case WM_RBUTTONUP:                           vk = 2; down = 0; break;
-    case WM_MBUTTONDOWN:                         vk = 4; down = 1; break;
-    case WM_MBUTTONUP:                           vk = 4; down = 0; break;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK:  vk = VK_LBUTTON; down = 1; break;
+    case WM_LBUTTONUP:                           vk = VK_LBUTTON; down = 0; break;
+    case WM_RBUTTONDOWN:                         vk = VK_RBUTTON; down = 1; break;
+    case WM_RBUTTONUP:                           vk = VK_RBUTTON; down = 0; break;
+    case WM_MBUTTONDOWN:                         vk = VK_MBUTTON; down = 1; break;
+    case WM_MBUTTONUP:                           vk = VK_MBUTTON; down = 0; break;
     default: return;
     }
     u8 *ks = ks_cur(gp);
@@ -193,9 +193,9 @@ static void ks_take(GuiProc *gp, const Msg *m)
     if (uok(at, 1, 1)) *(u8 *)at = b;
     /* Mirror generic Shift/Ctrl/Alt into left/right specific VKs (VK_LSHIFT..VK_RMENU). */
     u32 lr = 0;
-    if (vk == 0x10)      lr = 0xA0;
-    else if (vk == 0x11) lr = (m->lp & (1ull << 24)) ? 0xA3u : 0xA2u;
-    else if (vk == 0x12) lr = (m->lp & (1ull << 24)) ? 0xA5u : 0xA4u;
+    if (vk == VK_SHIFT)        lr = VK_LSHIFT;
+    else if (vk == VK_CONTROL) lr = (m->lp & ((u64)KF_EXTENDED << 16)) ? VK_RCONTROL : VK_LCONTROL;
+    else if (vk == VK_MENU)    lr = (m->lp & ((u64)KF_EXTENDED << 16)) ? VK_RMENU : VK_LMENU;
     if (lr) {
         ks[lr] = b;
         u64 lat = g_thread->teb + TEB_KEY_STATE + lr;
@@ -309,7 +309,7 @@ static u64 get_message(u64 *a, int wait)
     u32 lo = (u32)a[2], hi = (u32)a[3];
     int remove = wait || ((u32)a[4] & 1);   /* PM_REMOVE */
     Msg m;
-    if (!gp || !uok(pm, 48, 1)) {
+    if (!gp || !uok(pm, sizeof(WinMsg), 1)) {
         w32_set_err(gp ? ERROR_NOACCESS : ERROR_NOT_ENOUGH_MEMORY);
         return wait ? (u32)-1 : 0;
     }
@@ -327,7 +327,7 @@ static u64 get_message(u64 *a, int wait)
         proc_check_kill();
     }
     wait_gen_mark_seen(g_thread);
-    if (blocked && !uok(pm, 48, 1)) {
+    if (blocked && !uok(pm, sizeof(WinMsg), 1)) {
         w32_set_err(ERROR_NOACCESS);
         return (u32)-1;
     }
@@ -407,12 +407,12 @@ u64 WaitMessage(u64 *a)
 u64 TranslateMessage(u64 *a)
 {
     GuiProc *gp = gp_cur();
-    const u64 *m = (const u64 *)a[0];
-    if (!gp || !uok(a[0], 48, 0)) return 0;
-    u32 msg = (u32)m[1];
-    if (msg < WM_KEYDOWN || msg > WM_SYSKEYDOWN + 1 || (msg & 3) > 1) return 0;     /* not a key message */
-    if (!(msg & 1) && gp->key_ch && m[0] == gp->key_hwnd && (u8)m[2] == gp->key_vk) {
-        post_ex(gp, m[0], msg + 2, gp->key_ch, m[3], 0, Q_FRONT);                   /* WM_CHAR / WM_SYSCHAR */
+    const WinMsg *m = (const WinMsg *)a[0];
+    if (!gp || !uok(a[0], sizeof(WinMsg), 0)) return 0;
+    u32 msg = m->message;
+    if (msg < WM_KEYDOWN || msg > WM_SYSKEYUP || (msg & 3) > 1) return 0;           /* not a key message */
+    if (!(msg & 1) && gp->key_ch && m->hwnd == gp->key_hwnd && (u8)m->wparam == gp->key_vk) {
+        post_ex(gp, m->hwnd, msg + 2, gp->key_ch, m->lparam, 0, Q_FRONT);           /* WM_CHAR / WM_SYSCHAR */
         gp->key_ch = 0;
     }
     return 1;
@@ -420,10 +420,10 @@ u64 TranslateMessage(u64 *a)
 
 u64 dispatch_message(u64 *a, int wide)
 {
-    const u64 *m = (const u64 *)a[0];
-    if (!uok(a[0], 48, 0)) return 0;
-    u64 hwnd = m[0], wp = m[2], lp = m[3];
-    u32 msg = (u32)m[1];
+    const WinMsg *m = (const WinMsg *)a[0];
+    if (!uok(a[0], sizeof(WinMsg), 0)) return 0;
+    u64 hwnd = m->hwnd, wp = m->wparam, lp = m->lparam;
+    u32 msg = m->message;
     if (msg == WM_TIMER && lp) return call_user(lp, hwnd, WM_TIMER, wp, now_ms());  /* TIMERPROC */
     Win *w = win_mine(hwnd);
     if (!w) return 0;
@@ -585,14 +585,14 @@ u64 BeginPaint(u64 *a)
     Rect rc;
     int not_erased;
     if (!w) return 0;
-    if (!uok(ps, 72, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(ps, sizeof(WinPaintStruct), 1)) return fail(ERROR_NOACCESS);
     if (!(hdc = paint_begin(w, &rc, &not_erased))) return 0;
     text_log_begin_paint(&w->text_log, rc);
-    if (!uok(ps, 72, 1)) {                  /* user code has run since the first check */
+    if (!uok(ps, sizeof(WinPaintStruct), 1)) { /* user code has run since the first check */
         dc_release(hdc, 0);
         return fail(ERROR_NOACCESS);
     }
-    memset((void *)ps, 0, 72);
+    memset((void *)ps, 0, sizeof(WinPaintStruct));
     *(u64 *)ps = hdc;
     *(u32 *)(ps + 8) = (u32)not_erased;
     memcpy((void *)(ps + 12), &rc, 16);
@@ -732,7 +732,7 @@ u64 def_window_proc(u64 *a, int wide)
                 wm_begin_drag(w->wm, 0, 0);
             } else if (cmd == SC_SIZE) {
                 static const u8 emap[9] = { 0, 1, 2, 4, 5, 6, 8, 9, 10 };
-                if (sub >= 1u && sub <= 8u) wm_begin_drag(w->wm, 1, emap[sub]);
+                if (sub >= WMSZ_LEFT && sub <= WMSZ_BOTTOMRIGHT) wm_begin_drag(w->wm, 1, emap[sub]);
             } else if (cmd == SC_MINIMIZE) {
                 wm_minimize(w->wm);
             } else if (cmd == SC_MAXIMIZE) {
@@ -772,8 +772,8 @@ u64 def_window_proc(u64 *a, int wide)
         break;
     case WM_WINDOWPOSCHANGED:               /* -> WM_MOVE + WM_SIZE */
         if (w && a[3]) {
-            u64 wpsz = IS_WOW64 ? 28ull : 40ull;
-            u64 foff = IS_WOW64 ? 24ull : 32ull;
+            u64 wpsz = IS_WOW64 ? sizeof(WinWindowPos32) : sizeof(WinWindowPos);
+            u64 foff = IS_WOW64 ? WIN_OFF(WinWindowPos32, flags) : WIN_OFF(WinWindowPos, flags);
             if (!uok(a[3], wpsz, 0)) break;
             u32 f = *(const u32 *)(a[3] + foff);
             u32 ser = w->serial;
@@ -893,7 +893,7 @@ static u64 message_box(u64 *a, int wide)
     kstrlcpy(gp->cap, "Error", sizeof gp->cap);
     if ((a[1] && w32_ucopy(a[1], wide, gp->text, sizeof gp->text) == -1) ||
         (a[2] && w32_ucopy(a[2], wide, gp->cap, sizeof gp->cap) == -1)) return fail(ERROR_NOACCESS);
-    return (u64)gui_msgbox(gp->cap, gp->text, (u32)a[3] & 0xF, g_proc);
+    return (u64)gui_msgbox(gp->cap, gp->text, (u32)a[3] & MB_TYPEMASK, g_proc);
 }
 
 u64 MessageBoxA(u64 *a) { return message_box(a, 0); }
@@ -904,10 +904,10 @@ u64 MessageBoxW(u64 *a) { return message_box(a, 1); }
    lpszText 24, lpszCaption 32, dwStyle 40. */
 static u64 message_box_indirect(u64 p, int wide)
 {
-    if (!uok(p, 44, 0)) return fail(ERROR_NOACCESS);
-    u8 raw[44];
+    if (!uok(p, WIN_OFF(WinMsgBoxParams, style) + 4, 0)) return fail(ERROR_NOACCESS);
+    u8 raw[WIN_OFF(WinMsgBoxParams, style) + 4];
     memcpy(raw, (const void *)p, sizeof raw);
-    if (*(const u32 *)(raw + 0) < 44u) return fail(ERROR_INVALID_PARAMETER);
+    if (*(const u32 *)(raw + 0) < (u32)(WIN_OFF(WinMsgBoxParams, style) + 4)) return fail(ERROR_INVALID_PARAMETER);
     u64 text = *(const u64 *)(raw + 24);
     u64 cap  = *(const u64 *)(raw + 32);
     u64 args[4] = {

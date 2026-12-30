@@ -31,6 +31,8 @@
 #include "vpx/vp8dx.h"
 #include "opus.h"
 #include "webm_io.h"
+#define UI_COLORS_ONLY
+#include "ui.h"
 
 /* ----------------------------------------------------- Fast SSE2 I420 -> BGRA32 */
 
@@ -828,7 +830,7 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
     /* 1. Video viewport */
     if (!paint_rc || paint_rc->top < vh) {
         RECT vrc = { 0, 0, vw, vh };
-        HBRUSH crust = CreateSolidBrush(RGB(0x11, 0x11, 0x1B));
+        HBRUSH crust = CreateSolidBrush(C_CRUST);
         if (g_pl.have_frame && g_pl.disp_dc && g_pl.src_w > 0 && g_pl.src_h > 0) {
             int dx = 0, dy = 0, dw = 0, dh = 0;
             compute_video_fit(g_pl.src_w, g_pl.src_h, dx, dy, dw, dh);
@@ -842,7 +844,7 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
         } else {
             FillRect(hdc, &vrc, crust);
             SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(0xA6, 0xAD, 0xC8));
+            SetTextColor(hdc, C_SUBTEXT);
             SelectObject(hdc, g_fnt);
             const char *msg = g_pl.err_msg[0] ? g_pl.err_msg :
                 "No video open. Press O to open a WebM, or Alt+F9 to record the screen.";
@@ -859,17 +861,17 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
     HDC bdc = g_pl.bar_dc;
 
     RECT brc = { 0, 0, g_w, BAR_H };
-    HBRUSH bg = CreateSolidBrush(RGB(0x18, 0x18, 0x25));
+    HBRUSH bg = CreateSolidBrush(C_MANTLE);
     FillRect(bdc, &brc, bg);
     DeleteObject(bg);
-    HBRUSH rim = CreateSolidBrush(RGB(0x31, 0x32, 0x44));
+    HBRUSH rim = CreateSolidBrush(C_SURFACE0);
     RECT rtop = { 0, 0, g_w, 1 };
     FillRect(bdc, &rtop, rim);
     DeleteObject(rim);
 
     /* Scrub track */
     RECT tr = { 16, 9, g_w - 16, 15 };
-    fill_rr(bdc, tr, 6, RGB(0x31, 0x32, 0x44), RGB(0x45, 0x47, 0x5A));
+    fill_rr(bdc, tr, 6, C_SURFACE0, C_SURFACE1);
     uint64_t dur = g_pl.loaded ? g_pl.demux.duration_us() : 0;
     if (dur > 0) {
         double frac = (double)g_pl.cur_pts_us / (double)dur;
@@ -878,35 +880,35 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
         int fw = (int)((double)(tr.right - tr.left) * frac);
         if (fw > 2) {
             RECT fr = { tr.left, tr.top, tr.left + fw, tr.bottom };
-            fill_rr(bdc, fr, 6, RGB(0x89, 0xB4, 0xFA), RGB(0x89, 0xB4, 0xFA));
+            fill_rr(bdc, fr, 6, C_BLUE, C_BLUE);
         }
         int kx = tr.left + fw;
         RECT kr = { kx - 5, 6, kx + 5, 18 };
-        fill_rr(bdc, kr, 10, RGB(0xCD, 0xD6, 0xF4), RGB(0x89, 0xB4, 0xFA));
+        fill_rr(bdc, kr, 10, C_TEXT, C_BLUE);
     }
 
     auto draw_pb = [&](int id, const char *txt, COLORREF accent, bool bold) {
         RECT r = g_pb[id];
         OffsetRect(&r, 0, -(g_h - BAR_H));
         bool hov = (g_hover == id);
-        fill_rr(bdc, r, 8, hov ? RGB(0x45, 0x47, 0x5A) : RGB(0x31, 0x32, 0x44),
-                hov ? accent : RGB(0x45, 0x47, 0x5A));
+        fill_rr(bdc, r, 8, hov ? C_SURFACE1 : C_SURFACE0,
+                hov ? accent : C_SURFACE1);
         SetBkMode(bdc, TRANSPARENT);
-        SetTextColor(bdc, hov ? accent : RGB(0xCD, 0xD6, 0xF4));
+        SetTextColor(bdc, hov ? accent : C_TEXT);
         SelectObject(bdc, bold ? g_fnt_bold : g_fnt_sm);
         DrawTextA(bdc, txt, -1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     };
 
-    draw_pb(PB_PLAY, g_pl.playing ? "Pause" : "Play", RGB(0xA6, 0xE3, 0xA1), true);
-    draw_pb(PB_BACK, "-5s",  RGB(0x89, 0xB4, 0xFA), false);
-    draw_pb(PB_FWD,  "+5s",  RGB(0x89, 0xB4, 0xFA), false);
-    draw_pb(PB_OPEN, "Open", RGB(0xB4, 0xBE, 0xFE), false);
+    draw_pb(PB_PLAY, g_pl.playing ? "Pause" : "Play", C_GREEN, true);
+    draw_pb(PB_BACK, "-5s",  C_BLUE, false);
+    draw_pb(PB_FWD,  "+5s",  C_BLUE, false);
+    draw_pb(PB_OPEN, "Open", C_LAVENDER, false);
 
     char vtxt[24];
     if (g_pl.muted) snprintf(vtxt, sizeof vtxt, "Muted");
     else            snprintf(vtxt, sizeof vtxt, "Vol %d%%", g_pl.vol_pct);
-    draw_pb(PB_MUTE, vtxt, g_pl.muted ? RGB(0xF3, 0x8B, 0xA8) : RGB(0x94, 0xE2, 0xD5), false);
-    draw_pb(PB_FS, g_fullscreen ? "Exit" : "Full", RGB(0x89, 0xB4, 0xFA), false);
+    draw_pb(PB_MUTE, vtxt, g_pl.muted ? C_RED : C_TEAL, false);
+    draw_pb(PB_FS, g_fullscreen ? "Exit" : "Full", C_BLUE, false);
 
     /* Time display */
     char t1[16], t2[16], tstr[48];
@@ -914,7 +916,7 @@ static void paint_player(HDC hdc, const RECT *paint_rc) {
     fmt_time(dur, t2, sizeof t2);
     snprintf(tstr, sizeof tstr, "%s / %s", t1, t2);
     SetBkMode(bdc, TRANSPARENT);
-    SetTextColor(bdc, RGB(0xA6, 0xAD, 0xC8));
+    SetTextColor(bdc, C_SUBTEXT);
     SelectObject(bdc, g_fnt_sm);
     RECT tm = { 276, 23, g_w - 166, 50 };
     DrawTextA(bdc, tstr, -1, &tm, DT_LEFT | DT_VCENTER | DT_SINGLELINE);

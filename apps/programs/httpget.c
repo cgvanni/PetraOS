@@ -31,6 +31,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -192,15 +193,15 @@ static const char *parse_url(const char *u, Url *o)
 {
     const char *p, *a;
     size_t hl, pl;
-    unsigned long port = 80;
+    unsigned long port = INTERNET_DEFAULT_HTTP_PORT;
     if (strlen(u) > MAX_URL) return "URL longer than 2048 bytes";
     if (prefix_ci(u, "https://")) {
         o->is_https = 1;
-        port = 443;
+        port = INTERNET_DEFAULT_HTTPS_PORT;
         a = u + 8;
     } else if (prefix_ci(u, "http://")) {
         o->is_https = 0;
-        port = 80;
+        port = INTERNET_DEFAULT_HTTP_PORT;
         a = u + 7;
     } else {
         return "only http:// and https:// URLs are supported";
@@ -641,7 +642,7 @@ static void send_request(const Url *u)
 {
     char req[MAX_URL + 600];
     int n, done = 0;
-    if ((!u->is_https && u->port == 80) || (u->is_https && u->port == 443))
+    if ((!u->is_https && u->port == INTERNET_DEFAULT_HTTP_PORT) || (u->is_https && u->port == INTERNET_DEFAULT_HTTPS_PORT))
         n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s\r\n", u->path, u->host);
     else
         n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s:%u\r\n", u->path, u->host, u->port);
@@ -711,7 +712,7 @@ int main(int argc, char **argv)
         do_connect(&url);
         send_request(&url);
         read_head(&r);
-        if (r.status == 301 || r.status == 302 || r.status == 303 || r.status == 307 || r.status == 308) {
+        if (r.status == HTTP_STATUS_MOVED || r.status == HTTP_STATUS_REDIRECT || r.status == HTTP_STATUS_REDIRECT_METHOD || r.status == HTTP_STATUS_REDIRECT_KEEP_VERB || r.status == HTTP_STATUS_PERMANENT_REDIRECT) {
             if (!r.has_location) die("HTTP status %d without a Location header", r.status);
             if (++redirects > MAX_REDIRECTS) die("too many redirects (more than %d)", MAX_REDIRECTS);
             err = resolve_location(&url, r.location, &next);
@@ -739,7 +740,7 @@ int main(int argc, char **argv)
         }
     }
     sha_init(&g_sha);
-    if (r.status == 204 || r.status == 205) { /* no body */ }
+    if (r.status == HTTP_STATUS_NO_CONTENT || r.status == HTTP_STATUS_RESET_CONTENT) { /* no body */ }
     else if (r.chunked) body_chunked();
     else if (r.has_len) body_length(r.len);
     else body_until_close();

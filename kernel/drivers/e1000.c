@@ -41,6 +41,27 @@
 #include "net.h"
 #include "disk.h"
 
+/* ---------------------------------------------------------------- PCI config & IDs */
+#define PCI_VENDOR_ID             0x00
+#define PCI_COMMAND               0x04
+#define PCI_COMMAND_MEMORY        0x0002u
+#define PCI_COMMAND_MASTER        0x0004u
+#define PCI_COMMAND_INTX_DISABLE  0x0400u
+#define PCI_INTERRUPT_LINE        0x3C
+#define PCI_INTERRUPT_PIN         0x3D
+#define PCI_CAP_ID_EXP            0x10
+#define PCI_CAP_ID_MSIX           0x11
+#define PCI_MSIX_FLAGS            2
+#define PCI_EXP_DEVCTL            8
+#define PCI_EXP_DEVCTL_RELAX_EN   (1u << 4)
+#define PCI_EXP_DEVCTL_NOSNOOP_EN (1u << 11)
+
+#define E1000_DEV_ID_82574L          0x10D3
+#define E1000_DEV_ID_PCH_LPT_I217_LM 0x153A
+#define E1000_DEV_ID_PCH_LPT_I217_V  0x153B
+#define E1000_DEV_ID_PCH_I218_LM2    0x15A0
+#define E1000_DEV_ID_PCH_I218_V2     0x15A1
+
 /* ---------------------------------------------------------------- registers */
 #define REG_CTRL        0x00000
 #define REG_STATUS      0x00008
@@ -110,8 +131,11 @@
 
 #define STATUS_LU       (1u << 1)   /* link up */
 #define STATUS_GIO_MASTER_EN (1u << 19)
+#define E1000_STATUS_SPEED_MASK 0x000000C0
 
 #define EECD_AUTO_RD    (1u << 9)   /* hardware finished reading the NVM after reset */
+#define E1000_NVM_RW_REG_START 1u
+#define E1000_NVM_RW_REG_DONE  (1u << 1)
 
 #define CTRL_EXT_LPCD   (1u << 2)   /* PCH: LANPHYPC cycle done */
 #define CTRL_EXT_FORCE_SMBUS (1u << 11)
@@ -119,6 +143,8 @@
 #define CTRL_EXT_DRV_LOAD (1u << 28)
 #define CTRL_EXT_PBA_CLR (1u << 31) /* 82574 MSI-X */
 
+#define E1000_MDIC_REG_SHIFT 16
+#define E1000_MDIC_PHY_SHIFT 21
 #define MDIC_OP_WRITE   (1u << 26)
 #define MDIC_OP_READ    (2u << 26)
 #define MDIC_READY      (1u << 28)
@@ -177,6 +203,7 @@
 #define BMCR_PDOWN      (1u << 11)
 #define BMCR_ANENABLE   (1u << 12)
 /* PCH PHY page select (FreeBSD e1000_ich8lan.c: page >= 768 via PHY addr 1, reg 31). */
+#define PHY_PAGE_SHIFT  5
 #define HV_PAGE_SELECT  31
 #define CV_SMB_PAGE     769
 #define CV_SMB_REG      23
@@ -237,14 +264,14 @@ typedef struct Model {
 } Model;
 
 static const Model s_models[] = {
-    { 0x100E, FAM_8254X, "Intel 82540EM" },
-    { 0x10D3, FAM_82574, "Intel 82574L" },
-    { 0x10C9, FAM_IGB,   "Intel 82576" },
-    { 0x1533, FAM_IGB,   "Intel I210" },
-    { 0x153A, FAM_PCH,   "Intel I217-LM" },
-    { 0x153B, FAM_PCH,   "Intel I217-V" },
-    { 0x15A0, FAM_PCH,   "Intel I218-LM" },
-    { 0x15A1, FAM_PCH,   "Intel I218-V" },
+    { 0x100E,                       FAM_8254X, "Intel 82540EM" },
+    { E1000_DEV_ID_82574L,          FAM_82574, "Intel 82574L" },
+    { 0x10C9,                       FAM_IGB,   "Intel 82576" },
+    { 0x1533,                       FAM_IGB,   "Intel I210" },
+    { E1000_DEV_ID_PCH_LPT_I217_LM, FAM_PCH,   "Intel I217-LM" },
+    { E1000_DEV_ID_PCH_LPT_I217_V,  FAM_PCH,   "Intel I217-V" },
+    { E1000_DEV_ID_PCH_I218_LM2,    FAM_PCH,   "Intel I218-LM" },
+    { E1000_DEV_ID_PCH_I218_V2,     FAM_PCH,   "Intel I218-V" },
 };
 
 typedef struct Nic {
@@ -342,7 +369,7 @@ static int has_swflag(const Nic *n) { return n->m->fam == FAM_82574 || n->m->fam
 /* One MDIC transaction (caller holds the semaphore where there is one). */
 static int mdic(const Nic *n, u32 phy, u32 reg, u32 op, u16 *data)
 {
-    wr(n, REG_MDIC, (reg & 0x1F) << 16 | (phy & 0x1F) << 21 | op | (op == MDIC_OP_WRITE ? *data : 0));
+    wr(n, REG_MDIC, (reg & 0x1F) << E1000_MDIC_REG_SHIFT | (phy & 0x1F) << E1000_MDIC_PHY_SHIFT | op | (op == MDIC_OP_WRITE ? *data : 0));
     if (!wait_reg(n, REG_MDIC, MDIC_READY, MDIC_READY, 100)) return 0;
     u32 v = rd(n, REG_MDIC);
     if (v & MDIC_ERROR) return 0;
@@ -452,7 +479,7 @@ static int pch_phy_init(const Nic *n, const char **why)
 
     if (ok && !(fwsm & FWSM_FW_VALID)) {
         /* Unmanaged PCH: clear forced SMBus mode in PHY (page 769 reg 23) and MAC. */
-        u16 page = CV_SMB_PAGE << 5, v = 0;
+        u16 page = CV_SMB_PAGE << PHY_PAGE_SHIFT, v = 0;
         if (mdic(n, 1, HV_PAGE_SELECT, MDIC_OP_WRITE, &page) &&
             mdic(n, 1, CV_SMB_REG, MDIC_OP_READ, &v) && (v & CV_SMB_FORCE)) {
             v &= (u16)~CV_SMB_FORCE;
@@ -495,11 +522,11 @@ static int nic_reset(Nic *n, const char **why)
         /* FreeBSD e1000_reset_hw_ich8lan: PCI config read + RO STRAP write fence
            ensures EXTCNF_CTRL read completes before global reset; do not flush
            MMIO after CTRL_RST, wait 20 ms, then repeat config/STRAP fence. */
-        u16 vid = pci_read16(&n->pci, 0x00);
+        u16 vid = pci_read16(&n->pci, PCI_VENDOR_ID);
         wr(n, REG_STRAP, (u32)vid);
         wr(n, REG_CTRL, (rd(n, REG_CTRL) & ~CTRL_PHY_RST) | CTRL_RST);
         sleep_ms(20);
-        vid = pci_read16(&n->pci, 0x00);
+        vid = pci_read16(&n->pci, PCI_VENDOR_ID);
         wr(n, REG_STRAP, (u32)vid);
     } else {
         wr(n, REG_CTRL, (rd(n, REG_CTRL) & ~CTRL_PHY_RST) | CTRL_RST);
@@ -537,8 +564,8 @@ static int mac_ok(const u8 *m)
 static int eerd(const Nic *n, u32 word, u16 *out)
 {
     int old = n->m->fam == FAM_8254X;
-    u32 done = old ? (1u << 4) : (1u << 1);
-    wr(n, REG_EERD, (old ? word << 8 : word << 2) | 1u);
+    u32 done = old ? (1u << 4) : E1000_NVM_RW_REG_DONE;
+    wr(n, REG_EERD, (old ? word << 8 : word << 2) | E1000_NVM_RW_REG_START);
     if (!wait_reg(n, REG_EERD, done, done, 10)) return 0;
     *out = (u16)(rd(n, REG_EERD) >> 16);
     return 1;
@@ -571,7 +598,7 @@ static int read_mac(Nic *n, u32 *ral_out, u32 *rah_out)
 static int link_update(Nic *n, u32 status)
 {
     int up = (status & STATUS_LU) != 0;
-    u32 sp = (status >> 6) & 3;
+    u32 sp = (status >> 6) & (E1000_STATUS_SPEED_MASK >> 6);
     u32 mbps = !up ? 0 : sp == 0 ? 10 : sp == 1 ? 100 : 1000;
     if (up == n->nd.link && mbps == n->nd.speed_mbps) return 0;
     n->nd.link = up;
@@ -644,7 +671,7 @@ static void nic_fail(Nic *n, const char *why)
         wr(n, REG_RCTL, 0);
         wr(n, REG_TCTL, 0);
     }
-    pci_write16(&n->pci, 0x04, (u16)(pci_read16(&n->pci, 0x04) & ~0x0004u));  /* bus master off */
+    pci_write16(&n->pci, PCI_COMMAND, (u16)(pci_read16(&n->pci, PCI_COMMAND) & ~PCI_COMMAND_MASTER)); /* bus master off */
     net_wake();
 }
 
@@ -826,15 +853,15 @@ static int nic_start(Nic *n, const char **why)
     int fam = n->m->fam;
 
     pci_to_d0(d);
-    u16 cmd = pci_read16(d, 0x04);              /* memory on, bus master off until the reset */
-    pci_write16(d, 0x04, (u16)((cmd | 0x0002 | 0x0400) & ~0x0004));
+    u16 cmd = pci_read16(d, PCI_COMMAND);       /* memory on, bus master off until the reset */
+    pci_write16(d, PCI_COMMAND, (u16)((cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_INTX_DISABLE) & ~PCI_COMMAND_MASTER));
     /* PCIe Device Control: clear Enable Relaxed Ordering (bit 4) and Enable
        No Snoop (bit 11), so that a descriptor write-back never passes the
        frame data it describes and every DMA write is cache coherent. */
-    int pcie = pci_find_cap(d, 0x10);
+    int pcie = pci_find_cap(d, PCI_CAP_ID_EXP);
     if (pcie) {
-        u16 devctl = pci_read16(d, (u32)pcie + 8);
-        pci_write16(d, (u32)pcie + 8, (u16)(devctl & ~((1u << 4) | (1u << 11))));
+        u16 devctl = pci_read16(d, (u32)pcie + PCI_EXP_DEVCTL);
+        pci_write16(d, (u32)pcie + PCI_EXP_DEVCTL, (u16)(devctl & ~(PCI_EXP_DEVCTL_RELAX_EN | PCI_EXP_DEVCTL_NOSNOOP_EN)));
     }
     u64 size, bar = pci_bar(d, 0, &size);
     if (!bar || size < 0x10000) {
@@ -935,15 +962,15 @@ static int nic_start(Nic *n, const char **why)
     n->tx_ims = ICR_TXDW;
     n->vector = pci_setup_irq(d, nic_isr, n);
     if (n->vector >= 0) {
-        int c = pci_find_cap(d, 0x11);
-        n->msix = c && (pci_read16(d, (u32)c + 2) & 0x8000);
+        int c = pci_find_cap(d, PCI_CAP_ID_MSIX);
+        n->msix = c && (pci_read16(d, (u32)c + PCI_MSIX_FLAGS) & 0x8000);
         kstrlcpy(n->nd.irq, n->msix ? "MSI-X" : "MSI", sizeof n->nd.irq);
     } else if (fam == FAM_8254X) {
-        u8 pin = pci_read8(d, 0x3D), line = pci_read8(d, 0x3C);
+        u8 pin = pci_read8(d, PCI_INTERRUPT_PIN), line = pci_read8(d, PCI_INTERRUPT_LINE);
         if (pin >= 1 && pin <= 4 && irq_legacy(line, nic_isr, n)) {
             n->intx = line;
             n->vector = 0x20 + line;            /* not used as a number: >= 0 means not polled */
-            pci_write16(d, 0x04, (u16)(pci_read16(d, 0x04) & ~0x0400u));     /* INTx on */
+            pci_write16(d, PCI_COMMAND, (u16)(pci_read16(d, PCI_COMMAND) & ~PCI_COMMAND_INTX_DISABLE)); /* INTx on */
             ksnprintf(n->nd.irq, sizeof n->nd.irq, "INTx IRQ %u", line);
         }
     }
@@ -984,7 +1011,7 @@ static const Model *find_model(u16 id)
 int e1000_init(void)
 {
     PciDev d;
-    for (int idx = 0; pci_find_vendor(0x8086, idx, &d); idx++) {
+    for (int idx = 0; pci_find_vendor(PCI_VENDOR_INTEL, idx, &d); idx++) {
         const Model *m = find_model(d.device);
         if (!m) continue;
         char loc[16];
@@ -1014,7 +1041,7 @@ int e1000_init(void)
                 wr(n, REG_RCTL, 0);
                 wr(n, REG_TCTL, 0);
             }
-            pci_write16(&d, 0x04, (u16)(pci_read16(&d, 0x04) & ~0x0004u));
+            pci_write16(&d, PCI_COMMAND, (u16)(pci_read16(&d, PCI_COMMAND) & ~PCI_COMMAND_MASTER));
             continue;                           /* its pages and vector stay allocated */
         }
         s_nnics++;                              /* before net_register: the thread may poll it */

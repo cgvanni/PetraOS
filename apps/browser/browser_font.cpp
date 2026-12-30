@@ -424,7 +424,7 @@ const char *bfont_path(int face)
 
 int bfont_select_face(const char *family_list, int weight, int italic)
 {
-    bool bold = (weight >= 600);
+    bool bold = (weight >= FW_SEMIBOLD);
     bool it = (italic != 0);
     bool is_mono = false, is_serif = false;
     if (family_list && family_list[0]) {

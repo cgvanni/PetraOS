@@ -88,7 +88,7 @@ static __forceinline int uheap_ptr_valid_range(LPCVOID p)
         return (a & 15u) == 0u && a >= KHEAP_LO + 16u;
     /* Direct VirtualAlloc blocks (UHEAP_LARGE_CLS) live in [KHEAP_HI, X64_VALLOC_END)
        and always sit at page_base + 32, so lpMem - 32 is on the same mapped page. */
-    if (a >= KHEAP_HI && a < 0x0000003000000000ULL)
+    if (a >= KHEAP_HI && a < X64_VALLOC_END)
         return (a & 0xFFFu) == 0x20u;
     return 0;
 }
@@ -387,7 +387,7 @@ LPVOID WINAPI HeapReAlloc(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem, SIZE_T dwBy
 
 HLOCAL WINAPI LocalAlloc(UINT uFlags, SIZE_T uBytes)
 {
-    return (HLOCAL)HeapAlloc(GetProcessHeap(), (uFlags & 0x40u) ? HEAP_ZERO_MEMORY : 0, uBytes ? uBytes : 1);
+    return (HLOCAL)HeapAlloc(GetProcessHeap(), (uFlags & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, uBytes ? uBytes : 1);
 }
 
 HLOCAL WINAPI LocalFree(HLOCAL hMem)
@@ -404,7 +404,7 @@ SIZE_T WINAPI LocalSize(HLOCAL hMem)
 
 HLOCAL WINAPI LocalReAlloc(HLOCAL hMem, SIZE_T uBytes, UINT uFlags)
 {
-    return (HLOCAL)HeapReAlloc(GetProcessHeap(), (uFlags & 0x40u) ? HEAP_ZERO_MEMORY : 0, (LPVOID)hMem, uBytes);
+    return (HLOCAL)HeapReAlloc(GetProcessHeap(), (uFlags & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, (LPVOID)hMem, uBytes);
 }
 
 LPVOID WINAPI LocalLock(HLOCAL hMem) { return (LPVOID)hMem; }

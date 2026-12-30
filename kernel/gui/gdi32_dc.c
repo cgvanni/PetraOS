@@ -31,10 +31,10 @@ int handle_type(u64 h)
 {
     Obj *o = obj_get(h, 0);
     if (o) return o->type;
-    if ((h >= 1 && h <= 31) || (h >= STOCK(0) && h <= STOCK(5))) return GOBJ_BRUSH;
-    if (h >= STOCK(6) && h <= STOCK(8)) return GOBJ_PEN;
+    if ((h >= 1 && h <= 31) || (h >= STOCK(WHITE_BRUSH) && h <= STOCK(NULL_BRUSH))) return GOBJ_BRUSH;
+    if (h >= STOCK(WHITE_PEN) && h <= STOCK(NULL_PEN)) return GOBJ_PEN;
     if (h == STOCK_PAL) return GOBJ_PALETTE;
-    if (h >= STOCK(10) && h <= STOCK(17)) return GOBJ_FONT;
+    if (h >= STOCK(OEM_FIXED_FONT) && h <= STOCK(DEFAULT_GUI_FONT)) return GOBJ_FONT;
     if (h == STOCK_RGN) return GOBJ_RGN;
     return h == STOCK_BITMAP ? GOBJ_BITMAP : GOBJ_FREE;
 }
@@ -47,7 +47,7 @@ int brush_of(u64 h, u32 *color)
     Obj *o = obj_get(h, GOBJ_BRUSH);
     if (o) *color = o->color;
     else if (h >= 1 && h <= 31) *color = g_syscolor[h - 1];
-    else if (h >= STOCK(0) && h <= STOCK(4)) *color = stock[h - STOCK(0)];
+    else if (h >= STOCK(WHITE_BRUSH) && h <= STOCK(BLACK_BRUSH)) *color = stock[h - STOCK(WHITE_BRUSH)];
     else return 0;
     return 1;
 }
@@ -66,8 +66,8 @@ u64 dc_alloc(int kind, Win *w, DC **out)
         dc->win_serial = w ? w->serial : 0;
         dc->bk = 0xFFFFFF;
         dc->opaque = 1;
-        dc->map_mode = 1;                   /* MM_TEXT */
-        dc->poly_fill_mode = 1;             /* ALTERNATE */
+        dc->map_mode = MM_TEXT;
+        dc->poly_fill_mode = ALTERNATE;
         dc->vp_ex = dc->vp_ey = 1;
         dc->win_ex = dc->win_ey = 1;
         dc->pen = STOCK(BLACK_PEN);
@@ -95,13 +95,13 @@ u64 dc_release(u64 hdc, int memory)  /* window and screen DCs, or memory DCs */
 
 static i32 dc_dp2lp_x(const DC *dc, i32 x)
 {
-    if (dc->map_mode == 1 || !dc->vp_ex) return crd(x - dc->vp_ox + dc->win_ox);
+    if (dc->map_mode == MM_TEXT || !dc->vp_ex) return crd(x - dc->vp_ox + dc->win_ox);
     return crd((i32)((i64)(x - dc->vp_ox) * dc->win_ex / dc->vp_ex) + dc->win_ox);
 }
 
 static i32 dc_dp2lp_y(const DC *dc, i32 y)
 {
-    if (dc->map_mode == 1 || !dc->vp_ey) return crd(y - dc->vp_oy + dc->win_oy);
+    if (dc->map_mode == MM_TEXT || !dc->vp_ey) return crd(y - dc->vp_oy + dc->win_oy);
     return crd((i32)((i64)(y - dc->vp_oy) * dc->win_ey / dc->vp_ey) + dc->win_oy);
 }
 
@@ -161,7 +161,7 @@ void damage(const Target *t, Rect r) /* r in target surface coords: get it on th
 u64 GetStockObject(u64 *a)
 {
     u32 n = (u32)a[0];
-    return n <= 17 && n != 9 ? STOCK(n) : 0;
+    return n <= DEFAULT_GUI_FONT && n != 9 ? STOCK(n) : 0;
 }
 
 u64 CreateSolidBrush(u64 *a)
@@ -179,7 +179,7 @@ u64 CreatePen(u64 *a)
     Obj *o = obj_alloc(GOBJ_PEN, &h);
     i32 w = (i32)a[1];
     if (!o) return 0;
-    o->null = (u32)a[0] == 5;
+    o->null = (u32)a[0] == PS_NULL;
     o->width = w < 1 ? 1 : w > 64 ? 64 : w;
     o->color = rgb(a[2]);
     return h;
@@ -200,13 +200,13 @@ static int is_mono_face(const char *face)
 const Font *pick_font(i32 height, i32 weight, u32 pitch, const char *face)
 {
     i32 ah = height < 0 ? -height : height;
-    int mono = ((pitch & 3u) == 1u) || is_mono_face(face);
-    if (!mono && ((pitch & 3u) == 2u || (face && *face))) {
+    int mono = ((pitch & 3u) == FIXED_PITCH) || is_mono_face(face);
+    if (!mono && ((pitch & 3u) == VARIABLE_PITCH || (face && *face))) {
         if (ah >= 20) return &font_ui_lg;
         if (ah > 0 && ah <= 12) return &font_ui_sm;
-        return weight >= 600 ? &font_ui_bold : &font_ui;
+        return weight >= (i32)FW_SEMIBOLD ? &font_ui_bold : &font_ui;
     }
-    return ah >= 20 ? &font_large : weight >= 600 ? &font_bold : &font_mono;
+    return ah >= 20 ? &font_large : weight >= (i32)FW_SEMIBOLD ? &font_bold : &font_mono;
 }
 
 /* CreateFontA/W(height, ..., weight, ..., pitch[12], face[13]) */
@@ -279,26 +279,27 @@ u64 SetBitmapBits(u64 *a)
 u64 GetDeviceCaps(u64 *a)                   /* (hdc, index) */
 {
     switch ((i32)a[1]) {
-    case 2:   return 1;                     /* TECHNOLOGY: DT_RASDISPLAY */
-    case 4:   return (u64)(g_scr_w * 254 / 960); /* HORZSIZE (mm) */
-    case 6:   return (u64)(g_scr_h * 254 / 960); /* VERTSIZE (mm) */
-    case 8:   return (u64)g_scr_w;          /* HORZRES */
-    case 10:  return (u64)g_scr_h;          /* VERTRES */
-    case 12:  return 32;                    /* BITSPIXEL */
-    case 14:  return 1;                     /* PLANES */
-    case 38:  return 0x7E99u;               /* RASTERCAPS: BITBLT|STRETCHBLT|DIBTODEV|STRETCHDIB|DI_BITMAP */
-    case 88:  return 96;                    /* LOGPIXELSX */
-    case 90:  return 96;                    /* LOGPIXELSY */
-    case 116: return (u64)gpudev_display()->hz(); /* VREFRESH */
-    case 117: return (u64)g_scr_h;          /* DESKTOPVERTRES */
-    case 118: return (u64)g_scr_w;          /* DESKTOPHORZRES */
+    case TECHNOLOGY:     return DT_RASDISPLAY;
+    case HORZSIZE:       return (u64)(g_scr_w * 254 / 960);
+    case VERTSIZE:       return (u64)(g_scr_h * 254 / 960);
+    case HORZRES:        return (u64)g_scr_w;
+    case VERTRES:        return (u64)g_scr_h;
+    case BITSPIXEL:      return 32;
+    case PLANES:         return 1;
+    case RASTERCAPS:     return RC_BITBLT | RC_BITMAP64 | RC_GDI20_OUTPUT | RC_DI_BITMAP |
+                                RC_DIBTODEV | RC_BIGFONT | RC_STRETCHBLT | RC_FLOODFILL |
+                                RC_STRETCHDIB | RC_OP_DX_OUTPUT;
+    case LOGPIXELSX:     return USER_DEFAULT_SCREEN_DPI;
+    case LOGPIXELSY:     return USER_DEFAULT_SCREEN_DPI;
+    case VREFRESH:       return (u64)gpudev_display()->hz();
+    case DESKTOPVERTRES: return (u64)g_scr_h;
+    case DESKTOPHORZRES: return (u64)g_scr_w;
     case SHADEBLENDCAPS: return SB_CONST_ALPHA | SB_PIXEL_ALPHA;
     }
     return 0;
 }
 
 /* Multi-rect region helpers (1 page = 256 Rects max for complex regions). */
-#define MAX_RGN_RECTS 256u
 static Rect s_rgn_tmp1[MAX_RGN_RECTS];
 static Rect s_rgn_tmp2[MAX_RGN_RECTS];
 static Rect s_rgn_out[MAX_RGN_RECTS];
@@ -328,8 +329,8 @@ u32 rgn_rects_of(const Obj *o, const Rect **out)
 
 u32 rgn_type_of(const Obj *o)
 {
-    if (!o || o->rgn_empty || !o->rgn_cnt) return 1;       /* NULLREGION */
-    return o->rgn_cnt > 1 ? 3u : 2u;                        /* COMPLEXREGION : SIMPLEREGION */
+    if (!o || o->rgn_empty || !o->rgn_cnt) return NULLREGION;
+    return o->rgn_cnt > 1 ? COMPLEXREGION : SIMPLEREGION;
 }
 
 static int rgn_less_h(Rect a, Rect b)
@@ -489,7 +490,7 @@ u64 CreateDIBSection(u64 *a)
 {
     u64 bmi = a[1], ppv = a[3], hsec = a[4];
     u32 sec_off = (u32)a[5];
-    if (!uok(bmi, 40, 0)) return fail(ERROR_NOACCESS);
+    if (!uok(bmi, sizeof(WinBitmapInfoHeader), 0)) return fail(ERROR_NOACCESS);
     if (ppv && !uok(ppv, 8, 1)) return fail(ERROR_NOACCESS);
     i32 w = *(const i32 *)(bmi + 4), raw_h = *(const i32 *)(bmi + 8);
     i32 h = raw_h < 0 ? -raw_h : raw_h;
@@ -533,13 +534,14 @@ u64 GetObjectA(u64 *a)
 {
     Obj *o = obj_get(a[0], GOBJ_BITMAP);
     if (!o) return 0;
-    if (!a[2]) return 32;
+    if (!a[2]) return sizeof(WinBitmap);
     u32 cb = (u32)a[1];
-    u32 want = (o->dib_uva && cb >= 104) ? 104u : (cb > 32u ? 32u : cb);
+    u32 want = (o->dib_uva && cb >= (u32)sizeof(WinDibSection)) ? (u32)sizeof(WinDibSection)
+                                                                : (cb > (u32)sizeof(WinBitmap) ? (u32)sizeof(WinBitmap) : cb);
     if (!uok(a[2], want, 1)) return fail(ERROR_NOACCESS);
     u16 bpp = (o->dib_uva && o->dib_bpp) ? o->dib_bpp : 32u;
     i32 stride = (o->dib_uva && o->dib_stride) ? o->dib_stride : o->surf.w * 4;
-    u8 buf[104];
+    u8 buf[sizeof(WinDibSection)];
     memset(buf, 0, sizeof buf);
     *(i32 *)(buf + 4)  = o->surf.w;
     *(i32 *)(buf + 8)  = o->surf.h;
@@ -547,15 +549,15 @@ u64 GetObjectA(u64 *a)
     *(u16 *)(buf + 16) = 1;                 /* bmPlanes */
     *(u16 *)(buf + 18) = bpp;               /* bmBitsPixel */
     *(u64 *)(buf + 24) = o->dib_uva;        /* bmBits */
-    if (want == 104u) {
-        *(u32 *)(buf + 32) = 40;            /* dsBmih.biSize */
+    if (want == (u32)sizeof(WinDibSection)) {
+        *(u32 *)(buf + 32) = sizeof(WinBitmapInfoHeader); /* dsBmih.biSize */
         *(i32 *)(buf + 36) = o->surf.w;     /* dsBmih.biWidth */
         *(i32 *)(buf + 40) = o->dib_top_down ? -o->surf.h : o->surf.h;
         *(u16 *)(buf + 44) = 1;             /* dsBmih.biPlanes */
         *(u16 *)(buf + 46) = bpp;           /* dsBmih.biBitCount */
         *(u64 *)(buf + 88) = o->dib_sec_h;  /* dshSection */
         *(u32 *)(buf + 96) = o->dib_sec_off;/* dsOffset */
-        *(u32 *)(buf + 48) = 0;             /* dsBmih.biCompression = BI_RGB */
+        *(u32 *)(buf + 48) = BI_RGB;        /* dsBmih.biCompression */
         *(u32 *)(buf + 52) = (u32)((u64)stride * (u64)o->surf.h);
         if (bpp == 32u) {
             *(u32 *)(buf + 72) = 0x00FF0000u; /* dsBitfields[0..2] */
@@ -661,10 +663,10 @@ u64 SetBkMode(u64 *a)                       /* TRANSPARENT 1, OPAQUE 2 */
     DC *dc = dc_get(a[0]);
     u32 mode = (u32)a[1];
     int old;
-    if (!dc || mode < 1 || mode > 2) return 0;
+    if (!dc || mode < TRANSPARENT || mode > OPAQUE) return 0;
     old = dc->opaque;
-    dc->opaque = mode == 2;
-    return old ? 2 : 1;
+    dc->opaque = mode == OPAQUE;
+    return old ? OPAQUE : TRANSPARENT;
 }
 
 /* --- SaveDC / RestoreDC --- */
@@ -740,13 +742,13 @@ u64 GdiFlush(u64 *a)
 u64 SetTextAlign(u64 *a)
 {
     DC *dc = dc_get(a[0]);
-    if (!dc) return 0xFFFFFFFFu;            /* GDI_ERROR */
+    if (!dc) return GDI_ERROR;
     u32 old = dc->text_align;
     dc->text_align = (u32)a[1];
     return old;
 }
 
-u64 SetGraphicsMode(u64 *a) { (void)a; return 1; }
+u64 SetGraphicsMode(u64 *a) { (void)a; return GM_COMPATIBLE; }
 
 u64 SetLayout(u64 *a) { (void)a; return 0; }
 
@@ -755,7 +757,7 @@ u64 SetPolyFillMode(u64 *a)
     DC *dc = dc_get(a[0]);
     if (!dc) return 0;
     u32 old = dc->poly_fill_mode;
-    if ((u32)a[1] == 1 || (u32)a[1] == 2) dc->poly_fill_mode = (u32)a[1];
+    if ((u32)a[1] == ALTERNATE || (u32)a[1] == WINDING) dc->poly_fill_mode = (u32)a[1];
     return old;
 }
 
@@ -769,10 +771,10 @@ u64 SetMapMode(u64 *a)
 {
     DC *dc = dc_get(a[0]);
     i32 m = (i32)a[1];
-    if (!dc || m < 1 || m > 8) return 0;
+    if (!dc || m < MM_TEXT || m > MM_ANISOTROPIC) return 0;
     i32 old = dc->map_mode;
     dc->map_mode = m;
-    if (m == 1) { dc->vp_ex = dc->vp_ey = dc->win_ex = dc->win_ey = 1; }
+    if (m == MM_TEXT) { dc->vp_ex = dc->vp_ey = dc->win_ex = dc->win_ey = 1; }
     return (u64)old;
 }
 
@@ -909,7 +911,7 @@ u64 SelectClipRgn(u64 *a)
     if (!dc) return 0;                      /* ERROR */
     if (!a[1]) {
         dc->has_user_clip = 0;
-        return 2;                           /* SIMPLEREGION */
+        return SIMPLEREGION;
     }
     Obj *o = obj_get(a[1], GOBJ_RGN);
     if (!o) return 0;
@@ -1060,7 +1062,7 @@ u64 IntersectClipRect(u64 *a)
     Rect dr = dc_rect_lp2dp(dc, sorted(A32(1), A32(2), A32(3), A32(4)));
     if (dc->has_user_clip) dc->user_clip = rect_and(dc->user_clip, dr);
     else { dc->has_user_clip = 1; dc->user_clip = dr; }
-    return rect_empty(dc->user_clip) ? 1 : 2;
+    return rect_empty(dc->user_clip) ? NULLREGION : SIMPLEREGION;
 }
 
 u64 ExcludeClipRect(u64 *a)
@@ -1075,7 +1077,7 @@ u64 ExcludeClipRect(u64 *a)
         dc->user_clip = rect_move(t.clip, -t.ox, -t.oy);
     }
     dc->user_clip = rect_diff_box(dc->user_clip, ex);
-    return rect_empty(dc->user_clip) ? 1 : 2;
+    return rect_empty(dc->user_clip) ? NULLREGION : SIMPLEREGION;
 }
 
 u64 GetClipBox(u64 *a)
@@ -1086,12 +1088,12 @@ u64 GetClipBox(u64 *a)
     Rect d = rect_move(t.clip, -t.ox, -t.oy);
     if (rect_empty(d)) {
         if (!put_rect(a[1], rect(0, 0, 0, 0))) return 0;
-        return 1;                           /* NULLREGION */
+        return NULLREGION;
     }
     Rect l = sorted(dc_dp2lp_x(dc, d.x0), dc_dp2lp_y(dc, d.y0),
                     dc_dp2lp_x(dc, d.x1), dc_dp2lp_y(dc, d.y1));
     if (!put_rect(a[1], l)) return 0;
-    return 2;                               /* SIMPLEREGION */
+    return SIMPLEREGION;
 }
 
 u64 OffsetRgn(u64 *a)

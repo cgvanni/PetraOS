@@ -1,6 +1,5 @@
 /* ui.h - shared Catppuccin Mocha palette and CRT-free helpers for PetraOS GUI apps. */
 #pragma once
-#include "mini.h"
 
 /* Catppuccin Mocha palette (COLORREF = 0x00BBGGRR) */
 #define C_CRUST     RGB(17, 17, 27)
@@ -22,6 +21,9 @@
 #define C_RED       RGB(243, 139, 168)
 #define C_MAUVE     RGB(203, 166, 247)
 #define C_TEAL      RGB(148, 226, 213)
+
+#ifndef UI_COLORS_ONLY
+#include "mini.h"
 
 #ifndef WM_MOUSELEAVE
 #define WM_MOUSELEAVE 0x02A3
@@ -364,3 +366,4 @@ static __inline int ui_clip_get(HWND hw, char *dst, int cap)
     CloseClipboard();
     return n;
 }
+#endif /* UI_COLORS_ONLY */

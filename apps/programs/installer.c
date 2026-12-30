@@ -557,7 +557,7 @@ static void add_btn(HDC dc, int id, int x, int y, int w, int h, const char *labe
     } else if (primary) {
         bg = hov ? COL_ACCENT_HOV : COL_ACCENT;
         bd = bg;
-        fg = RGB(17, 17, 27);
+        fg = C_CRUST;
     } else {
         bg = hov ? COL_BTN_HOV : COL_BTN_BG;
         bd = COL_BORDER;
@@ -827,7 +827,7 @@ static void draw_screen_confirm(HDC dc, int cx, int cw)
         for (int i = 0; i < np; i++) {
             int rem_bars = np - 1 - i;
             COLORREF col = COL_PART_OTHER, fg = COL_TEXT_HI;
-            if (d->parts[i].kind == PETRA_PART_WINDOWS) { col = COL_PART_WIN; fg = RGB(17, 17, 27); }
+            if (d->parts[i].kind == PETRA_PART_WINDOWS) { col = COL_PART_WIN; fg = C_CRUST; }
             char seg[48], psz[24];
             fmt_size_bytes(d->parts[i].len_lba * (u64)d->block_size, psz, sizeof psz);
             if (d->parts[i].kind == PETRA_PART_WINDOWS)
@@ -860,13 +860,13 @@ static void draw_screen_confirm(HDC dc, int cx, int cw)
 
     int w_boot = 62, w_sys = 86, w_spare = 112;
     int x0 = bx;
-    draw_bar_seg(dc, x0, y_aft, x0 + w_boot, y_aft + bh, COL_PART_BOOT, "Boot", RGB(17, 17, 27));
+    draw_bar_seg(dc, x0, y_aft, x0 + w_boot, y_aft + bh, COL_PART_BOOT, "Boot", C_CRUST);
     x0 += w_boot + 3;
-    draw_bar_seg(dc, x0, y_aft, x0 + w_sys, y_aft + bh, COL_PART_SYS, "System", RGB(17, 17, 27));
+    draw_bar_seg(dc, x0, y_aft, x0 + w_sys, y_aft + bh, COL_PART_SYS, "System", C_CRUST);
     x0 += w_sys + 3;
-    draw_bar_seg(dc, x0, y_aft, x0 + w_spare, y_aft + bh, COL_PART_SPARE, "Spare system", RGB(17, 17, 27));
+    draw_bar_seg(dc, x0, y_aft, x0 + w_spare, y_aft + bh, COL_PART_SPARE, "Spare system", C_CRUST);
     x0 += w_spare + 3;
-    draw_bar_seg(dc, x0, y_aft, bx + bw, y_aft + bh, COL_PART_DATA, c_lab, RGB(17, 17, 27));
+    draw_bar_seg(dc, x0, y_aft, bx + bw, y_aft + bh, COL_PART_DATA, c_lab, C_CRUST);
 
     draw_text_line(dc, g_f_sm, COL_TEXT_MID, bx, cy + 114,
                    "Updates go to the spare system. If one doesn't start, the PC goes back to the other.");

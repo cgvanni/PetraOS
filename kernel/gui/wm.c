@@ -1407,8 +1407,8 @@ static void mouse_event(Window *w, int type, int button, int wheel, u8 injected)
     WmEvent e = { type, s_mx - c.x0, s_my - c.y0 };
     e.button = type == WE_MOUSE_WHEEL ? wheel : button;
     e.buttons = s_btn;
-    if (g_keydown[0x10]) e.mods |= MOD_SHIFT;
-    if (g_keydown[0x11]) e.mods |= MOD_CTRL;
+    if (g_keydown[VK_SHIFT]) e.mods |= MOD_SHIFT;
+    if (g_keydown[VK_CONTROL]) e.mods |= MOD_CTRL;
     e.injected = injected;
     send(w, &e);
 }
@@ -1422,12 +1422,12 @@ static void on_mouse(const InputEvent *in)
     s_my += in->dy;
     s_raw_dx += in->dx;
     s_raw_dy += in->dy;
-    s_raw_dz += (i64)in->wheel * 120;
+    s_raw_dz += (i64)in->wheel * WHEEL_DELTA;
     clamp_cursor();
     s_btn = in->buttons;
-    g_keydown[1] = s_btn & 1;
-    g_keydown[2] = (s_btn >> 1) & 1;
-    g_keydown[4] = (s_btn >> 2) & 1;
+    g_keydown[VK_LBUTTON] = s_btn & 1;
+    g_keydown[VK_RBUTTON] = (s_btn >> 1) & 1;
+    g_keydown[VK_MBUTTON] = (s_btn >> 2) & 1;
     u32 pressed = s_btn & ~old, released = old & ~s_btn;
     if (inj) {
         s_last_injected_input_us = time_us();
@@ -1441,7 +1441,7 @@ static void on_mouse(const InputEvent *in)
     }
     s_btn_injected &= ~released;
     for (int b = 0; b < 3; b++)                 /* VK_LBUTTON, VK_RBUTTON, VK_MBUTTON */
-        if ((pressed | released) >> b & 1) wm_input_key((u8)(b == 2 ? 4 : b + 1), s_btn >> b & 1);
+        if ((pressed | released) >> b & 1) wm_input_key((u8)(b == 2 ? VK_MBUTTON : b + 1), s_btn >> b & 1);
     int moved = s_mx != ox || s_my != oy;
     if ((in->dx || in->dy || pressed || released || in->wheel) && s_focus && !s_drag) {
         u32 bf = 0;
@@ -1456,7 +1456,7 @@ static void on_mouse(const InputEvent *in)
         re.x = in->dx;
         re.y = in->dy;
         re.buttons = bf;
-        re.button = in->wheel ? in->wheel * 120 : 0;
+        re.button = in->wheel ? in->wheel * WHEEL_DELTA : 0;
         re.injected = (inj || rel_inj) ? 1 : 0;
         send(s_focus, &re);
     }

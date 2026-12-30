@@ -36,11 +36,9 @@ int proc_thread_tebs(u64 *tebs, int max);      /* proc.c: TEBs of the live threa
 #define ERROR_NOT_OWNER          288
 #define ERROR_TOO_MANY_POSTS     298
 
-#define INFINITE             0xFFFFFFFFu
 #define WAIT_OBJECT_0        0x000u
 #define WAIT_ABANDONED_0     0x080u
 #define MAX_WAIT             64                /* MAXIMUM_WAIT_OBJECTS */
-#define PROCESS_ALL_ACCESS   0x001FFFFFu
 #define CREATE_SUSPENDED     4
 #define THREAD_PRIO_ERROR    0x7FFFFFFF        /* THREAD_PRIORITY_ERROR_RETURN */
 #define BG_BEGIN             0x10000           /* THREAD_MODE_BACKGROUND_BEGIN / END */
@@ -731,7 +729,7 @@ u64 CreateEventW(u64 *a) { return create_event(a, 1); }
 static u64 create_event_ex(u64 *a, int wide)       /* (sa, name, flags, access) */
 {
     u32 fl = (u32)a[2];
-    u64 b[4] = { a[0], (fl & 1) != 0, (fl & 2) != 0, a[1] };
+    u64 b[4] = { a[0], (fl & CREATE_EVENT_MANUAL_RESET) != 0, (fl & CREATE_EVENT_INITIAL_SET) != 0, a[1] };
     return create_event(b, wide);
 }
 u64 CreateEventExA(u64 *a) { return create_event_ex(a, 0); }
@@ -812,7 +810,7 @@ u64 CreateMutexA(u64 *a) { return create_mutex(a, 0); }
 u64 CreateMutexW(u64 *a) { return create_mutex(a, 1); }
 static u64 create_mutex_ex(u64 *a, int wide)       /* (sa, name, flags, access) */
 {
-    u64 b[3] = { a[0], ((u32)a[2] & 1) != 0, a[1] };
+    u64 b[3] = { a[0], ((u32)a[2] & CREATE_MUTEX_INITIAL_OWNER) != 0, a[1] };
     return create_mutex(b, wide);
 }
 u64 CreateMutexExA(u64 *a) { return create_mutex_ex(a, 0); }
@@ -1047,15 +1045,15 @@ u64 QueueUserAPC(u64 *a)
    priority level (1..15, PRIO_NORMAL = 8) and back. */
 static int w32_prio_to_sched(i32 p)
 {
-    if (p == -15) return 1;
-    if (p == 15)  return 15;
+    if (p == THREAD_PRIORITY_IDLE) return 1;
+    if (p == THREAD_PRIORITY_TIME_CRITICAL) return 15;
     return PRIO_NORMAL + p;
 }
 
 static i32 sched_prio_to_w32(int lv)
 {
-    if (lv <= 1)  return -15;
-    if (lv >= 15) return 15;
+    if (lv <= 1)  return THREAD_PRIORITY_IDLE;
+    if (lv >= 15) return THREAD_PRIORITY_TIME_CRITICAL;
     return lv - PRIO_NORMAL;
 }
 
@@ -1090,7 +1088,9 @@ u64 SetThreadPriority(u64 *a)                      /* (h, prio) */
     if (!o && !self) return 0;
     if (p == BG_BEGIN || p == BG_END)          /* allowed for the calling thread only */
         return self || o->tid == proc_thread_id() ? 1 : fail(ERROR_INVALID_PARAMETER);
-    if ((p < -2 || p > 2) && p != -15 && p != 15) return fail(ERROR_INVALID_PARAMETER);
+    if ((p < THREAD_PRIORITY_LOWEST || p > THREAD_PRIORITY_HIGHEST) &&
+        p != THREAD_PRIORITY_IDLE && p != THREAD_PRIORITY_TIME_CRITICAL)
+        return fail(ERROR_INVALID_PARAMETER);
     if (o) o->prio = p;
     Thread *t = sched_thread_of(o, self);
     if (t) sched_set_prio(t, w32_prio_to_sched(p));
@@ -1124,7 +1124,7 @@ u64 SetThreadIdealProcessor(u64 *a)                /* (hThread, dwIdealProcessor
     Obj *o = thread_of(a[0], &self);
     if (!o && !self) return 0xFFFFFFFFu;
     u32 cpu = (u32)a[1];
-    if (cpu != 64u && cpu >= (u32)cpu_count()) {
+    if (cpu != MAXIMUM_PROCESSORS && cpu >= (u32)cpu_count()) {
         w32_set_err(ERROR_INVALID_PARAMETER);
         return 0xFFFFFFFFu;
     }
@@ -1138,13 +1138,13 @@ u64 GetThreadContext(u64 *a)
     int self;
     Obj *o = thread_of(a[0], &self);
     if (!o && !self) return 0;
-    if (!a[1] || !w32_uok(a[1], 0x4D0, 1)) return fail(ERROR_NOACCESS);
+    if (!a[1] || !w32_uok(a[1], sizeof(WinContext), 1)) return fail(ERROR_NOACCESS);
     Thread *t = sched_thread_of(o, self);
     u32 flags = *(const u32 *)(a[1] + 0x30);
     u8 *ctx = (u8 *)a[1];
-    memset(ctx, 0, 0x4D0);
+    memset(ctx, 0, sizeof(WinContext));
     *(u32 *)(ctx + 0x30) = flags;               /* ContextFlags */
-    *(u32 *)(ctx + 0x34) = 0x1F80u;             /* MxCsr */
+    *(u32 *)(ctx + 0x34) = INITIAL_MXCSR;       /* MxCsr */
     *(u16 *)(ctx + 0x38) = 0x33u;               /* SegCs */
     *(u16 *)(ctx + 0x42) = 0x2Bu;               /* SegSs */
     *(u32 *)(ctx + 0x44) = 0x202u;              /* EFlags */
@@ -1160,7 +1160,7 @@ u64 SetThreadContext(u64 *a)
     int self;
     Obj *o = thread_of(a[0], &self);
     if (!o && !self) return 0;
-    if (!a[1] || !w32_uok(a[1], 0x4D0, 0)) return fail(ERROR_NOACCESS);
+    if (!a[1] || !w32_uok(a[1], sizeof(WinContext), 0)) return fail(ERROR_NOACCESS);
     return fail(ERROR_CALL_NOT_IMPLEMENTED);
 }
 

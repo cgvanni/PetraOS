@@ -10,12 +10,35 @@
 #pragma once
 #include "net.h"
 
-#define IPPROTO_ICMP   1
-#define IPPROTO_TCP    6
-#define IPPROTO_UDP    17
-#define IP_BCAST       0xFFFFFFFFu
-#define IP_LOOPBACK    0x7F000001u             /* 127.0.0.1 */
-#define IP_HDR         20
+#define IPPROTO_ICMP        1
+#define IPPROTO_TCP         6
+#define IPPROTO_UDP         17
+#define IP_BCAST            0xFFFFFFFFu
+#define IP_LOOPBACK         0x7F000001u        /* 127.0.0.1 */
+#define IN_LOOPBACKNET      127
+#define INADDR_UNSPEC_GROUP 0xE0000000u
+#define ARPHRD_ETHER        1
+#define ARPOP_REQUEST       1
+#define ARPOP_REPLY         2
+#define ICMP_ECHOREPLY      0
+#define ICMP_DEST_UNREACH   3
+#define ICMP_ECHO           8
+#define ICMP_TIME_EXCEEDED  11
+#define ICMP_NET_UNREACH    0
+#define ICMP_PROT_UNREACH   2
+#define ICMP_PORT_UNREACH   3
+#define ICMP_FRAG_NEEDED    4
+#define ICMP_NET_UNKNOWN    6
+#define ICMP_NET_ANO        9
+#define ICMP_NET_UNR_TOS    11
+#define DH_SERVER_PORT      67
+#define DH_CLIENT_PORT      68
+#define DNS_CLASS_INTERNET  1
+#define DNS_TYPE_A          1
+#define DNS_TYPE_CNAME      5
+#define DNS_RCODE_NXDOMAIN  3
+#define TCP_MSS_DEFAULT     536
+#define IP_HDR              20
 #define UDP_HDR        8
 #define TCP_HDR        20
 #define DEFAULT_TTL    128                     /* as Windows */

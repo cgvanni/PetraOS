@@ -204,7 +204,8 @@ void win_event(Window *wm, const WmEvent *e)
     if (!w || !w->used || w->wm != wm) return;
     GuiProc *gp = w->owner->gui_state;
     u64 h = hwnd_of(w);
-    u64 mk = (e->buttons & 3) | (e->buttons & 4) << 2 | (g_keydown[0x10] ? 4 : 0) | (g_keydown[0x11] ? 8 : 0);
+    u64 mk = (e->buttons & (MK_LBUTTON | MK_RBUTTON)) | (e->buttons & 4) << 2 |
+             (g_keydown[VK_SHIFT] ? MK_SHIFT : 0) | (g_keydown[VK_CONTROL] ? MK_CONTROL : 0);
     switch (e->type) {
     case WE_MOUSE_MOVE:
     case WE_MOUSE_DOWN:
@@ -258,7 +259,7 @@ void win_event(Window *wm, const WmEvent *e)
         Rect c = wm_client_rect(wm);
         i32 tx = 0, ty = 0;
         Win *tgt = win_child_at(w, e->x, e->y, &tx, &ty);
-        post(gp, hwnd_of(tgt), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * 120) << 16, make_lp(c.x0 + e->x, c.y0 + e->y));
+        post(gp, hwnd_of(tgt), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * WHEEL_DELTA) << 16, make_lp(c.x0 + e->x, c.y0 + e->y));
         break;
     }
     case WE_KEY: {
@@ -271,9 +272,9 @@ void win_event(Window *wm, const WmEvent *e)
         }
         u32 sc = win_vk_to_scancode(e->vk);
         u64 klp = 1ull | ((u64)(sc & 0xFFu) << 16)
-                | (((sc & 0xFF00u) == 0xE000u) ? (1ull << 24) : 0ull)
-                | (sys ? 0x20000000ull : 0ull)
-                | (e->down ? 0ull : 0xC0000000ull);
+                | (((sc & 0xFF00u) == 0xE000u) ? ((u64)KF_EXTENDED << 16) : 0ull)
+                | (sys ? ((u64)KF_ALTDOWN << 16) : 0ull)
+                | (e->down ? 0ull : ((u64)(KF_UP | KF_REPEAT) << 16));
         u8 ch = e->down ? e->ch : 0;
         if (e->down && e->vk == 0x0D && !(e->mods & (MOD_ALT | MOD_WIN)))
             ch = (e->mods & MOD_CTRL) ? '\n' : '\r';
@@ -467,13 +468,13 @@ Class *builtin_class_find(const char *name, u64 atom)
             c->style = (i + 1 == CTRL_LISTBOX) ? CS_DBLCLKS : 0;
             c->wndproc = BUILTIN_PROC(i + 1);
             c->has_bg = 1;
-            c->bg = (i + 1 == CTRL_EDIT || i + 1 == CTRL_LISTBOX) ? 0xFFFFFF : g_syscolor[15];
+            c->bg = (i + 1 == CTRL_EDIT || i + 1 == CTRL_LISTBOX) ? 0xFFFFFF : g_syscolor[COLOR_BTNFACE];
             c->hcursor = H_CURSOR;
             kstrlcpy(c->name, names[i], sizeof c->name);
         }
         init = 1;
     }
-    if (atom == 0x8002u) return &s_builtin_cls[CTRL_DIALOG - 1];
+    if (atom == WC_DIALOG) return &s_builtin_cls[CTRL_DIALOG - 1];
     if (!name) return NULL;
     for (int i = 0; i < CTRL_DIALOG; i++)
         if (!kstricmp(s_builtin_cls[i].name, name)) return &s_builtin_cls[i];
@@ -515,7 +516,7 @@ static u64 register_class(u64 p, u64 size, int wide)
         memset(c, 0, sizeof *c);
         c->used = 1;
         limit_used(g_proc, LIM_CLASSES, (u32)i + 1, MAX_CLASS);
-        c->style = size >= 80 ? (u32)(f[0] >> 32) : (u32)f[0];
+        c->style = size >= sizeof(WinWndClassEx) ? (u32)(f[0] >> 32) : (u32)f[0];
         c->wndproc = f[1];
         c->cb_cls_extra = (i32)(u32)f[2];
         c->cb_wnd_extra = (i32)(u32)(f[2] >> 32);
@@ -523,7 +524,7 @@ static u64 register_class(u64 p, u64 size, int wide)
         c->hicon = f[4];
         c->hcursor = f[5];
         c->hbr = f[6];
-        c->hiconsm = size >= 80 ? f[9] : 0;
+        c->hiconsm = size >= sizeof(WinWndClassEx) ? f[9] : 0;
         c->has_bg = brush_of(f[6], &c->bg);
         kstrlcpy(c->name, name, sizeof c->name);
         return ATOM_BASE + (u64)i;
@@ -532,13 +533,13 @@ static u64 register_class(u64 p, u64 size, int wide)
     return fail(ERROR_NOT_ENOUGH_MEMORY);
 }
 
-u64 RegisterClassA(u64 *a) { return register_class(a[0], 72, 0); }
+u64 RegisterClassA(u64 *a) { return register_class(a[0], sizeof(WinWndClass), 0); }
 
-u64 RegisterClassW(u64 *a) { return register_class(a[0], 72, 1); }
+u64 RegisterClassW(u64 *a) { return register_class(a[0], sizeof(WinWndClass), 1); }
 
-u64 RegisterClassExA(u64 *a) { return register_class(a[0], 80, 0); }
+u64 RegisterClassExA(u64 *a) { return register_class(a[0], sizeof(WinWndClassEx), 0); }
 
-u64 RegisterClassExW(u64 *a) { return register_class(a[0], 80, 1); }
+u64 RegisterClassExW(u64 *a) { return register_class(a[0], sizeof(WinWndClassEx), 1); }
 
 void ctrl_init_state(Win *w, const char *init_text)
 {
@@ -584,29 +585,28 @@ static void win_send_pos_changed(Win *w, int move, int size)
     Window *m = w->wm;
     u64 old_rsp = g_thread->user_rsp, wp = (old_rsp - 128 - 48) & ~15ull;
     if (IS_WOW64) {
-        if (uok(wp, 28, 1)) {
-            u32 *d = (u32 *)wp;
-            d[0] = (u32)hwnd_of(w);
-            d[1] = 0;
-            d[2] = (u32)m->r.x0;
-            d[3] = (u32)m->r.y0;
-            d[4] = (u32)(m->r.x1 - m->r.x0);
-            d[5] = (u32)(m->r.y1 - m->r.y0);
-            d[6] = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
+        if (uok(wp, sizeof(WinWindowPos32), 1)) {
+            WinWindowPos32 *d = (WinWindowPos32 *)wp;
+            d->hwnd = (u32)hwnd_of(w);
+            d->hwnd_insert_after = 0;
+            d->x = m->r.x0;
+            d->y = m->r.y0;
+            d->cx = m->r.x1 - m->r.x0;
+            d->cy = m->r.y1 - m->r.y0;
+            d->flags = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
             g_thread->user_rsp = wp;
             win_call_proc(w, WM_WINDOWPOSCHANGED, 0, (u32)wp, 1);
             g_thread->user_rsp = old_rsp;
         }
-    } else if (uok(wp, 40, 1)) {
-        u64 *q = (u64 *)wp;
-        i32 *d = (i32 *)wp;
-        q[0] = hwnd_of(w);
-        q[1] = 0;
-        d[4] = m->r.x0;
-        d[5] = m->r.y0;
-        d[6] = m->r.x1 - m->r.x0;
-        d[7] = m->r.y1 - m->r.y0;
-        *(u32 *)(wp + 32) = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
+    } else if (uok(wp, sizeof(WinWindowPos), 1)) {
+        WinWindowPos *d = (WinWindowPos *)wp;
+        d->hwnd = hwnd_of(w);
+        d->hwnd_insert_after = 0;
+        d->x = m->r.x0;
+        d->y = m->r.y0;
+        d->cx = m->r.x1 - m->r.x0;
+        d->cy = m->r.y1 - m->r.y0;
+        d->flags = (move ? 0u : SWP_NOMOVE) | (size ? 0u : SWP_NOSIZE) | SWP_NOZORDER;
         g_thread->user_rsp = wp;
         win_call_proc(w, WM_WINDOWPOSCHANGED, 0, wp, 1);
         g_thread->user_rsp = old_rsp;
@@ -671,7 +671,7 @@ int win_probe_nccalcsize(Win *w)
     Rect orig = w->wm->r;
     u64 old_rsp = g_thread->user_rsp, sp = (old_rsp - 128 - 96) & ~15ull;
     if (!uok(sp, 96, 1)) return 0;
-    u64 wp = sp + 56;
+    u64 wp = sp + sizeof(WinNcCalcSizeParams);
     memcpy((void *)(sp + 0),  &orig, 16);
     memcpy((void *)(sp + 16), &orig, 16);
     memcpy((void *)(sp + 32), &orig, 16);
@@ -742,9 +742,9 @@ u64 create_window(u64 *a, int wide)
     }
     limit_used(g_proc, LIM_WINDOWS, (u32)(w - g_wins) + 1, MAX_GUI_WIN);
 
-    int msg_only = !is_child && (a[8] == (u64)(i64)-3);                 /* HWND_MESSAGE */
+    int msg_only = !is_child && (a[8] == (u64)(i64)HWND_MESSAGE);
     u64 owner_parent = 0;
-    if (!is_child && a[8] && a[8] != (u64)(i64)-3 && a[8] != HWND_DESKTOP_WIN) {
+    if (!is_child && a[8] && a[8] != (u64)(i64)HWND_MESSAGE && a[8] != HWND_DESKTOP_WIN) {
         Win *ow = win_get(a[8]);
         if (ow && ow->owner == g_proc) owner_parent = a[8];
     }
@@ -785,7 +785,7 @@ u64 create_window(u64 *a, int wide)
     w->exstyle = exstyle;
     w->cls_style = c->style;
     w->has_bg = c->has_bg;
-    w->bg = c->has_bg ? c->bg : g_syscolor[5];
+    w->bg = c->has_bg ? c->bg : g_syscolor[COLOR_WINDOW];
     w->sb[0].max = 100;
     w->sb[1].max = 100;
     kstrlcpy(w->class_name, c->name, sizeof w->class_name);
@@ -822,27 +822,27 @@ u64 create_window(u64 *a, int wide)
     int alive = 1, ok = 1;
     if (!IS_BUILTIN_PROC(proc)) {
         /* WM_NCCREATE and WM_CREATE get a CREATESTRUCT on the user stack. */
-        u64 old_rsp = g_thread->user_rsp, cs = (old_rsp - 128 - 80) & ~15ull;
+        u64 old_rsp = g_thread->user_rsp, cs = (old_rsp - 128 - sizeof(WinCreateStruct)) & ~15ull;
         ok = 0;
         if (IS_WOW64) {
-            if (uok(cs, 48, 1)) {
-                u32 *d = (u32 *)cs;
-                d[0] = (u32)a[11];          /* lpCreateParams */
-                d[1] = (u32)a[10];          /* hInstance      */
-                d[2] = (u32)a[9];           /* hMenu          */
-                d[3] = (u32)a[8];           /* hwndParent     */
+            if (uok(cs, sizeof(WinCreateStruct32), 1)) {
+                WinCreateStruct32 *d = (WinCreateStruct32 *)cs;
+                d->create_params = (u32)a[11];
+                d->instance      = (u32)a[10];
+                d->menu          = (u32)a[9];
+                d->parent        = (u32)a[8];
                 if (is_child) {
-                    d[4] = (u32)ch; d[5] = (u32)cw; d[6] = (u32)y; d[7] = (u32)x;
+                    d->cy = ch; d->cx = cw; d->y = y; d->x = x;
                 } else {
-                    d[4] = (u32)(w->wm->r.y1 - w->wm->r.y0);
-                    d[5] = (u32)(w->wm->r.x1 - w->wm->r.x0);
-                    d[6] = (u32)w->wm->r.y0;
-                    d[7] = (u32)w->wm->r.x0;
+                    d->cy = w->wm->r.y1 - w->wm->r.y0;
+                    d->cx = w->wm->r.x1 - w->wm->r.x0;
+                    d->y  = w->wm->r.y0;
+                    d->x  = w->wm->r.x0;
                 }
-                d[8]  = style;
-                d[9]  = (u32)a[2];          /* lpszName       */
-                d[10] = (u32)a[1];          /* lpszClass      */
-                d[11] = exstyle;
+                d->style      = (i32)style;
+                d->name       = (u32)a[2];
+                d->class_name = (u32)a[1];
+                d->ex_style   = exstyle;
                 g_thread->user_rsp = cs;
                 ok = (u32)call_user(proc, h, WM_NCCREATE, 0, (u32)cs) != 0;
                 alive = w->used && w->serial == serial;
@@ -854,7 +854,7 @@ u64 create_window(u64 *a, int wide)
                 }
                 g_thread->user_rsp = old_rsp;
             }
-        } else if (uok(cs, 80, 1)) {
+        } else if (uok(cs, sizeof(WinCreateStruct), 1)) {
             u64 *q = (u64 *)cs;
             i32 *d = (i32 *)cs;
             q[0] = a[11];                   /* lpCreateParams, hInstance, hMenu, hwndParent */
@@ -1026,7 +1026,7 @@ u64 SetWindowPos(u64 *a)
         w->pos_dirty = 0;
         win_send_pos_changed(w, 0, 1);
     }
-    if (!(f & SWP_NOZORDER) && !w->is_child && (a[1] == 0 || a[1] == (u64)(i64)-1) && w->wm) wm_raise(w->wm); /* HWND_TOP/HWND_TOPMOST */
+    if (!(f & SWP_NOZORDER) && !w->is_child && (a[1] == HWND_TOP || a[1] == (u64)(i64)HWND_TOPMOST) && w->wm) wm_raise(w->wm);
     if (f & SWP_HIDEWINDOW) {
         if (w->is_child) { u64 b[2] = { a[0], SW_HIDE }; ShowWindow(b); }
         else if (w->wm) wm_show(w->wm, 0);
@@ -1148,9 +1148,9 @@ static u64 window_long(u64 *a, int set)
     if (!w) return 0;
     if (idx >= 0) {
         if (w->is_dlg) {
-            if (idx == 0)  { old = w->dlg_msgresult; if (set) w->dlg_msgresult = v; return old; }
-            if (idx == 8)  { old = w->dlg_proc;      if (set) w->dlg_proc = v;      return old; }
-            if (idx == 16) { old = w->dlg_user;      if (set) w->dlg_user = v;      return old; }
+            if (idx == DWLP_MSGRESULT)  { old = w->dlg_msgresult; if (set) w->dlg_msgresult = v; return old; }
+            if (idx == DWLP_DLGPROC)    { old = w->dlg_proc;      if (set) w->dlg_proc = v;      return old; }
+            if (idx == (i32)DWLP_USER)  { old = w->dlg_user;      if (set) w->dlg_user = v;      return old; }
         }
         if ((idx & 7) == 0 && idx < 32) {
             old = w->wnd_extra[idx / 8];
@@ -1160,10 +1160,10 @@ static u64 window_long(u64 *a, int set)
         return fail(ERROR_INVALID_INDEX);
     }
     switch (idx) {
-    case -21: old = w->userdata; if (set) w->userdata = v; break;
-    case -4:  old = w->wndproc;  if (set) w->wndproc = v; break;
-    case -6:  old = w->hinst ? w->hinst : g_mods[0].base; break; /* GWLP_HINSTANCE */
-    case -8:                                /* GWLP_HWNDPARENT */
+    case GWLP_USERDATA:   old = w->userdata; if (set) w->userdata = v; break;
+    case GWLP_WNDPROC:    old = w->wndproc;  if (set) w->wndproc = v; break;
+    case GWLP_HINSTANCE:  old = w->hinst ? w->hinst : g_mods[0].base; break;
+    case GWLP_HWNDPARENT:
         old = w->parent;
         if (set) {
             if (v == HWND_DESKTOP_WIN) v = 0;
@@ -1179,8 +1179,8 @@ static u64 window_long(u64 *a, int set)
             }
         }
         break;
-    case -12: old = w->ctrl_id;  if (set) w->ctrl_id = v; break; /* GWLP_ID */
-    case -16:
+    case GWLP_ID: old = w->ctrl_id;  if (set) w->ctrl_id = v; break;
+    case GWL_STYLE:
         if (!w->is_child && w->wm) {
             u32 cur = w->style & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE);
             if (w->wm->visible)   cur |= WS_VISIBLE;
@@ -1191,7 +1191,7 @@ static u64 window_long(u64 *a, int set)
         old = w->style;
         if (set) { w->style = (u32)v; w->disabled = (w->style & WS_DISABLED) != 0; }
         break;
-    case -20:
+    case GWL_EXSTYLE:
         old = w->exstyle;
         if (set) {
             u32 prev_ex = w->exstyle;
@@ -1268,13 +1268,13 @@ u64 GetWindowPlacement(u64 *a)
 {
     Win *w = win_live(a[0]);
     if (!w) return 0;
-    if (!uok(a[1], 44, 1)) return fail(ERROR_NOACCESS);
-    u8 wp[44];
+    if (!uok(a[1], sizeof(WinWindowPlacement), 1)) return fail(ERROR_NOACCESS);
+    u8 wp[sizeof(WinWindowPlacement)];
     memset(wp, 0, sizeof wp);
-    *(u32 *)(wp + 0) = 44;
-    *(u32 *)(wp + 8) = (w->wm && w->wm->minimized) ? 2u : (w->wm && w->wm->maximized) ? 3u : 1u;
+    *(u32 *)(wp + 0) = (u32)sizeof(WinWindowPlacement);
+    *(u32 *)(wp + 8) = (w->wm && w->wm->minimized) ? SW_SHOWMINIMIZED : (w->wm && w->wm->maximized) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
     Rect r = w->wm ? (w->wm->maximized ? w->wm->restore : w->wm->r) : w->child_rc;
-    memcpy(wp + 28, &r, 16);
+    memcpy(wp + WIN_OFF(WinWindowPlacement, normal_pos), &r, sizeof(WinRect));
     memcpy((void *)a[1], wp, sizeof wp);
     return 1;
 }
@@ -1283,12 +1283,12 @@ u64 SetWindowPlacement(u64 *a)
 {
     Win *w = win_live(a[0]);
     if (!w) return 0;
-    if (!uok(a[1], 44, 0)) return fail(ERROR_NOACCESS);
-    u8 wp[44];
+    if (!uok(a[1], sizeof(WinWindowPlacement), 0)) return fail(ERROR_NOACCESS);
+    u8 wp[sizeof(WinWindowPlacement)];
     memcpy(wp, (const void *)a[1], sizeof wp);
     u32 show = *(const u32 *)(wp + 8);
     Rect r;
-    memcpy(&r, wp + 28, 16);
+    memcpy(&r, wp + WIN_OFF(WinWindowPlacement, normal_pos), sizeof(WinRect));
     if (!w->is_child && w->wm) {
         if (show == SW_SHOWMAXIMIZED) {
             if (r.x1 > r.x0 && r.y1 > r.y0) w->wm->restore = r;
@@ -1389,7 +1389,7 @@ u64 SetWindowDisplayAffinity(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLE
 
 u64 IsProcessDPIAware(u64 *a)        { (void)a; return 1; }
 
-u64 GetDpiForWindow(u64 *a)          { (void)a; return 96; }
+u64 GetDpiForWindow(u64 *a)          { (void)a; return USER_DEFAULT_SCREEN_DPI; }
 
 u64 GetSystemMetricsForDpi(u64 *a)   { return GetSystemMetrics(a); }
 
@@ -1484,7 +1484,7 @@ char vk_to_ascii_us(u32 vk, int shift)
     case 0x6E: return '.';
     case 0x6F: return '/';
     }
-    if (vk >= 0x60 && vk <= 0x69) return (char)('0' + (vk - 0x60));
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return (char)('0' + (vk - VK_NUMPAD0));
     return 0;
 }
 
@@ -1493,10 +1493,10 @@ u64 ToUnicodeEx(u64 *a)
     u32 vk = (u32)a[0];
     i32 cap = (i32)a[4];
     if (cap <= 0 || !uok(a[3], (u64)cap * 2, 1)) return 0;
-    int shift = g_keydown[0x10] != 0;
+    int shift = g_keydown[VK_SHIFT] != 0;
     if (a[2] && uok(a[2], 256, 0)) {
         const u8 *ks = (const u8 *)a[2];
-        shift = ((ks[0x10] | ks[0xA0] | ks[0xA1]) & 0x80) != 0;
+        shift = ((ks[VK_SHIFT] | ks[VK_LSHIFT] | ks[VK_RSHIFT]) & 0x80) != 0;
     }
     char ch = vk_to_ascii_us(vk, shift);
     if (!ch) return 0;
@@ -1542,10 +1542,10 @@ u64 MonitorFromRect(u64 *a)          { (void)a; return H_MONITOR; }
 
 static u64 get_monitor_info(u64 *a, int wide)
 {
-    if (!uok(a[1], 40, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], sizeof(WinMonitorInfo), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[1];
-    if (cb < 40 || !uok(a[1], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
-    u8 mi[104];
+    if (cb < (u32)sizeof(WinMonitorInfo) || !uok(a[1], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
+    u8 mi[sizeof(WinMonitorInfoExW)];
     u32 n = cb > sizeof mi ? (u32)sizeof mi : cb;
     memset(mi, 0, sizeof mi);
     *(u32 *)(mi + 0) = cb;
@@ -1553,12 +1553,12 @@ static u64 get_monitor_info(u64 *a, int wide)
     Rect wr = rect(0, 0, g_scr_w, g_scr_h > PANEL_H ? g_scr_h - PANEL_H : g_scr_h);
     memcpy(mi + 4, &mr, 16);
     memcpy(mi + 20, &wr, 16);
-    *(u32 *)(mi + 36) = 1;                  /* MONITORINFOF_PRIMARY */
+    *(u32 *)(mi + 36) = MONITORINFOF_PRIMARY;
     static const char dev[] = "\\\\.\\DISPLAY1";
-    if (cb >= (wide ? 104u : 72u)) {
+    if (cb >= (wide ? (u32)sizeof(WinMonitorInfoExW) : (u32)sizeof(WinMonitorInfoExA))) {
         for (u32 i = 0; dev[i]; i++) {
-            if (wide) *(u16 *)(mi + 40 + 2 * i) = (u8)dev[i];
-            else mi[40 + i] = (u8)dev[i];
+            if (wide) *(u16 *)(mi + (u32)WIN_OFF(WinMonitorInfoExW, device) + 2 * i) = (u8)dev[i];
+            else mi[(u32)WIN_OFF(WinMonitorInfoExA, device) + i] = (u8)dev[i];
         }
     }
     memcpy((void *)a[1], mi, n);
@@ -1586,17 +1586,17 @@ u64 EnumDisplaySettingsExW(u64 *a)
     u32 mode = (u32)a[1];
     const GpuDisplayOps *disp = gpudev_display();
     u32 hz = disp->hz();
-    if (mode != 0xFFFFFFFFu && mode != 0xFFFFFFFEu) {
+    if (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS) {
         u32 rates[16];
         int nr = disp->get_rates(rates, 16);
         if (nr <= 0 || mode >= (u32)nr) return 0;
         hz = rates[mode];
     }
-    if (!uok(a[2], 220, 1)) return fail(ERROR_NOACCESS);
-    u8 dm[220];
+    if (!uok(a[2], sizeof(WinDevModeW), 1)) return fail(ERROR_NOACCESS);
+    u8 dm[sizeof(WinDevModeW)];
     memset(dm, 0, sizeof dm);
-    *(u16 *)(dm + 68)  = 220;               /* dmSize */
-    *(u32 *)(dm + 72)  = 0x005C0000u;       /* DM_BITSPERPEL|PELSWIDTH|PELSHEIGHT|DISPLAYFREQUENCY */
+    *(u16 *)(dm + WIN_OFF(WinDevModeW, size)) = (u16)sizeof(WinDevModeW); /* dmSize */
+    *(u32 *)(dm + 72)  = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     *(u32 *)(dm + 168) = 32;                /* dmBitsPerPel */
     *(u32 *)(dm + 172) = (u32)g_scr_w;      /* dmPelsWidth */
     *(u32 *)(dm + 176) = (u32)g_scr_h;      /* dmPelsHeight */
@@ -1605,7 +1605,7 @@ u64 EnumDisplaySettingsExW(u64 *a)
     return 1;
 }
 
-u64 ChangeDisplaySettingsExW(u64 *a) { (void)a; return 0; } /* DISP_CHANGE_SUCCESSFUL */
+u64 ChangeDisplaySettingsExW(u64 *a) { (void)a; return DISP_CHANGE_SUCCESSFUL; }
 
 void win32_broadcast_display_change(u32 w, u32 h)
 {
@@ -1622,12 +1622,12 @@ void win32_broadcast_display_change(u32 w, u32 h)
 void fill_logfontw(u8 *lf, i32 height, i32 weight)
 {
     static const char face[] = "Consolas";
-    memset(lf, 0, 92);
+    memset(lf, 0, sizeof(WinLogFontW));
     *(i32 *)(lf + 0)  = height;             /* lfHeight */
     *(i32 *)(lf + 16) = weight;             /* lfWeight */
-    lf[23] = 1;                             /* lfCharSet = DEFAULT_CHARSET */
-    lf[27] = 0x31;                          /* FIXED_PITCH | FF_MODERN */
-    for (int i = 0; face[i]; i++) *(u16 *)(lf + 28 + 2 * i) = (u8)face[i];
+    lf[WIN_OFF(WinLogFontW, char_set)] = DEFAULT_CHARSET;
+    lf[WIN_OFF(WinLogFontW, pitch_and_family)] = FIXED_PITCH | FF_MODERN;
+    for (int i = 0; face[i]; i++) *(u16 *)(lf + WIN_OFF(WinLogFontW, face_name) + 2 * i) = (u8)face[i];
 }
 
 static u64 sys_params_info(u64 *a)
@@ -1648,14 +1648,16 @@ static u64 sys_params_info(u64 *a)
         return 1;
     }
     if (action == SPI_GETICONTITLELOGFONT) {
-        if (!uok(a[2], 92, 1)) return fail(ERROR_NOACCESS);
-        fill_logfontw((u8 *)a[2], -14, 400);
+        if (!uok(a[2], sizeof(WinLogFontW), 1)) return fail(ERROR_NOACCESS);
+        fill_logfontw((u8 *)a[2], -14, FW_NORMAL);
         return 1;
     }
     if (action == SPI_GETNONCLIENTMETRICS) { /* 500 or 504 bytes */
-        if (!uok(a[2], 500, 1)) return fail(ERROR_NOACCESS);
+        if (!uok(a[2], WIN_OFF(WinNonClientMetricsW, padded_border_width), 1)) return fail(ERROR_NOACCESS);
         u32 cb = *(const u32 *)a[2];
-        if (cb < 500 || cb > 504 || !uok(a[2], cb, 1)) cb = 500;
+        if (cb < (u32)WIN_OFF(WinNonClientMetricsW, padded_border_width) ||
+            cb > (u32)sizeof(WinNonClientMetricsW) || !uok(a[2], cb, 1))
+            cb = (u32)WIN_OFF(WinNonClientMetricsW, padded_border_width);
         u8 *m = (u8 *)a[2];
         memset(m, 0, cb);
         *(u32 *)(m + 0)  = cb;
@@ -1664,15 +1666,15 @@ static u64 sys_params_info(u64 *a)
         *(i32 *)(m + 12) = 16;              /* iScrollHeight */
         *(i32 *)(m + 16) = 24;              /* iCaptionWidth */
         *(i32 *)(m + 20) = 24;              /* iCaptionHeight */
-        fill_logfontw(m + 24, -14, 700);    /* lfCaptionFont */
+        fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, caption_font), -14, FW_BOLD);
         *(i32 *)(m + 116) = 20;             /* iSmCaptionWidth */
         *(i32 *)(m + 120) = 20;             /* iSmCaptionHeight */
-        fill_logfontw(m + 124, -14, 400);   /* lfSmCaptionFont */
+        fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, sm_caption_font), -14, FW_NORMAL);
         *(i32 *)(m + 216) = 20;             /* iMenuWidth */
         *(i32 *)(m + 220) = 20;             /* iMenuHeight */
-        fill_logfontw(m + 224, -14, 400);   /* lfMenuFont */
-        fill_logfontw(m + 316, -14, 400);   /* lfStatusFont */
-        fill_logfontw(m + 408, -14, 400);   /* lfMessageFont */
+        fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, menu_font), -14, FW_NORMAL);
+        fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, status_font), -14, FW_NORMAL);
+        fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, message_font), -14, FW_NORMAL);
         return 1;
     }
     return 0;
@@ -1709,7 +1711,7 @@ u64 MsgWaitForMultipleObjectsEx(u64 *a)
     if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) return n;
     if (!ms) return WAIT_TIMEOUT;
     u64 tick_us = 1000000ull / HZ;
-    u64 end_us = (ms == 0xFFFFFFFFu) ? ~0ull : (time_us() + (u64)ms * 1000ull);
+    u64 end_us = (ms == INFINITE) ? ~0ull : (time_us() + (u64)ms * 1000ull);
     for (;;) {
         if (n > 0) {
             u64 wr = sync_poll_any(hs, n);

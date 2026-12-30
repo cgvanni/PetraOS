@@ -71,11 +71,32 @@
 
 #define SATA_SIG_ATA    0x00000101u
 
-/* ATA commands */
+/* AHCI command list / table / BOHC constants */
+#define AHCI_CMD_SZ         32
+#define AHCI_CMD_TBL_HDR_SZ 0x80
+#define AHCI_CMD_WRITE      (1u << 6)
+#define AHCI_IRQ_ON_SG      (1u << 31)
+#define HOST_CAP2_BOH       1u
+
+/* ATA commands, status/device bits, and IDENTIFY word offsets */
 #define ATA_CMD_READ_DMA_EX  0x25u
 #define ATA_CMD_WRITE_DMA_EX 0x35u
 #define ATA_CMD_FLUSH_EX     0xEAu
 #define ATA_CMD_IDENTIFY     0xECu
+#define ATA_LBA              0x40u
+#define ATA_ERR              0x01u
+#define ATA_SECT_SIZE        512
+#define ATA_ID_PROD          27
+#define ATA_ID_PROD_LEN      40
+#define ATA_ID_LBA_CAPACITY  60
+#define ATA_ID_COMMAND_SET_2 83
+#define ATA_ID_LBA_CAPACITY_2 100
+#define ATA_ID_SECTOR_SIZE   106
+#define ATA_ID_LOGICAL_SECTOR_SIZE 117
+
+/* PCI storage class codes */
+#define PCI_CLASS_STORAGE_SATA      0x0106
+#define PCI_CLASS_STORAGE_SATA_AHCI 0x010601
 
 typedef struct AhciCtrl {
     volatile u8 *abar;
@@ -297,7 +318,7 @@ static void port_recover(AhciDisk *d)
    physical address of that part of the buffer. 0 if a page is not mapped. */
 static int build_prdt(AhciDisk *d, const u8 *buf, u32 bytes, u32 *nent)
 {
-    u32 *prdt = (u32 *)(d->ctbl + 0x80), n = 0;
+    u32 *prdt = (u32 *)(d->ctbl + AHCI_CMD_TBL_HDR_SZ), n = 0;
     while (bytes) {
         u64 pa = disk_dma_addr(buf);
         u32 k = PAGE_SIZE - (u32)((u64)buf & (PAGE_SIZE - 1));
@@ -311,7 +332,7 @@ static int build_prdt(AhciDisk *d, const u8 *buf, u32 bytes, u32 *nent)
         buf += k;
         bytes -= k;
     }
-    if (n) prdt[(n - 1) * 4 + 3] |= 1u << 31;       /* I: interrupt on the last one */
+    if (n) prdt[(n - 1) * 4 + 3] |= AHCI_IRQ_ON_SG; /* I: interrupt on the last one */
     *nent = n;
     return 1;
 }
@@ -351,14 +372,14 @@ static int ahci_cmd(AhciDisk *d, u8 ata_cmd, u64 lba, u16 sectors, int write, co
         d->irq_is = 0;
 
         u32 nent = 0;
-        memset(d->ctbl, 0, 0x80);
+        memset(d->ctbl, 0, AHCI_CMD_TBL_HDR_SZ);
         if (bytes && !build_prdt(d, (const u8 *)dma_buf, bytes, &nent)) return 0;
 
         /* Command Header 0 (32 bytes at clb + 0) */
         u32 *hdr = (u32 *)d->clb;
-        memset(hdr, 0, 32);
+        memset(hdr, 0, AHCI_CMD_SZ);
         u32 flags = 5u;                                 /* CFL = 5 dwords (20-byte H2D FIS) */
-        if (write) flags |= (1u << 6);                  /* W = write */
+        if (write) flags |= AHCI_CMD_WRITE;             /* W = write */
         hdr[0] = flags | (nent << 16);                  /* PRDTL */
         hdr[1] = 0;                                     /* PRDBC */
         hdr[2] = (u32)(u64)d->ctbl;
@@ -372,7 +393,7 @@ static int ahci_cmd(AhciDisk *d, u8 ata_cmd, u64 lba, u16 sectors, int write, co
         fis[4] = (u8)(lba & 0xFF);
         fis[5] = (u8)((lba >> 8) & 0xFF);
         fis[6] = (u8)((lba >> 16) & 0xFF);
-        fis[7] = (ata_cmd == ATA_CMD_IDENTIFY || ata_cmd == ATA_CMD_FLUSH_EX) ? 0x00u : 0x40u; /* LBA mode */
+        fis[7] = (ata_cmd == ATA_CMD_IDENTIFY || ata_cmd == ATA_CMD_FLUSH_EX) ? 0x00u : ATA_LBA; /* LBA mode */
         fis[8] = (u8)((lba >> 24) & 0xFF);
         fis[9] = (u8)((lba >> 32) & 0xFF);
         fis[10] = (u8)((lba >> 40) & 0xFF);
@@ -394,7 +415,7 @@ static int ahci_cmd(AhciDisk *d, u8 ata_cmd, u64 lba, u16 sectors, int write, co
             }
             if (!(ci & 1u)) {
                 u32 tfd = rd32(pr, PX_TFD);
-                if (tfd & 0x01u) {                      /* ERR bit set */
+                if (tfd & ATA_ERR) {                    /* ERR bit set */
                     port_recover(d);
                     return 0;
                 }
@@ -482,7 +503,7 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
     c->vector = -1;
 
     /* BIOS/OS handoff (BOHC) if supported by CAP2.BOH */
-    if (rd32(abar, HBA_CAP2) & 1u) {
+    if (rd32(abar, HBA_CAP2) & HOST_CAP2_BOH) {
         wr32(abar, HBA_BOHC, rd32(abar, HBA_BOHC) | 2u);    /* OOS = 1 */
         u64 end = g_ticks + HZ;
         while ((rd32(abar, HBA_BOHC) & 1u) && g_ticks <= end)
@@ -611,8 +632,8 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
         d->clb = clb;
         d->ctbl = ctbl;
 
-        memset(s_bounce, 0, 512);
-        if (!ahci_cmd(d, ATA_CMD_IDENTIFY, 0, 1, 0, s_bounce, 512)) {
+        memset(s_bounce, 0, ATA_SECT_SIZE);
+        if (!ahci_cmd(d, ATA_CMD_IDENTIFY, 0, 1, 0, s_bounce, ATA_SECT_SIZE)) {
             if (port_stop(pr)) {
                 page_free(clb);
                 page_free(ctbl);
@@ -622,7 +643,7 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
         const u16 *id = (const u16 *)s_bounce;
         /* Model name: words 27..46, big-endian pairs of ASCII chars. */
         int n = 0;
-        for (int w = 27; w <= 46; w++) {
+        for (int w = ATA_ID_PROD; w <= ATA_ID_PROD + ATA_ID_PROD_LEN / 2 - 1; w++) {
             u8 hi = (u8)(id[w] >> 8), lo = (u8)(id[w] & 0xFF);
             d->dev.model[n++] = (char)(hi >= 32 && hi < 127 ? hi : ' ');
             d->dev.model[n++] = (char)(lo >= 32 && lo < 127 ? lo : ' ');
@@ -631,12 +652,13 @@ static void ahci_probe_ctrl(const PciDev *pci, AhciCtrl *c)
         d->dev.model[n] = 0;
         if (!d->dev.model[0]) kstrlcpy(d->dev.model, "SATA Disk", sizeof d->dev.model);
 
-        u64 nsec = (id[83] & (1u << 10))
-            ? ((u64)id[100] | ((u64)id[101] << 16) | ((u64)id[102] << 32) | ((u64)id[103] << 48))
-            : ((u64)id[60]  | ((u64)id[61]  << 16));
-        u32 bs = 512;
-        if ((id[106] & 0xC000u) == 0x4000u && (id[106] & (1u << 12))) {
-            u32 wsec = (u32)id[117] | ((u32)id[118] << 16);
+        u64 nsec = (id[ATA_ID_COMMAND_SET_2] & (1u << 10))
+            ? ((u64)id[ATA_ID_LBA_CAPACITY_2] | ((u64)id[ATA_ID_LBA_CAPACITY_2 + 1] << 16) |
+               ((u64)id[ATA_ID_LBA_CAPACITY_2 + 2] << 32) | ((u64)id[ATA_ID_LBA_CAPACITY_2 + 3] << 48))
+            : ((u64)id[ATA_ID_LBA_CAPACITY] | ((u64)id[ATA_ID_LBA_CAPACITY + 1] << 16));
+        u32 bs = ATA_SECT_SIZE;
+        if ((id[ATA_ID_SECTOR_SIZE] & 0xC000u) == 0x4000u && (id[ATA_ID_SECTOR_SIZE] & (1u << 12))) {
+            u32 wsec = (u32)id[ATA_ID_LOGICAL_SECTOR_SIZE] | ((u32)id[ATA_ID_LOGICAL_SECTOR_SIZE + 1] << 16);
             if (wsec * 2u == 4096u) bs = 4096u;
         }
         if (nsec == 0) {
@@ -688,8 +710,9 @@ int ahci_init_all(void)
         if (!s_bounce) return 0;
     }
     int nctrl = 0;
-    for (int idx = 0; nctrl < AHCI_MAX_CTRL && pci_find_class(0x01, 0x06, idx, &pci); idx++) {
-        if (pci.prog_if != 0x01) continue;          /* AHCI 1.0 */
+    for (int idx = 0; nctrl < AHCI_MAX_CTRL &&
+         pci_find_class(PCI_CLASS_STORAGE_SATA >> 8, PCI_CLASS_STORAGE_SATA & 0xFF, idx, &pci); idx++) {
+        if (pci.prog_if != (PCI_CLASS_STORAGE_SATA_AHCI & 0xFF)) continue; /* AHCI 1.0 */
         ahci_probe_ctrl(&pci, &s_ctrls[nctrl]);
         nctrl++;
     }

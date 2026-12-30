@@ -236,7 +236,7 @@ EXCEPTION_DISPOSITION __cdecl __C_specific_handler(
             const VCR_SCOPE_RECORD *r = &table->ScopeRecord[i];
             if (pc >= r->BeginAddress && pc < r->EndAddress && r->JumpTarget != 0) {
                 LONG res;
-                if (r->HandlerAddress == 1) {
+                if (r->HandlerAddress == EXCEPTION_EXECUTE_HANDLER) {
                     res = EXCEPTION_EXECUTE_HANDLER;
                 } else {
                     VCR_SEH_FILTER flt = (VCR_SEH_FILTER)(base + r->HandlerAddress);

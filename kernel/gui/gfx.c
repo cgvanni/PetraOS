@@ -404,7 +404,7 @@ u32 gfx_utf8_next(const char *s, i32 n, i32 *pos)
             u8 b1 = (u8)s[i + 1], b2 = (u8)s[i + 2];
             if ((b1 & 0xC0u) == 0x80u && (b2 & 0xC0u) == 0x80u) {
                 u32 cp = ((u32)(b0 & 0x0Fu) << 12) | ((u32)(b1 & 0x3Fu) << 6) | (u32)(b2 & 0x3Fu);
-                if (cp >= 0x800u && (cp < 0xD800u || cp > 0xDFFFu)) {
+                if (cp >= 0x800u && (cp < HIGH_SURROGATE_START || cp > LOW_SURROGATE_END)) {
                     *pos = i + 3;
                     return cp;
                 }

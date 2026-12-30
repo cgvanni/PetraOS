@@ -21,6 +21,21 @@
 /* ------------------------------------------------------------ serial */
 
 #define COM1 0x3F8
+#define UART_FCR               2
+#define UART_LCR               3
+#define UART_MCR               4
+#define UART_LSR               5
+#define UART_FCR_ENABLE_FIFO   0x01
+#define UART_FCR_CLEAR_RCVR    0x02
+#define UART_FCR_CLEAR_XMIT    0x04
+#define UART_FCR_R_TRIG_11     0xC0
+#define UART_LCR_WLEN8         0x03
+#define UART_LCR_DLAB          0x80
+#define UART_MCR_DTR           0x01
+#define UART_MCR_RTS           0x02
+#define UART_MCR_LOOP          0x10
+#define UART_LSR_DR            0x01
+#define UART_LSR_THRE          0x20
 #define SER_TX_SZ   16384           /* power of two */
 #define SER_TX_MASK (SER_TX_SZ - 1)
 
@@ -32,25 +47,26 @@ static u32  s_tx_head, s_tx_tail;
 void serial_init(void)
 {
     __outbyte(COM1 + 1, 0x00);      /* IER: no interrupts */
-    __outbyte(COM1 + 3, 0x80);      /* LCR: DLAB on */
+    __outbyte(COM1 + UART_LCR, UART_LCR_DLAB); /* LCR: DLAB on */
     __outbyte(COM1 + 0, 0x01);      /* divisor 1 = 115200 baud */
     __outbyte(COM1 + 1, 0x00);
-    __outbyte(COM1 + 3, 0x03);      /* LCR: 8N1, DLAB off */
-    __outbyte(COM1 + 2, 0xC7);      /* FCR: FIFOs on and cleared, 14-byte trigger */
+    __outbyte(COM1 + UART_LCR, UART_LCR_WLEN8); /* LCR: 8N1, DLAB off */
+    __outbyte(COM1 + UART_FCR,
+              UART_FCR_ENABLE_FIFO | UART_FCR_CLEAR_RCVR | UART_FCR_CLEAR_XMIT | UART_FCR_R_TRIG_11);
 
     /* Loopback self-test: an absent port reads 0xFF and fails it. */
-    __outbyte(COM1 + 4, 0x10);      /* MCR: loopback */
+    __outbyte(COM1 + UART_MCR, UART_MCR_LOOP); /* MCR: loopback */
     __outbyte(COM1 + 0, 0xAE);
-    for (int i = 0; i < 100000 && !(__inbyte(COM1 + 5) & 1); i++) { }
+    for (int i = 0; i < 100000 && !(__inbyte(COM1 + UART_LSR) & UART_LSR_DR); i++) { }
     if (__inbyte(COM1 + 0) != 0xAE) return;
-    __outbyte(COM1 + 4, 0x03);      /* MCR: DTR + RTS, OUT2 off (no IRQ) */
+    __outbyte(COM1 + UART_MCR, UART_MCR_DTR | UART_MCR_RTS); /* MCR: DTR + RTS, OUT2 off (no IRQ) */
     s_serial_ok = 1;
 }
 
 /* Write up to one 16-byte FIFO burst when THR is empty. Returns bytes sent. */
 static int serial_fifo_burst(void)
 {
-    if (!(__inbyte(COM1 + 5) & 0x20)) return 0;
+    if (!(__inbyte(COM1 + UART_LSR) & UART_LSR_THRE)) return 0;
     int n = 0;
     while (s_tx_tail != s_tx_head && n < 16) {
         __outbyte(COM1, (u8)s_tx_buf[s_tx_tail++ & SER_TX_MASK]);
@@ -65,7 +81,7 @@ static int serial_sync_drain(int max_bursts)
     int bursts = 0;
     while (s_tx_tail != s_tx_head && (max_bursts <= 0 || bursts < max_bursts)) {
         int i;
-        for (i = 0; !(__inbyte(COM1 + 5) & 0x20); i++) {
+        for (i = 0; !(__inbyte(COM1 + UART_LSR) & UART_LSR_THRE); i++) {
             if (i == 100000) {
                 s_serial_ok = 0;
                 return 0;
@@ -89,7 +105,7 @@ void serial_putc(char c)
     if (!s_serial_ok) return;
     if (s_serial_panic || g_ticks == 0) {
         if (!serial_sync_drain(0)) return;
-        for (int i = 0; !(__inbyte(COM1 + 5) & 0x20); i++) {
+        for (int i = 0; !(__inbyte(COM1 + UART_LSR) & UART_LSR_THRE); i++) {
             if (i == 100000) {
                 s_serial_ok = 0;
                 return;
@@ -124,7 +140,7 @@ static void serial_putc_noblock(char c)
 
 int serial_getc(void)
 {
-    if (!s_serial_ok || !(__inbyte(COM1 + 5) & 1)) return -1;
+    if (!s_serial_ok || !(__inbyte(COM1 + UART_LSR) & UART_LSR_DR)) return -1;
     return __inbyte(COM1);
 }
 
@@ -211,7 +227,7 @@ static i32 con_utf8_encode(u32 cp, char out[4])
         out[1] = (char)(0x80u | (cp & 0x3Fu));
         return 2;
     }
-    if (cp > 0xFFFFu || (cp >= 0xD800u && cp <= 0xDFFFu)) cp = 0xFFFDu;
+    if (cp > 0xFFFFu || (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END)) cp = 0xFFFDu;
     out[0] = (char)(0xE0u | (cp >> 12));
     out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
     out[2] = (char)(0x80u | (cp & 0x3Fu));
@@ -404,22 +420,22 @@ static void vt_dispatch_csi(Console *c, char cmd, int np)
                 c->vt_bold = 0;
             } else if (p == 1) {
                 c->vt_bold = 1;
-                c->attr |= 0x08;
+                c->attr |= FOREGROUND_INTENSITY;
             } else if (p == 22) {
                 c->vt_bold = 0;
-                c->attr &= (u8)~0x08;
+                c->attr &= (u8)~FOREGROUND_INTENSITY;
             } else if (p == 7) {
                 c->attr = (u8)(((c->attr & 0x0F) << 4) | ((c->attr >> 4) & 0x0F));
             } else if (p >= 30 && p <= 37) {
-                c->attr = (u8)((c->attr & 0xF0) | k_ansi_to_win[p - 30] | (c->vt_bold ? 0x08 : 0));
+                c->attr = (u8)((c->attr & 0xF0) | k_ansi_to_win[p - 30] | (c->vt_bold ? FOREGROUND_INTENSITY : 0));
             } else if (p >= 90 && p <= 97) {
-                c->attr = (u8)((c->attr & 0xF0) | k_ansi_to_win[p - 90] | 0x08);
+                c->attr = (u8)((c->attr & 0xF0) | k_ansi_to_win[p - 90] | FOREGROUND_INTENSITY);
             } else if (p >= 40 && p <= 47) {
                 c->attr = (u8)((c->attr & 0x0F) | (k_ansi_to_win[p - 40] << 4));
             } else if (p >= 100 && p <= 107) {
-                c->attr = (u8)((c->attr & 0x0F) | ((k_ansi_to_win[p - 100] | 0x08) << 4));
+                c->attr = (u8)((c->attr & 0x0F) | ((k_ansi_to_win[p - 100] | FOREGROUND_INTENSITY) << 4));
             } else if (p == 39) {
-                c->attr = (u8)((c->attr & 0xF0) | 0x07 | (c->vt_bold ? 0x08 : 0));
+                c->attr = (u8)((c->attr & 0xF0) | 0x07 | (c->vt_bold ? FOREGROUND_INTENSITY : 0));
             } else if (p == 49) {
                 c->attr = (u8)(c->attr & 0x0F);
             } else if ((p == 38 || p == 48) && i + 1 < np) {
@@ -590,7 +606,7 @@ static void put_raw(Console *c, char ch)
                 u32 cp = c->utf8_cp;
                 int ok = 1;
                 if (c->utf8_len == 2 && cp < 0x80u) ok = 0;
-                else if (c->utf8_len == 3 && (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu))) ok = 0;
+                else if (c->utf8_len == 3 && (cp < 0x800u || (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END))) ok = 0;
                 else if (c->utf8_len == 4 && (cp < 0x10000u || cp > 0x10FFFFu)) ok = 0;
                 if (!ok || cp > 0xFFFFu) cp = 0xFFFDu;
                 put_cell(c, cp);

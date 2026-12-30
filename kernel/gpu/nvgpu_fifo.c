@@ -10,14 +10,7 @@
 #define NV_CHAN_GPFIFO_GVA(slot)    (NV_CHAN_PRIV_GVA_BASE + (u64)(slot) * NV_CHAN_PRIV_GVA_STRIDE + 0x00000ull)
 #define NV_CHAN_SEMPUSH_GVA(slot)   (NV_CHAN_PRIV_GVA_BASE + (u64)(slot) * NV_CHAN_PRIV_GVA_STRIDE + 0x10000ull)
 #define NV_CHAN_FENCE_GVA(slot)     (NV_CHAN_PRIV_GVA_BASE + (u64)(slot) * NV_CHAN_PRIV_GVA_STRIDE + 0x20000ull)
-
-/* USERD GPGet / GPPut offsets (AMPERE_CHANNEL_GPFIFO_A / VoltaUserD) */
-#define NV_USERD_GPGET_DW           (0x88u >> 2)
-#define NV_USERD_GPPUT_DW           (0x8Cu >> 2)
-
-/* Channel instance block PDB offset (gp100_vmm_join / NV_RAMIN_PAGE_DIR_BASE) */
-#define NV_INST_PDB_LO_QW           (0x200u >> 3)
-#define NV_INST_PDB_LIMIT_QW        (0x208u >> 3)
+#define NV_SCRUB_CHUNK_BYTES        (64ull << 20) /* 64 MB per DMA fill */
 
 /* GSP-RM 535.113.01 NV_MEMORY_DESC_PARAMS */
 typedef struct NvRmMemDesc {
@@ -77,10 +70,7 @@ typedef struct NvRmCeAllocParams {
     u32 engine_type;
 } NvRmCeAllocParams;
 
-/* NVOS04_FLAGS_* & NV_KERNELCHANNEL_ALLOC_INTERNALFLAGS_* (535.113.01) */
-#define NVOS04_FLAGS_USERD_INDEX_SHIFT      8u
-#define NVOS04_FLAGS_USERD_PAGE_SHIFT       12u
-#define NVOS04_FLAGS_USERD_PAGE_FIXED       (1u << 21)
+/* NV_KERNELCHANNEL_ALLOC_INTERNALFLAGS_* (535.113.01) */
 #define NV_KCHAN_INTFLAGS_USER_NONE         0x14u /* PRIV_USER | ERR_NONE | ECC_NONE */
 
 static u32 nv_alloc_rm_handle(void)
@@ -114,7 +104,7 @@ static void nv_chan_write_gp(NvChannel *ch, u64 gva, u32 dw_count, u32 flags)
     u32 idx = ch->gp_put & NV_GPFIFO_MASK;
     u32 e0  = (u32)(gva & NV_GP_ENTRY0_ADDR_MASK);
     u32 e1  = (u32)((gva >> 32) & NV_GP_ENTRY1_GET_HI_MASK);
-    e1 |= ((dw_count & 0x1FFFFFu) << NV_GP_ENTRY1_LEN_SHIFT);
+    e1 |= ((dw_count & NVC56F_GP_ENTRY1_LENGTH_MASK) << NV_GP_ENTRY1_LEN_SHIFT);
     if (flags & (PETRANV_PUSH_NO_PREFETCH | PETRANV_PUSH_SYNC))
         e1 |= NV_GP_ENTRY1_NO_PREFETCH;
     ch->gpfifo_cpu[idx] = ((u64)e1 << 32) | (u64)e0;
@@ -139,7 +129,7 @@ void nvgpu_build_sem_release_push(u32 *out_dw, u64 sem_gva, u64 fence_val)
 u32 nvgpu_build_dma_copy_push(u32 *out_dw, u64 src_va, u64 dst_va, u32 bytes)
 {
     if (!out_dw || !bytes) return 0;
-    out_dw[0]  = NV_MTHD_INCR(4u, NVC7B5_OFFSET_IN_UPPER, 8u);
+    out_dw[0]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_OFFSET_IN_UPPER, 8u);
     out_dw[1]  = (u32)(src_va >> 32);
     out_dw[2]  = (u32)(src_va & 0xFFFFFFFFull);
     out_dw[3]  = (u32)(dst_va >> 32);
@@ -148,7 +138,7 @@ u32 nvgpu_build_dma_copy_push(u32 *out_dw, u64 src_va, u64 dst_va, u32 bytes)
     out_dw[6]  = bytes;
     out_dw[7]  = bytes;
     out_dw[8]  = 1u;
-    out_dw[9]  = NV_MTHD_INCR(4u, NVC7B5_LAUNCH_DMA, 1u);
+    out_dw[9]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_LAUNCH_DMA, 1u);
     out_dw[10] = NVC7B5_LAUNCH_DMA_LINEAR;
     return 11u;
 }
@@ -158,24 +148,24 @@ u32 nvgpu_build_dma_copy_push(u32 *out_dw, u64 src_va, u64 dst_va, u32 bytes)
  * Returns number of 32-bit dwords written (15 dwords). */
 u32 nvgpu_build_dma_fill_push(u32 *out_dw, u64 dst_va, u64 bytes, u32 fill_val)
 {
-    if (!out_dw || !bytes || (bytes & 0xFFFull) || bytes > (64ull << 20))
+    if (!out_dw || !bytes || (bytes & 0xFFFull) || bytes > NV_SCRUB_CHUNK_BYTES)
         return 0;
     u32 lines  = (u32)(bytes >> 12); /* 4096 B = 1024 x 4-byte components per line */
     u32 launch = NVC7B5_LAUNCH_DMA_FILL_CONST | (lines > 1u ? NVC7B5_LAUNCH_DMA_MULTI_LINE : 0u);
-    out_dw[0]  = NV_MTHD_INCR(4u, 0x0000u, 1u);
+    out_dw[0]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC56F_SET_OBJECT, 1u);
     out_dw[1]  = NV_CLS_DMA_COPY_B;
-    out_dw[2]  = NV_MTHD_INCR(4u, NVC7B5_SET_REMAP_CONST_A, 1u);
+    out_dw[2]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_SET_REMAP_CONST_A, 1u);
     out_dw[3]  = fill_val;
-    out_dw[4]  = NV_MTHD_INCR(4u, NVC7B5_SET_REMAP_COMPONENTS, 1u);
+    out_dw[4]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_SET_REMAP_COMPONENTS, 1u);
     out_dw[5]  = NVC7B5_REMAP_CONST_A_4B;
-    out_dw[6]  = NV_MTHD_INCR(4u, NVC7B5_OFFSET_OUT_UPPER, 6u);
+    out_dw[6]  = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_OFFSET_OUT_UPPER, 6u);
     out_dw[7]  = (u32)(dst_va >> 32);
     out_dw[8]  = (u32)(dst_va & 0xFFFFFFFFull);
     out_dw[9]  = 4096u;             /* PITCH_IN */
     out_dw[10] = 4096u;             /* PITCH_OUT */
     out_dw[11] = 1024u;             /* LINE_LENGTH_IN (1024 x 4 B = 4096 B) */
     out_dw[12] = lines;             /* LINE_COUNT (1..16384) */
-    out_dw[13] = NV_MTHD_INCR(4u, NVC7B5_LAUNCH_DMA, 1u);
+    out_dw[13] = NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_LAUNCH_DMA, 1u);
     out_dw[14] = launch;
     return 15u;
 }
@@ -273,9 +263,12 @@ int nvgpu_chan_create(NvCtx *c, NvChannel *ch, u32 slot, u32 engine_mask)
         goto fail;
 
     /* Bind context's 5-level GA102 GMMU PDB into channel instance block (0x200). */
-    u64 pdb_aper = c->vm.pd3_in_vram ? 0ull : 2ull;
+    u64 pdb_aper = c->vm.pd3_in_vram ? NV_RAMIN_PAGE_DIR_BASE_TARGET_VID_MEM
+                                     : NV_RAMIN_PAGE_DIR_BASE_TARGET_SYS_MEM_COHERENT;
     ch->inst_cpu[NV_INST_PDB_LO_QW]    = (c->vm.pd3.pa & ~0xFFFull) |
-                                          pdb_aper | (1ull << 2) | (1ull << 10) | (1ull << 11);
+                                          pdb_aper | NV_RAMIN_PAGE_DIR_BASE_VOL_TRUE |
+                                          NV_RAMIN_USE_NEW_PT_FORMAT_TRUE |
+                                          NV_RAMIN_BIG_PAGE_SIZE_64KB;
     ch->inst_cpu[NV_INST_PDB_LIMIT_QW] = NV_GMMU_VA_LIMIT - 1ull;
     _mm_sfence();
     if (ch->inst_in_vram) nv_fb_flush();
@@ -318,7 +311,7 @@ int nvgpu_chan_create(NvCtx *c, NvChannel *ch, u32 slot, u32 engine_mask)
 
         params->gp_fifo_offset  = ch->gpfifo_gva;
         params->gp_fifo_entries = NV_GPFIFO_ENTRIES;
-        params->flags           = ((userd_page & 0x1FFu) << NVOS04_FLAGS_USERD_PAGE_SHIFT) |
+        params->flags           = ((userd_page & NVOS04_FLAGS_USERD_PAGE_MASK) << NVOS04_FLAGS_USERD_PAGE_SHIFT) |
                                   NVOS04_FLAGS_USERD_PAGE_FIXED;
         params->internal_flags  = NV_KCHAN_INTFLAGS_USER_NONE;
         params->h_va_space      = c->vm.rm_vaspace_handle;
@@ -326,20 +319,20 @@ int nvgpu_chan_create(NvCtx *c, NvChannel *ch, u32 slot, u32 engine_mask)
         params->cid             = ch->chid;
         params->instance_mem.base          = ch->inst_pa;
         params->instance_mem.size          = PAGE_SIZE;
-        params->instance_mem.address_space = ch->inst_in_vram ? 2u : 1u;
-        params->instance_mem.cache_attrib  = ch->inst_in_vram ? 1u : 0u;
+        params->instance_mem.address_space = ch->inst_in_vram ? ADDR_FBMEM : ADDR_SYSMEM;
+        params->instance_mem.cache_attrib  = ch->inst_in_vram ? NV_MEMORY_UNCACHED : NV_MEMORY_CACHED;
         params->userd_mem.base             = ch->userd_pa;
         params->userd_mem.size             = 0x200u;
-        params->userd_mem.address_space    = ch->inst_in_vram ? 2u : 1u;
-        params->userd_mem.cache_attrib     = ch->inst_in_vram ? 1u : 0u;
+        params->userd_mem.address_space    = ch->inst_in_vram ? ADDR_FBMEM : ADDR_SYSMEM;
+        params->userd_mem.cache_attrib     = ch->inst_in_vram ? NV_MEMORY_UNCACHED : NV_MEMORY_CACHED;
         params->ramfc_mem.base             = ch->inst_pa;
-        params->ramfc_mem.size             = 0x200u;
-        params->ramfc_mem.address_space    = ch->inst_in_vram ? 2u : 1u;
-        params->ramfc_mem.cache_attrib     = ch->inst_in_vram ? 1u : 0u;
+        params->ramfc_mem.size             = NV_RAMFC_SIZE_VAL;
+        params->ramfc_mem.address_space    = ch->inst_in_vram ? ADDR_FBMEM : ADDR_SYSMEM;
+        params->ramfc_mem.cache_attrib     = ch->inst_in_vram ? NV_MEMORY_UNCACHED : NV_MEMORY_CACHED;
         params->mthdbuf_mem.base           = ch->mthdbuf_pa;
         params->mthdbuf_mem.size           = ch->mthdbuf_size;
-        params->mthdbuf_mem.address_space  = 1u; /* SYSMEM */
-        params->mthdbuf_mem.cache_attrib   = 0u; /* CACHED */
+        params->mthdbuf_mem.address_space  = ADDR_SYSMEM;
+        params->mthdbuf_mem.cache_attrib   = NV_MEMORY_CACHED;
 
         int alloc_ok = nvgpu_gsp_rm_alloc_io(c->rm_client, c->rm_device, h_chan,
                                              NV_CLS_GPFIFO_A, params, (u32)sizeof *params);
@@ -395,7 +388,7 @@ int nvgpu_chan_create(NvCtx *c, NvChannel *ch, u32 slot, u32 engine_mask)
             int sub_ok;
             if (k_subch[i].cls == NV_CLS_DMA_COPY_B) {
                 NvRmCeAllocParams cep;
-                cep.version     = 1u;
+                cep.version     = NVB0B5_ALLOCATION_PARAMETERS_VERSION_1;
                 cep.engine_type = (eng_type == NV_ENG_TYPE_GR0)
                                   ? (g_nv_gsp.gr_ce_engine ? g_nv_gsp.gr_ce_engine : NV_ENG_TYPE_COPY0)
                                   : eng_type;
@@ -518,7 +511,7 @@ int nvgpu_chan_submit(NvCtx *c, NvChannel *ch, const PetraNvPushAbi *pushes, u32
     /* Validate every pushbuffer fits in 40-bit GPFIFO space (below kernel private window)
        and every page is mapped VALID in the context's 5-level GMMU. */
     for (u32 i = 0; i < count; i++) {
-        if (!pushes[i].dw_count || pushes[i].dw_count > 0x1FFFFFu || (pushes[i].gpu_va & 3ull)) {
+        if (!pushes[i].dw_count || pushes[i].dw_count > NVC56F_GP_ENTRY1_LENGTH_MASK || (pushes[i].gpu_va & 3ull)) {
             kprintf("nvgpu: submit reject ch=%u push[%u] bad dw=%u va=0x%llx\n",
                     ch->chid, i, pushes[i].dw_count, pushes[i].gpu_va);
             return 0;
@@ -635,7 +628,6 @@ int nvgpu_chan_wait(NvChannel *ch, u64 fence, u32 timeout_ms)
 
 #define NV_SCRUB_PB_GVA       0x0000001000000000ull
 #define NV_SCRUB_DST_GVA      0x0000001004000000ull
-#define NV_SCRUB_CHUNK_BYTES  (64ull << 20) /* 64 MB per DMA fill */
 
 static NvCtx   *s_nv_scrub_ctx;
 static NvDmaBuf s_nv_scrub_pb;

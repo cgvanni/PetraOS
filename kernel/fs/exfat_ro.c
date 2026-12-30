@@ -151,12 +151,12 @@ static u64 exro_clus_off(const ExRoVol *v, u32 clus)
 
 static u32 exro_fat_next(const ExRoVol *v, u32 clus)
 {
-    if (clus < 2u || clus >= v->cc + 2u) return 0xFFFFFFFFu;
+    if (clus < 2u || clus >= v->cc + 2u) return EOC;
     u64 off = (u64)v->fat_off * v->bps + (u64)clus * 4ull;
     u8 b[4];
-    if (!exro_dev_read(v, off, 4, b)) return 0xFFFFFFFFu;
+    if (!exro_dev_read(v, off, 4, b)) return EOC;
     u32 nx = rd32(b);
-    if (nx < 2u || nx >= v->cc + 2u) return 0xFFFFFFFFu;
+    if (nx < 2u || nx >= v->cc + 2u) return EOC;
     return nx;
 }
 
@@ -195,7 +195,7 @@ static u64 exro_dos_to_filetime(u32 ts)
 static int exro_dir_read32(const ExRoVol *v, u32 dir_clus, u8 dir_no_fat, u64 dir_size,
                            u64 pos, u8 out32[32], u32 *cur_cidx, u32 *cur_clus)
 {
-    if (pos >= (256ull << 20)) return 0;        /* spec max directory size */
+    if (pos >= MAX_DIR) return 0;               /* spec max directory size */
     if (dir_size && pos + 32 > dir_size) return 0;
     u32 cidx = (u32)(pos / v->bpc);
     u32 in   = (u32)(pos % v->bpc);
@@ -209,13 +209,13 @@ static int exro_dir_read32(const ExRoVol *v, u32 dir_clus, u8 dir_no_fat, u64 di
             cl = *cur_clus;
             for (u32 i = *cur_cidx; i < cidx; i++) {
                 cl = exro_fat_next(v, cl);
-                if (cl == 0xFFFFFFFFu) return 0;
+                if (cl == EOC) return 0;
             }
         } else {
             cl = dir_clus;
             for (u32 i = 0; i < cidx; i++) {
                 cl = exro_fat_next(v, cl);
-                if (cl == 0xFFFFFFFFu) return 0;
+                if (cl == EOC) return 0;
             }
         }
         *cur_cidx = cidx;
@@ -239,7 +239,7 @@ static int exro_dir_next(const ExRoVol *v, u32 dir_clus, u8 dir_no_fat, u64 dir_
         if (e[0] != 0x85u) continue;            /* skip non-file/deleted/meta entries */
 
         u8 sec_cnt = e[1];
-        if (sec_cnt < 2u || sec_cnt > 18u) continue;
+        if (sec_cnt < 2u || sec_cnt > (u32)(MAX_SET - 1)) continue;
         u16 attr16 = rd16(e + 4);
         u32 mtime_dos = rd32(e + 12);
 
@@ -247,7 +247,7 @@ static int exro_dir_next(const ExRoVol *v, u32 dir_clus, u8 dir_no_fat, u64 dir_
         if (!exro_dir_read32(v, dir_clus, dir_no_fat, dir_size, pos, se, cur_cidx, cur_clus))
             return 0;
         pos += 32;
-        if (se[0] != 0xC0u) continue;
+        if (se[0] != (u32)E_STREAM) continue;
         u8 flags = se[1];
         u8 nlen  = se[3];
         u32 fclus = rd32(se + 20);
@@ -276,9 +276,9 @@ static int exro_dir_next(const ExRoVol *v, u32 dir_clus, u8 dir_no_fat, u64 dir_
         memset(out, 0, sizeof *out);
         kstrlcpy(out->name, name, sizeof out->name);
         out->size = dlen;
-        out->valid_size = (attr16 & 0x10u) ? 0 : vlen;
+        out->valid_size = (attr16 & (u32)FS_ATTR_DIR) ? 0 : vlen;
         out->first_clus = fclus;
-        out->attr = ((attr16 & 0x10u) ? FS_ATTR_DIR : FS_ATTR_ARCHIVE) | FS_ATTR_READONLY;
+        out->attr = ((attr16 & (u32)FS_ATTR_DIR) ? FS_ATTR_DIR : FS_ATTR_ARCHIVE) | FS_ATTR_READONLY;
         out->mtime = exro_dos_to_filetime(mtime_dos);
         out->no_fat = (flags & 0x02u) ? 1 : 0;
         *pos_io = pos;
@@ -777,7 +777,7 @@ i64 exfat_ro_read(ExRoFile *f, u64 off, void *buf, u64 n)
                 cl = f->cache_clus;
                 for (u32 i = f->cache_idx; i < cidx; i++) {
                     cl = exro_fat_next(v, cl);
-                    if (cl == 0xFFFFFFFFu) {
+                    if (cl == EOC) {
                         kmutex_unlock(&g_exro);
                         return done ? (i64)done : FS_EIO;
                     }
@@ -786,7 +786,7 @@ i64 exfat_ro_read(ExRoFile *f, u64 off, void *buf, u64 n)
                 cl = f->first_clus;
                 for (u32 i = 0; i < cidx; i++) {
                     cl = exro_fat_next(v, cl);
-                    if (cl == 0xFFFFFFFFu) {
+                    if (cl == EOC) {
                         kmutex_unlock(&g_exro);
                         return done ? (i64)done : FS_EIO;
                     }

@@ -24,13 +24,13 @@ int ntfs_wof_parse_reparse(const u8 *buf, u32 len, u32 *out_alg, u32 *out_chunk_
 {
     if (!buf || len < 24) return 0;
     if (r32(buf + 0) != WOF_REPARSE_TAG) return 0;
-    if (r32(buf + 8) != 1u || r32(buf + 12) != 2u) return 0; /* WOF v1, FILE_PROVIDER */
-    if (r32(buf + 16) != 1u) return 0;                       /* FILE_PROVIDER_EXTERNAL_INFO_V1 */
+    if (r32(buf + 8) != WOF_CURRENT_VERSION || r32(buf + 12) != WOF_PROVIDER_FILE) return 0;
+    if (r32(buf + 16) != FILE_PROVIDER_CURRENT_VERSION) return 0;
     u32 alg = r32(buf + 20);
     u32 csz = 0;
     switch (alg) {
     case WOF_ALG_XPRESS4K:  csz = 4096u;  break;
-    case WOF_ALG_LZX:       csz = 32768u; break;
+    case WOF_ALG_LZX:       csz = WOF_MAX_CHUNK_SZ; break;
     case WOF_ALG_XPRESS8K:  csz = 8192u;  break;
     case WOF_ALG_XPRESS16K: csz = 16384u; break;
     default: return 0;
@@ -343,7 +343,7 @@ static void lzx_postprocess(u8 *out, u32 out_len)
 
 static int wof_decompress_lzx(const u8 *src, u32 src_len, u8 *dst, u32 dst_len)
 {
-    if (dst_len > 32768u) return 0;
+    if (dst_len > WOF_MAX_CHUNK_SZ) return 0;
     memset(s_lzx.main_lens, 0, sizeof s_lzx.main_lens);
     memset(s_lzx.len_lens, 0, sizeof s_lzx.len_lens);
 
@@ -356,7 +356,7 @@ static int wof_decompress_lzx(const u8 *src, u32 src_len, u8 *dst, u32 dst_len)
     while (out < dst_len) {
         u32 btype = br_read(&br, 3);
         u32 is_def = br_read(&br, 1);
-        u32 bsize = is_def ? 32768u : br_read(&br, 16);
+        u32 bsize = is_def ? WOF_MAX_CHUNK_SZ : br_read(&br, 16);
         if (bsize == 0) return 0;
         if (bsize > dst_len - out) bsize = dst_len - out;
 

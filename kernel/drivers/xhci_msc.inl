@@ -4,6 +4,40 @@
 
 /* ------------------------------------------- USB Mass Storage (BOT/SCSI) */
 
+#define US_BULK_RESET_REQUEST          0xFF
+#define US_BULK_CB_WRAP_LEN            31
+#define US_BULK_CB_SIGN                0x43425355u /* 'USBC' */
+#define US_BULK_FLAG_IN                0x80u
+#define US_BULK_CS_WRAP_LEN            13
+#define US_BULK_CS_SIGN                0x53425355u /* 'USBS' */
+#define US_BULK_STAT_OK                0
+#define US_BULK_STAT_PHASE             2
+
+#define SCSIOP_TEST_UNIT_READY         0x00
+#define SCSIOP_REQUEST_SENSE           0x03
+#define SCSIOP_INQUIRY                 0x12
+#define SCSIOP_READ_CAPACITY           0x25
+#define SCSIOP_READ                    0x28u
+#define SCSIOP_WRITE                   0x2Au
+#define SCSIOP_READ16                  0x88u
+#define SCSIOP_WRITE16                 0x8Au
+#define SCSIOP_SERVICE_ACTION_IN16     0x9E
+#define SERVICE_ACTION_READ_CAPACITY16 0x10
+#define INQUIRYDATABUFFERSIZE          36
+#define SENSE_BUFFER_SIZE              18
+
+enum {
+    US_BULK_CB_OFF_FLAGS      = 12,
+    US_BULK_CB_OFF_LUN        = 13,
+    US_BULK_CB_OFF_CBLEN      = 14,
+    US_BULK_CB_OFF_CDB        = 15,
+    US_BULK_CS_OFF_STATUS     = 12,
+    SCSI_INQ_OFF_VENDOR       = 8,
+    SCSI_INQ_OFF_REV          = 32,
+    SCSI_RCAP10_OFF_BLOCK_LEN = 4,
+    SCSI_RCAP16_OFF_BLOCK_LEN = 8,
+};
+
 static u32 be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 static u64 be64(const u8 *p) { return ((u64)be32(p) << 32) | be32(p + 4); }
 static void put_be16(u8 *p, u16 v) { p[0] = (u8)(v >> 8); p[1] = (u8)v; }
@@ -23,7 +57,7 @@ static void msc_bot_reset(XhciMsc *m)
     XhciCtrl *c = &s_ctrls[m->ctrl_idx];
     if (!xhci_ctrl_ok(c) || !msc_port_connected(m)) return;
     /* USB Mass Storage BOT sec 5.3.4 Reset Recovery: class reset + clear both bulk halts. */
-    xhci_ctrl_xfer(c, m->slot_id, 0x21, 0xFF, 0, m->iface, NULL, 0);
+    xhci_ctrl_xfer(c, m->slot_id, USB_TYPE_CLASS | USB_RECIP_INTERFACE, US_BULK_RESET_REQUEST, 0, m->iface, NULL, 0);
     sleep_ms(10);
     xhci_clear_halt(c, m->slot_id, m->ep_in,  m->dci_in,  &m->ring_in);
     xhci_clear_halt(c, m->slot_id, m->ep_out, m->dci_out, &m->ring_out);
@@ -56,16 +90,16 @@ static int msc_bot_cmd_ex(XhciMsc *m, const u8 *cdb, u8 cdb_len, int dir_in, voi
     u8 *csw = s_msc_cbw + 64;
     u32 tag = ++m->tag;
 
-    memset(cbw, 0, 31);
-    *(u32 *)(cbw + 0) = 0x43425355u;                /* 'USBC' */
+    memset(cbw, 0, US_BULK_CB_WRAP_LEN);
+    *(u32 *)(cbw + 0) = US_BULK_CB_SIGN;
     *(u32 *)(cbw + 4) = tag;
     *(u32 *)(cbw + 8) = len;
-    cbw[12] = dir_in ? 0x80u : 0x00u;
-    cbw[13] = 0;                                    /* LUN 0 */
-    cbw[14] = cdb_len;
-    memcpy(cbw + 15, cdb, cdb_len);
+    cbw[US_BULK_CB_OFF_FLAGS] = dir_in ? US_BULK_FLAG_IN : 0x00u;
+    cbw[US_BULK_CB_OFF_LUN]   = 0;                  /* LUN 0 */
+    cbw[US_BULK_CB_OFF_CBLEN] = cdb_len;
+    memcpy(cbw + US_BULK_CB_OFF_CDB, cdb, cdb_len);
 
-    if (xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_out, m->dci_out, &m->ring_out, (u64)cbw, 31, NULL) != 1) {
+    if (xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_out, m->dci_out, &m->ring_out, (u64)cbw, US_BULK_CB_WRAP_LEN, NULL) != 1) {
         msc_bot_reset(m);
         return 0;
     }
@@ -94,7 +128,7 @@ static int msc_bot_cmd_ex(XhciMsc *m, const u8 *cdb, u8 cdb_len, int dir_in, voi
             data_ok = 0;
         } else if (dir_in) {
             if (got > len) got = len;
-            if (got != len && (cdb[0] == 0x28u || cdb[0] == 0x88u))
+            if (got != len && (cdb[0] == SCSIOP_READ || cdb[0] == SCSIOP_READ16))
                 data_ok = 0;
             else if (!direct && !disk_copy_out(data, s_msc_bounce, got))
                 data_ok = 0;
@@ -102,19 +136,19 @@ static int msc_bot_cmd_ex(XhciMsc *m, const u8 *cdb, u8 cdb_len, int dir_in, voi
         /* On STALL (rc == 0), BOT requires reading CSW after Clear Feature Halt. */
     }
 
-    memset(csw, 0, 13);
+    memset(csw, 0, US_BULK_CS_WRAP_LEN);
     u32 csw_got = 0;
-    int crc = xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_in, m->dci_in, &m->ring_in, (u64)csw, 13, &csw_got);
+    int crc = xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_in, m->dci_in, &m->ring_in, (u64)csw, US_BULK_CS_WRAP_LEN, &csw_got);
     if (crc == 0)                                   /* BOT sec 6.7.2: retry CSW once after stall */
-        crc = xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_in, m->dci_in, &m->ring_in, (u64)csw, 13, &csw_got);
-    if (crc != 1 || csw_got < 13 || *(u32 *)(csw + 0) != 0x53425355u || *(u32 *)(csw + 4) != tag || csw[12] == 2) {
+        crc = xhci_bulk_xfer(c, m->root_port, m->slot_id, m->ep_in, m->dci_in, &m->ring_in, (u64)csw, US_BULK_CS_WRAP_LEN, &csw_got);
+    if (crc != 1 || csw_got < US_BULK_CS_WRAP_LEN || *(u32 *)(csw + 0) != US_BULK_CS_SIGN || *(u32 *)(csw + 4) != tag || csw[US_BULK_CS_OFF_STATUS] == US_BULK_STAT_PHASE) {
         msc_bot_reset(m);
         return 0;
     }
     if (*(u32 *)(csw + 8) != 0 &&
-        (cdb[0] == 0x28u || cdb[0] == 0x88u || cdb[0] == 0x2Au || cdb[0] == 0x8Au))
+        (cdb[0] == SCSIOP_READ || cdb[0] == SCSIOP_READ16 || cdb[0] == SCSIOP_WRITE || cdb[0] == SCSIOP_WRITE16))
         data_ok = 0;
-    return csw[12] == 0 && data_ok;
+    return csw[US_BULK_CS_OFF_STATUS] == US_BULK_STAT_OK && data_ok;
 }
 
 static int msc_bot_cmd(XhciMsc *m, const u8 *cdb, u8 cdb_len, int dir_in, void *data, u32 len)
@@ -155,12 +189,12 @@ static int msc_xfer(void *ctx, int write, u64 lba, u64 count, u8 *buf)
         memset(cdb, 0, sizeof cdb);
         u8 clen;
         if (lba + nb > 0xFFFFFFFFull) {             /* READ(16) / WRITE(16) for >2 TB drives */
-            cdb[0] = write ? 0x8Au : 0x88u;
+            cdb[0] = write ? SCSIOP_WRITE16 : SCSIOP_READ16;
             put_be64(cdb + 2, lba);
             put_be32(cdb + 10, nb);
             clen = 16;
         } else {                                    /* READ(10) / WRITE(10) */
-            cdb[0] = write ? 0x2Au : 0x28u;
+            cdb[0] = write ? SCSIOP_WRITE : SCSIOP_READ;
             put_be32(cdb + 2, (u32)lba);
             put_be16(cdb + 7, (u16)nb);
             clen = 10;
@@ -195,9 +229,9 @@ static int xhci_setup_msc(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, u8 s
     for (int i = 0; i < XHCI_MAX_MSC; i++)
         if (!s_mscs[i].used && !s_mscs[i].detaching) { mslot = i; break; }
     if (mslot < 0) return 0;
-    u8 din  = (u8)((ep_in  & 0x0Fu) * 2u + 1u);
-    u8 dout = (u8)((ep_out & 0x0Fu) * 2u);
-    if (!din || !dout || din > 31 || dout > 31) return 0;
+    u8 din  = (u8)((ep_in  & USB_ENDPOINT_NUMBER_MASK) * 2u + 1u);
+    u8 dout = (u8)((ep_out & USB_ENDPOINT_NUMBER_MASK) * 2u);
+    if (!din || !dout || din > EP_CTX_PER_DEV || dout > EP_CTX_PER_DEV) return 0;
     if (!mps_in) mps_in = 512;
     if (!mps_out) mps_out = 512;
 
@@ -221,22 +255,22 @@ static int xhci_setup_msc(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, u8 s
     u32 *icc = ctx_slot_ptr(c, c->in_ctx, 0);
     u32 *in_slot = ctx_slot_ptr(c, c->in_ctx, 1);
     u32 *dev_slot = ctx_slot_ptr(c, c->dev_ctx[slot], 0);
-    icc[1] = (1u << 0) | (1u << din) | (1u << dout);
+    icc[1] = SLOT_FLAG | (1u << din) | (1u << dout);
     memcpy(in_slot, dev_slot, c->csz ? 64u : 32u);
     u32 max_dci = din > dout ? din : dout;
-    u32 old_ent = (in_slot[0] >> 27) & 0x1Fu;
+    u32 old_ent = (in_slot[0] >> 27) & (LAST_CTX_MASK >> 27);
     if (max_dci > old_ent)
-        in_slot[0] = (in_slot[0] & ~(0x1Fu << 27)) | (max_dci << 27);
+        in_slot[0] = (in_slot[0] & ~LAST_CTX_MASK) | LAST_CTX(max_dci);
 
     u32 *ein = ctx_slot_ptr(c, c->in_ctx, (int)din + 1);
-    ein[1] = (3u << 1) | (6u << 3) | ((u32)mps_in << 16);   /* Bulk IN (6) */
-    ein[2] = (u32)((u64)tr_in | 1ull);
+    ein[1] = ERROR_COUNT(3) | EP_TYPE(BULK_IN_EP) | MAX_PACKET(mps_in);
+    ein[2] = (u32)((u64)tr_in | EP_CTX_CYCLE_MASK);
     ein[3] = (u32)((u64)tr_in >> 32);
     ein[4] = 3072u;
 
     u32 *eout = ctx_slot_ptr(c, c->in_ctx, (int)dout + 1);
-    eout[1] = (3u << 1) | (2u << 3) | ((u32)mps_out << 16); /* Bulk OUT (2) */
-    eout[2] = (u32)((u64)tr_out | 1ull);
+    eout[1] = ERROR_COUNT(3) | EP_TYPE(BULK_OUT_EP) | MAX_PACKET(mps_out);
+    eout[2] = (u32)((u64)tr_out | EP_CTX_CYCLE_MASK);
     eout[3] = (u32)((u64)tr_out >> 32);
     eout[4] = 3072u;
 
@@ -269,17 +303,17 @@ static int xhci_setup_msc(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, u8 s
     m->pid = pid;
 
     /* SCSI INQUIRY (36 bytes) */
-    u8 inq_cdb[6] = { 0x12, 0, 0, 0, 36, 0 };
-    u8 inq[36];
+    u8 inq_cdb[6] = { SCSIOP_INQUIRY, 0, 0, 0, INQUIRYDATABUFFERSIZE, 0 };
+    u8 inq[INQUIRYDATABUFFERSIZE];
     memset(inq, 0, sizeof inq);
-    if (!msc_bot_cmd(m, inq_cdb, 6, 1, inq, 36)) {
+    if (!msc_bot_cmd(m, inq_cdb, 6, 1, inq, INQUIRYDATABUFFERSIZE)) {
         m->ring_in.trbs = m->ring_out.trbs = NULL;
         page_free(tr_in);
         page_free(tr_out);
         return 0;
     }
     int k = 0;
-    for (int i = 8; i < 32 && k < 40; i++) {
+    for (int i = SCSI_INQ_OFF_VENDOR; i < SCSI_INQ_OFF_REV && k < 40; i++) {
         u8 ch = inq[i];
         m->dev.model[k++] = (char)(ch >= 32 && ch < 127 ? ch : ' ');
     }
@@ -288,17 +322,17 @@ static int xhci_setup_msc(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, u8 s
     if (!m->dev.model[0]) kstrlcpy(m->dev.model, "USB Mass Storage", sizeof m->dev.model);
 
     /* TEST UNIT READY (retry up to 5 times for UNIT ATTENTION) */
-    u8 tur[6] = { 0x00 };
-    u8 rsq[6] = { 0x03, 0, 0, 0, 18, 0 };
-    u8 sense[18];
+    u8 tur[6] = { SCSIOP_TEST_UNIT_READY };
+    u8 rsq[6] = { SCSIOP_REQUEST_SENSE, 0, 0, 0, SENSE_BUFFER_SIZE, 0 };
+    u8 sense[SENSE_BUFFER_SIZE];
     for (int tries = 0; tries < 5; tries++) {
         if (msc_bot_cmd(m, tur, 6, 0, NULL, 0)) break;
-        msc_bot_cmd(m, rsq, 6, 1, sense, 18);
+        msc_bot_cmd(m, rsq, 6, 1, sense, SENSE_BUFFER_SIZE);
         sleep_ms(50);
     }
 
     /* READ CAPACITY(10), falling back to READ CAPACITY(16) for >2 TB drives */
-    u8 cap10_cdb[10] = { 0x25 };
+    u8 cap10_cdb[10] = { SCSIOP_READ_CAPACITY };
     u8 cap10[8] = { 0 };
     if (!msc_bot_cmd(m, cap10_cdb, 10, 1, cap10, 8)) {
         m->ring_in.trbs = m->ring_out.trbs = NULL;
@@ -307,14 +341,14 @@ static int xhci_setup_msc(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, u8 s
         return 0;
     }
     u32 last10 = be32(cap10 + 0);
-    u32 bs = be32(cap10 + 4);
+    u32 bs = be32(cap10 + SCSI_RCAP10_OFF_BLOCK_LEN);
     u64 nblocks = (u64)last10 + 1;
     if (last10 == 0xFFFFFFFFu) {
-        u8 cap16_cdb[16] = { 0x9E, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0 };
+        u8 cap16_cdb[16] = { SCSIOP_SERVICE_ACTION_IN16, SERVICE_ACTION_READ_CAPACITY16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 32, 0, 0 };
         u8 cap16[32] = { 0 };
         if (msc_bot_cmd(m, cap16_cdb, 16, 1, cap16, 32)) {
             nblocks = be64(cap16 + 0) + 1;
-            bs = be32(cap16 + 8);
+            bs = be32(cap16 + SCSI_RCAP16_OFF_BLOCK_LEN);
         }
     }
     if ((bs != 512 && bs != 4096) || nblocks == 0) {

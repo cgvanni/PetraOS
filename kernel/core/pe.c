@@ -3,6 +3,7 @@
    against the file size / SizeOfImage before use, in 64-bit arithmetic so
    that 32-bit fields cannot overflow. */
 #include "file32.h"
+#include "win_struct.h"
 
 #define MAX_IMAGE_SIZE    0x40000000ull        /* 1 GB                             */
 #define MAX_SECTIONS      96
@@ -265,7 +266,7 @@ static const char *pe_parse(const u8 *d, u64 fsz, PeFile *p)
     memset(p, 0, sizeof *p);
     p->d = d;
     p->fsz = fsz;
-    if (fsz < 0x40 || d[0] != 'M' || d[1] != 'Z') return "not a PE file (no MZ header)";
+    if (fsz < sizeof(WinImageDosHeader) || d[0] != 'M' || d[1] != 'Z') return "not a PE file (no MZ header)";
     u64 lfa = rd32(d + 0x3C);
     if (!in_file(lfa, 24, fsz) || memcmp(d + lfa, "PE\0\0", 4)) return "not a PE file (no PE signature)";
     p->fh = (const FileHdr *)(d + lfa + 4);
@@ -285,7 +286,7 @@ static const char *pe_parse(const u8 *d, u64 fsz, PeFile *p)
         p->subsystem = oh->Subsystem;
         p->dirs = oh->Dir;
         p->ndirs = oh->NumberOfRvaAndSizes;
-        if (p->ndirs > 16) p->ndirs = 16;
+        if (p->ndirs > IMAGE_NUMBEROF_DIRECTORY_ENTRIES) p->ndirs = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
         if (p->ndirs > (osz - OPT32_FIXED) / 8) p->ndirs = (u32)((osz - OPT32_FIXED) / 8);
     } else if (p->fh->Machine == 0x8664 && magic == 0x20B) {
         if (osz < OPT64_FIXED) return "truncated PE32+ optional header";
@@ -300,7 +301,7 @@ static const char *pe_parse(const u8 *d, u64 fsz, PeFile *p)
         p->subsystem = oh->Subsystem;
         p->dirs = oh->Dir;
         p->ndirs = oh->NumberOfRvaAndSizes;
-        if (p->ndirs > 16) p->ndirs = 16;
+        if (p->ndirs > IMAGE_NUMBEROF_DIRECTORY_ENTRIES) p->ndirs = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
         if (p->ndirs > (osz - OPT64_FIXED) / 8) p->ndirs = (u32)((osz - OPT64_FIXED) / 8);
     } else {
         ksnprintf(s_msg, sizeof s_msg, "machine type 0x%X (%s) magic 0x%X is not supported",
@@ -308,7 +309,7 @@ static const char *pe_parse(const u8 *d, u64 fsz, PeFile *p)
         return s_msg;
     }
     p->nsec = p->fh->NumberOfSections;
-    if (p->nsec > MAX_SECTIONS || !in_file(opt + osz, 40ull * p->nsec, fsz)) {
+    if (p->nsec > MAX_SECTIONS || !in_file(opt + osz, (u64)IMAGE_SIZEOF_SECTION_HEADER * p->nsec, fsz)) {
         p->dirs = NULL;
         return "bad section table";
     }
@@ -476,10 +477,10 @@ static const char *relocate(const Module *m, u64 rva, u64 size, u64 delta, int i
     u64 off = rva, end = rva + size;
     if (end > m->size) return "bad relocation directory";
     u32 blocks = 0;
-    while (end - off >= 8) {
+    while (end - off >= IMAGE_SIZEOF_BASE_RELOCATION) {
         u64 page = rd32(img + off), bsz = rd32(img + off + 4);
-        if (bsz < 8 || bsz > end - off) return "bad relocation block";
-        for (u64 i = off + 8; i + 2 <= off + bsz; i += 2) {
+        if (bsz < IMAGE_SIZEOF_BASE_RELOCATION || bsz > end - off) return "bad relocation block";
+        for (u64 i = off + IMAGE_SIZEOF_BASE_RELOCATION; i + 2 <= off + bsz; i += 2) {
             u16 e = rd16(img + i);
             u64 t = page + (e & 0xFFF);
             u32 typ = e >> 12;
@@ -527,10 +528,10 @@ static int bind_imports(Module *m, u64 irva, int strict, int is_pe32)
     u32 ndesc = 0, nthunks = 0;
     u64 step = is_pe32 ? 4ull : 8ull;
     if (!irva) return 1;
-    for (u64 d = irva;; d += 20) {
+    for (u64 d = irva;; d += sizeof(WinImageImportDesc)) {
         char dll[MAX_NAME], norm[MAX_NAME];
-        if (d + 20 > m->size) return bind_fail(m->name, "bad import directory");
-        u64 oft = rd32(img + d), name = rd32(img + d + 12), ft = rd32(img + d + 16);
+        if (d + sizeof(WinImageImportDesc) > m->size) return bind_fail(m->name, "bad import directory");
+        u64 oft = rd32(img + d), name = rd32(img + d + WIN_OFF(WinImageImportDesc, name)), ft = rd32(img + d + WIN_OFF(WinImageImportDesc, first_thunk));
         if (!name) return 1;
         if (++ndesc > MAX_IMPORT_DESCS) return bind_fail(m->name, "too many import descriptors");
         if (!img_str(m, name, dll, sizeof dll) || !pe_norm_dll(dll, norm, sizeof norm))
@@ -575,7 +576,7 @@ static int bind_imports(Module *m, u64 irva, int strict, int is_pe32)
                 if (this_cpu()->need_resched) sched_yield();
                 else if ((nthunks & 255u) == 0) sched_yield_other();
             }
-            int by_ord = is_pe32 ? ((e & 0x80000000ull) != 0) : ((e >> 63) != 0);
+            int by_ord = is_pe32 ? ((e & IMAGE_ORDINAL_FLAG32) != 0) : ((e & IMAGE_ORDINAL_FLAG64) != 0);
             if (by_ord) {
                 ksnprintf(fn, sizeof fn, "#%u", (u32)(e & 0xFFFF));
                 addr = bi >= 0 ? builtin_fn(bi, fn) : dm ? pe_export(dm, NULL, (u32)(e & 0xFFFF)) : 0;
@@ -739,7 +740,7 @@ static Module *pe_load_inner(const char *name, int as_exe, int strict)
     pe_dir(&p, DIR_EXPORT, &erva, &esz);
     pe_dir(&p, DIR_EXCEPTION, &xrva, &xsz);
     pe_dir(&p, DIR_TLS, &trva, &tsz);
-    if (erva && (esz < 40 || (u64)erva + esz > isz)) return load_fail(name, "bad export directory");
+    if (erva && (esz < (u32)sizeof(WinImageExportDir) || (u64)erva + esz > isz)) return load_fail(name, "bad export directory");
 
     /* Preferred base if possible, else the next slot in IMAGE_AREA.
        For PE32, preferred VA is WOW64_BASE + p.image_base. */
@@ -822,7 +823,7 @@ static Module *pe_load_inner(const char *name, int as_exe, int strict)
         return load_fail(name, err);
     }
     if (p.is_pe32) {
-        if (trva && tsz >= 24 && (u64)trva + 24 <= isz) {
+        if (trva && tsz >= (u32)sizeof(WinImageTlsDir32) && (u64)trva + sizeof(WinImageTlsDir32) <= isz) {
             const u8 *td = img + trva;
             u32 ts32 = rd32(td + 0), te32 = rd32(td + 4), tidx32 = rd32(td + 8), tcb32 = rd32(td + 12);
             u32 tzero = rd32(td + 16);
@@ -845,7 +846,7 @@ static Module *pe_load_inner(const char *name, int as_exe, int strict)
                 }
             }
         }
-    } else if (trva && tsz >= 40 && (u64)trva + 40 <= isz) {
+    } else if (trva && tsz >= (u32)sizeof(WinImageTlsDir64) && (u64)trva + sizeof(WinImageTlsDir64) <= isz) {
         const u8 *td = img + trva;
         u64 ts = rd64(td + 0), te = rd64(td + 8), tidx = rd64(td + 16), tcb = rd64(td + 24);
         u32 tzero = rd32(td + 32);
@@ -1015,7 +1016,7 @@ static int exports_name(const PeFile *p, const char *name)
 {
     u32 rva, size;
     pe_dir(p, DIR_EXPORT, &rva, &size);
-    const u8 *ed = rva ? fptr(p, rva, 40) : NULL, *np;
+    const u8 *ed = rva ? fptr(p, rva, sizeof(WinImageExportDir)) : NULL, *np;
     for (u64 i = 0; ed && i < rd32(ed + 24) && (np = fptr(p, rd32(ed + 32) + 4 * i, 4)) != NULL; i++) {
         const char *s = fstr(p, rd32(np));
         if (s && !kstrcmp(s, name)) return 1;
@@ -1035,10 +1036,10 @@ static void dump_imports(const PeFile *p)
         return;
     }
     kprintf("  Imports:\n");
-    for (u64 d = rva;; d += 20) {
-        const u8 *desc = fptr(p, d, 20);
+    for (u64 d = rva;; d += sizeof(WinImageImportDesc)) {
+        const u8 *desc = fptr(p, d, sizeof(WinImageImportDesc));
         char norm[MAX_NAME];
-        if (d - rva >= 20 * DUMP_MAX) {
+        if (d - rva >= sizeof(WinImageImportDesc) * DUMP_MAX) {
             kprintf("    ...\n");
             return;
         }
@@ -1075,7 +1076,7 @@ static void dump_imports(const PeFile *p)
             }
             u64 v = p->is_pe32 ? (u64)rd32(e) : rd64(e);
             if (!v) break;
-            if (p->is_pe32 ? ((v & 0x80000000ull) != 0) : ((v >> 63) != 0)) {
+            if (p->is_pe32 ? ((v & IMAGE_ORDINAL_FLAG32) != 0) : ((v & IMAGE_ORDINAL_FLAG64) != 0)) {
                 char ord[16];
                 ksnprintf(ord, sizeof ord, "#%u", (u32)(v & 0xFFFF));
                 kprintf("      %-32s %s\n", ord, disk ? "file" : bi >= 0 && builtin_fn(bi, ord) ? "builtin" : "MISSING");
@@ -1100,7 +1101,7 @@ static void dump_exports(const PeFile *p)
     u32 rva, size;
     pe_dir(p, DIR_EXPORT, &rva, &size);
     if (!rva) return;
-    const u8 *ed = fptr(p, rva, 40);
+    const u8 *ed = fptr(p, rva, sizeof(WinImageExportDir));
     if (!ed) {
         kprintf("  Exports: (bad export directory)\n");
         return;
@@ -1150,7 +1151,7 @@ void pe_dump(const char *filename)
     }
     kprintf("  %s, subsystem %u (%s), image base 0x%llX, entry RVA 0x%X, image size 0x%X\n",
             p.is_pe32 ? "PE32" : "PE32+", p.subsystem,
-            p.subsystem < 4 ? subsys[p.subsystem] : p.subsystem == 10 ? "EFI" : "other",
+            p.subsystem < 4 ? subsys[p.subsystem] : p.subsystem == IMAGE_SUBSYSTEM_EFI_APPLICATION ? "EFI" : "other",
             p.image_base, p.entry_rva, p.size_of_image);
     kprintf("  Sections:\n    Name      RVA       VirtSize  RawSize   Flags\n");
     for (u32 i = 0; i < p.nsec; i++) {

@@ -571,8 +571,8 @@ static int mt_mac_init(MtSoftc *sc)
 
 static void mt_mac_set_timing(MtSoftc *sc)
 {
-    u32 cck  = MT_PREP(15, 0, 231u) | MT_PREP(31, 16, 48u);
-    u32 ofdm = MT_PREP(15, 0, 60u)  | MT_PREP(31, 16, 28u);
+    u32 cck  = MT_TIMEOUT_VAL_PLCP(231u) | MT_TIMEOUT_VAL_CCA(48u);
+    u32 ofdm = MT_TIMEOUT_VAL_PLCP(60u)  | MT_TIMEOUT_VAL_CCA(28u);
     int is_2g = (sc->cur_band == WIFI_BAND_2GHZ);
     u32 sifs  = is_2g ? 10u : 16u;
     u32 slot  = sc->slottime ? sc->slottime : 9u;
@@ -583,8 +583,8 @@ static void mt_mac_set_timing(MtSoftc *sc)
     mt_wr(sc, MT_TMAC_CDTR(0), cck);
     mt_wr(sc, MT_TMAC_ODTR(0), ofdm);
     mt_wr(sc, MT_TMAC_ICR0(0),
-          MT_PREP(8, 0, 360u) | MT_PREP(14, 10, 2u) |
-          MT_PREP(22, 16, sifs) | MT_PREP(30, 24, slot));
+          MT_IFS_EIFS(360u) | MT_IFS_RIFS(2u) |
+          MT_IFS_SIFS(sifs) | MT_IFS_SLOT(slot));
 
     u32 cfend = (slot < 20u || !is_2g) ? MT7922_CFEND_RATE_DEFAULT : MT7922_CFEND_RATE_11B;
     mt_rmw(sc, MT_AGG_ACR0(0), MT_AGG_ACR_CFEND_RATE_MASK, cfend);
@@ -954,8 +954,8 @@ static int mt_sta_update_ap(MtSoftc *sc, const WifiScanEntry *bss, u16 aid,
 
         MtStaRecRaInfo *ra = (MtStaRecRaInfo *)mt_sb_add(&sb, MT_STA_REC_RA, (u16)sizeof(MtStaRecRaInfo), NULL, NULL);
         if (!ra) return 0;
-        ra->legacy = is_5g ? (u16)MT_PREP(13, 6, 0xFFu)
-                           : (u16)(MT_PREP(13, 6, 0xFFu) | MT_PREP(3, 0, 0x0Fu));
+        ra->legacy = is_5g ? (u16)RA_LEGACY_OFDM(0xFFu)
+                           : (u16)(RA_LEGACY_OFDM(0xFFu) | RA_LEGACY_CCK(0x0Fu));
 
         MtStaRecState *st = (MtStaRecState *)mt_sb_add(&sb, MT_STA_REC_STATE, (u16)sizeof(MtStaRecState), NULL, NULL);
         if (!st) return 0;

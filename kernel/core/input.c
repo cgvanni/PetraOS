@@ -9,11 +9,14 @@
  */
 #include "gui.h"
 
-#define KBD_DATA   0x60
-#define KBD_STATUS 0x64             /* read: status, write: controller command */
-#define ST_OUT_FULL 0x01            /* a byte is waiting at port 0x60 */
-#define ST_IN_FULL  0x02            /* controller still busy with our last write */
-#define ST_AUX      0x20            /* the waiting byte is from the mouse */
+#define ST_AUX               0x20   /* the waiting byte is from the mouse */
+#define I8042_CMD_CTL_RCTR   0x20
+#define I8042_CMD_CTL_WCTR   0x60
+#define I8042_CMD_AUX_ENABLE 0xA8
+#define I8042_CMD_KBD_ENABLE 0xAE
+#define I8042_CMD_AUX_SEND   0xD4
+#define I8042_CTR_KBDDIS     0x10
+#define I8042_CTR_AUXDIS     0x20
 
 u8 g_keydown[256];
 
@@ -545,7 +548,7 @@ static int command(u8 cmd)
 /* Send a byte to the mouse and return its reply (0xFA = ACK), or -1. */
 static int mouse_cmd(u8 b)
 {
-    if (!command(0xD4) || !wait_write()) return -1;     /* D4: next data byte goes to port 2 */
+    if (!command(I8042_CMD_AUX_SEND) || !wait_write()) return -1; /* D4: next data byte goes to port 2 */
     __outbyte(KBD_DATA, b);
     return wait_read() ? __inbyte(KBD_DATA) : -1;
 }
@@ -555,14 +558,14 @@ static int s_mouse_bytes;           /* packet size: 0 no mouse, 3 plain, 4 with 
 void input_init(void)
 {
     flush();
-    if (!command(0x20) || !wait_read()) return;         /* read config byte */
+    if (!command(I8042_CMD_CTL_RCTR) || !wait_read()) return; /* read config byte */
     u8 cfg = __inbyte(KBD_DATA);
     cfg |= 0x43;                    /* IRQ1 + IRQ12 on, translate keyboard to set 1 */
-    cfg &= (u8)~0x30;               /* both clocks enabled */
-    command(0xA8);                  /* enable the second port */
-    if (!command(0x60) || !wait_write()) return;        /* write config byte */
+    cfg &= (u8)~(I8042_CTR_KBDDIS | I8042_CTR_AUXDIS); /* both clocks enabled */
+    command(I8042_CMD_AUX_ENABLE);  /* enable the second port */
+    if (!command(I8042_CMD_CTL_WCTR) || !wait_write()) return; /* write config byte */
     __outbyte(KBD_DATA, cfg);
-    command(0xAE);                  /* enable the first port */
+    command(I8042_CMD_KBD_ENABLE);  /* enable the first port */
     flush();
 
     if (mouse_cmd(0xF6) == 0xFA) {  /* defaults */
@@ -628,21 +631,21 @@ static const u8 k_vk[0x59] = {
 static u8 ext_vk(u8 sc)             /* E0-prefixed scancodes */
 {
     switch (sc) {
-    case 0x1C: return 0x0D;         /* keypad Enter */
-    case 0x1D: return 0x11;         /* right Ctrl */
-    case 0x35: return 0x6F;         /* keypad / */
+    case 0x1C: return VK_RETURN;    /* keypad Enter */
+    case 0x1D: return VK_CONTROL;   /* right Ctrl */
+    case 0x35: return VK_DIVIDE;    /* keypad / */
     case 0x37: return VK_SNAPSHOT;  /* PrintScreen */
-    case 0x38: return 0x12;         /* right Alt */
-    case 0x47: return 0x24;         /* Home */
-    case 0x48: return 0x26;         /* Up */
-    case 0x49: return 0x21;         /* Page Up */
-    case 0x4B: return 0x25;         /* Left */
-    case 0x4D: return 0x27;         /* Right */
-    case 0x4F: return 0x23;         /* End */
-    case 0x50: return 0x28;         /* Down */
-    case 0x51: return 0x22;         /* Page Down */
-    case 0x52: return 0x2D;         /* Insert */
-    case 0x53: return 0x2E;         /* Delete */
+    case 0x38: return VK_MENU;      /* right Alt */
+    case 0x47: return VK_HOME;      /* Home */
+    case 0x48: return VK_UP;        /* Up */
+    case 0x49: return VK_PRIOR;     /* Page Up */
+    case 0x4B: return VK_LEFT;      /* Left */
+    case 0x4D: return VK_RIGHT;     /* Right */
+    case 0x4F: return VK_END;       /* End */
+    case 0x50: return VK_DOWN;      /* Down */
+    case 0x51: return VK_NEXT;      /* Page Down */
+    case 0x52: return VK_INSERT;    /* Insert */
+    case 0x53: return VK_DELETE;    /* Delete */
     case 0x5B: case 0x5C: return 0x5B;  /* Windows keys */
     case 0x5D: return 0x5D;         /* Menu */
     }
@@ -660,15 +663,15 @@ void input_emit_event(const InputEvent *e)
         InputEvent ev = *e;
         g_keydown[ev.vk] = ev.down;
         wm_input_key(ev.vk, ev.down);
-        if (ev.vk == 0x10) { g_keydown[0xA0] = ev.down; wm_input_key(0xA0, ev.down); }
-        else if (ev.vk == 0x11) { g_keydown[0xA2] = ev.down; wm_input_key(0xA2, ev.down); }
-        else if (ev.vk == 0x12) { g_keydown[0xA4] = ev.down; wm_input_key(0xA4, ev.down); }
+        if (ev.vk == VK_SHIFT) { g_keydown[VK_LSHIFT] = ev.down; wm_input_key(VK_LSHIFT, ev.down); }
+        else if (ev.vk == VK_CONTROL) { g_keydown[VK_LCONTROL] = ev.down; wm_input_key(VK_LCONTROL, ev.down); }
+        else if (ev.vk == VK_MENU) { g_keydown[VK_LMENU] = ev.down; wm_input_key(VK_LMENU, ev.down); }
         if (ev.vk == 0x14 && ev.down) s_caps ^= 1;
         ev.mods = 0;
-        if (g_keydown[0x10]) ev.mods |= MOD_SHIFT;
-        if (g_keydown[0x11]) ev.mods |= MOD_CTRL;
-        if (g_keydown[0x12]) ev.mods |= MOD_ALT;
-        if (g_keydown[0x5B]) ev.mods |= MOD_WIN;
+        if (g_keydown[VK_SHIFT]) ev.mods |= MOD_SHIFT;
+        if (g_keydown[VK_CONTROL]) ev.mods |= MOD_CTRL;
+        if (g_keydown[VK_MENU]) ev.mods |= MOD_ALT;
+        if (g_keydown[VK_LWIN]) ev.mods |= MOD_WIN;
         char c = (char)ev.ch;
         int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
         if (s_caps && letter) c ^= 0x20;
@@ -717,7 +720,7 @@ void kbd_irq(void)
     e.vk = e0 ? ext_vk(sc) : sc < sizeof k_vk ? k_vk[sc] : 0;
     if (!e.vk) return;
 
-    int shift = g_keydown[0x10] != 0;
+    int shift = g_keydown[VK_SHIFT] != 0;
     char c = 0;
     if (e0) c = sc == 0x1C ? '\n' : sc == 0x35 ? '/' : 0;
     else if (sc < sizeof k_plain) c = (shift ? k_shift : k_plain)[sc];

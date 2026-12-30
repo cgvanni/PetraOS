@@ -54,7 +54,26 @@
 #include "net.h"
 #include "disk.h"
 
-/* ----------------------------------------------------------- PCI IDs */
+/* ----------------------------------------------------------- PCI IDs & config regs */
+#define PCI_COMMAND                 0x04
+#define PCI_COMMAND_MEMORY          0x0002u
+#define PCI_COMMAND_MASTER          0x0004u
+#define PCI_COMMAND_INTX_DISABLE    0x0400u
+#define PCI_REVISION_ID             0x08
+#define PCI_SUBSYSTEM_VENDOR_ID     0x2C
+#define PCI_SUBSYSTEM_ID            0x2E
+#define PCI_CAP_ID_MSI              0x05
+#define PCI_CAP_ID_EXP              0x10
+#define PCI_CAP_ID_MSIX             0x11
+#define PCI_MSI_FLAGS               2
+#define PCI_MSI_FLAGS_ENABLE        0x0001u
+#define PCI_MSIX_FLAGS              2
+#define PCI_EXP_DEVCTL              8
+#define PCI_EXP_DEVCTL_RELAX_EN     (1u << 4)
+#define PCI_EXP_DEVCTL_NOSNOOP_EN   (1u << 11)
+#define PCI_EXP_DEVCTL_READRQ       0x7000u
+#define PCI_EXP_DEVCTL_READRQ_1024B 0x3000u
+
 #define ALC_VENDOR_ATHEROS          0x1969u
 #define ALC_DEV_AR8162              0x1090u
 #define ALC_DEV_AR8161              0x1091u
@@ -513,17 +532,17 @@ static int alc_wait_reg(const AlcNic *n, u32 off, u32 mask, u32 want, u32 ms)
 
 static void alc_disable_pci_irqs(const PciDev *d)
 {
-    int msix = pci_find_cap(d, 0x11);
+    int msix = pci_find_cap(d, PCI_CAP_ID_MSIX);
     if (msix) {
-        u16 x = pci_read16(d, (u32)msix + 2);
-        if (x & 0x8000u) pci_write16(d, (u32)msix + 2, (u16)((x | 0x4000u) & ~0x8000u));
+        u16 x = pci_read16(d, (u32)msix + PCI_MSIX_FLAGS);
+        if (x & 0x8000u) pci_write16(d, (u32)msix + PCI_MSIX_FLAGS, (u16)((x | 0x4000u) & ~0x8000u));
     }
-    int msi = pci_find_cap(d, 0x05);
+    int msi = pci_find_cap(d, PCI_CAP_ID_MSI);
     if (msi) {
-        u16 m = pci_read16(d, (u32)msi + 2);
-        if (m & 0x0001u) pci_write16(d, (u32)msi + 2, (u16)(m & ~0x0001u));
+        u16 m = pci_read16(d, (u32)msi + PCI_MSI_FLAGS);
+        if (m & PCI_MSI_FLAGS_ENABLE) pci_write16(d, (u32)msi + PCI_MSI_FLAGS, (u16)(m & ~PCI_MSI_FLAGS_ENABLE));
     }
-    pci_write16(d, 0x04, (u16)((pci_read16(d, 0x04) | 0x0400u) & ~0x0004u));
+    pci_write16(d, PCI_COMMAND, (u16)((pci_read16(d, PCI_COMMAND) | PCI_COMMAND_INTX_DISABLE) & ~PCI_COMMAND_MASTER));
 }
 
 /* ----------------------------------------------------------- MDIO / PHY */
@@ -1248,24 +1267,24 @@ static int alc_start(AlcNic *n, const char **why)
     const PciDev *d = &n->pci;
     pci_to_d0(d);
     /* Memory space on, bus master off and INTx off until controller is reset. */
-    u16 cmd = pci_read16(d, 0x04);
-    pci_write16(d, 0x04, (u16)((cmd | 0x0002u | 0x0400u) & ~0x0004u));
+    u16 cmd = pci_read16(d, PCI_COMMAND);
+    pci_write16(d, PCI_COMMAND, (u16)((cmd | PCI_COMMAND_MEMORY | PCI_COMMAND_INTX_DISABLE) & ~PCI_COMMAND_MASTER));
 
-    n->rev = pci_read8(d, 0x08);
-    u16 subven = pci_read16(d, 0x2C);
-    u16 subdev = pci_read16(d, 0x2E);
+    n->rev = pci_read8(d, PCI_REVISION_ID);
+    u16 subven = pci_read16(d, PCI_SUBSYSTEM_VENDOR_ID);
+    u16 subdev = pci_read16(d, PCI_SUBSYSTEM_ID);
     n->link_war = n->m->has_link_war && subven == ALC_VENDOR_ATHEROS &&
                   subdev == 0x0091u && n->rev == 0;
 
-    int pcie = pci_find_cap(d, 0x10);
+    int pcie = pci_find_cap(d, PCI_CAP_ID_EXP);
     n->dma_rd_burst = 0;
     if (pcie) {
-        u16 devctl = pci_read16(d, (u32)pcie + 8);
+        u16 devctl = pci_read16(d, (u32)pcie + PCI_EXP_DEVCTL);
         /* Clear Relaxed Ordering & No Snoop for coherent descriptor write-back. */
-        devctl &= (u16)~((1u << 4) | (1u << 11));
-        pci_write16(d, (u32)pcie + 8, devctl);
-        u32 rrs = (u32)((devctl >> 12) & 7u);
-        n->dma_rd_burst = (rrs > 3u) ? 3u : rrs;    /* cap at 1024 B */
+        devctl &= (u16)~(PCI_EXP_DEVCTL_RELAX_EN | PCI_EXP_DEVCTL_NOSNOOP_EN);
+        pci_write16(d, (u32)pcie + PCI_EXP_DEVCTL, devctl);
+        u32 rrs = (u32)((devctl >> 12) & (PCI_EXP_DEVCTL_READRQ >> 12));
+        n->dma_rd_burst = (rrs > (PCI_EXP_DEVCTL_READRQ_1024B >> 12)) ? (PCI_EXP_DEVCTL_READRQ_1024B >> 12) : rrs; /* cap at 1024 B */
     }
 
     u64 size = 0;
@@ -1312,8 +1331,8 @@ static int alc_start(AlcNic *n, const char **why)
     /* Non-Killer parts prefer MSI-X; Killer E2x00 disables MSI-X and uses MSI. */
     n->vector = -1;
     n->is_msix = 0;
-    int has_msi  = pci_find_cap(d, 0x05) != 0;
-    int has_msix = !n->m->is_killer && pci_find_cap(d, 0x11) != 0;
+    int has_msi  = pci_find_cap(d, PCI_CAP_ID_MSI) != 0;
+    int has_msix = !n->m->is_killer && pci_find_cap(d, PCI_CAP_ID_MSIX) != 0;
     if (has_msi || has_msix) {
         int vec = irq_alloc(alc_isr, n);
         if (vec >= 0) {
@@ -1323,7 +1342,7 @@ static int alc_start(AlcNic *n, const char **why)
                 kstrlcpy(n->nd.irq, "MSI-X", sizeof n->nd.irq);
             } else if (has_msi && pci_enable_msi(d, vec)) {
                 /* AR816x silicon bug: PCI_COMMAND_INTX_DISABLE suppresses MSI. */
-                pci_write16(d, 0x04, (u16)(pci_read16(d, 0x04) & ~0x0400u));
+                pci_write16(d, PCI_COMMAND, (u16)(pci_read16(d, PCI_COMMAND) & ~PCI_COMMAND_INTX_DISABLE));
                 n->vector = vec;
                 n->is_msix = 0;
                 kstrlcpy(n->nd.irq, "MSI", sizeof n->nd.irq);

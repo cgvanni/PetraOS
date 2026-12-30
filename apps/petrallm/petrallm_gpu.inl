@@ -7,6 +7,17 @@ static constexpr uint32_t GPU_QT_Q8_BF16 = 0x100u; /* GPU-only: Q6_K -> int8 wei
 static constexpr uint32_t GPU_QT_Q6_BF16 = 0x101u; /* GPU-only: the Q8_BF16 weights in 6 bits, 896-byte tile per wave and block */
 static constexpr uint64_t PETRALLM_ARENA_GVA = 0x0000010000000000ull; /* 2 MB-aligned isolated GPUVM base */
 
+/* RDNA2 (gfx1030) COMPUTE_PGM_RSRC1 / COMPUTE_PGM_RSRC2 fields */
+static constexpr uint32_t COMPUTE_PGM_RSRC1__SGPRS__SHIFT       = 6u;
+static constexpr uint32_t COMPUTE_PGM_RSRC1__WGP_MODE_MASK      = (1u << 29);
+static constexpr uint32_t COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK   = (1u << 30);
+static constexpr uint32_t COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK  = (1u << 31);
+static constexpr uint32_t COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT   = 1u;
+static constexpr uint32_t COMPUTE_PGM_RSRC2__TGID_X_EN_MASK     = (1u << 7);
+static constexpr uint32_t COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK     = (1u << 8);
+static constexpr uint32_t COMPUTE_PGM_RSRC2__TGID_Z_EN_MASK     = (1u << 9);
+static constexpr uint32_t COMPUTE_PGM_RSRC2__LDS_SIZE__SHIFT    = 15u;
+
 typedef uint64_t (*FnGpuCreateVmCtx)(uint64_t);
 typedef int      (*FnGpuVmMapVram)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 typedef int      (*FnGpuVmUnmap)(uint64_t, uint64_t, uint64_t);
@@ -1035,7 +1046,6 @@ struct PetraGpuEngine {
         return shader_va;
     }
 
-    static constexpr uint32_t FLAG_BARRIER      = 0x80000000u;
     static constexpr uint32_t LM_PAIRS_MAX      = 16384u;  /* lm_pairs_va capacity (pairs): vocab <= 524288 */
     static constexpr uint32_t LM_PAIRS_WAVES    = 32u;     /* argmax_pairs_f32 workgroup: 32 waves */
     /* COMPUTE_PGM_RSRC1.FLOAT_MODE = 0xC0: round-nearest-even, preserve IEEE-754 FP16 subnormals */
@@ -1051,7 +1061,7 @@ struct PetraGpuEngine {
         } else if (qtype == GGML_Q4_K || qtype == GGML_Q5_K || qtype == GGML_Q6_K) {
             vgprs = 2u; sgprs = 9u;             /* 2-stage pipelined: 24 VGPRs, 80 SGPRs */
         }
-        return (vgprs << 0) | (sgprs << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31);
+        return (vgprs << 0) | (sgprs << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
     }
 
     uint64_t dispatch_q8_shard(const GpuMatrix &mat, uint64_t qs_va, uint64_t sc_va,
@@ -1065,10 +1075,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = gemv_shader_for(mat.qtype);
         d.rsrc1          = gemv_rsrc1_for(mat.qtype);
-        d.rsrc2          = (n_user << 1) | (1u << 7);
+        d.rsrc2          = (n_user << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = n_user | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = n_user | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)qs_va; d.user_sgprs[1] = (uint32_t)(qs_va >> 32);
         d.user_sgprs[2]  = (uint32_t)sc_va; d.user_sgprs[3] = (uint32_t)(sc_va >> 32);
         d.user_sgprs[4]  = (uint32_t)x_gpu; d.user_sgprs[5] = (uint32_t)(x_gpu >> 32);
@@ -1123,11 +1133,11 @@ struct PetraGpuEngine {
         if (gpu_err) return 0;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_swiglu_va;
-        d.rsrc1          = (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (4u << 1) | (1u << 7);
+        d.rsrc1          = COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (4u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 4u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 4u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)gate_va; d.user_sgprs[1] = (uint32_t)(gate_va >> 32);
         d.user_sgprs[2]  = (uint32_t)up_va;   d.user_sgprs[3] = (uint32_t)(up_va   >> 32);
         uint64_t fence = 0;
@@ -1144,11 +1154,11 @@ struct PetraGpuEngine {
         if (gpu_err) return 0;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_reduce_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (6u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (6u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = M / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 6u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 6u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)src_va; d.user_sgprs[1] = (uint32_t)(src_va >> 32);
         d.user_sgprs[2]  = (uint32_t)dst_va; d.user_sgprs[3] = (uint32_t)(dst_va >> 32);
         d.user_sgprs[4]  = split_k;
@@ -1593,10 +1603,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = gemv_shader_for(mat.qtype);
         d.rsrc1          = gemv_rsrc1_for(mat.qtype);
-        d.rsrc2          = (n_user << 1) | (1u << 7);
+        d.rsrc2          = (n_user << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = n_user | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = n_user | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)qs_va; d.user_sgprs[1] = (uint32_t)(qs_va >> 32);
         d.user_sgprs[2]  = (uint32_t)sc_va; d.user_sgprs[3] = (uint32_t)(sc_va >> 32);
         d.user_sgprs[4]  = (uint32_t)x_gpu; d.user_sgprs[5] = (uint32_t)(x_gpu >> 32);
@@ -1650,7 +1660,7 @@ struct PetraGpuEngine {
     {
         uint32_t vgprs = (qtype == GGML_IQ4_XS || qtype == GGML_IQ4_NL) ? 4u : 2u; /* 40 or 24 VGPRs */
         uint32_t sgprs = 10u;                                                       /* 88 SGPRs (s0..s87) */
-        return (vgprs << 0) | (sgprs << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31);
+        return (vgprs << 0) | (sgprs << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
     }
 
     uint64_t gemm8_dot2_shader_for(uint32_t qtype) const
@@ -1668,7 +1678,7 @@ struct PetraGpuEngine {
         uint32_t vgprs = (qtype == GGML_IQ4_XS || qtype == GGML_IQ4_NL) ? 5u
                        : (qtype == GGML_Q8_0  || qtype == GGML_Q5_K)   ? 4u : 3u; /* 48, 40, or 32 VGPRs */
         uint32_t sgprs = (qtype == GGML_Q8_0) ? 12u : 11u;                         /* 104 or 96 SGPRs */
-        return (vgprs << 0) | (sgprs << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31);
+        return (vgprs << 0) | (sgprs << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
     }
 
     uint64_t gemm4_dot2_shader_for(uint32_t qtype) const
@@ -1682,7 +1692,7 @@ struct PetraGpuEngine {
     {
         uint32_t vgprs = (qtype == GGML_IQ4_XS || qtype == GGML_IQ4_NL) ? 4u : 2u; /* 40 or 24 VGPRs */
         uint32_t sgprs = 11u;                                                       /* 96 SGPRs (s0..s93) */
-        return (vgprs << 0) | (sgprs << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31);
+        return (vgprs << 0) | (sgprs << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
     }
 
     /* Record 4-token single-burst dot2 GEMM directly from pre-packed X_f16 (+ X_xsum for Q4_K). */
@@ -1698,10 +1708,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = sh4_va;
         d.rsrc1          = gemm4_dot2_rsrc1_for(mat.qtype);
-        d.rsrc2          = (14u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;      d.local_y = 1u;      d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y  = B4 / 4u; d.grid_z  = 1u;
-        d.num_user_sgprs = 14u | (barrier_first ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier_first ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)mat.qs4_va; d.user_sgprs[1]  = (uint32_t)(mat.qs4_va >> 32);
         d.user_sgprs[2]  = (uint32_t)mat.sc_va;  d.user_sgprs[3]  = (uint32_t)(mat.sc_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)X_f16_va;   d.user_sgprs[5]  = (uint32_t)(X_f16_va   >> 32);
@@ -1730,11 +1740,11 @@ struct PetraGpuEngine {
         uint32_t nb = K / 32u;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_pack_f16_va;
-        d.rsrc1          = (1u << 0) | (2u << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (10u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = nb;  d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier_first ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier_first ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)X_f32_va;  d.user_sgprs[1] = (uint32_t)(X_f32_va >> 32);
         d.user_sgprs[2]  = (uint32_t)X_f16_va;  d.user_sgprs[3] = (uint32_t)(X_f16_va >> 32);
         d.user_sgprs[4]  = (uint32_t)X_xsum_va; d.user_sgprs[5] = (uint32_t)(X_xsum_va >> 32);
@@ -1762,10 +1772,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = sh8_va;
         d.rsrc1          = gemm8_dot2_rsrc1_for(mat.qtype);
-        d.rsrc2          = (n_user << 1) | (1u << 7) | (1u << 8) | (is_q8 ? (1u << 9) : 0u);
+        d.rsrc2          = (n_user << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK | (is_q8 ? COMPUTE_PGM_RSRC2__TGID_Z_EN_MASK : 0u);
         d.local_x        = 32u;      d.local_y = 1u;      d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y  = B8 / 8u; d.grid_z  = S;
-        d.num_user_sgprs = n_user | (barrier_first ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = n_user | (barrier_first ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)mat.qs4_va; d.user_sgprs[1]  = (uint32_t)(mat.qs4_va >> 32);
         d.user_sgprs[2]  = (uint32_t)mat.sc_va;  d.user_sgprs[3]  = (uint32_t)(mat.sc_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)X_f16_va;   d.user_sgprs[5]  = (uint32_t)(X_f16_va   >> 32);
@@ -1808,10 +1818,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = sh4_va;
         d.rsrc1          = gemm4_rsrc1_for(mat.qtype);
-        d.rsrc2          = (n_user << 1) | (1u << 7) | (1u << 8);
+        d.rsrc2          = (n_user << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;      d.local_y = 1u;         d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y  = B_pad / 4u; d.grid_z  = 1u;
-        d.num_user_sgprs = n_user | (barrier_first ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = n_user | (barrier_first ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)mat.qs4_va; d.user_sgprs[1]  = (uint32_t)(mat.qs4_va >> 32);
         d.user_sgprs[2]  = (uint32_t)mat.sc_va;  d.user_sgprs[3]  = (uint32_t)(mat.sc_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)X_va;       d.user_sgprs[5]  = (uint32_t)(X_va       >> 32);
@@ -1917,11 +1927,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_rmsnorm_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (10u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = hc;  d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)X_va;   d.user_sgprs[1] = (uint32_t)(X_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)w_va;   d.user_sgprs[3] = (uint32_t)(w_va   >> 32);
         d.user_sgprs[4]  = (uint32_t)Out_va; d.user_sgprs[5] = (uint32_t)(Out_va >> 32);
@@ -1937,11 +1947,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_combine_batch_va;
-        d.rsrc1          = (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 8 VGPR, 24 SGPR */
-        d.rsrc2          = (10u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 8 VGPR, 24 SGPR */
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)rhc_va;       d.user_sgprs[1] = (uint32_t)(rhc_va       >> 32);
         d.user_sgprs[2]  = (uint32_t)block_out_va; d.user_sgprs[3] = (uint32_t)(block_out_va >> 32);
         d.user_sgprs[4]  = (uint32_t)inject_va;    d.user_sgprs[5] = (uint32_t)(inject_va    >> 32);
@@ -1959,11 +1969,11 @@ struct PetraGpuEngine {
         memcpy(&ihc_bits, &inv_hc, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_silu_batch_va;
-        d.rsrc1          = (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 8 VGPR, 16 SGPR */
-        d.rsrc2          = (6u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 8 VGPR, 16 SGPR */
+        d.rsrc2          = (6u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;                d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = di_rows_pad / 32u;  d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 6u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 6u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)lo_va; d.user_sgprs[1] = (uint32_t)(lo_va >> 32);
         d.user_sgprs[2]  = lr;
         d.user_sgprs[3]  = ihc_bits;
@@ -1979,11 +1989,11 @@ struct PetraGpuEngine {
         memcpy(&ihc_bits, &inv_hc, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_collapse_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (10u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)xn_va;   d.user_sgprs[1] = (uint32_t)(xn_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)gate_va; d.user_sgprs[3] = (uint32_t)(gate_va >> 32);
         d.user_sgprs[4]  = (uint32_t)out_va;  d.user_sgprs[5] = (uint32_t)(out_va  >> 32);
@@ -2014,11 +2024,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_conv_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (12u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (12u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u;            d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = conv_dim / 32u; d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 12u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 12u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)conv_state_va; d.user_sgprs[1] = (uint32_t)(conv_state_va >> 32);
         d.user_sgprs[2]  = (uint32_t)conv_w_va;     d.user_sgprs[3] = (uint32_t)(conv_w_va     >> 32);
         d.user_sgprs[4]  = (uint32_t)qkvz_va;       d.user_sgprs[5] = (uint32_t)(qkvz_va       >> 32);
@@ -2039,11 +2049,11 @@ struct PetraGpuEngine {
         memcpy(&qs_bits, &q_scale, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_step_batch_va;
-        d.rsrc1          = (7u << 0) | (5u << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31); /* 64 VGPR, 48 SGPR */
-        d.rsrc2          = (16u << 1) | (1u << 7);
+        d.rsrc1          = (7u << 0) | (5u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 64 VGPR, 48 SGPR */
+        d.rsrc2          = (16u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u;      d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = H_v * 16u; d.grid_y = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 16u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 16u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)ssm_state_va; d.user_sgprs[1]  = (uint32_t)(ssm_state_va >> 32);
         d.user_sgprs[2]  = (uint32_t)conv_out_va;  d.user_sgprs[3]  = (uint32_t)(conv_out_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)ba_va;        d.user_sgprs[5]  = (uint32_t)(ba_va        >> 32);
@@ -2066,11 +2076,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_norm_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (10u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = H_v; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)out_va;  d.user_sgprs[1] = (uint32_t)(out_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)norm_va; d.user_sgprs[3] = (uint32_t)(norm_va >> 32);
         d.user_sgprs[4]  = (uint32_t)z_va;    d.user_sgprs[5] = (uint32_t)(z_va    >> 32);
@@ -2090,11 +2100,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_qsa_prep_batch_va;
-        d.rsrc1          = (2u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 24 VGPR, 24 SGPR */
-        d.rsrc2          = (16u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (2u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 24 VGPR, 24 SGPR */
+        d.rsrc2          = (16u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;                 d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads + n_kv_heads; d.grid_y = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 16u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 16u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)q_full_va;       d.user_sgprs[1]  = (uint32_t)(q_full_va       >> 32);
         d.user_sgprs[2]  = (uint32_t)k_in_va;         d.user_sgprs[3]  = (uint32_t)(k_in_va         >> 32);
         d.user_sgprs[4]  = (uint32_t)qk_norm_va;      d.user_sgprs[5]  = (uint32_t)(qk_norm_va      >> 32);
@@ -2117,11 +2127,11 @@ struct PetraGpuEngine {
         memcpy(&isq_bits, &inv_sqrt_hd, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_qsa_gqa_batch_va;
-        d.rsrc1          = (5u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 48 VGPR, 24 SGPR */
-        d.rsrc2          = (14u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (5u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 48 VGPR, 24 SGPR */
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 14u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)q_full_va;  d.user_sgprs[1]  = (uint32_t)(q_full_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)k_cache_va; d.user_sgprs[3]  = (uint32_t)(k_cache_va >> 32);
         d.user_sgprs[4]  = (uint32_t)v_cache_va; d.user_sgprs[5]  = (uint32_t)(v_cache_va >> 32);
@@ -2141,11 +2151,11 @@ struct PetraGpuEngine {
         if (!S_tot) return;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_moe_gather_va;
-        d.rsrc1          = (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 8 VGPR, 16 SGPR */
-        d.rsrc2          = (8u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 8 VGPR, 16 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u;    d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y  = S_tot; d.grid_z  = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)X_va;          d.user_sgprs[1] = (uint32_t)(X_va          >> 32);
         d.user_sgprs[2]  = (uint32_t)X_e_va;        d.user_sgprs[3] = (uint32_t)(X_e_va        >> 32);
         d.user_sgprs[4]  = (uint32_t)gather_tok_va; d.user_sgprs[5] = (uint32_t)(gather_tok_va >> 32);
@@ -2160,11 +2170,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_moe_scatter_va;
-        d.rsrc1          = (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 8 VGPR, 24 SGPR */
-        d.rsrc2          = (14u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 8 VGPR, 24 SGPR */
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 14u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)O_e_va;    d.user_sgprs[1]  = (uint32_t)(O_e_va    >> 32);
         d.user_sgprs[2]  = (uint32_t)sh_out_va; d.user_sgprs[3]  = (uint32_t)(sh_out_va >> 32);
         d.user_sgprs[4]  = (uint32_t)slots_va;  d.user_sgprs[5]  = (uint32_t)(slots_va  >> 32);
@@ -2183,11 +2193,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_rmsnorm_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (8u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = B;   d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)X_va;   d.user_sgprs[1] = (uint32_t)(X_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)w_va;   d.user_sgprs[3] = (uint32_t)(w_va   >> 32);
         d.user_sgprs[4]  = (uint32_t)Out_va; d.user_sgprs[5] = (uint32_t)(Out_va >> 32);
@@ -2203,11 +2213,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_add_rmsnorm_batch_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (10u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = B;   d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)X_va;   d.user_sgprs[1] = (uint32_t)(X_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)Y_va;   d.user_sgprs[3] = (uint32_t)(Y_va   >> 32);
         d.user_sgprs[4]  = (uint32_t)w_va;   d.user_sgprs[5] = (uint32_t)(w_va   >> 32);
@@ -2221,11 +2231,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_add_bias_batch_va;
-        d.rsrc1          = (0u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (6u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (0u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (6u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n / 32u; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 6u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 6u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)Y_va;    d.user_sgprs[1] = (uint32_t)(Y_va    >> 32);
         d.user_sgprs[2]  = (uint32_t)bias_va; d.user_sgprs[3] = (uint32_t)(bias_va >> 32);
         d.user_sgprs[4]  = n * 4u;
@@ -2238,11 +2248,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_rope_batch_va;
-        d.rsrc1          = (1u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (12u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (1u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (12u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 12u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 12u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)in_va;  d.user_sgprs[1] = (uint32_t)(in_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)out_va; d.user_sgprs[3] = (uint32_t)(out_va >> 32);
         d.user_sgprs[4]  = (uint32_t)cos_va; d.user_sgprs[5] = (uint32_t)(cos_va >> 32);
@@ -2262,11 +2272,11 @@ struct PetraGpuEngine {
         memcpy(&inv_bits, &inv_sqrt_hd, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gqa_batch_va;
-        d.rsrc1          = (6u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 56 VGPR, 24 SGPR */
-        d.rsrc2          = (14u << 1) | (1u << 7) | (1u << 8);
+        d.rsrc1          = (6u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 56 VGPR, 24 SGPR */
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;
         d.local_x        = 32u;     d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads; d.grid_y  = B;  d.grid_z  = 1u;
-        d.num_user_sgprs = 14u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)Q_va;   d.user_sgprs[1]  = (uint32_t)(Q_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)kc_va;  d.user_sgprs[3]  = (uint32_t)(kc_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)vc_va;  d.user_sgprs[5]  = (uint32_t)(vc_va  >> 32);
@@ -2285,11 +2295,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_reduce_bias_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (8u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = M / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)src_va;  d.user_sgprs[1] = (uint32_t)(src_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)dst_va;  d.user_sgprs[3] = (uint32_t)(dst_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)bias_va; d.user_sgprs[5] = (uint32_t)(bias_va >> 32);
@@ -2308,11 +2318,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_rmsnorm_wg_va;
-        d.rsrc1          = (6u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 56 VGPR, 24 SGPR */
-        d.rsrc2          = (15u << 1) | (1u << 7) | (1u << 15); /* USER_SGPR=15, TGID_X=1, LDS_SIZE=1 (512 B) */
+        d.rsrc1          = (6u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 56 VGPR, 24 SGPR */
+        d.rsrc2          = (15u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | (1u << COMPUTE_PGM_RSRC2__LDS_SIZE__SHIFT); /* USER_SGPR=15, TGID_X=1, LDS_SIZE=1 (512 B) */
         d.local_x        = D / 4u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = streams; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 15u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 15u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)x_va_in;     d.user_sgprs[1] = (uint32_t)(x_va_in     >> 32);
         d.user_sgprs[2]  = (uint32_t)partials_va; d.user_sgprs[3] = (uint32_t)(partials_va >> 32);
         d.user_sgprs[4]  = (uint32_t)w_va;        d.user_sgprs[5] = (uint32_t)(w_va        >> 32);
@@ -2335,11 +2345,11 @@ struct PetraGpuEngine {
         }
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_sk_add_rmsnorm_va;
-        d.rsrc1          = (1u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* VGPRS=16, SGPRS=24 */
-        d.rsrc2          = (12u << 1);                                                    /* USER_SGPR=12, TGID_X=0 */
+        d.rsrc1          = (1u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* VGPRS=16, SGPRS=24 */
+        d.rsrc2          = (12u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT);                                                    /* USER_SGPR=12, TGID_X=0 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = 1u;  d.grid_y = 1u;  d.grid_z = 1u;
-        d.num_user_sgprs = 12u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 12u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)x_in_out;    d.user_sgprs[1] = (uint32_t)(x_in_out    >> 32);
         d.user_sgprs[2]  = (uint32_t)partials_va; d.user_sgprs[3] = (uint32_t)(partials_va >> 32);
         d.user_sgprs[4]  = (uint32_t)w_va;        d.user_sgprs[5] = (uint32_t)(w_va        >> 32);
@@ -2355,11 +2365,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_reduce_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (6u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (6u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = M / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 6u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 6u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)src_va; d.user_sgprs[1] = (uint32_t)(src_va >> 32);
         d.user_sgprs[2]  = (uint32_t)dst_va; d.user_sgprs[3] = (uint32_t)(dst_va >> 32);
         d.user_sgprs[4]  = split_k;
@@ -2371,11 +2381,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_swiglu_va;
-        d.rsrc1          = (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (4u << 1) | (1u << 7);
+        d.rsrc1          = COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (4u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 4u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 4u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)gate_va; d.user_sgprs[1] = (uint32_t)(gate_va >> 32);
         d.user_sgprs[2]  = (uint32_t)up_va;   d.user_sgprs[3] = (uint32_t)(up_va   >> 32);
         batch_push(d);
@@ -2385,11 +2395,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_add_va;
-        d.rsrc1          = (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (4u << 1) | (1u << 7);
+        d.rsrc1          = COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (4u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 4u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 4u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)dst_va; d.user_sgprs[1] = (uint32_t)(dst_va >> 32);
         d.user_sgprs[2]  = (uint32_t)src_va; d.user_sgprs[3] = (uint32_t)(src_va >> 32);
         batch_push(d);
@@ -2405,11 +2415,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_rmsnorm_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (8u << 1);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT);
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = 1u;  d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)in_va;  d.user_sgprs[1] = (uint32_t)(in_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)w_va;   d.user_sgprs[3] = (uint32_t)(w_va   >> 32);
         d.user_sgprs[4]  = (uint32_t)out_va; d.user_sgprs[5] = (uint32_t)(out_va >> 32);
@@ -2429,11 +2439,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_add_rmsnorm_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (10u << 1);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT);
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = 1u;  d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)x_gpu;  d.user_sgprs[1] = (uint32_t)(x_gpu  >> 32);
         d.user_sgprs[2]  = (uint32_t)y_gpu;  d.user_sgprs[3] = (uint32_t)(y_gpu  >> 32);
         d.user_sgprs[4]  = (uint32_t)w_va;   d.user_sgprs[5] = (uint32_t)(w_va   >> 32);
@@ -2448,11 +2458,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_rope_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (10u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 10u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 10u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)in_va;  d.user_sgprs[1] = (uint32_t)(in_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)out_va; d.user_sgprs[3] = (uint32_t)(out_va >> 32);
         d.user_sgprs[4]  = (uint32_t)cos_va; d.user_sgprs[5] = (uint32_t)(cos_va >> 32);
@@ -2470,11 +2480,11 @@ struct PetraGpuEngine {
         memcpy(&isq_bits, &inv_sqrt_hd, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gqa_va;
-        d.rsrc1          = (6u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 56 VGPR, 24 SGPR */
-        d.rsrc2          = (12u << 1) | (1u << 7) | (1u << 8);                            /* TGID_X + TGID_Y */
+        d.rsrc1          = (6u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 56 VGPR, 24 SGPR */
+        d.rsrc2          = (12u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;                            /* TGID_X + TGID_Y */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_kv_heads; d.grid_y = kv_mul; d.grid_z = 1u;
-        d.num_user_sgprs = 12u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 12u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)q_gpu;  d.user_sgprs[1] = (uint32_t)(q_gpu  >> 32);
         d.user_sgprs[2]  = (uint32_t)kc_va;  d.user_sgprs[3] = (uint32_t)(kc_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)vc_va;  d.user_sgprs[5] = (uint32_t)(vc_va  >> 32);
@@ -2493,11 +2503,11 @@ struct PetraGpuEngine {
         uint64_t ti_va = out_page_va + 0x400ull;
         PetraGpuDispatchAbi d1 = {};
         d1.shader_va      = shader_argmax_p1_va;
-        d1.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d1.rsrc2          = (8u << 1) | (1u << 7);
+        d1.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d1.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d1.local_x        = 32u; d1.local_y = 1u; d1.local_z = 1u;
         d1.grid_x         = 128u; d1.grid_y = 1u; d1.grid_z  = 1u;
-        d1.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d1.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d1.user_sgprs[0]  = (uint32_t)logits_va; d1.user_sgprs[1] = (uint32_t)(logits_va >> 32);
         d1.user_sgprs[2]  = (uint32_t)tv_va;     d1.user_sgprs[3] = (uint32_t)(tv_va     >> 32);
         d1.user_sgprs[4]  = (uint32_t)ti_va;     d1.user_sgprs[5] = (uint32_t)(ti_va     >> 32);
@@ -2507,11 +2517,11 @@ struct PetraGpuEngine {
 
         PetraGpuDispatchAbi d2 = {};
         d2.shader_va      = shader_argmax_p2_va;
-        d2.rsrc1          = (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d2.rsrc2          = (8u << 1);
+        d2.rsrc1          = (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d2.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT);
         d2.local_x        = 32u; d2.local_y = 1u; d2.local_z = 1u;
         d2.grid_x         = 1u;  d2.grid_y  = 1u; d2.grid_z  = 1u;
-        d2.num_user_sgprs = 8u | FLAG_BARRIER;
+        d2.num_user_sgprs = 8u | PETRAGPU_DISPATCH_BARRIER;
         d2.user_sgprs[0]  = (uint32_t)tv_va;       d2.user_sgprs[1] = (uint32_t)(tv_va       >> 32);
         d2.user_sgprs[2]  = (uint32_t)ti_va;       d2.user_sgprs[3] = (uint32_t)(ti_va       >> 32);
         d2.user_sgprs[4]  = (uint32_t)out_page_va; d2.user_sgprs[5] = (uint32_t)(out_page_va >> 32);
@@ -2542,10 +2552,10 @@ struct PetraGpuEngine {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = q6 ? shader_q6_bf16_am_va : shader_q8_bf16_am_va;
         d.rsrc1          = gemv_rsrc1_for(mat.qtype);
-        d.rsrc2          = (11u << 1) | (1u << 7);  /* USER_SGPR=11, TGID_X=1 */
+        d.rsrc2          = (11u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;  /* USER_SGPR=11, TGID_X=1 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_waves; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 11u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 11u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)mat.qs4_va; d.user_sgprs[1] = (uint32_t)(mat.qs4_va >> 32);
         d.user_sgprs[2]  = (uint32_t)mat.sc_va;  d.user_sgprs[3] = (uint32_t)(mat.sc_va >> 32);
         d.user_sgprs[4]  = (uint32_t)x_gpu;      d.user_sgprs[5] = (uint32_t)(x_gpu >> 32);
@@ -2566,11 +2576,11 @@ struct PetraGpuEngine {
         uint64_t idx_va = lm_pairs_va + (uint64_t)n * 4ull;
         PetraGpuDispatchAbi f = {};
         f.shader_va      = shader_argmax_pairs_va;
-        f.rsrc1          = (3u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 32 VGPR, 16 SGPR */
-        f.rsrc2          = (7u << 1) | (1u << 15);  /* USER_SGPR=7, TGID_X=0, LDS_SIZE=1 (512 B) */
+        f.rsrc1          = (3u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 32 VGPR, 16 SGPR */
+        f.rsrc2          = (7u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | (1u << COMPUTE_PGM_RSRC2__LDS_SIZE__SHIFT);  /* USER_SGPR=7, TGID_X=0, LDS_SIZE=1 (512 B) */
         f.local_x        = 32u * LM_PAIRS_WAVES; f.local_y = 1u; f.local_z = 1u;
         f.grid_x         = 1u; f.grid_y = 1u; f.grid_z = 1u;
-        f.num_user_sgprs = 7u | FLAG_BARRIER;
+        f.num_user_sgprs = 7u | PETRAGPU_DISPATCH_BARRIER;
         f.user_sgprs[0]  = (uint32_t)lm_pairs_va; f.user_sgprs[1] = (uint32_t)(lm_pairs_va >> 32);
         f.user_sgprs[2]  = (uint32_t)idx_va;      f.user_sgprs[3] = (uint32_t)(idx_va >> 32);
         f.user_sgprs[4]  = (uint32_t)out_page_va; f.user_sgprs[5] = (uint32_t)(out_page_va >> 32);
@@ -2583,11 +2593,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_conv_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (9u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (9u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = conv_dim / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 9u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 9u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)conv_state_va; d.user_sgprs[1] = (uint32_t)(conv_state_va >> 32);
         d.user_sgprs[2]  = (uint32_t)conv_w_va;     d.user_sgprs[3] = (uint32_t)(conv_w_va     >> 32);
         d.user_sgprs[4]  = (uint32_t)qkv_in_va;     d.user_sgprs[5] = (uint32_t)(qkv_in_va     >> 32);
@@ -2605,11 +2615,11 @@ struct PetraGpuEngine {
         memcpy(&qs_bits, &q_scale, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_step_va;
-        d.rsrc1          = (6u << 0) | (5u << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31); /* 56 VGPR, 48 SGPR */
-        d.rsrc2          = (15u << 1) | (1u << 7);
+        d.rsrc1          = (6u << 0) | (5u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 56 VGPR, 48 SGPR */
+        d.rsrc2          = (15u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = H_v * 8u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 15u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 15u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)ssm_state_va; d.user_sgprs[1]  = (uint32_t)(ssm_state_va >> 32);
         d.user_sgprs[2]  = (uint32_t)conv_out_va;  d.user_sgprs[3]  = (uint32_t)(conv_out_va  >> 32);
         d.user_sgprs[4]  = (uint32_t)ba_va;        d.user_sgprs[5]  = (uint32_t)(ba_va        >> 32);
@@ -2630,11 +2640,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_gdn_norm_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (7u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (7u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = H_v; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 7u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 7u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)out_va;  d.user_sgprs[1] = (uint32_t)(out_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)norm_va; d.user_sgprs[3] = (uint32_t)(norm_va >> 32);
         d.user_sgprs[4]  = (uint32_t)z_va;    d.user_sgprs[5] = (uint32_t)(z_va    >> 32);
@@ -2648,11 +2658,11 @@ struct PetraGpuEngine {
         memcpy(&ihc_bits, &inv_hc, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_silu_va;
-        d.rsrc1          = (1u << 29) | (1u << 30) | (1u << 31);
-        d.rsrc2          = (4u << 1) | (1u << 7);
+        d.rsrc1          = COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
+        d.rsrc2          = (4u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = di_rows_pad / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 4u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 4u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)lo_va; d.user_sgprs[1] = (uint32_t)(lo_va >> 32);
         d.user_sgprs[2]  = lr;
         d.user_sgprs[3]  = ihc_bits;
@@ -2666,11 +2676,11 @@ struct PetraGpuEngine {
         memcpy(&ihc_bits, &inv_hc, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_collapse_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (9u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (9u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 9u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 9u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)xn_va;   d.user_sgprs[1] = (uint32_t)(xn_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)gate_va; d.user_sgprs[3] = (uint32_t)(gate_va >> 32);
         d.user_sgprs[4]  = (uint32_t)out_va;  d.user_sgprs[5] = (uint32_t)(out_va  >> 32);
@@ -2685,11 +2695,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_combine_va;
-        d.rsrc1          = (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 8 VGPR, 24 SGPR */
-        d.rsrc2          = (8u << 1) | (1u << 7);
+        d.rsrc1          = (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 8 VGPR, 24 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)rhc_va;       d.user_sgprs[1] = (uint32_t)(rhc_va       >> 32);
         d.user_sgprs[2]  = (uint32_t)block_out_va; d.user_sgprs[3] = (uint32_t)(block_out_va >> 32);
         d.user_sgprs[4]  = (uint32_t)inject_va;    d.user_sgprs[5] = (uint32_t)(inject_va    >> 32);
@@ -2705,11 +2715,11 @@ struct PetraGpuEngine {
         memcpy(&ihc_bits, &inv_hc, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_sk_hc_silu_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (8u << 1) | (1u << 7);                            /* USER_SGPR=8, TGID_X=1 */
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;                            /* USER_SGPR=8, TGID_X=1 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = di_rows_pad / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)src_va; d.user_sgprs[1] = (uint32_t)(src_va >> 32);
         d.user_sgprs[2]  = (uint32_t)dst_va; d.user_sgprs[3] = (uint32_t)(dst_va >> 32);
         d.user_sgprs[4]  = split_k;
@@ -2732,11 +2742,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_hc_comb_rms_va;
-        d.rsrc1          = (2u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 24 VGPR, 24 SGPR */
-        d.rsrc2          = (14u << 1) | (1u << 7);                                        /* USER_SGPR=14, TGID_X=1 */
+        d.rsrc1          = (2u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 24 VGPR, 24 SGPR */
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;                                        /* USER_SGPR=14, TGID_X=1 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = hc;  d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 14u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)rhc_va;      d.user_sgprs[1]  = (uint32_t)(rhc_va      >> 32);
         d.user_sgprs[2]  = (uint32_t)partials_va; d.user_sgprs[3]  = (uint32_t)(partials_va >> 32);
         d.user_sgprs[4]  = (uint32_t)inject_va;   d.user_sgprs[5]  = (uint32_t)(inject_va   >> 32);
@@ -2806,11 +2816,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_moe_reduce_va;
-        d.rsrc1          = (1u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 24 SGPR */
-        d.rsrc2          = (8u << 1) | (1u << 7);
+        d.rsrc1          = (1u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 24 SGPR */
+        d.rsrc2          = (8u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = D_pad / 32u; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 8u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 8u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)outs_va;    d.user_sgprs[1] = (uint32_t)(outs_va    >> 32);
         d.user_sgprs[2]  = (uint32_t)wts_va;     d.user_sgprs[3] = (uint32_t)(wts_va     >> 32);
         d.user_sgprs[4]  = (uint32_t)out_dst_va; d.user_sgprs[5] = (uint32_t)(out_dst_va >> 32);
@@ -2878,11 +2888,11 @@ struct PetraGpuEngine {
     {
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_moe_topk_va;
-        d.rsrc1          = (1u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 16 VGPR, 16 SGPR */
-        d.rsrc2          = (9u << 1);                                                     /* USER_SGPR=9, TGID_X=0 */
+        d.rsrc1          = (1u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 16 VGPR, 16 SGPR */
+        d.rsrc2          = (9u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT);                                                     /* USER_SGPR=9, TGID_X=0 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = 1u;  d.grid_y  = 1u; d.grid_z  = 1u;
-        d.num_user_sgprs = 9u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 9u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)logits_va;  d.user_sgprs[1] = (uint32_t)(logits_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)out_idx_va; d.user_sgprs[3] = (uint32_t)(out_idx_va >> 32);
         d.user_sgprs[4]  = (uint32_t)out_wts_va; d.user_sgprs[5] = (uint32_t)(out_wts_va >> 32);
@@ -2899,11 +2909,11 @@ struct PetraGpuEngine {
         uint32_t Mp = st.M_pad ? st.M_pad : st.M;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_iq4_moe_va;
-        d.rsrc1          = (4u << 0) | (9u << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31); /* 40 VGPR, 80 SGPR */
-        d.rsrc2          = (16u << 1) | (1u << 7) | (1u << 8);                            /* USER_SGPR=16, TGID_X|Y */
+        d.rsrc1          = (4u << 0) | (9u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 40 VGPR, 80 SGPR */
+        d.rsrc2          = (16u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;                            /* USER_SGPR=16, TGID_X|Y */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y = Kexp; d.grid_z = 1u;
-        d.num_user_sgprs = 16u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 16u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)st.qs4_va;   d.user_sgprs[1]  = (uint32_t)(st.qs4_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)st.sc_va;    d.user_sgprs[3]  = (uint32_t)(st.sc_va    >> 32);
         d.user_sgprs[4]  = (uint32_t)x_gpu;       d.user_sgprs[5]  = (uint32_t)(x_gpu       >> 32);
@@ -2925,11 +2935,11 @@ struct PetraGpuEngine {
         uint32_t Mp = st.M_pad ? st.M_pad : st.M;
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_q4k_moe_va;
-        d.rsrc1          = (2u << 0) | (9u << 6) | RSRC1_FP16_DENORM | (1u << 29) | (1u << 30) | (1u << 31); /* 24 VGPR, 80 SGPR */
-        d.rsrc2          = (14u << 1) | (1u << 7) | (1u << 8);                            /* USER_SGPR=14, TGID_X|Y */
+        d.rsrc1          = (2u << 0) | (9u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | RSRC1_FP16_DENORM | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 24 VGPR, 80 SGPR */
+        d.rsrc2          = (14u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;                            /* USER_SGPR=14, TGID_X|Y */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = Mp / 32u; d.grid_y = Kexp; d.grid_z = 1u;
-        d.num_user_sgprs = 14u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 14u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)st.qs4_va;   d.user_sgprs[1]  = (uint32_t)(st.qs4_va   >> 32);
         d.user_sgprs[2]  = (uint32_t)st.sc_va;    d.user_sgprs[3]  = (uint32_t)(st.sc_va    >> 32);
         d.user_sgprs[4]  = (uint32_t)x_base_gpu;  d.user_sgprs[5]  = (uint32_t)(x_base_gpu  >> 32);
@@ -3010,11 +3020,11 @@ struct PetraGpuEngine {
         memcpy(&eps_bits, &eps, 4);
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_qsa_prep_va;
-        d.rsrc1          = (2u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 24 VGPR, 24 SGPR */
-        d.rsrc2          = (15u << 1) | (1u << 7);                                        /* USER_SGPR=15, TGID_X=1 */
+        d.rsrc1          = (2u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 24 VGPR, 24 SGPR */
+        d.rsrc2          = (15u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;                                        /* USER_SGPR=15, TGID_X=1 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads + n_kv_heads; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 15u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 15u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)q_full_va;      d.user_sgprs[1]  = (uint32_t)(q_full_va      >> 32);
         d.user_sgprs[2]  = (uint32_t)k_in_va;        d.user_sgprs[3]  = (uint32_t)(k_in_va        >> 32);
         d.user_sgprs[4]  = (uint32_t)qk_norm_va;     d.user_sgprs[5]  = (uint32_t)(qk_norm_va     >> 32);
@@ -3045,11 +3055,11 @@ struct PetraGpuEngine {
             uint32_t chunk = (seq_len + n_splits - 1u) / n_splits;
             PetraGpuDispatchAbi d1 = {};
             d1.shader_va      = shader_qsa_split_va;
-            d1.rsrc1          = (5u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 48 VGPR, 24 SGPR */
-            d1.rsrc2          = (16u << 1) | (1u << 7) | (1u << 8);                           /* USER_SGPR=16, TGID_X|Y */
+            d1.rsrc1          = (5u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 48 VGPR, 24 SGPR */
+            d1.rsrc2          = (16u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK | COMPUTE_PGM_RSRC2__TGID_Y_EN_MASK;                           /* USER_SGPR=16, TGID_X|Y */
             d1.local_x        = 32u; d1.local_y = 1u; d1.local_z = 1u;
             d1.grid_x         = n_heads; d1.grid_y = n_splits; d1.grid_z = 1u;
-            d1.num_user_sgprs = 16u | (barrier ? FLAG_BARRIER : 0u);
+            d1.num_user_sgprs = 16u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
             d1.user_sgprs[0]  = (uint32_t)q_full_va;  d1.user_sgprs[1]  = (uint32_t)(q_full_va  >> 32);
             d1.user_sgprs[2]  = (uint32_t)k_cache_va; d1.user_sgprs[3]  = (uint32_t)(k_cache_va >> 32);
             d1.user_sgprs[4]  = (uint32_t)v_cache_va; d1.user_sgprs[5]  = (uint32_t)(v_cache_va >> 32);
@@ -3065,11 +3075,11 @@ struct PetraGpuEngine {
 
             PetraGpuDispatchAbi d2 = {};
             d2.shader_va      = shader_qsa_comb_va;
-            d2.rsrc1          = (5u << 0) | (2u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 48 VGPR, 24 SGPR */
-            d2.rsrc2          = (10u << 1) | (1u << 7);                                       /* USER_SGPR=10, TGID_X=1 */
+            d2.rsrc1          = (5u << 0) | (2u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 48 VGPR, 24 SGPR */
+            d2.rsrc2          = (10u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;                                       /* USER_SGPR=10, TGID_X=1 */
             d2.local_x        = 32u; d2.local_y = 1u; d2.local_z = 1u;
             d2.grid_x         = n_heads; d2.grid_y = 1u; d2.grid_z = 1u;
-            d2.num_user_sgprs = 10u | FLAG_BARRIER;
+            d2.num_user_sgprs = 10u | PETRAGPU_DISPATCH_BARRIER;
             d2.user_sgprs[0]  = (uint32_t)q_full_va; d2.user_sgprs[1] = (uint32_t)(q_full_va >> 32);
             d2.user_sgprs[2]  = (uint32_t)y0_va;     d2.user_sgprs[3] = (uint32_t)(y0_va     >> 32);
             d2.user_sgprs[4]  = (uint32_t)y1_va;     d2.user_sgprs[5] = (uint32_t)(y1_va     >> 32);
@@ -3081,11 +3091,11 @@ struct PetraGpuEngine {
         }
         PetraGpuDispatchAbi d = {};
         d.shader_va      = shader_qsa_gqa_va;
-        d.rsrc1          = (5u << 0) | (1u << 6) | (1u << 29) | (1u << 30) | (1u << 31); /* 48 VGPR, 16 SGPR */
-        d.rsrc2          = (12u << 1) | (1u << 7);                                        /* USER_SGPR=12, TGID_X=1 */
+        d.rsrc1          = (5u << 0) | (1u << COMPUTE_PGM_RSRC1__SGPRS__SHIFT) | COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK; /* 48 VGPR, 16 SGPR */
+        d.rsrc2          = (12u << COMPUTE_PGM_RSRC2__USER_SGPR__SHIFT) | COMPUTE_PGM_RSRC2__TGID_X_EN_MASK;                                        /* USER_SGPR=12, TGID_X=1 */
         d.local_x        = 32u; d.local_y = 1u; d.local_z = 1u;
         d.grid_x         = n_heads; d.grid_y = 1u; d.grid_z = 1u;
-        d.num_user_sgprs = 12u | (barrier ? FLAG_BARRIER : 0u);
+        d.num_user_sgprs = 12u | (barrier ? PETRAGPU_DISPATCH_BARRIER : 0u);
         d.user_sgprs[0]  = (uint32_t)q_full_va;  d.user_sgprs[1]  = (uint32_t)(q_full_va  >> 32);
         d.user_sgprs[2]  = (uint32_t)k_cache_va; d.user_sgprs[3]  = (uint32_t)(k_cache_va >> 32);
         d.user_sgprs[4]  = (uint32_t)v_cache_va; d.user_sgprs[5]  = (uint32_t)(v_cache_va >> 32);

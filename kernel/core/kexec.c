@@ -1,5 +1,6 @@
 /* kexec.c -- hot kernel reload without UEFI or BIOS POST. */
 #include "kexec.h"
+#include "efi.h"
 #include "audio.h"
 #include "dev.h"
 #include "file32.h"
@@ -41,7 +42,7 @@ static void mmap_coalesce_conv(EfiMemDesc *descs, u32 *count)
     }
     u32 out = 0;
     for (u32 i = 0; i < n; i++) {
-        if (out > 0 && descs[out - 1].type == 7 && descs[i].type == 7 &&
+        if (out > 0 && descs[out - 1].type == EfiConventionalMemory && descs[i].type == EfiConventionalMemory &&
             descs[out - 1].phys_start + descs[out - 1].num_pages * PAGE_SIZE == descs[i].phys_start) {
             descs[out - 1].num_pages += descs[i].num_pages;
         } else {
@@ -58,7 +59,7 @@ static int mmap_reserve(EfiMemDesc *descs, u32 *count, u32 max_descs,
 {
     u32 n = *count;
     for (u32 i = 0; i < n; i++) {
-        if (descs[i].type != 7) continue;
+        if (descs[i].type != EfiConventionalMemory) continue;
         u64 lo = descs[i].phys_start;
         u64 hi = lo + descs[i].num_pages * PAGE_SIZE;
         if (end <= lo || start >= hi) continue;
@@ -80,14 +81,14 @@ static int mmap_reserve(EfiMemDesc *descs, u32 *count, u32 max_descs,
 
         if (has_pre) {
             EfiMemDesc *d = &descs[n++];
-            d->type = 7; d->pad = 0;
+            d->type = EfiConventionalMemory; d->pad = 0;
             d->phys_start = lo; d->virt_start = lo;
             d->num_pages = (ov_lo - lo) / PAGE_SIZE;
             d->attr = 0;
         }
         if (has_post) {
             EfiMemDesc *d = &descs[n++];
-            d->type = 7; d->pad = 0;
+            d->type = EfiConventionalMemory; d->pad = 0;
             d->phys_start = ov_hi; d->virt_start = ov_hi;
             d->num_pages = (hi - ov_hi) / PAGE_SIZE;
             d->attr = 0;
@@ -155,7 +156,7 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
         return 0;
     }
     u64 pe_off = rd32(raw + 0x3C);
-    if (pe_off + 24ull + 240ull > fsz || rd32(raw + pe_off) != 0x00004550u) {
+    if (pe_off + 24ull + IMAGE_SIZEOF_NT_OPTIONAL64_HEADER > fsz || rd32(raw + pe_off) != 0x00004550u) {
         pages_free(raw, raw_pages);
         set_err(err, err_cap, "invalid PE signature");
         return 0;
@@ -164,14 +165,14 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     u16 machine = rd16(coff + 0);
     u16 nsec    = rd16(coff + 2);
     u16 opt_sz  = rd16(coff + 16);
-    if (machine != 0x8664u || nsec == 0 || nsec > 32 || opt_sz < 240 ||
-        pe_off + 24ull + (u64)opt_sz + (u64)nsec * 40ull > fsz) {
+    if (machine != 0x8664u || nsec == 0 || nsec > 32 || opt_sz < (int)IMAGE_SIZEOF_NT_OPTIONAL64_HEADER ||
+        pe_off + 24ull + (u64)opt_sz + (u64)nsec * IMAGE_SIZEOF_SECTION_HEADER > fsz) {
         pages_free(raw, raw_pages);
         set_err(err, err_cap, "unsupported PE machine or section table");
         return 0;
     }
-    const u8 *opt = coff + 20;
-    if (rd16(opt + 0) != 0x020Bu || rd16(opt + 68) != 10u) {
+    const u8 *opt = coff + IMAGE_SIZEOF_FILE_HEADER;
+    if (rd16(opt + 0) != 0x020Bu || rd16(opt + 68) != IMAGE_SUBSYSTEM_EFI_APPLICATION) {
         pages_free(raw, raw_pages);
         set_err(err, err_cap, "image is not a PE32+ EFI application");
         return 0;
@@ -189,7 +190,7 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
 
     const u8 *secs = opt + opt_sz;
     for (u16 i = 0; i < nsec; i++) {
-        const u8 *s = secs + (usize)i * 40;
+        const u8 *s = secs + (usize)i * IMAGE_SIZEOF_SECTION_HEADER;
         u64 vsz = rd32(s + 8), va = rd32(s + 12), rsz = rd32(s + 16), roff = rd32(s + 20);
         u64 span = vsz > rsz ? vsz : rsz;
         if (roff + rsz > fsz || va + span > size_of_img) {
@@ -211,16 +212,16 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
 
     memcpy(base, raw, (usize)size_of_hdrs);
     for (u16 i = 0; i < nsec; i++) {
-        const u8 *s = secs + (usize)i * 40;
+        const u8 *s = secs + (usize)i * IMAGE_SIZEOF_SECTION_HEADER;
         u64 va = rd32(s + 12), rsz = rd32(s + 16), roff = rd32(s + 20);
         if (rsz > 0) memcpy(base + va, raw + roff, (usize)rsz);
     }
 
     /* Extract base relocation directory before freeing raw buffer. */
     u64 rel_rva = 0, rel_sz = 0;
-    if (ndirs > 5) {
-        rel_rva = rd32(opt + 112 + 5 * 8);
-        rel_sz  = rd32(opt + 112 + 5 * 8 + 4);
+    if (ndirs > DIR_BASERELOC) {
+        rel_rva = rd32(opt + 112 + DIR_BASERELOC * sizeof(DataDir));
+        rel_sz  = rd32(opt + 112 + DIR_BASERELOC * sizeof(DataDir) + 4);
     }
     pages_free(raw, raw_pages);
 
@@ -231,14 +232,14 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     }
 
     u64 delta = (u64)base - image_base;
-    for (u64 off = 0; off + 8ull <= rel_sz;) {
+    for (u64 off = 0; off + IMAGE_SIZEOF_BASE_RELOCATION <= rel_sz;) {
         u64 page_rva = rd32(base + rel_rva + off);
         u64 blk_sz   = rd32(base + rel_rva + off + 4);
-        if (blk_sz < 8 || off + blk_sz > rel_sz) break;
-        u64 nent = (blk_sz - 8) / 2;
+        if (blk_sz < IMAGE_SIZEOF_BASE_RELOCATION || off + blk_sz > rel_sz) break;
+        u64 nent = (blk_sz - IMAGE_SIZEOF_BASE_RELOCATION) / 2;
         for (u64 i = 0; i < nent; i++) {
-            u16 e = rd16(base + rel_rva + off + 8 + i * 2);
-            if ((e >> 12) == 10u) {
+            u16 e = rd16(base + rel_rva + off + IMAGE_SIZEOF_BASE_RELOCATION + i * 2);
+            if ((e >> 12) == IMAGE_REL_BASED_DIR64) {
                 u64 target = page_rva + (u64)(e & 0xFFFu);
                 if (target + 8ull <= size_of_img)
                     *(u64 *)(base + target) += delta;
@@ -422,12 +423,12 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
         }
         EfiMemDesc d = *(const EfiMemDesc *)(g_boot.mmap + off);
         if (d.attr == KEXEC_ATTR_KERNEL) {
-            d.type = 7;
+            d.type = EfiConventionalMemory;
             d.attr = 0;
         } else if (d.attr == KEXEC_ATTR_BOOTFILE) {
             for (u32 k = 0; k < n_replaced; k++) {
                 if (d.phys_start == replaced_pa[k]) {
-                    d.type = 7;
+                    d.type = EfiConventionalMemory;
                     d.attr = 0;
                     break;
                 }
@@ -456,7 +457,7 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
             u64 *pd = (u64 *)(kpt + (2 + i) * PAGE_SIZE);
             pdpt[i] = (u64)pd | PTE_P | PTE_W;
             for (u64 j = 0; j < 512; j++)
-                pd[j] = (i * 512 + j) * 0x200000ull | PTE_P | PTE_W | PTE_PS;
+                pd[j] = (i * 512 + j) * PAGE_2M | PTE_P | PTE_W | PTE_PS;
         }
     }
 
@@ -464,15 +465,15 @@ int kexec_prepare(const char *path, int overlay_boot, int keep_dev,
     ok &= mmap_reserve(descs, &ndescs, max_descs, (u64)base, (u64)base + img_pages * PAGE_SIZE,
                        1, KEXEC_ATTR_KERNEL);
     ok &= mmap_reserve(descs, &ndescs, max_descs, (u64)nbi, (u64)nbi + bi_pages * PAGE_SIZE,
-                       2, KEXEC_ATTR_KERNEL);
+                       EfiLoaderData, KEXEC_ATTR_KERNEL);
     ok &= mmap_reserve(descs, &ndescs, max_descs, (u64)nm, (u64)nm + KEXEC_MMAP_PAGES * PAGE_SIZE,
-                       2, KEXEC_ATTR_KERNEL);
+                       EfiLoaderData, KEXEC_ATTR_KERNEL);
     ok &= mmap_reserve(descs, &ndescs, max_descs, (u64)kpt, (u64)kpt + 6 * PAGE_SIZE,
-                       2, KEXEC_ATTR_KERNEL);
+                       EfiLoaderData, KEXEC_ATTR_KERNEL);
     for (u32 i = 0; i < plan->n_ov && ok; i++) {
         u64 a = (u64)plan->ov_va[i];
         ok &= mmap_reserve(descs, &ndescs, max_descs, a, a + plan->ov_pages[i] * PAGE_SIZE,
-                           2, KEXEC_ATTR_BOOTFILE);
+                           EfiLoaderData, KEXEC_ATTR_BOOTFILE);
     }
     if (!ok) {
         kexec_abort(plan);
@@ -578,7 +579,7 @@ NORETURN void kexec_commit(KexecPlan *plan)
     kexec_step("10/10 switch CR3 and jump to new kernel");
     /* Switch to the reserved 0..4 GB identity-map CR3 (clearing PGE to flush old global TLBs)
        so the new kernel's mm_init() cannot overwrite the active page tables. */
-    __writecr4(__readcr4() & ~(1ull << 7));
+    __writecr4(__readcr4() & ~CR4_PGE);
     __writecr3((u64)plan->kexec_pt);
 
     typedef void (*KexecEntryFn)(const BootInfo *);

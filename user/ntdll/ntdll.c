@@ -154,8 +154,8 @@ static PRUNTIME_FUNCTION rf_search(PRUNTIME_FUNCTION tbl, DWORD count, int sorte
         }
     }
     if (rf) {
-        for (int depth = 0; depth < 32 && (rf->UnwindData & 1); depth++)
-            rf = (PRUNTIME_FUNCTION)(base + (rf->UnwindData & ~1u));
+        for (int depth = 0; depth < 32 && (rf->UnwindData & RUNTIME_FUNCTION_INDIRECT); depth++)
+            rf = (PRUNTIME_FUNCTION)(base + (rf->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
     }
     return rf;
 }
@@ -268,7 +268,7 @@ DWORD NTAPI RtlAddGrowableFunctionTable(PVOID *DynamicTable, PRUNTIME_FUNCTION F
     ReleaseSRWLockExclusive(&g_dyn_ft_lock);
 
     *DynamicTable = node;
-    return 0; /* STATUS_SUCCESS */
+    return (DWORD)STATUS_SUCCESS;
 }
 
 VOID NTAPI RtlGrowFunctionTable(PVOID DynamicTable, DWORD NewEntryCount)
@@ -358,8 +358,8 @@ static PRUNTIME_FUNCTION lookup_dynamic_function_entry(DWORD64 ControlPc, PDWORD
     for (int i = 0; i < ncbs; i++) {
         PRUNTIME_FUNCTION rf = cbs[i].fn(ControlPc, cbs[i].ctx);
         if (rf) {
-            for (int depth = 0; depth < 32 && (rf->UnwindData & 1); depth++)
-                rf = (PRUNTIME_FUNCTION)(cbs[i].base + (rf->UnwindData & ~1u));
+            for (int depth = 0; depth < 32 && (rf->UnwindData & RUNTIME_FUNCTION_INDIRECT); depth++)
+                rf = (PRUNTIME_FUNCTION)(cbs[i].base + (rf->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
             if (ImageBase) *ImageBase = cbs[i].base;
             return rf;
         }
@@ -400,7 +400,7 @@ static int mod_cache_find(ULONG64 pc, MOD_CACHE_ENTRY *out)
 static void mod_cache_insert(ULONG64 base, MOD_CACHE_ENTRY *out)
 {
     MOD_CACHE_ENTRY e = { 0, 0, NULL, 0 };
-    if (base >= 0x00007FFC00000000ULL) {
+    if (base >= X64_MODH_BASE) {
         if (out) *out = e;
         return;
     }
@@ -462,7 +462,7 @@ static PRUNTIME_FUNCTION lookup_static_function_entry(DWORD64 ControlPc, PDWORD6
                                 GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                 (LPCWSTR)ControlPc, &mod) || !mod)
             return NULL;
-        if ((ULONG64)mod >= 0x00007FFC00000000ULL)
+        if ((ULONG64)mod >= X64_MODH_BASE)
             return NULL;
         mod_cache_insert((ULONG64)mod, &e);
     }
@@ -479,8 +479,8 @@ static PRUNTIME_FUNCTION lookup_static_function_entry(DWORD64 ControlPc, PDWORD6
         else {
             PRUNTIME_FUNCTION rf = &tbl[mid];
             /* Follow chained runtime function indirection (bit 0 of UnwindData). */
-            for (int depth = 0; depth < 32 && (rf->UnwindData & 1); depth++)
-                rf = (PRUNTIME_FUNCTION)(img + (rf->UnwindData & ~1u));
+            for (int depth = 0; depth < 32 && (rf->UnwindData & RUNTIME_FUNCTION_INDIRECT); depth++)
+                rf = (PRUNTIME_FUNCTION)(img + (rf->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
             if (ImageBase) *ImageBase = e.base;
             return rf;
         }
@@ -605,9 +605,9 @@ PEXCEPTION_ROUTINE NTAPI RtlVirtualUnwind(DWORD HandlerType, DWORD64 ImageBase, 
                                           PKNONVOLATILE_CONTEXT_POINTERS ContextPointers)
 {
     PRUNTIME_FUNCTION rf = FunctionEntry;
-    for (int d = 0; d < 32 && (rf->UnwindData & 1); d++)
-        rf = (PRUNTIME_FUNCTION)(ImageBase + (rf->UnwindData & ~1u));
-    const UNWIND_INFO *ui = (const UNWIND_INFO *)(ImageBase + (rf->UnwindData & ~1u));
+    for (int d = 0; d < 32 && (rf->UnwindData & RUNTIME_FUNCTION_INDIRECT); d++)
+        rf = (PRUNTIME_FUNCTION)(ImageBase + (rf->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
+    const UNWIND_INFO *ui = (const UNWIND_INFO *)(ImageBase + (rf->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
     ULONG64 prolog_off = ControlPc - (ImageBase + rf->BeginAddress);
     int in_prolog = prolog_off < ui->SizeOfProlog;
 
@@ -639,9 +639,9 @@ PEXCEPTION_ROUTINE NTAPI RtlVirtualUnwind(DWORD HandlerType, DWORD64 ImageBase, 
         if (!(cur->Flags & UNW_FLAG_CHAININFO)) break;
         unsigned aligned = (cur->CountOfCodes + 1u) & ~1u;
         const RUNTIME_FUNCTION *chain = (const RUNTIME_FUNCTION *)&cur->UnwindCode[aligned];
-        for (int d = 0; d < 32 && (chain->UnwindData & 1); d++)
-            chain = (const RUNTIME_FUNCTION *)(ImageBase + (chain->UnwindData & ~1u));
-        cur = (const UNWIND_INFO *)(ImageBase + (chain->UnwindData & ~1u));
+        for (int d = 0; d < 32 && (chain->UnwindData & RUNTIME_FUNCTION_INDIRECT); d++)
+            chain = (const RUNTIME_FUNCTION *)(ImageBase + (chain->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
+        cur = (const UNWIND_INFO *)(ImageBase + (chain->UnwindData & ~(DWORD)RUNTIME_FUNCTION_INDIRECT));
         cur_off = 0xFF;                         /* chained prolog already completed */
         if (EstablisherFrame && ui->FrameRegister == 0)
             *EstablisherFrame = cur->FrameRegister
@@ -904,7 +904,7 @@ EXCEPTION_DISPOSITION __cdecl __C_specific_handler(
             const PETRA_SCOPE_RECORD *r = &table->ScopeRecord[i];
             if (pc >= r->BeginAddress && pc < r->EndAddress && r->JumpTarget != 0) {
                 LONG res;
-                if (r->HandlerAddress == 1) {
+                if (r->HandlerAddress == EXCEPTION_EXECUTE_HANDLER) {
                     res = EXCEPTION_EXECUTE_HANDLER;
                 } else {
                     PETRA_SEH_FILTER flt = (PETRA_SEH_FILTER)(base + r->HandlerAddress);
@@ -1140,7 +1140,7 @@ LONG NTAPI LdrLockLoaderLock(ULONG Flags, PULONG Disposition, PVOID *Cookie)
     }
     if (Disposition) *Disposition = LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_ACQUIRED;
     *Cookie = (PVOID)(ULONG_PTR)0x4C44524Cu;
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 LONG NTAPI LdrUnlockLoaderLock(ULONG Flags, PVOID Cookie)
@@ -1150,7 +1150,7 @@ LONG NTAPI LdrUnlockLoaderLock(ULONG Flags, PVOID Cookie)
     if (Cookie != (PVOID)(ULONG_PTR)0x4C44524Cu) return STATUS_INVALID_PARAMETER;
     ensure_ldr_lock();
     RtlLeaveCriticalSection(&g_ldr_lock);
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 static void dispatch_vch(PEXCEPTION_POINTERS ep)
@@ -1322,9 +1322,9 @@ static void unhandled_exit(PEXCEPTION_RECORD rec, PCONTEXT ctx)
     if (rec->ExceptionCode == 0xE06D7363u && rec->NumberParameters >= 2 &&
         rec->ExceptionInformation[0] == 0x19930520ull) {
         ULONG64 obj = rec->ExceptionInformation[1];
-        if (obj >= 0x10000ull && obj < 0x00007FFFFFFF0000ull && (obj & 7) == 0) {
+        if (obj >= 0x10000ull && obj < USER_MAX && (obj & 7) == 0) {
             ULONG64 whatp = *(const ULONG64 *)(obj + 8);
-            if (whatp >= 0x10000ull && whatp < 0x00007FFFFFFF0000ull) {
+            if (whatp >= 0x10000ull && whatp < USER_MAX) {
                 const char *s = (const char *)whatp;
                 char wbuf[160];
                 mcopy(wbuf, "  C++ what(): ", 14);

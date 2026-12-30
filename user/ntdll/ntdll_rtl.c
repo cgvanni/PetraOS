@@ -45,7 +45,7 @@ VOID NTAPI RtlInitUnicodeString(PPETRA_UNICODE_STRING DestinationString, PCWSTR 
         return;
     }
     SIZE_T n = 0;
-    while (n < 0x7FFE && SourceString[n]) n++;
+    while (n < (UNICODE_STRING_MAX_CHARS - 1) && SourceString[n]) n++;
     DestinationString->Length        = (USHORT)(n * sizeof(WCHAR));
     DestinationString->MaximumLength = (USHORT)((n + 1) * sizeof(WCHAR));
     DestinationString->Buffer        = (PWSTR)SourceString;
@@ -61,7 +61,7 @@ VOID NTAPI RtlInitAnsiString(PPETRA_STRING DestinationString, const char *Source
         return;
     }
     SIZE_T n = 0;
-    while (n < 0xFFFE && SourceString[n]) n++;
+    while (n < UNICODE_STRING_MAX_BYTES && SourceString[n]) n++;
     DestinationString->Length        = (USHORT)n;
     DestinationString->MaximumLength = (USHORT)(n + 1);
     DestinationString->Buffer        = (PCHAR)SourceString;
@@ -258,17 +258,17 @@ BOOLEAN NTAPI RtlEqualUnicodeString(PCPETRA_UNICODE_STRING String1,
 LONG NTAPI RtlGetVersion(PVOID lpVersionInformation)
 {
     if (!lpVersionInformation) return STATUS_INVALID_PARAMETER;
-    DWORD *v = (DWORD *)lpVersionInformation;
-    DWORD sz = v[0];
-    if (sz < 276) return STATUS_INVALID_PARAMETER;
-    mzero(v + 1, sz - 4);
-    v[1] = 10;                                  /* dwMajorVersion = 10 */
-    v[2] = 0;                                   /* dwMinorVersion = 0  */
-    v[3] = 19045;                               /* dwBuildNumber       */
-    v[4] = VER_PLATFORM_WIN32_NT;
+    OSVERSIONINFOW *vi = (OSVERSIONINFOW *)lpVersionInformation;
+    DWORD sz = vi->dwOSVersionInfoSize;
+    if (sz < (DWORD)sizeof(OSVERSIONINFOW)) return STATUS_INVALID_PARAMETER;
+    mzero(&vi->dwMajorVersion, sz - (DWORD)sizeof(vi->dwOSVersionInfoSize));
+    vi->dwMajorVersion = 10;
+    vi->dwMinorVersion = 0;
+    vi->dwBuildNumber  = 19045;
+    vi->dwPlatformId   = VER_PLATFORM_WIN32_NT;
     if (sz >= sizeof(OSVERSIONINFOEXW))
         ((OSVERSIONINFOEXW *)lpVersionInformation)->wProductType = VER_NT_WORKSTATION;
-    return 0;                                   /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 ULONGLONG NTAPI VerSetConditionMask(ULONGLONG ConditionMask, DWORD TypeMask, BYTE Condition)
@@ -277,7 +277,7 @@ ULONGLONG NTAPI VerSetConditionMask(ULONGLONG ConditionMask, DWORD TypeMask, BYT
     if (!TypeMask || !Condition) return ConditionMask;
     for (int i = 0; i < 8; i++) {
         if (TypeMask & (1u << i)) {
-            ConditionMask &= ~(7ULL << (i * VER_NUM_BITS_PER_CONDITION_MASK));
+            ConditionMask &= ~((ULONGLONG)VER_CONDITION_MASK << (i * VER_NUM_BITS_PER_CONDITION_MASK));
             ConditionMask |= ((ULONGLONG)Condition << (i * VER_NUM_BITS_PER_CONDITION_MASK));
         }
     }
@@ -306,17 +306,17 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
 
     /* Non-hierarchical checks first */
     if (TypeMask & VER_PLATFORMID) {
-        BYTE c = (BYTE)((ConditionMask >> (3 * 3)) & 7);
+        BYTE c = (BYTE)((ConditionMask >> (3 * VER_NUM_BITS_PER_CONDITION_MASK)) & VER_CONDITION_MASK);
         if (!ver_cmp_u32(cur.dwPlatformId, VersionInfo->dwPlatformId, c))
             return STATUS_REVISION_MISMATCH;
     }
     if (TypeMask & VER_PRODUCT_TYPE) {
-        BYTE c = (BYTE)((ConditionMask >> (7 * 3)) & 7);
+        BYTE c = (BYTE)((ConditionMask >> (7 * VER_NUM_BITS_PER_CONDITION_MASK)) & VER_CONDITION_MASK);
         if (!ver_cmp_u32(cur.wProductType, VersionInfo->wProductType, c))
             return STATUS_REVISION_MISMATCH;
     }
     if (TypeMask & VER_SUITENAME) {
-        BYTE c = (BYTE)((ConditionMask >> (6 * 3)) & 7);
+        BYTE c = (BYTE)((ConditionMask >> (6 * VER_NUM_BITS_PER_CONDITION_MASK)) & VER_CONDITION_MASK);
         if (c == VER_AND) {
             if ((cur.wSuiteMask & VersionInfo->wSuiteMask) != VersionInfo->wSuiteMask)
                 return STATUS_REVISION_MISMATCH;
@@ -333,7 +333,13 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
         VER_MAJORVERSION, VER_MINORVERSION, VER_BUILDNUMBER,
         VER_SERVICEPACKMAJOR, VER_SERVICEPACKMINOR
     };
-    const int shifts[5] = { 1 * 3, 0 * 3, 2 * 3, 5 * 3, 4 * 3 };
+    const int shifts[5] = {
+        1 * VER_NUM_BITS_PER_CONDITION_MASK,
+        0 * VER_NUM_BITS_PER_CONDITION_MASK,
+        2 * VER_NUM_BITS_PER_CONDITION_MASK,
+        5 * VER_NUM_BITS_PER_CONDITION_MASK,
+        4 * VER_NUM_BITS_PER_CONDITION_MASK
+    };
     const DWORD cvals[5] = {
         cur.dwMajorVersion, cur.dwMinorVersion, cur.dwBuildNumber,
         cur.wServicePackMajor, cur.wServicePackMinor
@@ -345,7 +351,7 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
 
     for (int i = 0; i < 5; i++) {
         if (!(TypeMask & masks[i])) continue;
-        BYTE cond = (BYTE)((ConditionMask >> shifts[i]) & 7);
+        BYTE cond = (BYTE)((ConditionMask >> shifts[i]) & VER_CONDITION_MASK);
         int has_lower = 0;
         for (int j = i + 1; j < 5; j++)
             if (TypeMask & masks[j]) { has_lower = 1; break; }
@@ -374,7 +380,7 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
             return STATUS_REVISION_MISMATCH;
         }
     }
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 PVOID NTAPI RtlEncodePointer(PVOID Ptr)
@@ -586,7 +592,7 @@ LONG NTAPI RtlGetControlSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescript
     const SECURITY_DESCRIPTOR_RELATIVE *sd = (const SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     if (Control)  *Control  = sd->Control;
     if (Revision) *Revision = sd->Revision ? (ULONG)sd->Revision : SECURITY_DESCRIPTOR_REVISION;
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 LONG NTAPI RtlSetControlSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
@@ -597,7 +603,7 @@ LONG NTAPI RtlSetControlSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescript
     SECURITY_DESCRIPTOR_RELATIVE *sd = (SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     sd->Control = (SECURITY_DESCRIPTOR_CONTROL)(
         (sd->Control & ~ControlBitsOfInterest) | (ControlBitsToSet & ControlBitsOfInterest));
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 LONG NTAPI RtlGetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
@@ -622,7 +628,7 @@ LONG NTAPI RtlGetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
         if (Dacl) *Dacl = NULL;
         if (DaclDefaulted) *DaclDefaulted = FALSE;
     }
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 LONG NTAPI RtlGetSaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
@@ -647,7 +653,7 @@ LONG NTAPI RtlGetSaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
         if (Sacl) *Sacl = NULL;
         if (SaclDefaulted) *SaclDefaulted = FALSE;
     }
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 /* Freestanding printf formatter for DbgPrint / DbgPrintEx */
@@ -856,7 +862,7 @@ BOOLEAN NTAPI RtlQueryPerformanceFrequency(PLARGE_INTEGER PerformanceFrequency)
 
 BOOLEAN NTAPI RtlTimeToSecondsSince1970(const LARGE_INTEGER *Time, PULONG ElapsedSeconds)
 {
-    const ULONGLONG EPOCH_DIFF_100NS = 116444736000000000ULL;
+    const ULONGLONG EPOCH_DIFF_100NS = UCRT_EPOCH_DIFF_100NS;
     if (!Time || !ElapsedSeconds) return FALSE;
     if (Time->QuadPart < 0) return FALSE;
     ULONGLONG t = (ULONGLONG)Time->QuadPart;
@@ -883,7 +889,7 @@ BOOLEAN NTAPI RtlCreateUnicodeString(PPETRA_UNICODE_STRING DestinationString, LP
         return TRUE;
     }
     ULONG len = 0;
-    while (SourceString[len] && len < 32766) len++;
+    while (SourceString[len] && len < (UNICODE_STRING_MAX_CHARS - 1)) len++;
     USHORT bytes = (USHORT)(len * 2);
     USHORT maxb  = (USHORT)((len + 1) * 2);
     WCHAR *buf = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, maxb);
@@ -938,7 +944,7 @@ LONG NTAPI NtQueryFullAttributesFile(PPETRA_OBJECT_ATTRIBUTES ObjectAttributes,
     FileInformation->AllocationSize.QuadPart = (LONGLONG)((sz + 4095ULL) & ~4095ULL);
     FileInformation->FileAttributes          = fad.dwFileAttributes;
     FileInformation->Reserved                = 0;
-    return 0; /* STATUS_SUCCESS */
+    return STATUS_SUCCESS;
 }
 
 extern void ntdll_heap_thread_detach(void);

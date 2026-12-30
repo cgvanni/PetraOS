@@ -23,7 +23,6 @@
 #define C1_ALPHA  0x0100u
 #define C1_DEFINED 0x0200u
 
-#define NORM_IGNORECASE 0x00000001u
 #define LCMAP_LOWERCASE 0x00000100u
 #define LCMAP_UPPERCASE 0x00000200u
 #define LCMAP_SORTKEY   0x00000400u
@@ -43,7 +42,7 @@ u64 AreFileApisANSI(u64 *a) { (void)a; return 1; }
 u64 IsValidCodePage(u64 *a)
 {
     u32 cp = (u32)a[0];
-    return cp == 437 || cp == 850 || cp == 1252 || cp == 20127 || cp == 28591 || cp == 65001;
+    return cp == 437 || cp == 850 || cp == 1252 || cp == 20127 || cp == 28591 || cp == CP_UTF8;
 }
 
 /* CPINFO: u32 MaxCharSize, u8 DefaultChar[2], u8 LeadByte[12] = 20 bytes. */
@@ -51,11 +50,11 @@ u64 GetCPInfo(u64 *a)
 {
     u32 cp = (u32)a[0];
     u8 info[20];
-    if (cp == 0) cp = 1252;
-    else if (cp == 1) cp = 437;
+    if (cp == CP_ACP) cp = 1252;
+    else if (cp == CP_OEMCP) cp = 437;
     if (!w32_uok(a[1], sizeof info, 1)) return fail(ERROR_NOACCESS);
     memset(info, 0, sizeof info);
-    *(u32 *)info = (cp == 65001) ? 4u : 1u;
+    *(u32 *)info = (cp == CP_UTF8) ? 4u : 1u;
     info[4] = '?';
     memcpy((void *)a[1], info, sizeof info);
     return 1;
@@ -67,18 +66,18 @@ u64 GetCPInfoExW(u64 *a)
     u32 cp = (u32)a[0];
     const char *name;
     u8 info[544];
-    if (cp == 0 || cp == 3) cp = 1252;
-    else if (cp == 1) cp = 437;
+    if (cp == CP_ACP || cp == CP_THREAD_ACP) cp = 1252;
+    else if (cp == CP_OEMCP) cp = 437;
     if (!a[2] || !w32_uok(a[2], sizeof info, 1)) return fail(ERROR_NOACCESS);
     memset(info, 0, sizeof info);
-    *(u32 *)(info + 0)  = (cp == 65001) ? 4u : 1u;
+    *(u32 *)(info + 0)  = (cp == CP_UTF8) ? 4u : 1u;
     info[4]             = '?';
     *(u16 *)(info + 18) = '?';
     *(u32 *)(info + 20) = cp;
-    if (cp == 65001) name = "65001 (UTF-8)";
+    if (cp == CP_UTF8) name = "65001 (UTF-8)";
     else if (cp == 437) name = "437   (OEM - United States)";
     else name = "1252  (ANSI - Latin I)";
-    for (usize i = 0; name[i] && i < 259; i++)
+    for (usize i = 0; name[i] && i < MAX_PATH - 1; i++)
         *(u16 *)(info + 24 + i * 2) = (u8)name[i];
     memcpy((void *)a[2], info, sizeof info);
     return 1;
@@ -162,8 +161,8 @@ u64 GetStringTypeW(u64 *a)
     for (i64 i = 0; i < n; i++) {
         u16 c = ((const u16 *)src)[i], r = 0;
         if (type == CT_CTYPE1) r = ctype1_of(c);
-        else if (type == CT_CTYPE2) r = (c >= '0' && c <= '9') ? 3 : (c == ' ' || c == '\t') ? 10 : 1;
-        else if (type == CT_CTYPE3) r = (ctype1_of(c) & C1_ALPHA) ? 0x8000u : 0;
+        else if (type == CT_CTYPE2) r = (c >= '0' && c <= '9') ? C2_EUROPENUMBER : (c == ' ' || c == '\t') ? C2_WHITESPACE : C2_LEFTTORIGHT;
+        else if (type == CT_CTYPE3) r = (ctype1_of(c) & C1_ALPHA) ? C3_ALPHA : 0;
         else return fail(ERROR_INVALID_FLAGS);
         ((u16 *)dst)[i] = r;
     }
@@ -188,8 +187,8 @@ u64 GetStringTypeA(u64 *a)
     for (i64 i = 0; i < n; i++) {
         u16 c = ((const u8 *)src)[i], r = 0;
         if (type == CT_CTYPE1) r = ctype1_of(c);
-        else if (type == CT_CTYPE2) r = (c >= '0' && c <= '9') ? 3 : (c == ' ' || c == '\t') ? 10 : 1;
-        else if (type == CT_CTYPE3) r = (ctype1_of(c) & C1_ALPHA) ? 0x8000u : 0;
+        else if (type == CT_CTYPE2) r = (c >= '0' && c <= '9') ? C2_EUROPENUMBER : (c == ' ' || c == '\t') ? C2_WHITESPACE : C2_LEFTTORIGHT;
+        else if (type == CT_CTYPE3) r = (ctype1_of(c) & C1_ALPHA) ? C3_ALPHA : 0;
         else return fail(ERROR_INVALID_FLAGS);
         ((u16 *)dst)[i] = r;
     }
@@ -271,9 +270,9 @@ u64 CompareStringA(u64 *a)
     for (i64 i = 0; i < m; i++) {
         u16 x = ((const u8 *)a[2])[i], y = ((const u8 *)a[4])[i];
         if (ci) { x = to_lower_w(x); y = to_lower_w(y); }
-        if (x != y) return x < y ? 1 : 3;
+        if (x != y) return x < y ? CSTR_LESS_THAN : CSTR_GREATER_THAN;
     }
-    return n1 < n2 ? 1 : n1 > n2 ? 3 : 2;
+    return n1 < n2 ? CSTR_LESS_THAN : n1 > n2 ? CSTR_GREATER_THAN : CSTR_EQUAL;
 }
 
 /* LCMapStringW(lcid, flags, src, cchSrc, dst, cchDst) & LCMapStringEx(...) */
@@ -350,10 +349,10 @@ static const char *locale_str(u32 type, u32 *num_out)
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
     };
     *num_out = 0;
-    if (type >= 0x2A && type <= 0x30) return days[type - 0x2A];
-    if (type >= 0x31 && type <= 0x37) return sdays[type - 0x31];
-    if (type >= 0x38 && type <= 0x43) return months[type - 0x38];
-    if (type >= 0x44 && type <= 0x4F) return smonths[type - 0x44];
+    if (type >= LOCALE_SDAYNAME1 && type <= LOCALE_SDAYNAME7) return days[type - LOCALE_SDAYNAME1];
+    if (type >= LOCALE_SABBREVDAYNAME1 && type <= LOCALE_SABBREVDAYNAME7) return sdays[type - LOCALE_SABBREVDAYNAME1];
+    if (type >= LOCALE_SMONTHNAME1 && type <= LOCALE_SMONTHNAME12) return months[type - LOCALE_SMONTHNAME1];
+    if (type >= LOCALE_SABBREVMONTHNAME1 && type <= LOCALE_SABBREVMONTHNAME12) return smonths[type - LOCALE_SABBREVMONTHNAME1];
     switch (type) {
     case LOCALE_ILANGUAGE:            *num_out = 0x0409; return "0409";
     case LOCALE_SLANGUAGE:            return "English (United States)";
@@ -446,7 +445,7 @@ u64 GetUserDefaultLocaleName(u64 *a)
 u64 IsValidLocale(u64 *a)
 {
     u32 lcid = (u32)a[0] & 0xFFFFu;
-    return lcid == 0x0409 || lcid == 0x0009 || lcid == 0x007F || lcid == 0x0400 || lcid == 0x0800;
+    return lcid == 0x0409 || lcid == 0x0009 || lcid == LOCALE_INVARIANT || lcid == 0x0400 || lcid == 0x0800;
 }
 
 u64 IsValidLocaleName(u64 *a)
@@ -602,26 +601,26 @@ u64 FileTimeToDosDateTime(u64 *a)
 }
 
 /* TIME_ZONE_INFORMATION: 172 bytes (Bias=0, StandardName="UTC", DaylightName="UTC"). */
-static void fill_utc_tz(u8 tz[172])
+static void fill_utc_tz(u8 tz[sizeof(WinTimeZoneInfo)])
 {
-    memset(tz, 0, 172);
+    memset(tz, 0, sizeof(WinTimeZoneInfo));
     *(u16 *)(tz + 4)  = 'U'; *(u16 *)(tz + 6)  = 'T'; *(u16 *)(tz + 8)  = 'C';
     *(u16 *)(tz + 88) = 'U'; *(u16 *)(tz + 90) = 'T'; *(u16 *)(tz + 92) = 'C';
 }
 
 u64 GetTimeZoneInformation(u64 *a)
 {
-    u8 tz[172];
-    if (!w32_uok(a[0], sizeof tz, 1)) return 0xFFFFFFFFu;
+    u8 tz[sizeof(WinTimeZoneInfo)];
+    if (!w32_uok(a[0], sizeof tz, 1)) return TIME_ZONE_ID_INVALID;
     fill_utc_tz(tz);
     memcpy((void *)a[0], tz, sizeof tz);
-    return 1;                                   /* TIME_ZONE_ID_STANDARD */
+    return TIME_ZONE_ID_STANDARD;
 }
 
 /* GetTimeZoneInformationForYear(wYear, pdtzi, ptzi) */
 u64 GetTimeZoneInformationForYear(u64 *a)
 {
-    u8 tz[172];
+    u8 tz[sizeof(WinTimeZoneInfo)];
     if (!w32_uok(a[2], sizeof tz, 1)) return fail(ERROR_NOACCESS);
     fill_utc_tz(tz);
     memcpy((void *)a[2], tz, sizeof tz);
@@ -631,14 +630,14 @@ u64 GetTimeZoneInformationForYear(u64 *a)
 /* DYNAMIC_TIME_ZONE_INFORMATION: 432 bytes (TIME_ZONE_INFORMATION + TimeZoneKeyName[128] + DynamicDaylightTimeDisabled). */
 u64 GetDynamicTimeZoneInformation(u64 *a)
 {
-    u8 dtz[432];
-    if (!w32_uok(a[0], sizeof dtz, 1)) return 0xFFFFFFFFu;
+    u8 dtz[sizeof(WinDynamicTimeZoneInfo)];
+    if (!w32_uok(a[0], sizeof dtz, 1)) return TIME_ZONE_ID_INVALID;
     memset(dtz, 0, sizeof dtz);
     fill_utc_tz(dtz);
     *(u16 *)(dtz + 172) = 'U'; *(u16 *)(dtz + 174) = 'T'; *(u16 *)(dtz + 176) = 'C';
-    dtz[428] = 1;                               /* DynamicDaylightTimeDisabled = TRUE */
+    dtz[WIN_OFF(WinDynamicTimeZoneInfo, dynamic_dst_disabled)] = 1;
     memcpy((void *)a[0], dtz, sizeof dtz);
-    return 1;                                   /* TIME_ZONE_ID_STANDARD */
+    return TIME_ZONE_ID_STANDARD;
 }
 
 u64 LocaleNameToLCID(u64 *a)
@@ -646,7 +645,7 @@ u64 LocaleNameToLCID(u64 *a)
     char buf[64];
     if (!a[0]) return 0x0409;
     if (w32_ucopy(a[0], 1, buf, sizeof buf) < 0) return 0;
-    if (!buf[0]) return 0x007F;                 /* LOCALE_INVARIANT */
+    if (!buf[0]) return LOCALE_INVARIANT;
     return 0x0409;                              /* en-US */
 }
 

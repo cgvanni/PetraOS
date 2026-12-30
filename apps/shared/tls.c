@@ -41,6 +41,52 @@
 #define TLS_MAX_HS_MSG     262144u
 #define TLS_MAX_CHAIN      16
 
+/* TLS alert level and description codes (RFC 8446 / schannel.h) */
+#ifndef TLS1_ALERT_WARNING
+#define TLS1_ALERT_WARNING                  1
+#endif
+#ifndef TLS1_ALERT_CLOSE_NOTIFY
+#define TLS1_ALERT_CLOSE_NOTIFY             0
+#define TLS1_ALERT_UNEXPECTED_MESSAGE       10
+#define TLS1_ALERT_BAD_RECORD_MAC           20
+#define TLS1_ALERT_RECORD_OVERFLOW          22
+#define TLS1_ALERT_HANDSHAKE_FAILURE        40
+#define TLS1_ALERT_BAD_CERTIFICATE          42
+#define TLS1_ALERT_UNSUPPORTED_CERT         43
+#define TLS1_ALERT_CERTIFICATE_REVOKED      44
+#define TLS1_ALERT_CERTIFICATE_EXPIRED      45
+#define TLS1_ALERT_CERTIFICATE_UNKNOWN      46
+#define TLS1_ALERT_ILLEGAL_PARAMETER        47
+#define TLS1_ALERT_UNKNOWN_CA               48
+#define TLS1_ALERT_ACCESS_DENIED            49
+#define TLS1_ALERT_DECODE_ERROR             50
+#define TLS1_ALERT_DECRYPT_ERROR            51
+#define TLS1_ALERT_PROTOCOL_VERSION         70
+#define TLS1_ALERT_INSUFFICIENT_SECURITY    71
+#define TLS1_ALERT_INTERNAL_ERROR           80
+#define TLS1_ALERT_USER_CANCELED            90
+#define TLS1_ALERT_UNSUPPORTED_EXT          110
+#define TLS1_ALERT_NO_APP_PROTOCOL          120
+#endif
+#define TLS1_ALERT_INAPPROPRIATE_FALLBACK   86
+#define TLS1_ALERT_MISSING_EXTENSION        109
+#define TLS1_ALERT_UNRECOGNIZED_NAME        112
+#define TLS1_ALERT_CERTIFICATE_REQUIRED     116
+
+/* ASN.1 DER tags (ITU-T X.690) */
+#define DER_TAG_BOOL         0x01
+#define DER_TAG_INTEGER      0x02
+#define DER_TAG_BIT_STRING   0x03
+#define DER_TAG_OCTET_STRING 0x04
+#define DER_TAG_OID          0x06
+#define DER_TAG_UTC_TIME     0x17
+#define DER_TAG_GEN_TIME     0x18
+#define DER_TAG_SEQUENCE     0x30
+#define DER_TAG_SET          0x31
+
+/* 1601-01-01 to 1970-01-01 in 100 ns FILETIME ticks */
+#define EPOCH_DIFF_100NS     116444736000000000ULL
+
 /* ------------------------------------------------------------------ Helpers */
 
 static void set_err(char *err, size_t cap, const char *fmt, ...) {
@@ -58,19 +104,19 @@ static char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32)
 
 static const char *alert_name(uint8_t d) {
     switch (d) {
-    case 0: return "close_notify";        case 10: return "unexpected_message";
-    case 20: return "bad_record_mac";     case 22: return "record_overflow";
-    case 40: return "handshake_failure";  case 42: return "bad_certificate";
-    case 43: return "unsupported_certificate"; case 44: return "certificate_revoked";
-    case 45: return "certificate_expired"; case 46: return "certificate_unknown";
-    case 47: return "illegal_parameter";  case 48: return "unknown_ca";
-    case 49: return "access_denied";      case 50: return "decode_error";
-    case 51: return "decrypt_error";      case 70: return "protocol_version";
-    case 71: return "insufficient_security"; case 80: return "internal_error";
-    case 86: return "inappropriate_fallback"; case 90: return "user_canceled";
-    case 109: return "missing_extension"; case 110: return "unsupported_extension";
-    case 112: return "unrecognized_name"; case 116: return "certificate_required";
-    case 120: return "no_application_protocol";
+    case TLS1_ALERT_CLOSE_NOTIFY: return "close_notify";        case TLS1_ALERT_UNEXPECTED_MESSAGE: return "unexpected_message";
+    case TLS1_ALERT_BAD_RECORD_MAC: return "bad_record_mac";    case TLS1_ALERT_RECORD_OVERFLOW: return "record_overflow";
+    case TLS1_ALERT_HANDSHAKE_FAILURE: return "handshake_failure"; case TLS1_ALERT_BAD_CERTIFICATE: return "bad_certificate";
+    case TLS1_ALERT_UNSUPPORTED_CERT: return "unsupported_certificate"; case TLS1_ALERT_CERTIFICATE_REVOKED: return "certificate_revoked";
+    case TLS1_ALERT_CERTIFICATE_EXPIRED: return "certificate_expired"; case TLS1_ALERT_CERTIFICATE_UNKNOWN: return "certificate_unknown";
+    case TLS1_ALERT_ILLEGAL_PARAMETER: return "illegal_parameter"; case TLS1_ALERT_UNKNOWN_CA: return "unknown_ca";
+    case TLS1_ALERT_ACCESS_DENIED: return "access_denied";      case TLS1_ALERT_DECODE_ERROR: return "decode_error";
+    case TLS1_ALERT_DECRYPT_ERROR: return "decrypt_error";      case TLS1_ALERT_PROTOCOL_VERSION: return "protocol_version";
+    case TLS1_ALERT_INSUFFICIENT_SECURITY: return "insufficient_security"; case TLS1_ALERT_INTERNAL_ERROR: return "internal_error";
+    case TLS1_ALERT_INAPPROPRIATE_FALLBACK: return "inappropriate_fallback"; case TLS1_ALERT_USER_CANCELED: return "user_canceled";
+    case TLS1_ALERT_MISSING_EXTENSION: return "missing_extension"; case TLS1_ALERT_UNSUPPORTED_EXT: return "unsupported_extension";
+    case TLS1_ALERT_UNRECOGNIZED_NAME: return "unrecognized_name"; case TLS1_ALERT_CERTIFICATE_REQUIRED: return "certificate_required";
+    case TLS1_ALERT_NO_APP_PROTOCOL: return "no_application_protocol";
     default: return "alert";
     }
 }
@@ -137,10 +183,10 @@ static int parse_2dig(const uint8_t *p) {
 static int parse_x509_time(uint8_t tag, const DerBuf *v, int64_t *unix_out) {
     int y, mo, d, h, mi, s;
     const uint8_t *p = v->p;
-    if (tag == 0x17) {
+    if (tag == DER_TAG_UTC_TIME) {
         if (v->len < 13 || p[12] != 'Z' || (y = parse_2dig(p)) < 0) return -1;
         y += (y >= 50) ? 1900 : 2000; p += 2;
-    } else if (tag == 0x18) {
+    } else if (tag == DER_TAG_GEN_TIME) {
         int c, yy;
         if (v->len < 15 || p[14] != 'Z' || (c = parse_2dig(p)) < 0 || (yy = parse_2dig(p + 2)) < 0) return -1;
         y = c * 100 + yy; p += 4;
@@ -155,7 +201,7 @@ static int64_t current_unix_time(void) {
     FILETIME ft; uint64_t t100;
     GetSystemTimeAsFileTime(&ft);
     t100 = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    return (t100 < 116444736000000000ULL) ? 0 : (int64_t)((t100 - 116444736000000000ULL) / 10000000ULL);
+    return (t100 < EPOCH_DIFF_100NS) ? 0 : (int64_t)((t100 - EPOCH_DIFF_100NS) / 10000000ULL);
 }
 
 enum { CERT_SIG_NONE = 0, CERT_SIG_RSA_256, CERT_SIG_RSA_384, CERT_SIG_RSA_512, CERT_SIG_RSA_PSS, CERT_SIG_EC_256, CERT_SIG_EC_384 };
@@ -187,11 +233,11 @@ static void parse_dn_cn(DerBuf name, char *out, size_t cap) {
     out[0] = 0;
     while (name.len > 0) {
         uint8_t tag; DerBuf setv;
-        if (der_read_tlv(&name, &tag, &setv, NULL) != 0 || tag != 0x31) break;
+        if (der_read_tlv(&name, &tag, &setv, NULL) != 0 || tag != DER_TAG_SET) break;
         while (setv.len > 0) {
             DerBuf atv, oid, val; uint8_t t1, t2;
-            if (der_read_tlv(&setv, &t1, &atv, NULL) != 0 || t1 != 0x30) break;
-            if (der_read_tlv(&atv, &t1, &oid, NULL) != 0 || t1 != 0x06) continue;
+            if (der_read_tlv(&setv, &t1, &atv, NULL) != 0 || t1 != DER_TAG_SEQUENCE) break;
+            if (der_read_tlv(&atv, &t1, &oid, NULL) != 0 || t1 != DER_TAG_OID) continue;
             if (der_read_tlv(&atv, &t2, &val, NULL) != 0) continue;
             if (oid_eq(&oid, OID_CN, 3)) {
                 size_t n = val.len < cap - 1 ? val.len : cap - 1;
@@ -217,28 +263,28 @@ static void parse_sig_alg(DerBuf seq, int *sa, TlsHashAlg *ph, size_t *ps) {
     static const uint8_t O_S512[9]={0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03};
     uint8_t tag; DerBuf oid, params;
     *sa = CERT_SIG_NONE; *ph = TLS_HASH_SHA256; *ps = 20;
-    if (der_read_tlv(&seq, &tag, &oid, NULL) != 0 || tag != 0x06) return;
+    if (der_read_tlv(&seq, &tag, &oid, NULL) != 0 || tag != DER_TAG_OID) return;
     if (oid_eq(&oid, O_R256, 9)) *sa = CERT_SIG_RSA_256;
     else if (oid_eq(&oid, O_R384, 9)) *sa = CERT_SIG_RSA_384;
     else if (oid_eq(&oid, O_R512, 9)) *sa = CERT_SIG_RSA_512;
     else if (oid_eq(&oid, O_E256, 8)) *sa = CERT_SIG_EC_256;
     else if (oid_eq(&oid, O_E384, 8)) *sa = CERT_SIG_EC_384;
-    else if (oid_eq(&oid, O_PSS, 9) && seq.len > 0 && der_read_tlv(&seq, &tag, &params, NULL) == 0 && tag == 0x30) {
+    else if (oid_eq(&oid, O_PSS, 9) && seq.len > 0 && der_read_tlv(&seq, &tag, &params, NULL) == 0 && tag == DER_TAG_SEQUENCE) {
         int got_hash = 0;
         while (params.len > 0) {
             DerBuf f;
             if (der_read_tlv(&params, &tag, &f, NULL) != 0) break;
             if (tag == 0xa0) {
                 DerBuf hs, hoid;
-                if (der_read_tlv(&f, &tag, &hs, NULL) == 0 && tag == 0x30 &&
-                    der_read_tlv(&hs, &tag, &hoid, NULL) == 0 && tag == 0x06) {
+                if (der_read_tlv(&f, &tag, &hs, NULL) == 0 && tag == DER_TAG_SEQUENCE &&
+                    der_read_tlv(&hs, &tag, &hoid, NULL) == 0 && tag == DER_TAG_OID) {
                     if (oid_eq(&hoid, O_S256, 9)) { *ph = TLS_HASH_SHA256; got_hash = 1; }
                     else if (oid_eq(&hoid, O_S384, 9)) { *ph = TLS_HASH_SHA384; got_hash = 1; }
                     else if (oid_eq(&hoid, O_S512, 9)) { *ph = TLS_HASH_SHA512; got_hash = 1; }
                 }
             } else if (tag == 0xa2) {
                 DerBuf sl;
-                if (der_read_tlv(&f, &tag, &sl, NULL) == 0 && tag == 0x02 && sl.len <= 4) {
+                if (der_read_tlv(&f, &tag, &sl, NULL) == 0 && tag == DER_TAG_INTEGER && sl.len <= 4) {
                     size_t sv = 0, i; for (i = 0; i < sl.len; i++) sv = (sv << 8) | sl.p[i];
                     *ps = sv;
                 }
@@ -258,19 +304,19 @@ static void parse_extensions(TlsCert *c, DerBuf seq) {
     static const uint8_t OID_SAN[3] = { 0x55,0x1d,0x11 }, OID_BC[3] = { 0x55,0x1d,0x13 };
     while (seq.len > 0) {
         uint8_t tag; DerBuf ext, oid, oct;
-        if (der_read_tlv(&seq, &tag, &ext, NULL) != 0 || tag != 0x30) break;
-        if (der_read_tlv(&ext, &tag, &oid, NULL) != 0 || tag != 0x06) continue;
+        if (der_read_tlv(&seq, &tag, &ext, NULL) != 0 || tag != DER_TAG_SEQUENCE) break;
+        if (der_read_tlv(&ext, &tag, &oid, NULL) != 0 || tag != DER_TAG_OID) continue;
         if (der_read_tlv(&ext, &tag, &oct, NULL) != 0) continue;
-        if (tag == 0x01 && der_read_tlv(&ext, &tag, &oct, NULL) != 0) continue;
-        if (tag != 0x04) continue;
+        if (tag == DER_TAG_BOOL && der_read_tlv(&ext, &tag, &oct, NULL) != 0) continue;
+        if (tag != DER_TAG_OCTET_STRING) continue;
         if (oid_eq(&oid, OID_BC, 3)) {
             DerBuf bc, bv;
-            if (der_read_tlv(&oct, &tag, &bc, NULL) == 0 && tag == 0x30 && bc.len > 0 &&
-                der_read_tlv(&bc, &tag, &bv, NULL) == 0 && tag == 0x01 && bv.len == 1)
+            if (der_read_tlv(&oct, &tag, &bc, NULL) == 0 && tag == DER_TAG_SEQUENCE && bc.len > 0 &&
+                der_read_tlv(&bc, &tag, &bv, NULL) == 0 && tag == DER_TAG_BOOL && bv.len == 1)
                 c->is_ca = (bv.p[0] != 0);
         } else if (oid_eq(&oid, OID_SAN, 3)) {
             DerBuf san;
-            if (der_read_tlv(&oct, &tag, &san, NULL) == 0 && tag == 0x30) {
+            if (der_read_tlv(&oct, &tag, &san, NULL) == 0 && tag == DER_TAG_SEQUENCE) {
                 c->san_der = san.p;
                 c->san_der_len = san.len;
                 while (san.len > 0) {
@@ -307,38 +353,38 @@ static int cert_parse(TlsCert *c, const uint8_t *der, size_t der_len) {
     if (!c->raw) return -1;
     memcpy(c->raw, der, der_len); c->raw_len = der_len;
     top.p = c->raw; top.len = c->raw_len;
-    if (der_read_tlv(&top, &tag, &cert, NULL) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&cert, &tag, &tbs, &tbs_raw) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&cert, &tag, &sa, NULL) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&cert, &tag, &sb, NULL) != 0 || tag != 0x03 || sb.len < 2 || sb.p[0] != 0) goto fail;
+    if (der_read_tlv(&top, &tag, &cert, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&cert, &tag, &tbs, &tbs_raw) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&cert, &tag, &sa, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&cert, &tag, &sb, NULL) != 0 || tag != DER_TAG_BIT_STRING || sb.len < 2 || sb.p[0] != 0) goto fail;
     c->tbs = tbs_raw.p; c->tbs_len = tbs_raw.len;
     parse_sig_alg(sa, &c->sig_alg, &c->pss_hash, &c->pss_salt_len);
     c->sig = sb.p + 1; c->sig_len = sb.len - 1;
 
     if (tbs.len > 0 && tbs.p[0] == 0xa0 && der_read_tlv(&tbs, &tag, &f, NULL) != 0) goto fail;
-    if (der_read_tlv(&tbs, &tag, &f, NULL) != 0 || tag != 0x02) goto fail;
-    if (der_read_tlv(&tbs, &tag, &f, NULL) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&tbs, &tag, &f, &iss_r) != 0 || tag != 0x30) goto fail;
+    if (der_read_tlv(&tbs, &tag, &f, NULL) != 0 || tag != DER_TAG_INTEGER) goto fail;
+    if (der_read_tlv(&tbs, &tag, &f, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&tbs, &tag, &f, &iss_r) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
     c->issuer_der = iss_r.p; c->issuer_der_len = iss_r.len; parse_dn_cn(f, c->issuer_cn, sizeof c->issuer_cn);
 
-    if (der_read_tlv(&tbs, &tag, &val, NULL) != 0 || tag != 0x30) goto fail;
+    if (der_read_tlv(&tbs, &tag, &val, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
     {
         DerBuf t1, t2; uint8_t tg1, tg2;
         if (der_read_tlv(&val, &tg1, &t1, NULL) || der_read_tlv(&val, &tg2, &t2, NULL) ||
             parse_x509_time(tg1, &t1, &c->not_before) || parse_x509_time(tg2, &t2, &c->not_after)) goto fail;
     }
-    if (der_read_tlv(&tbs, &tag, &f, &sub_r) != 0 || tag != 0x30) goto fail;
+    if (der_read_tlv(&tbs, &tag, &f, &sub_r) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
     c->subject_der = sub_r.p; c->subject_der_len = sub_r.len; parse_dn_cn(f, c->subject_cn, sizeof c->subject_cn);
 
-    if (der_read_tlv(&tbs, &tag, &spki, NULL) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&spki, &tag, &salg, NULL) != 0 || tag != 0x30) goto fail;
-    if (der_read_tlv(&spki, &tag, &sbits, NULL) != 0 || tag != 0x03 || sbits.len < 2 || sbits.p[0] != 0) goto fail;
-    if (der_read_tlv(&salg, &tag, &soid, NULL) == 0 && tag == 0x06) {
+    if (der_read_tlv(&tbs, &tag, &spki, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&spki, &tag, &salg, NULL) != 0 || tag != DER_TAG_SEQUENCE) goto fail;
+    if (der_read_tlv(&spki, &tag, &sbits, NULL) != 0 || tag != DER_TAG_BIT_STRING || sbits.len < 2 || sbits.p[0] != 0) goto fail;
+    if (der_read_tlv(&salg, &tag, &soid, NULL) == 0 && tag == DER_TAG_OID) {
         if (oid_eq(&soid, OID_RSA, 9)) {
             DerBuf rk = { sbits.p + 1, sbits.len - 1 }, rseq, rn, re;
-            if (der_read_tlv(&rk, &tag, &rseq, NULL) == 0 && tag == 0x30 &&
-                der_read_tlv(&rseq, &tag, &rn, NULL) == 0 && tag == 0x02 &&
-                der_read_tlv(&rseq, &tag, &re, NULL) == 0 && tag == 0x02) {
+            if (der_read_tlv(&rk, &tag, &rseq, NULL) == 0 && tag == DER_TAG_SEQUENCE &&
+                der_read_tlv(&rseq, &tag, &rn, NULL) == 0 && tag == DER_TAG_INTEGER &&
+                der_read_tlv(&rseq, &tag, &re, NULL) == 0 && tag == DER_TAG_INTEGER) {
                 while (rn.len > 0 && rn.p[0] == 0) { rn.p++; rn.len--; }
                 while (re.len > 0 && re.p[0] == 0) { re.p++; re.len--; }
                 if (rn.len >= 64 && rn.len <= 512 && re.len > 0 && re.len <= 8) {
@@ -348,7 +394,7 @@ static int cert_parse(TlsCert *c, const uint8_t *der, size_t der_len) {
             }
         } else if (oid_eq(&soid, OID_EC, 7)) {
             DerBuf crv;
-            if (der_read_tlv(&salg, &tag, &crv, NULL) == 0 && tag == 0x06) {
+            if (der_read_tlv(&salg, &tag, &crv, NULL) == 0 && tag == DER_TAG_OID) {
                 if (oid_eq(&crv, OID_P256, 8) && sbits.len - 1 == 65 && sbits.p[1] == 0x04) {
                     c->key_type = CERT_KEY_EC_P256; c->ec_pub_len = 65; memcpy(c->ec_pub, sbits.p + 1, 65);
                 } else if (oid_eq(&crv, OID_P384, 5) && sbits.len - 1 == 97 && sbits.p[1] == 0x04) {
@@ -361,7 +407,7 @@ static int cert_parse(TlsCert *c, const uint8_t *der, size_t der_len) {
         DerBuf ew, exts;
         if (der_read_tlv(&tbs, &tag, &ew, NULL) != 0) break;
         if (tag == 0xa3) {
-            if (der_read_tlv(&ew, &tag, &exts, NULL) == 0 && tag == 0x30) parse_extensions(c, exts);
+            if (der_read_tlv(&ew, &tag, &exts, NULL) == 0 && tag == DER_TAG_SEQUENCE) parse_extensions(c, exts);
             break;
         }
     }
@@ -373,9 +419,9 @@ fail:
 static int ecdsa_der_verify(int key_type, const uint8_t *pub, const uint8_t *hash, size_t hash_len,
                             const uint8_t *der_sig, size_t der_sig_len) {
     DerBuf b = { der_sig, der_sig_len }, seq, r, s; uint8_t tag;
-    if (der_read_tlv(&b, &tag, &seq, NULL) != 0 || tag != 0x30) return -1;
-    if (der_read_tlv(&seq, &tag, &r, NULL) != 0 || tag != 0x02) return -1;
-    if (der_read_tlv(&seq, &tag, &s, NULL) != 0 || tag != 0x02) return -1;
+    if (der_read_tlv(&b, &tag, &seq, NULL) != 0 || tag != DER_TAG_SEQUENCE) return -1;
+    if (der_read_tlv(&seq, &tag, &r, NULL) != 0 || tag != DER_TAG_INTEGER) return -1;
+    if (der_read_tlv(&seq, &tag, &s, NULL) != 0 || tag != DER_TAG_INTEGER) return -1;
     while (r.len > 0 && r.p[0] == 0) { r.p++; r.len--; }
     while (s.len > 0 && s.p[0] == 0) { s.p++; s.len--; }
     if (key_type == CERT_KEY_EC_P256) return tls_p256_ecdsa_verify(pub, hash, hash_len, r.p, r.len, s.p, s.len);
@@ -909,8 +955,8 @@ static size_t build_client_hello(uint8_t *buf, size_t cap, const char *host,
         buf[p+6] = 0; wr16(buf+p+7, (uint16_t)hlen); memcpy(buf+p+9, host, hlen); p += 9 + hlen;
     }
     wr16(buf+p, 0x002B); p += 2; /* supported_versions */
-    if (allow_tls12) { wr16(buf+p, 5); buf[p+2]=4; wr16(buf+p+3, 0x0304); wr16(buf+p+5, 0x0303); p += 7; }
-    else             { wr16(buf+p, 3); buf[p+2]=2; wr16(buf+p+3, 0x0304); p += 5; }
+    if (allow_tls12) { wr16(buf+p, 5); buf[p+2]=4; wr16(buf+p+3, TLS_VER_1_3); wr16(buf+p+5, TLS_VER_1_2); p += 7; }
+    else             { wr16(buf+p, 3); buf[p+2]=2; wr16(buf+p+3, TLS_VER_1_3); p += 5; }
 
     /* supported_groups (x25519, secp256r1) + ec_point_formats (uncompressed) */
     wr16(buf+p, 0x000A); wr16(buf+p+2, 6); wr16(buf+p+4, 4); wr16(buf+p+6, 0x001D); wr16(buf+p+8, 0x0017); p += 10;
@@ -1334,12 +1380,12 @@ TlsConn *tls_connect(SOCKET sock, const char *host, const TlsConfig *cfg,
     if (!cm) { set_err(err, err_cap, "unsupported cipher suite 0x%04x", sh.cipher); goto fail; }
     info->cipher_suite = cm->id; snprintf(info->cipher_name, sizeof info->cipher_name, "%s", cm->name);
 
-    if (sh.ext_ver == 0x0304) {
+    if (sh.ext_ver == TLS_VER_1_3) {
         if (!cm->is_tls13) { set_err(err, err_cap, "TLS 1.3 server chose non-TLS-1.3 cipher"); goto fail; }
-        info->version = 0x0304;
+        info->version = TLS_VER_1_3;
         if (run_tls13_handshake(c, host, cfg, cm, &sh, sent_ccs, th_sel, ks_priv, info, err, err_cap) != 0) goto fail;
-    } else if (allow_tls12 && sh.legacy_ver == 0x0303 && !cm->is_tls13) {
-        info->version = 0x0303;
+    } else if (allow_tls12 && sh.legacy_ver == TLS_VER_1_2 && !cm->is_tls13) {
+        info->version = TLS_VER_1_2;
         if (run_tls12_handshake(c, host, cfg, cm, client_rnd, &sh, th_sel, info, err, err_cap) != 0) goto fail;
     } else {
         set_err(err, err_cap, "unsupported TLS version (legacy=0x%04x ext=0x%04x)", sh.legacy_ver, sh.ext_ver);
@@ -1403,8 +1449,8 @@ int tls_read(TlsConn *c, void *buf, int len, char *err, size_t err_cap) {
             memcpy(c->app_buf, rdata + len, rlen - (size_t)len);
             c->app_pos = 0; c->app_len = rlen - (size_t)len; return len;
         } else if (rtype == TLS_REC_ALERT) {
-            if (rlen >= 2 && rdata[1] == 0) { c->eof = 1; return 0; }
-            if (rlen >= 2 && rdata[0] == 1) continue;
+            if (rlen >= 2 && rdata[1] == TLS1_ALERT_CLOSE_NOTIFY) { c->eof = 1; return 0; }
+            if (rlen >= 2 && rdata[0] == TLS1_ALERT_WARNING) continue;
             set_err(err, err_cap, "TLS alert: %s (%u)", rlen>=2?alert_name(rdata[1]):"alert", rlen>=2?rdata[1]:0);
             return -1;
         } else if (rtype == TLS_REC_HANDSHAKE && c->is_tls13) {
@@ -1437,7 +1483,7 @@ int tls_pending(const TlsConn *c) { return (int)(c->app_len - c->app_pos); }
 void tls_close(TlsConn *c) {
     if (!c) return;
     if (c->wr.active) {
-        uint8_t alert[2] = { 1, 0 }; char dummy[32];
+        uint8_t alert[2] = { TLS1_ALERT_WARNING, TLS1_ALERT_CLOSE_NOTIFY }; char dummy[32];
         c->timeout_ms = 500; (void)rec_send(c, TLS_REC_ALERT, alert, 2, dummy, sizeof dummy);
     }
     free(c->hs_buf); tls_memzero(c, sizeof *c); free(c);

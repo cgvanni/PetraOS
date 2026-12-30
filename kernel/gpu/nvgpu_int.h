@@ -9,11 +9,55 @@
 #include "file32.h"
 #include "pe.h"
 
+/* PCI / ELF / PCI Expansion ROM constants */
+#ifndef PCI_BASE_CLASS_DISPLAY
+#define PCI_BASE_CLASS_DISPLAY                      0x03
+#endif
+#ifndef PCI_REVISION_ID
+#define PCI_REVISION_ID                             0x08
+#endif
+#ifndef ELFMAG0
+#define ELFMAG0                                     0x7Fu
+#endif
+#ifndef EI_CLASS
+#define EI_CLASS                                    4
+#endif
+#ifndef EI_DATA
+#define EI_DATA                                     5
+#endif
+#ifndef EI_VERSION
+#define EI_VERSION                                  6
+#endif
+#ifndef ELFCLASS64
+#define ELFCLASS64                                  2u
+#endif
+#ifndef ELFDATA2LSB
+#define ELFDATA2LSB                                 1u
+#endif
+#ifndef EV_CURRENT
+#define EV_CURRENT                                  1u
+#endif
+#define ELF64_EHDR_SIZE                             64u
+#define ELF64_SHDR_SIZE                             64u
+
+#define PCI_ROM_IMAGE_BLOCK_SIZE                    512u
+#define PCI_DATA_STRUCT_SIZE                        24u
+#define OFFSETOF_PCI_EXP_ROM_PCI_DATA_STRUCT_PTR    0x18u
+#define OFFSETOF_PCI_DATA_STRUCT_LEN                0x0Au
+#define OFFSETOF_PCI_DATA_STRUCT_IMAGE_LEN          0x10u
+#define OFFSETOF_PCI_DATA_STRUCT_CODE_TYPE          0x14u
+#define OFFSETOF_PCI_DATA_STRUCT_LAST_IMAGE         0x15u
+#define OFFSETOF_PCI_DATA_EXT_STRUCT_SUBIMAGE_LEN   0x08u
+#define OFFSETOF_PCI_DATA_EXT_STRUCT_LAST_IMAGE     0x0Au
+#define PCI_LAST_IMAGE                              0x80u
+
 /* ------------------------------------------- GA102 BAR0 PRI register map */
 
 #define NV_PMC_BOOT_0                   0x000000u
 #define NV_PMC_ENABLE                   0x000200u
 #define NV_PMC_BOOT_42                  0x000A00u   /* [28:20] = chipset (0x172 GA102) */
+#define NV_PMC_BOOT_42_CHIP_ID_SHIFT    20u
+#define NV_PMC_BOOT_42_CHIP_ID_MASK     0x1FFu
 
 #define NV_PBUS_VBIOS_SCRATCH_BASE      0x001400u   /* scratch[n] = 0x1400 + n*4       */
 #define NV_PBUS_BAR0_WINDOW             0x001700u   /* PRAMIN 1 MB window = off >> 16  */
@@ -30,13 +74,25 @@
 #define NV_UFLUSH_FB_FLUSH              0x070000u   /* BAR1 / HDP write flush          */
 #define NV_PFB_PRI_MMU_CTRL             0x100C80u
 #define NV_PFB_PRI_MMU_LOCAL_MEM_RANGE  0x100CE0u   /* [3:0]=scale [9:4]=mag [30]=ecc  */
+#define NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_SCALE_MASK  0xFu
+#define NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_MAG_SHIFT   4u
+#define NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_MAG_MASK    0x3Fu
+#define NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_ECC_MODE          (1u << 30)
 #define NV_PFB_PRI_MMU_WPR2_ADDR_LO     0x1FA824u
 #define NV_PFB_PRI_MMU_WPR2_ADDR_HI     0x1FA828u
 
-/* Turing/Ampere MMU TLB invalidate registers (vmmtu102.c) */
+/* Turing/Ampere VFN & MMU TLB invalidate registers (dev_vm.h / vmmtu102.c) */
+#define NV_VIRTUAL_FUNCTION_PRIV_BAR1_BLOCK                 0x00B80F40u
+#define NV_VIRTUAL_FUNCTION_PRIV_BAR1_BLOCK_PTR_MASK        0x0FFFFFFFu
+#define NV_VIRTUAL_FUNCTION_PRIV_BAR1_BLOCK_MODE_VIRTUAL    0x80000000u
+#define NV_VIRTUAL_FUNCTION_PRIV_BIND_STATUS                0x00B80F50u
+#define NV_VIRTUAL_FUNCTION_PRIV_MMU_FAULT_STATUS           0x00B83094u
 #define NV_PFB_TLB_INV_PDB_LO           0xB830A0u   /* pdb_pa >> 8                     */
 #define NV_PFB_TLB_INV_PDB_HI           0xB830A4u
 #define NV_PFB_TLB_INV_TRIGGER          0xB830B0u   /* bit 31 trigger/busy, bit 0 ALL  */
+#define NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_PDB_APERTURE_VID_MEM  0u
+#define NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_PDB_APERTURE_SYS_MEM  2u
+#define NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_TRIGGER_TRUE          0x80000000u
 
 /* GSP & SEC2 Falcon/RISC-V bases (ga102.c / falcon/ga102.c) */
 #define NV_PGSP_BASE                    0x110000u
@@ -76,6 +132,7 @@
 #define NV_FLCN2_BROM_MOD_SEL           0x000180u   /* 1 = PKC RSA-3K                  */
 #define NV_FLCN2_RISCV_CPUCTL           0x000388u   /* bit 7 = active                  */
 #define NV_FLCN2_BCR_CTRL               0x000668u   /* bit 4=riscv, bit 0=valid        */
+#define NV_FUSE_OPT_FPF_NVDEC_UCODE1_VERSION 0x824100u
 #define NV_FUSE_OPT_FPF_GSP_UCODE_BASE  0x8241C0u   /* fuse version per ucode_id       */
 #define NV_FUSE_OPT_FPF_SEC2_UCODE_BASE 0x824140u
 
@@ -154,6 +211,7 @@ typedef struct NvRmRiscvUcodeDesc {
 
 #define NV_GSP_PAGE_SIZE                4096ull
 #define NV_GSP_PAGE_SHIFT               12u
+#define WPR_ALIGNMENT                   0x20000ull
 #define NV_GSP_WPR_META_MAGIC           0xDC3AAE21371A60B3ull
 #define NV_GSP_WPR_META_REV             1ull
 #define NV_GSP_WPR_META_VERIFIED        0xA0A0A0A0A0A0A0A0ull
@@ -357,6 +415,8 @@ typedef char nv_gsp_rpc_hdr_assert[(sizeof(NvGspRpcHdr) == 32) ? 1 : -1];
 #define NV_PTE_ATOMIC_DISABLE           (1ull << 7)
 #define NV_PTE_ADDR_SHIFT               4u          /* phys[47:12] -> bits [43:8] */
 #define NV_PTE_KIND_SHIFT               56u         /* bits [63:56] = PTE kind    */
+#define NV_MMU_PTE_KIND_GENERIC_MEMORY  0x06u
+#define NV_MMU_VER2_PDE_ADDRESS_SYS_SHIFT 8
 
 #define NV_PDE_APER_VRAM                (1ull << 1)
 #define NV_PDE_APER_SYS_COH             (2ull << 1)
@@ -442,14 +502,42 @@ typedef struct NvVramAlloc {
 #define NV_GP_ENTRY0_ADDR_MASK          0xFFFFFFFCu
 #define NV_GP_ENTRY1_GET_HI_MASK        0x000000FFu
 #define NV_GP_ENTRY1_LEN_SHIFT          10u
+#define NVC56F_GP_ENTRY1_LENGTH_MASK    0x1FFFFFu
 #define NV_GP_ENTRY1_SYNC               (1u << 31)
 #define NV_GP_ENTRY1_NO_PREFETCH        (1u << 31)
+
+/* USERD GPGet / GPPut offsets (AMPERE_CHANNEL_GPFIFO_A / VoltaUserD) */
+#define NV_USERD_GPGET_DW               (0x88u >> 2)
+#define NV_USERD_GPPUT_DW               (0x8Cu >> 2)
+
+/* Channel instance block PDB offsets & bits (dev_ram.h / gp100_vmm_join) */
+#define NV_INST_PDB_LO_QW               (0x200u >> 3)
+#define NV_INST_PDB_LIMIT_QW            (0x208u >> 3)
+#define NV_RAMIN_PAGE_DIR_BASE_TARGET_VID_MEM           0ull
+#define NV_RAMIN_PAGE_DIR_BASE_TARGET_SYS_MEM_COHERENT  2ull
+#define NV_RAMIN_PAGE_DIR_BASE_VOL_TRUE                 (1ull << 2)
+#define NV_RAMIN_USE_NEW_PT_FORMAT_TRUE                 (1ull << 10)
+#define NV_RAMIN_BIG_PAGE_SIZE_64KB                     (1ull << 11)
+#define NV_RAMFC_SIZE_VAL                               0x200u
+
+/* RM channel allocation flags & memory descriptor enums (535.113.01) */
+#define NVOS04_FLAGS_PRIVILEGED_CHANNEL_TRUE            (1u << 5)
+#define NVOS04_FLAGS_USERD_INDEX_SHIFT                  8u
+#define NVOS04_FLAGS_USERD_PAGE_SHIFT                   12u
+#define NVOS04_FLAGS_USERD_PAGE_MASK                    0x1FFu
+#define NVOS04_FLAGS_USERD_PAGE_FIXED                   (1u << 21)
+#define ADDR_SYSMEM                                     1u
+#define ADDR_FBMEM                                      2u
+#define NV_MEMORY_CACHED                                0u
+#define NV_MEMORY_UNCACHED                              1u
+#define NVB0B5_ALLOCATION_PARAMETERS_VERSION_1          1u
 
 /* Pushbuffer method header: INCR (type=1), subchannel, dword count, byte_off>>2 */
 #define NV_MTHD_INCR(subch, mthd, cnt) \
     ((2u << 28) | (((u32)(cnt) & 0x1FFFu) << 16) | (((u32)(subch) & 7u) << 13) | (((u32)(mthd) >> 2) & 0xFFFu))
 
-/* AMPERE_CHANNEL_GPFIFO_A (0xC56F) semaphore release methods */
+/* AMPERE_CHANNEL_GPFIFO_A (0xC56F) methods */
+#define NVC56F_SET_OBJECT               0x0000u
 #define NVC56F_SEM_ADDR_LO              0x005Cu
 #define NVC56F_SEM_ADDR_HI              0x0060u
 #define NVC56F_SEM_PAYLOAD_LO           0x0064u
@@ -458,6 +546,7 @@ typedef struct NvVramAlloc {
 #define NVC56F_SEM_EXEC_RELEASE_WFI     (0x00000001u | (1u << 12) | (1u << 20) | (1u << 24))
 
 /* AMPERE_DMA_COPY_B (0xC7B5) linear copy methods (clc7b5.h) */
+#define NVC7B5_SUBCH                    4u
 #define NVC7B5_OFFSET_IN_UPPER          0x0400u
 #define NVC7B5_OFFSET_IN_LOWER          0x0404u
 #define NVC7B5_OFFSET_OUT_UPPER         0x0408u

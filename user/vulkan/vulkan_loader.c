@@ -11,6 +11,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdint.h>
+#include "../../kernel/gpu/petragpu_abi.h"
+#include "../../kernel/gpu/petranv_abi.h"
 
 #define VKAPI_ATTR
 #define VKAPI_CALL __stdcall
@@ -358,8 +360,8 @@ static int amdgpu_hw_present(void)
     fn = (PFN_PetraGpuGetInfo)GetProcAddress(amd, "PetraGpuGetInfo");
     if (fn) {
         memset(info, 0, sizeof(info));
-        info[0] = 120u; /* sizeof(PetraGpuInfoAbi) */
-        if (fn(info) && info[1] != 0)
+        ((PetraGpuInfoAbi *)info)->size = (uint32_t)sizeof(PetraGpuInfoAbi);
+        if (fn(info) && ((PetraGpuInfoAbi *)info)->present != 0)
             present = 1;
     }
     FreeLibrary(amd);
@@ -382,9 +384,10 @@ static int nvgpu_should_prefer_nvk(void)
     fn = (PFN_PetraNvGetInfo)GetProcAddress(nv, "PetraNvGetInfo");
     if (fn) {
         memset(info, 0, sizeof(info));
-        info[0] = 200u; /* sizeof(PetraNvInfoAbi) */
-        /* Require live GSP-RM (info[2] != 0), not merely PCI presence. */
-        if (fn(info) && info[1] != 0 && info[2] != 0)
+        ((PetraNvInfoAbi *)info)->size = (uint32_t)sizeof(PetraNvInfoAbi);
+        /* Require live GSP-RM, not merely PCI presence. */
+        if (fn(info) && ((PetraNvInfoAbi *)info)->present != 0 &&
+            ((PetraNvInfoAbi *)info)->live != 0)
             live = 1;
     }
     FreeLibrary(nv);

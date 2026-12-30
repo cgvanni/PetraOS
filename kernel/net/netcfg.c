@@ -21,8 +21,6 @@
  */
 #include "net_int.h"
 
-#define DH_SERVER_PORT   67
-#define DH_CLIENT_PORT   68
 #define DH_MSG_MIN       300                   /* BOOTP minimum message size */
 #define DH_RETRY_MAX_US  (64ull * 1000000)
 #define DH_RENEW_MIN_US  (60ull * 1000000)
@@ -85,10 +83,14 @@ static void dh_send(NetIf *f, u8 type)
     u8 m[DH_MSG_MIN + 64];
     u32 n = 240, secs = (u32)((net_now() - f->dh_begin) / 1000000);
     int renew = f->dh_state == DH_RENEWING, rebind = f->dh_state == DH_REBINDING;
-    static const u8 params[] = { 55, 8, 1, 3, 6, 15, 51, 54, 58, 59 };
+    static const u8 params[] = {
+        OPTION_PARAMETER_REQUEST_LIST, 8,
+        OPTION_SUBNET_MASK, OPTION_ROUTER_ADDRESS, OPTION_DOMAIN_NAME_SERVERS, OPTION_DOMAIN_NAME,
+        OPTION_LEASE_TIME, OPTION_SERVER_IDENTIFIER, OPTION_RENEWAL_TIME, OPTION_REBIND_TIME
+    };
     memset(m, 0, sizeof m);
     m[0] = 1;                                  /* BOOTREQUEST */
-    m[1] = 1;
+    m[1] = ARPHRD_ETHER;
     m[2] = ETH_ALEN;
     wr32(m + 4, f->dh_xid);
     wr16(m + 8, secs > 65535 ? 65535 : secs);
@@ -96,26 +98,26 @@ static void dh_send(NetIf *f, u8 type)
     else wr16(m + 10, 0x8000);                 /* replies by broadcast: we have no address yet */
     memcpy(m + 28, f->dev->mac, ETH_ALEN);
     wr32(m + 236, 0x63825363);                 /* magic cookie */
-    m[n++] = 53; m[n++] = 1; m[n++] = type;
-    m[n++] = 61; m[n++] = 7; m[n++] = 1;       /* client identifier: hardware type 1 + MAC */
+    m[n++] = OPTION_MESSAGE_TYPE; m[n++] = 1; m[n++] = type;
+    m[n++] = OPTION_CLIENT_ID; m[n++] = 7; m[n++] = ARPHRD_ETHER; /* client identifier: hardware type 1 + MAC */
     memcpy(m + n, f->dev->mac, ETH_ALEN);
     n += ETH_ALEN;
     if (type == DHCPREQUEST && (f->dh_state == DH_REQUESTING || f->dh_state == DH_REBOOTING)) {
-        m[n++] = 50; m[n++] = 4;               /* requested address */
+        m[n++] = OPTION_REQUESTED_ADDRESS; m[n++] = 4;            /* requested address */
         wr32(m + n, f->dh_state == DH_REQUESTING ? f->dh_offer : f->ip);
         n += 4;
         if (f->dh_state == DH_REQUESTING) {
-            m[n++] = 54; m[n++] = 4;           /* server identifier */
+            m[n++] = OPTION_SERVER_IDENTIFIER; m[n++] = 4;        /* server identifier */
             wr32(m + n, f->dh_server);
             n += 4;
         }
     }
     memcpy(m + n, params, sizeof params);
     n += sizeof params;
-    m[n++] = 12; m[n++] = 7;                   /* host name */
+    m[n++] = OPTION_HOST_NAME; m[n++] = 7;                        /* host name */
     memcpy(m + n, "petraos", 7);
     n += 7;
-    m[n++] = 255;
+    m[n++] = OPTION_END;
     if (n < DH_MSG_MIN) n = DH_MSG_MIN;
     if (renew) udp_output(NULL, f->ip, DH_CLIENT_PORT, f->dh_server, DH_SERVER_PORT, m, n, DEFAULT_TTL);
     else udp_output(f, rebind ? f->ip : 0, DH_CLIENT_PORT, IP_BCAST, DH_SERVER_PORT, m, n, DEFAULT_TTL);
@@ -144,7 +146,7 @@ static void dh_restart(NetIf *f)
 
 static int dh_addr_ok(u32 ip)
 {
-    return ip && ip >> 24 != 127 && ip < 0xE0000000u && ip >> 24 != 0;
+    return ip && ip >> 24 != IN_LOOPBACKNET && ip < INADDR_UNSPEC_GROUP && ip >> 24 != 0;
 }
 
 void dhcp_input(NetIf *f, u32 src, const u8 *m, u32 len)
@@ -155,7 +157,7 @@ void dhcp_input(NetIf *f, u32 src, const u8 *m, u32 len)
     (void)src;
     if (f->cfg != CFG_DHCP || f->dh_state == DH_OFF || f->dh_state == DH_INIT || f->dh_state == DH_BOUND)
         return;
-    if (len < 240 || m[0] != 2 || m[1] != 1 || m[2] != ETH_ALEN || rd32(m + 4) != f->dh_xid ||
+    if (len < 240 || m[0] != 2 || m[1] != ARPHRD_ETHER || m[2] != ETH_ALEN || rd32(m + 4) != f->dh_xid ||
         memcmp(m + 28, f->dev->mac, ETH_ALEN) || rd32(m + 236) != 0x63825363) {
         DROP(DR_DHCP_BAD);
         return;
@@ -167,21 +169,21 @@ void dhcp_input(NetIf *f, u32 src, const u8 *m, u32 len)
             i++;
             continue;
         }
-        if (code == 255) break;
+        if (code == OPTION_END) break;
         if (i + 1 >= len || i + 2 + (u32)(l = m[i + 1]) > len) {
             DROP(DR_DHCP_BAD);
             return;
         }
         v = m + i + 2;
         switch (code) {
-        case 1:  if (l == 4) { mask = rd32(v); has_mask = 1; } break;
-        case 3:  if (l >= 4) gw = rd32(v); break;
-        case 6:  for (u32 k = 0; k + 4 <= l && ndns < MAX_DNS_SERVERS; k += 4) dns[ndns++] = rd32(v + k); break;
-        case 51: if (l == 4) lease = rd32(v); break;
-        case 53: if (l == 1) type = v[0]; break;
-        case 54: if (l == 4) server = rd32(v); break;
-        case 58: if (l == 4) t1 = rd32(v); break;
-        case 59: if (l == 4) t2 = rd32(v); break;
+        case OPTION_SUBNET_MASK:         if (l == 4) { mask = rd32(v); has_mask = 1; } break;
+        case OPTION_ROUTER_ADDRESS:      if (l >= 4) gw = rd32(v); break;
+        case OPTION_DOMAIN_NAME_SERVERS: for (u32 k = 0; k + 4 <= l && ndns < MAX_DNS_SERVERS; k += 4) dns[ndns++] = rd32(v + k); break;
+        case OPTION_LEASE_TIME:          if (l == 4) lease = rd32(v); break;
+        case OPTION_MESSAGE_TYPE:        if (l == 1) type = v[0]; break;
+        case OPTION_SERVER_IDENTIFIER:   if (l == 4) server = rd32(v); break;
+        case OPTION_RENEWAL_TIME:        if (l == 4) t1 = rd32(v); break;
+        case OPTION_REBIND_TIME:         if (l == 4) t2 = rd32(v); break;
         }
         i += 2u + l;
     }
@@ -220,7 +222,7 @@ void dhcp_input(NetIf *f, u32 src, const u8 *m, u32 len)
     }
     if (!has_mask || !mask || (~mask & (~mask + 1))) {   /* missing or not contiguous: class default */
         u32 a = yi >> 24;
-        mask = a < 128 ? 0xFF000000u : a < 192 ? 0xFFFF0000u : 0xFFFFFF00u;
+        mask = a < 128 ? IN_CLASSA_NET : a < 192 ? IN_CLASSB_NET : IN_CLASSC_NET;
     }
     if (gw && ((gw ^ yi) & mask)) gw = 0;      /* a router outside the subnet is unusable */
     if (server) f->dh_server = server;
@@ -478,7 +480,7 @@ static void dns_answers(DnsQ *q, const u8 *m, u32 len, u32 off, u32 an)
             u16 type, cls, rdlen;
             u32 rttl, rd;
             if (!dns_rr(m, len, &p, name, &type, &cls, &rttl, &rd, &rdlen)) break;
-            if (type == 5 && cls == 1 && !kstrcmp(name, target)) {
+            if (type == DNS_TYPE_CNAME && cls == DNS_CLASS_INTERNET && !kstrcmp(name, target)) {
                 char cn[DNS_NAME_MAX + 1];
                 if (!dns_name(m, len, rd, cn)) break;
                 kstrlcpy(target, cn, sizeof target);
@@ -499,7 +501,7 @@ static void dns_answers(DnsQ *q, const u8 *m, u32 len, u32 off, u32 an)
             u16 type, cls, rdlen;
             u32 rttl, rd;
             if (!dns_rr(m, len, &p, name, &type, &cls, &rttl, &rd, &rdlen)) break;
-            if (type == 1 && cls == 1 && rdlen == 4 && !kstrcmp(name, target)) {
+            if (type == DNS_TYPE_A && cls == DNS_CLASS_INTERNET && rdlen == 4 && !kstrcmp(name, target)) {
                 q->addr[q->naddr++] = rd32(m + rd);
                 if (rttl < ttl) ttl = rttl;
             }
@@ -525,13 +527,13 @@ int dns_input(u32 src, u16 sport, u16 dport, const u8 *m, u32 len)
         flags = rd16(m + 2);
         if (!(flags & 0x8000) || (flags & 0x7800) || rd16(m + 4) != 1 ||
             !(off = dns_name(m, len, 12, qn)) || off + 4 > len || kstrcmp(qn, q->name) ||
-            rd16(m + off) != 1 || rd16(m + off + 2) != 1) {
+            rd16(m + off) != DNS_TYPE_A || rd16(m + off + 2) != DNS_CLASS_INTERNET) {
             DROP(DR_DNS_BAD);
             return 1;
         }
         switch (flags & 15) {
         case 0:  dns_answers(q, m, len, off + 4, rd16(m + 6)); break;
-        case 3:  q->result = NE_NOTFOUND; break;
+        case DNS_RCODE_NXDOMAIN: q->result = NE_NOTFOUND; break;
         default: q->result = NE_DNSFAIL; break;   /* server failure, refused: the next server */
         }
         q->done = 1;
@@ -621,8 +623,8 @@ static u32 dns_query(const DnsQ *q, u8 *m)
         if (*s) s++;
     }
     m[n++] = 0;
-    wr16(m + n, 1);                            /* type A */
-    wr16(m + n + 2, 1);                        /* class IN */
+    wr16(m + n, DNS_TYPE_A);                   /* type A */
+    wr16(m + n + 2, DNS_CLASS_INTERNET);       /* class IN */
     return n + 4;
 }
 

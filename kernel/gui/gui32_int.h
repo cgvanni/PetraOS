@@ -24,6 +24,7 @@
 #include "gui.h"
 #include "sync.h"
 #include "handles.h"
+#include "win_struct.h"
 
 #define MAX_GUI_WIN 256
 #define MAX_MSG    2048
@@ -36,6 +37,7 @@
 #define MAX_QUIT   32
 #define MAX_COORD  32767                    /* user coordinates are clamped to +-this */
 #define MAX_BITMAP 4096                     /* largest bitmap or client area side */
+#define MAX_RGN_RECTS 256u                  /* 1 page = 256 Rects max for complex regions */
 
 /* Sentinel window procedure addresses for built-in control classes. */
 #define BUILTIN_PROC_BASE 0x000000007FFF0000ull
@@ -535,9 +537,9 @@ static inline Obj *obj_get(u64 h, int type)        /* type 0 = any */
 static inline int pen_of(u64 h, u32 *color, i32 *width)    /* 0 = PS_NULL */
 {
     Obj *o = obj_get(h, GOBJ_PEN);
-    *color = o ? o->color : h == STOCK(6) ? 0xFFFFFF : 0;
+    *color = o ? o->color : h == STOCK(WHITE_PEN) ? 0xFFFFFF : 0;
     *width = o ? o->width : 1;
-    return o ? !o->null : h != STOCK(8);
+    return o ? !o->null : h != STOCK(NULL_PEN);
 }
 
 static inline const Font *font_of(u64 h)
@@ -556,13 +558,13 @@ static inline DC *dc_get(u64 h)
 
 static inline i32 dc_lp2dp_x(const DC *dc, i32 x)
 {
-    if (dc->map_mode == 1 || !dc->win_ex) return crd(x - dc->win_ox + dc->vp_ox);
+    if (dc->map_mode == MM_TEXT || !dc->win_ex) return crd(x - dc->win_ox + dc->vp_ox);
     return crd((i32)((i64)(x - dc->win_ox) * dc->vp_ex / dc->win_ex) + dc->vp_ox);
 }
 
 static inline i32 dc_lp2dp_y(const DC *dc, i32 y)
 {
-    if (dc->map_mode == 1 || !dc->win_ey) return crd(y - dc->win_oy + dc->vp_oy);
+    if (dc->map_mode == MM_TEXT || !dc->win_ey) return crd(y - dc->win_oy + dc->vp_oy);
     return crd((i32)((i64)(y - dc->win_oy) * dc->vp_ey / dc->win_ey) + dc->vp_oy);
 }
 
@@ -619,9 +621,9 @@ static inline u64 focus_hwnd(int mine)
 
 static inline i32 font_weight_of(const Font *f)
 {
-    if (f == &font_bold || f == &font_ui_bold || f == &font_ui_lg) return 600;
-    if (f == &font_ui_sm) return 500;
-    return 400;
+    if (f == &font_bold || f == &font_ui_bold || f == &font_ui_lg) return FW_SEMIBOLD;
+    if (f == &font_ui_sm) return FW_MEDIUM;
+    return FW_NORMAL;
 }
 
 static inline u8 rgb_luma(u32 c)

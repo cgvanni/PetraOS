@@ -460,7 +460,7 @@ static inline void amdgpu_read_vm_fault_raw(AmdVmFault *out)
     u32 fhi   = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
     out->valid      = (fstat != 0u && fstat != 0xFFFFFFFFu);
     out->status     = fstat;
-    out->vmid       = (fstat >> 20) & 0xFu;
+    out->vmid       = (fstat >> GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT) & 0xFu;
     out->fault_addr = (((u64)fhi << 32) | (u64)flo) << 12;
 }
 

@@ -18,11 +18,11 @@ static u32 utf16_next(const u16 *ws, i32 n, i32 *pos)
 {
     if (!ws || !pos || *pos < 0 || *pos >= n) return 0;
     u32 u = ws[(*pos)++];
-    if (u >= 0xD800u && u <= 0xDBFFu && *pos < n) {
+    if (u >= HIGH_SURROGATE_START && u <= HIGH_SURROGATE_END && *pos < n) {
         u32 lo = ws[*pos];
-        if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+        if (lo >= LOW_SURROGATE_START && lo <= LOW_SURROGATE_END) {
             (*pos)++;
-            return 0x10000u + (((u - 0xD800u) << 10) | (lo - 0xDC00u));
+            return 0x10000u + (((u - HIGH_SURROGATE_START) << 10) | (lo - LOW_SURROGATE_START));
         }
     }
     return u;
@@ -40,7 +40,7 @@ static i32 utf8_encode_cp(u32 cp, char out[4])
         return 2;
     }
     if (cp < 0x10000u) {
-        if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
+        if (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END) cp = 0xFFFDu;
         out[0] = (char)(0xE0u | (cp >> 12));
         out[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
         out[2] = (char)(0x80u | (cp & 0x3Fu));
@@ -86,13 +86,13 @@ static i32 copy_utf16_to_utf8(u64 p, i32 wn, char *dst, i32 cap)
         u32 u = *(const u16 *)addr;
         if (!u) break;
         i++;
-        if (u >= 0xD800u && u <= 0xDBFFu) {
+        if (u >= HIGH_SURROGATE_START && u <= HIGH_SURROGATE_END) {
             u64 a2 = p + (u64)i * 2;
             if (((a2 + 1) & 0xFFFull) < 2 && !uok(a2, 2, 0)) return -1;
             u32 lo = *(const u16 *)a2;
-            if (lo >= 0xDC00u && lo <= 0xDFFFu) {
+            if (lo >= LOW_SURROGATE_START && lo <= LOW_SURROGATE_END) {
                 i++;
-                u = 0x10000u + (((u - 0xD800u) << 10) | (lo - 0xDC00u));
+                u = 0x10000u + (((u - HIGH_SURROGATE_START) << 10) | (lo - LOW_SURROGATE_START));
             }
         }
         char enc[4];
@@ -482,16 +482,16 @@ u64 GetTextExtentPoint32A(u64 *a) { return text_extent(a, 0); }
 u64 GetTextMetricsA(u64 *a)
 {
     DC *dc = dc_get(a[0]);
-    i32 *tm = (i32 *)a[1];
-    if (!dc || !uok(a[1], 56, 1)) return 0;
+    WinTextMetricA *tm = (WinTextMetricA *)a[1];
+    if (!dc || !uok(a[1], sizeof(WinTextMetricA), 1)) return 0;
     const Font *f = font_of(dc->font);
-    memset(tm, 0, 56);
-    tm[0] = f->height;
-    tm[1] = f->ascent;
-    tm[2] = f->height - f->ascent;
-    tm[5] = f->advance;
-    tm[6] = gfx_char_w(f, 'W');
-    tm[7] = font_weight_of(f);
+    memset(tm, 0, sizeof(WinTextMetricA));
+    tm->height = f->height;
+    tm->ascent = f->ascent;
+    tm->descent = f->height - f->ascent;
+    tm->ave_char_width = f->advance;
+    tm->max_char_width = gfx_char_w(f, 'W');
+    tm->weight = font_weight_of(f);
     return 1;
 }
 
@@ -635,6 +635,6 @@ u64 DrawTextExW(u64 *a) { return DrawTextW(a); }
 u64 ScriptFreeCache(u64 *a)
 {
     if (a[0] && uok(a[0], 8, 1)) *(u64 *)a[0] = 0;
-    return 0;                              /* S_OK */
+    return S_OK;
 }
 

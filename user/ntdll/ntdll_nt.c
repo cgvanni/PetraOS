@@ -11,7 +11,7 @@ typedef struct _PETRA_IO_STATUS_BLOCK {
 LONG dos_to_ntstatus(DWORD err)
 {
     switch (err) {
-    case 0:                          return 0; /* STATUS_SUCCESS */
+    case ERROR_SUCCESS:              return STATUS_SUCCESS;
     case ERROR_FILE_NOT_FOUND:       return STATUS_OBJECT_NAME_NOT_FOUND;
     case ERROR_PATH_NOT_FOUND:       return STATUS_OBJECT_PATH_NOT_FOUND;
     case ERROR_ACCESS_DENIED:        return STATUS_ACCESS_DENIED;
@@ -63,7 +63,7 @@ DWORD nt_timeout_to_ms(PLARGE_INTEGER Timeout)
         ticks100ns = (ULONG64)q - now;
     }
     ULONG64 ms = (ticks100ns + 9999ULL) / 10000ULL;
-    return (ms >= 0xFFFFFFFFULL) ? 0xFFFFFFFEu : (DWORD)ms;
+    return (ms >= INFINITE) ? (INFINITE - 1) : (DWORD)ms;
 }
 
 /* --------------------------------------------------- Nt* System Wrappers */
@@ -135,10 +135,10 @@ LONG NTAPI NtWaitForMultipleObjects(ULONG Count, const HANDLE *Handles, ULONG Wa
                                     BOOLEAN Alertable, PLARGE_INTEGER Timeout)
 {
     (void)Alertable;
-    if (!Count || Count > MAXIMUM_WAIT_OBJECTS || !Handles || WaitType > 1)
+    if (!Count || Count > MAXIMUM_WAIT_OBJECTS || !Handles || WaitType > WaitAny)
         return STATUS_INVALID_PARAMETER;
     DWORD ms = nt_timeout_to_ms(Timeout);
-    DWORD r = WaitForMultipleObjects(Count, Handles, WaitType == 0 ? TRUE : FALSE, ms);
+    DWORD r = WaitForMultipleObjects(Count, Handles, WaitType == WaitAll ? TRUE : FALSE, ms);
     if (r >= WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + Count)
         return (LONG)r;
     if (r >= WAIT_ABANDONED_0 && r < WAIT_ABANDONED_0 + Count)
@@ -264,7 +264,7 @@ LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemIn
 {
     if (!SystemInformation && SystemInformationLength) return STATUS_ACCESS_VIOLATION;
 
-    if (SystemInformationClass == 0) { /* SystemBasicInformation */
+    if (SystemInformationClass == SystemBasicInformation) {
         ULONG need = sizeof(PETRA_SYSTEM_BASIC_INFORMATION);
         if (ReturnLength) *ReturnLength = need;
         if (SystemInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
@@ -294,7 +294,7 @@ LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemIn
         return 0;
     }
 
-    if (SystemInformationClass == 1) { /* SystemProcessorInformation */
+    if (SystemInformationClass == SystemProcessorInformation) {
         ULONG need = sizeof(PETRA_SYSTEM_PROCESSOR_INFORMATION);
         if (ReturnLength) *ReturnLength = need;
         if (SystemInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
@@ -312,7 +312,7 @@ LONG NTAPI NtQuerySystemInformation(ULONG SystemInformationClass, PVOID SystemIn
         return 0;
     }
 
-    if (SystemInformationClass == 3) { /* SystemTimeOfDayInformation */
+    if (SystemInformationClass == SystemTimeOfDayInformation) {
         ULONG full = sizeof(PETRA_SYSTEM_TIMEOFDAY_INFORMATION);
         if (SystemInformationLength < 32) {
             if (ReturnLength) *ReturnLength = full;
@@ -342,27 +342,28 @@ LONG NTAPI NtQueryInformationProcess(HANDLE ProcessHandle, ULONG InfoClass,
     if (!is_current_process(ProcessHandle))
         return STATUS_NOT_IMPLEMENTED;
     if (!Info && InfoLen) return STATUS_ACCESS_VIOLATION;
-    if (InfoClass == 0) {                       /* ProcessBasicInformation (48 bytes) */
-        if (RetLen) *RetLen = 48;
-        if (InfoLen < 48) return STATUS_INFO_LENGTH_MISMATCH;
-        mzero(Info, 48);
-        ULONG64 *q = (ULONG64 *)Info;
-        q[1] = __readgsqword(0x60);             /* PebBaseAddress from TEB */
-        q[2] = 1;                               /* AffinityMask */
-        q[3] = 8;                               /* BasePriority */
-        q[4] = GetCurrentProcessId();           /* UniqueProcessId */
+    if (InfoClass == ProcessBasicInformation) {
+        if (RetLen) *RetLen = (ULONG)sizeof(PETRA_PROCESS_BASIC_INFORMATION);
+        if (InfoLen < (ULONG)sizeof(PETRA_PROCESS_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+        mzero(Info, sizeof(PETRA_PROCESS_BASIC_INFORMATION));
+        PETRA_PROCESS_BASIC_INFORMATION *pbi = (PETRA_PROCESS_BASIC_INFORMATION *)Info;
+        pbi->PebBaseAddress  = __readgsqword(TEB_OFF_PEB);
+        pbi->AffinityMask    = 1;
+        pbi->BasePriority    = 8;
+        pbi->UniqueProcessId = GetCurrentProcessId();
         return 0;
     }
-    if (InfoClass == 7 || InfoClass == 26) {    /* ProcessDebugPort / ProcessWow64Information */
+    if (InfoClass == ProcessDebugPort || InfoClass == ProcessWow64Information) {
         if (RetLen) *RetLen = 8;
         if (InfoLen < 8) return STATUS_INFO_LENGTH_MISMATCH;
         *(ULONG64 *)Info = 0;
         return 0;
     }
-    if (InfoClass == 29 || InfoClass == 31 || InfoClass == 34 || InfoClass == 36) {
+    if (InfoClass == ProcessBreakOnTermination || InfoClass == ProcessDebugFlags ||
+        InfoClass == ProcessExecuteFlags || InfoClass == ProcessCookie) {
         if (RetLen) *RetLen = 4;
         if (InfoLen < 4) return STATUS_INFO_LENGTH_MISMATCH;
-        *(DWORD *)Info = (InfoClass == 36) ? 0x5A3C9612u : (InfoClass == 31 ? 1u : 0u);
+        *(DWORD *)Info = (InfoClass == ProcessCookie) ? 0x5A3C9612u : (InfoClass == ProcessDebugFlags ? 1u : 0u);
         return 0;
     }
     return STATUS_NOT_IMPLEMENTED;
@@ -380,31 +381,31 @@ LONG NTAPI NtQueryInformationThread(HANDLE ThreadHandle, ULONG InfoClass,
                                     PVOID Info, ULONG InfoLen, PULONG RetLen)
 {
     if (!Info && InfoLen) return STATUS_ACCESS_VIOLATION;
-    int is_self = (ThreadHandle == (HANDLE)(LONG_PTR)-2);
-    if (InfoClass == 0) {                       /* ThreadBasicInformation (48 bytes) */
+    int is_self = (ThreadHandle == NtCurrentThread());
+    if (InfoClass == ThreadBasicInformation) {
         if (RetLen) *RetLen = 48;
         if (InfoLen < 48) return STATUS_INFO_LENGTH_MISMATCH;
         mzero(Info, 48);
         ULONG64 *q = (ULONG64 *)Info;
         q[1] = is_self ? __readgsqword(0x30) : 0; /* TebBaseAddress */
         q[2] = GetCurrentProcessId();             /* ClientId.UniqueProcess */
-        q[3] = is_self ? (ULONG64)__readgsdword(0x48) : 0; /* ClientId.UniqueThread from TEB */
+        q[3] = is_self ? (ULONG64)__readgsdword(TEB_OFF_TID) : 0; /* ClientId.UniqueThread from TEB */
         q[4] = 1;                                 /* AffinityMask */
         return 0;
     }
-    if (InfoClass == 1) {                       /* ThreadTimes (32 bytes) */
-        if (RetLen) *RetLen = 32;
-        if (InfoLen < 32) return STATUS_INFO_LENGTH_MISMATCH;
-        mzero(Info, 32);
+    if (InfoClass == ThreadTimes) {
+        if (RetLen) *RetLen = (ULONG)sizeof(PETRA_KERNEL_USER_TIMES);
+        if (InfoLen < (ULONG)sizeof(PETRA_KERNEL_USER_TIMES)) return STATUS_INFO_LENGTH_MISMATCH;
+        mzero(Info, sizeof(PETRA_KERNEL_USER_TIMES));
         return 0;
     }
-    if (InfoClass == 9) {                       /* ThreadQuerySetWin32StartAddress (8 bytes) */
+    if (InfoClass == ThreadQuerySetWin32StartAddress) {
         if (RetLen) *RetLen = 8;
         if (InfoLen < 8) return STATUS_INFO_LENGTH_MISMATCH;
         *(ULONG64 *)Info = 0;
         return 0;
     }
-    if (InfoClass == 17) {                      /* ThreadHideFromDebugger (1 byte) */
+    if (InfoClass == ThreadHideFromDebugger) {
         if (RetLen) *RetLen = 1;
         if (InfoLen < 1) return STATUS_INFO_LENGTH_MISMATCH;
         *(unsigned char *)Info = 0;
@@ -421,8 +422,8 @@ LONG NTAPI NtQueryVolumeInformationFile(HANDLE FileHandle,
     if (!FsInformation || !IoStatusBlock) return STATUS_INVALID_PARAMETER;
     IoStatusBlock->Information = 0;
 
-    if (FsInformationClass == 1) { /* FileFsVolumeInformation */
-        if (Length < 18) {
+    if (FsInformationClass == FileFsVolumeInformation) {
+        if (Length < (ULONG)offsetof(PETRA_FILE_FS_VOLUME_INFORMATION, VolumeLabel)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
         }
@@ -435,11 +436,11 @@ LONG NTAPI NtQueryVolumeInformationFile(HANDLE FileHandle,
         *(ULONG *)(b + 12) = 0; /* VolumeLabelLength */
         b[16] = 0;              /* SupportsObjects */
         IoStatusBlock->Status = 0;
-        IoStatusBlock->Information = 18;
+        IoStatusBlock->Information = offsetof(PETRA_FILE_FS_VOLUME_INFORMATION, VolumeLabel);
         return 0;
     }
 
-    if (FsInformationClass == 4) { /* FileFsDeviceInformation */
+    if (FsInformationClass == FileFsDeviceInformation) {
         if (Length < 8) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -452,21 +453,21 @@ LONG NTAPI NtQueryVolumeInformationFile(HANDLE FileHandle,
         return 0;
     }
 
-    if (FsInformationClass == 5) { /* FileFsAttributeInformation */
-        if (Length < 12) {
+    if (FsInformationClass == FileFsAttributeInformation) {
+        if (Length < (ULONG)offsetof(PETRA_FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
         }
         static const WCHAR fsname[5] = { 'e', 'x', 'F', 'A', 'T' };
         ULONG *u = (ULONG *)FsInformation;
         u[0] = 0x00000003u; /* FILE_CASE_PRESERVED_NAMES | FILE_UNICODE_ON_DISK */
-        u[1] = 255u;        /* MaximumComponentNameLength */
+        u[1] = FS_NAME_MAX; /* MaximumComponentNameLength */
         u[2] = 10u;         /* FileSystemNameLength in bytes */
-        ULONG avail = Length - 12;
+        ULONG avail = Length - (ULONG)offsetof(PETRA_FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName);
         ULONG cp = avail < 10 ? avail : 10;
-        if (cp) mcopy((BYTE *)FsInformation + 12, fsname, cp);
+        if (cp) mcopy((BYTE *)FsInformation + offsetof(PETRA_FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName), fsname, cp);
         IoStatusBlock->Status = avail < 10 ? STATUS_BUFFER_OVERFLOW : 0;
-        IoStatusBlock->Information = 12 + cp;
+        IoStatusBlock->Information = (ULONG)offsetof(PETRA_FILE_FS_ATTRIBUTE_INFORMATION, FileSystemName) + cp;
         return IoStatusBlock->Status;
     }
 
@@ -675,24 +676,6 @@ LONG NTAPI NtOpenFile(PHANDLE FileHandle, ULONG DesiredAccess,
                         NULL, 0, ShareAccess, FILE_OPEN, OpenOptions, NULL, 0);
 }
 
-typedef struct _PETRA_FILE_BASIC_INFORMATION {
-    LARGE_INTEGER CreationTime;
-    LARGE_INTEGER LastAccessTime;
-    LARGE_INTEGER LastWriteTime;
-    LARGE_INTEGER ChangeTime;
-    ULONG         FileAttributes;
-    ULONG         _pad;
-} PETRA_FILE_BASIC_INFORMATION;
-
-typedef struct _PETRA_FILE_STANDARD_INFORMATION {
-    LARGE_INTEGER AllocationSize;
-    LARGE_INTEGER EndOfFile;
-    ULONG         NumberOfLinks;
-    BOOLEAN       DeletePending;
-    BOOLEAN       Directory;
-    USHORT        _pad;
-} PETRA_FILE_STANDARD_INFORMATION;
-
 typedef BOOL (WINAPI *PFN_PetraQuerySection)(HANDLE, ULONGLONG *, DWORD *, DWORD *);
 static PFN_PetraQuerySection s_query_section;
 
@@ -711,7 +694,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
     if (!FileInformation || !IoStatusBlock) return STATUS_INVALID_PARAMETER;
     IoStatusBlock->Information = 0;
 
-    if (FileInformationClass == 4) { /* FileBasicInformation */
+    if (FileInformationClass == FileBasicInformation) {
         if (Length < sizeof(PETRA_FILE_BASIC_INFORMATION)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -738,7 +721,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 5) { /* FileStandardInformation */
+    if (FileInformationClass == FileStandardInformation) {
         if (Length < sizeof(PETRA_FILE_STANDARD_INFORMATION)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -763,7 +746,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 6) { /* FileInternalInformation */
+    if (FileInformationClass == FileInternalInformation) {
         if (Length < sizeof(LARGE_INTEGER)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -783,7 +766,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 8) { /* FileAccessInformation */
+    if (FileInformationClass == FileAccessInformation) {
         if (Length < 4) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -802,7 +785,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 9) { /* FileNameInformation */
+    if (FileInformationClass == FileNameInformation) {
         if (Length < sizeof(ULONG)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -829,7 +812,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 14) { /* FilePositionInformation */
+    if (FileInformationClass == FilePositionInformation) {
         if (Length < sizeof(LARGE_INTEGER)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -849,7 +832,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 16) { /* FileModeInformation */
+    if (FileInformationClass == FileModeInformation) {
         if (Length < 4) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -868,8 +851,8 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 18) { /* FileAllInformation (header 0x64 = 100 bytes + FileName) */
-        if (Length < 0x64u) {
+    if (FileInformationClass == FileAllInformation) {
+        if (Length < (ULONG)offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
         }
@@ -880,7 +863,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
             return st;
         }
         BYTE *b = (BYTE *)FileInformation;
-        mzero(b, 0x64u);
+        mzero(b, offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName));
         /* +0x00 BasicInformation (40 bytes) */
         PETRA_FILE_BASIC_INFORMATION *bi = (PETRA_FILE_BASIC_INFORMATION *)(b + 0x00);
         bi->CreationTime.LowPart    = bh.ftCreationTime.dwLowDateTime;
@@ -893,14 +876,14 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         bi->FileAttributes          = bh.dwFileAttributes;
         /* +0x28 StandardInformation (24 bytes) */
         ULONGLONG sz = ((ULONGLONG)bh.nFileSizeHigh << 32) | bh.nFileSizeLow;
-        PETRA_FILE_STANDARD_INFORMATION *si = (PETRA_FILE_STANDARD_INFORMATION *)(b + 0x28);
+        PETRA_FILE_STANDARD_INFORMATION *si = (PETRA_FILE_STANDARD_INFORMATION *)(b + offsetof(PETRA_FILE_ALL_INFORMATION, StandardInformation));
         si->AllocationSize.QuadPart = (LONGLONG)((sz + 4095ULL) & ~4095ULL);
         si->EndOfFile.QuadPart      = (LONGLONG)sz;
         si->NumberOfLinks           = bh.nNumberOfLinks ? bh.nNumberOfLinks : 1;
         si->DeletePending           = FALSE;
         si->Directory               = (bh.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? TRUE : FALSE;
         /* +0x40 InternalInformation (8 bytes) */
-        LARGE_INTEGER *ii = (LARGE_INTEGER *)(b + 0x40);
+        LARGE_INTEGER *ii = (LARGE_INTEGER *)(b + offsetof(PETRA_FILE_ALL_INFORMATION, InternalInformation));
         ii->LowPart  = bh.nFileIndexLow;
         ii->HighPart = (LONG)bh.nFileIndexHigh;
         /* +0x48 EaSize=0, +0x4C AccessFlags */
@@ -909,26 +892,26 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         LARGE_INTEGER zero, pos;
         zero.QuadPart = 0; pos.QuadPart = 0;
         if (SetFilePointerEx(FileHandle, zero, &pos, FILE_CURRENT))
-            *(LARGE_INTEGER *)(b + 0x50) = pos;
+            *(LARGE_INTEGER *)(b + offsetof(PETRA_FILE_ALL_INFORMATION, PositionInformation)) = pos;
         /* +0x60 FileNameInformation */
         WCHAR wbuf[304];
         DWORD n = GetFinalPathNameByHandleW(FileHandle, wbuf, 300, VOLUME_NAME_NONE);
         ULONG name_bytes = (n && n < 300) ? n * sizeof(WCHAR) : 0;
         *(ULONG *)(b + 0x60) = name_bytes;
-        ULONG avail = Length - 0x64u;
+        ULONG avail = Length - (ULONG)offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName);
         ULONG to_copy = name_bytes < avail ? name_bytes : avail;
-        if (to_copy) mcopy(b + 0x64u, wbuf, to_copy);
+        if (to_copy) mcopy(b + offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName), wbuf, to_copy);
         if (avail < name_bytes) {
             IoStatusBlock->Status = STATUS_BUFFER_OVERFLOW;
-            IoStatusBlock->Information = 0x64u + to_copy;
+            IoStatusBlock->Information = (ULONG)offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName) + to_copy;
             return STATUS_BUFFER_OVERFLOW;
         }
         IoStatusBlock->Status = 0;
-        IoStatusBlock->Information = 0x64u + name_bytes;
+        IoStatusBlock->Information = (ULONG)offsetof(PETRA_FILE_ALL_INFORMATION, NameInformation.FileName) + name_bytes;
         return 0;
     }
 
-    if (FileInformationClass == 23) { /* FilePipeInformation (8 bytes) */
+    if (FileInformationClass == FilePipeInformation) {
         if (Length < 8) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -940,15 +923,15 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
             return st;
         }
         ULONG *u = (ULONG *)FileInformation;
-        u[0] = 0; /* FILE_PIPE_BYTE_STREAM_MODE */
-        u[1] = 0; /* FILE_PIPE_QUEUE_OPERATION */
+        u[0] = FILE_PIPE_BYTE_STREAM_MODE;
+        u[1] = FILE_PIPE_QUEUE_OPERATION;
         IoStatusBlock->Status = 0;
         IoStatusBlock->Information = 8;
         return 0;
     }
 
-    if (FileInformationClass == 24) { /* FilePipeLocalInformation (40 bytes) */
-        if (Length < 40) {
+    if (FileInformationClass == FilePipeLocalInformation) {
+        if (Length < (ULONG)sizeof(PETRA_FILE_PIPE_LOCAL_INFORMATION)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
         }
@@ -959,34 +942,34 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
             return st;
         }
         DWORD avail = 0;
-        ULONG state = 3; /* FILE_PIPE_CONNECTED_STATE */
+        ULONG state = FILE_PIPE_CONNECTED_STATE;
         if (!PeekNamedPipe(FileHandle, NULL, 0, NULL, &avail, NULL)) {
             DWORD err = GetLastError();
             if (err == ERROR_PIPE_LISTENING) {
-                state = 2; /* FILE_PIPE_LISTENING_STATE */
+                state = FILE_PIPE_LISTENING_STATE;
                 avail = 0;
             } else if (err == ERROR_BROKEN_PIPE || err == ERROR_PIPE_NOT_CONNECTED) {
-                state = 4; /* FILE_PIPE_CLOSING_STATE */
+                state = FILE_PIPE_CLOSING_STATE;
                 avail = 0;
             }
         }
-        ULONG *u = (ULONG *)FileInformation;
-        u[0] = 0;                               /* NamedPipeType: BYTE_STREAM */
-        u[1] = 2;                               /* NamedPipeConfiguration: FULL_DUPLEX */
-        u[2] = max_inst ? max_inst : 255u;      /* MaximumInstances */
-        u[3] = (state == 2 || state == 3) ? 1u : 0u; /* CurrentInstances */
-        u[4] = in_sz ? in_sz : 65536u;          /* InboundQuota */
-        u[5] = avail;                           /* ReadDataAvailable */
-        u[6] = out_sz ? out_sz : 65536u;        /* OutboundQuota */
-        u[7] = out_sz ? out_sz : 65536u;        /* WriteQuotaAvailable */
-        u[8] = state;                           /* NamedPipeState */
-        u[9] = (flags & 1u) ? 1u : 0u;          /* NamedPipeEnd: SERVER : CLIENT */
+        PETRA_FILE_PIPE_LOCAL_INFORMATION *pi = (PETRA_FILE_PIPE_LOCAL_INFORMATION *)FileInformation;
+        pi->NamedPipeType          = FILE_PIPE_BYTE_STREAM_TYPE;
+        pi->NamedPipeConfiguration = FILE_PIPE_FULL_DUPLEX;
+        pi->MaximumInstances       = max_inst ? max_inst : PIPE_UNLIMITED_INSTANCES;
+        pi->CurrentInstances       = (state == FILE_PIPE_LISTENING_STATE || state == FILE_PIPE_CONNECTED_STATE) ? 1u : 0u;
+        pi->InboundQuota           = in_sz ? in_sz : 65536u;
+        pi->ReadDataAvailable      = avail;
+        pi->OutboundQuota          = out_sz ? out_sz : 65536u;
+        pi->WriteQuotaAvailable    = out_sz ? out_sz : 65536u;
+        pi->NamedPipeState         = state;
+        pi->NamedPipeEnd           = (flags & 1u) ? 1u : 0u;
         IoStatusBlock->Status = 0;
-        IoStatusBlock->Information = 40;
+        IoStatusBlock->Information = sizeof(PETRA_FILE_PIPE_LOCAL_INFORMATION);
         return 0;
     }
 
-    if (FileInformationClass == 35) { /* FileAttributeTagInformation (8 bytes) */
+    if (FileInformationClass == FileAttributeTagInformation) {
         if (Length < 8) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1005,7 +988,7 @@ LONG NTAPI NtQueryInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoSt
         return 0;
     }
 
-    if (FileInformationClass == 59) { /* FileIdInformation (24 bytes) */
+    if (FileInformationClass == FileIdInformation) {
         if (Length < 24) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1053,7 +1036,7 @@ LONG NTAPI NtSetInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoStat
     if (!FileInformation || !IoStatusBlock) return STATUS_INVALID_PARAMETER;
     IoStatusBlock->Information = 0;
 
-    if (FileInformationClass == 4) { /* FileBasicInformation */
+    if (FileInformationClass == FileBasicInformation) {
         if (Length < sizeof(PETRA_FILE_BASIC_INFORMATION)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1067,14 +1050,14 @@ LONG NTAPI NtSetInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoStat
         return 0;
     }
 
-    if (FileInformationClass == 13 || FileInformationClass == 64) { /* FileDispositionInformation(Ex) */
-        ULONG minsz = (FileInformationClass == 64) ? 4u : 1u;
+    if (FileInformationClass == FileDispositionInformation || FileInformationClass == FileDispositionInformationEx) {
+        ULONG minsz = (FileInformationClass == FileDispositionInformationEx) ? 4u : 1u;
         if (Length < minsz) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
         }
-        FILE_INFO_BY_HANDLE_CLASS cls = (FileInformationClass == 64)
-            ? (FILE_INFO_BY_HANDLE_CLASS)21 /* FileDispositionInfoEx */
+        FILE_INFO_BY_HANDLE_CLASS cls = (FileInformationClass == FileDispositionInformationEx)
+            ? FileDispositionInfoEx
             : FileDispositionInfo;
         if (!SetFileInformationByHandle(FileHandle, cls, FileInformation, Length)) {
             LONG st = dos_to_ntstatus(GetLastError());
@@ -1085,7 +1068,7 @@ LONG NTAPI NtSetInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoStat
         return 0;
     }
 
-    if (FileInformationClass == 14) { /* FilePositionInformation */
+    if (FileInformationClass == FilePositionInformation) {
         if (Length < sizeof(LARGE_INTEGER)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1099,7 +1082,7 @@ LONG NTAPI NtSetInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoStat
         return 0;
     }
 
-    if (FileInformationClass == 19) { /* FileAllocationInformation */
+    if (FileInformationClass == FileAllocationInformation) {
         if (Length < sizeof(LARGE_INTEGER)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1113,7 +1096,7 @@ LONG NTAPI NtSetInformationFile(HANDLE FileHandle, PETRA_IO_STATUS_BLOCK *IoStat
         return 0;
     }
 
-    if (FileInformationClass == 20) { /* FileEndOfFileInformation */
+    if (FileInformationClass == FileEndOfFileInformation) {
         if (Length < sizeof(LARGE_INTEGER)) {
             IoStatusBlock->Status = STATUS_INFO_LENGTH_MISMATCH;
             return STATUS_INFO_LENGTH_MISMATCH;
@@ -1170,11 +1153,11 @@ static int wstr_eq(const WCHAR *a, const WCHAR *b)
 static ULONG qdir_header_size(ULONG cls)
 {
     switch (cls) {
-    case 1:  return 64u;  /* FileDirectoryInformation */
-    case 2:  return 68u;  /* FileFullDirectoryInformation */
-    case 3:  return 94u;  /* FileBothDirectoryInformation */
-    case 12: return 12u;  /* FileNamesInformation */
-    case 37: return 104u; /* FileIdBothDirectoryInformation */
+    case FileDirectoryInformation:       return (ULONG)offsetof(PETRA_FILE_DIRECTORY_INFORMATION, FileName);
+    case FileFullDirectoryInformation:   return (ULONG)offsetof(PETRA_FILE_FULL_DIR_INFORMATION, FileName);
+    case FileBothDirectoryInformation:   return (ULONG)offsetof(PETRA_FILE_BOTH_DIR_INFORMATION, FileName);
+    case FileNamesInformation:           return (ULONG)offsetof(PETRA_FILE_NAMES_INFORMATION, FileName);
+    case FileIdBothDirectoryInformation: return (ULONG)offsetof(PETRA_FILE_ID_BOTH_DIR_INFORMATION, FileName);
     default: return 0u;
     }
 }
@@ -1183,9 +1166,9 @@ static void qdir_fill_entry(BYTE *dst, ULONG cls, const WIN32_FIND_DATAW *fd, UL
 {
     ULONG hdr = qdir_header_size(cls);
     mzero(dst, hdr);
-    if (cls == 12) {
-        *(ULONG *)(dst + 8) = name_bytes;
-        mcopy(dst + 12, fd->cFileName, name_bytes);
+    if (cls == FileNamesInformation) {
+        *(ULONG *)(dst + offsetof(PETRA_FILE_NAMES_INFORMATION, FileNameLength)) = name_bytes;
+        mcopy(dst + offsetof(PETRA_FILE_NAMES_INFORMATION, FileName), fd->cFileName, name_bytes);
         return;
     }
     /* Common prefix for classes 1, 2, 3, 37:
@@ -1225,8 +1208,8 @@ LONG NTAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutin
     }
 
     WCHAR raw[304];
-    DWORD plen = GetFinalPathNameByHandleW(FileHandle, raw, 260, VOLUME_NAME_DOS);
-    if (!plen || plen >= 260) {
+    DWORD plen = GetFinalPathNameByHandleW(FileHandle, raw, MAX_PATH, VOLUME_NAME_DOS);
+    if (!plen || plen >= MAX_PATH) {
         LONG st = dos_to_ntstatus(GetLastError());
         IoStatusBlock->Status = st;
         return st;
@@ -1290,7 +1273,7 @@ LONG NTAPI NtQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PVOID ApcRoutin
             DWORD saved_err = nt_get_last_error();
             int dead_idx = -1, done_idx = -1;
             for (int i = 0; i < MAX_QDIR; i++) {
-                int dead = (s_qdir[i].dir_h && GetFileType(s_qdir[i].dir_h) == 0);
+                int dead = (s_qdir[i].dir_h && GetFileType(s_qdir[i].dir_h) == FILE_TYPE_UNKNOWN);
                 if (!dead && s_qdir[i].dir_h && s_qdir[i].serial != 0) {
                     ULONGLONG cur_ser = 0;
                     if (!GetFileInformationByHandleEx(s_qdir[i].dir_h, (FILE_INFO_BY_HANDLE_CLASS)0x7001u,
@@ -1413,12 +1396,12 @@ LONG NTAPI NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obje
 {
     if (!ObjectInformation && ObjectInformationLength) return STATUS_ACCESS_VIOLATION;
 
-    if (ObjectInformationClass == 0) { /* ObjectBasicInformation (56 bytes) */
-        if (ReturnLength) *ReturnLength = 56;
-        if (ObjectInformationLength < 56) return STATUS_INFO_LENGTH_MISMATCH;
-        mzero(ObjectInformation, 56);
-        ULONG *u = (ULONG *)ObjectInformation;
-        DWORD access = 0x001F01FFu;
+    if (ObjectInformationClass == ObjectBasicInformation) {
+        if (ReturnLength) *ReturnLength = (ULONG)sizeof(PETRA_PUBLIC_OBJECT_BASIC_INFORMATION);
+        if (ObjectInformationLength < (ULONG)sizeof(PETRA_PUBLIC_OBJECT_BASIC_INFORMATION)) return STATUS_INFO_LENGTH_MISMATCH;
+        mzero(ObjectInformation, sizeof(PETRA_PUBLIC_OBJECT_BASIC_INFORMATION));
+        PETRA_PUBLIC_OBJECT_BASIC_INFORMATION *obi = (PETRA_PUBLIC_OBJECT_BASIC_INFORMATION *)ObjectInformation;
+        DWORD access = FILE_ALL_ACCESS;
         PFN_PetraQuerySection qs = get_query_section();
         if (Handle && qs) {
             ULONGLONG sz = 0;
@@ -1426,13 +1409,13 @@ LONG NTAPI NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obje
             qs(Handle, &sz, &attr, &sacc);
             if (sacc) access = sacc;
         }
-        u[1] = access; /* GrantedAccess */
-        u[2] = 1;      /* HandleCount */
-        u[3] = 1;      /* PointerCount */
+        obi->GrantedAccess = access;
+        obi->HandleCount   = 1;
+        obi->PointerCount  = 1;
         return 0;
     }
 
-    if (ObjectInformationClass == 2) { /* ObjectTypeInformation (PUBLIC_OBJECT_TYPE_INFORMATION: 104 B + name) */
+    if (ObjectInformationClass == ObjectTypeInformation) {
         static const WCHAR w_sec[8]  = { 'S','e','c','t','i','o','n', 0 };
         static const WCHAR w_file[5] = { 'F','i','l','e', 0 };
         int is_sec = 0;
@@ -1445,12 +1428,12 @@ LONG NTAPI NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obje
         const WCHAR *tn = is_sec ? w_sec : w_file;
         ULONG tlen = is_sec ? 7u : 4u;
         ULONG tbytes = tlen * sizeof(WCHAR);
-        ULONG need = 104u + tbytes + sizeof(WCHAR);
+        ULONG need = (ULONG)sizeof(PETRA_PUBLIC_OBJECT_TYPE_INFORMATION) + tbytes + sizeof(WCHAR);
         if (ReturnLength) *ReturnLength = need;
         if (ObjectInformationLength < need) return STATUS_INFO_LENGTH_MISMATCH;
         mzero(ObjectInformation, need);
         PPETRA_UNICODE_STRING us = (PPETRA_UNICODE_STRING)ObjectInformation;
-        PWSTR dst = (PWSTR)((BYTE *)ObjectInformation + 104u);
+        PWSTR dst = (PWSTR)((BYTE *)ObjectInformation + sizeof(PETRA_PUBLIC_OBJECT_TYPE_INFORMATION));
         mcopy(dst, tn, tbytes + sizeof(WCHAR));
         us->Length = (USHORT)tbytes;
         us->MaximumLength = (USHORT)(tbytes + sizeof(WCHAR));
@@ -1458,7 +1441,7 @@ LONG NTAPI NtQueryObject(HANDLE Handle, ULONG ObjectInformationClass, PVOID Obje
         return 0;
     }
 
-    if (ObjectInformationClass == 1) { /* ObjectNameInformation */
+    if (ObjectInformationClass == ObjectNameInformation) {
         WCHAR wbuf[304];
         DWORD n = 0;
         if (Handle) {
@@ -1702,44 +1685,44 @@ LONG NTAPI NtQueryValueKey(HANDLE KeyHandle, PPETRA_UNICODE_STRING ValueName,
     }
 
     LONG st = 0;
-    if (KeyValueInformationClass == 2) { /* KeyValuePartialInformation */
-        ULONG need = 12u + cb;
+    if (KeyValueInformationClass == KeyValuePartialInformation) {
+        ULONG need = (ULONG)offsetof(PETRA_KEY_VALUE_PARTIAL_INFORMATION, Data) + cb;
         *ResultLength = need;
-        if (Length < 12u) { st = STATUS_BUFFER_TOO_SMALL; }
+        if (Length < (ULONG)offsetof(PETRA_KEY_VALUE_PARTIAL_INFORMATION, Data)) { st = STATUS_BUFFER_TOO_SMALL; }
         else {
             ULONG *h = (ULONG *)KeyValueInformation;
             h[0] = 0; h[1] = type; h[2] = cb;
-            ULONG copy = Length - 12u;
+            ULONG copy = Length - (ULONG)offsetof(PETRA_KEY_VALUE_PARTIAL_INFORMATION, Data);
             if (copy > cb) copy = cb;
-            if (copy && tmp) mcopy((BYTE *)KeyValueInformation + 12, tmp, copy);
+            if (copy && tmp) mcopy((BYTE *)KeyValueInformation + offsetof(PETRA_KEY_VALUE_PARTIAL_INFORMATION, Data), tmp, copy);
             if (Length < need) st = STATUS_BUFFER_OVERFLOW;
         }
-    } else if (KeyValueInformationClass == 1) { /* KeyValueFullInformation */
+    } else if (KeyValueInformationClass == KeyValueFullInformation) {
         ULONG nbytes = (ULONG)(vlen * sizeof(WCHAR));
-        ULONG doff = (20u + nbytes + 7u) & ~7u;
+        ULONG doff = ((ULONG)offsetof(PETRA_KEY_VALUE_FULL_INFORMATION, Name) + nbytes + 7u) & ~7u;
         ULONG need = doff + cb;
         *ResultLength = need;
-        if (Length < 20u) { st = STATUS_BUFFER_TOO_SMALL; }
+        if (Length < (ULONG)offsetof(PETRA_KEY_VALUE_FULL_INFORMATION, Name)) { st = STATUS_BUFFER_TOO_SMALL; }
         else {
             ULONG *h = (ULONG *)KeyValueInformation;
             h[0] = 0; h[1] = type; h[2] = doff; h[3] = cb; h[4] = nbytes;
-            if (Length >= 20u + nbytes && nbytes)
-                mcopy((BYTE *)KeyValueInformation + 20, vname, nbytes);
+            if (Length >= (ULONG)offsetof(PETRA_KEY_VALUE_FULL_INFORMATION, Name) + nbytes && nbytes)
+                mcopy((BYTE *)KeyValueInformation + offsetof(PETRA_KEY_VALUE_FULL_INFORMATION, Name), vname, nbytes);
             if (Length >= need && cb && tmp)
                 mcopy((BYTE *)KeyValueInformation + doff, tmp, cb);
             else if (Length < need)
                 st = STATUS_BUFFER_OVERFLOW;
         }
-    } else if (KeyValueInformationClass == 0) { /* KeyValueBasicInformation */
+    } else if (KeyValueInformationClass == KeyValueBasicInformation) {
         ULONG nbytes = (ULONG)(vlen * sizeof(WCHAR));
-        ULONG need = 12u + nbytes;
+        ULONG need = (ULONG)offsetof(PETRA_KEY_VALUE_BASIC_INFORMATION, Name) + nbytes;
         *ResultLength = need;
-        if (Length < 12u) { st = STATUS_BUFFER_TOO_SMALL; }
+        if (Length < (ULONG)offsetof(PETRA_KEY_VALUE_BASIC_INFORMATION, Name)) { st = STATUS_BUFFER_TOO_SMALL; }
         else {
             ULONG *h = (ULONG *)KeyValueInformation;
             h[0] = 0; h[1] = type; h[2] = nbytes;
             if (Length >= need && nbytes)
-                mcopy((BYTE *)KeyValueInformation + 12, vname, nbytes);
+                mcopy((BYTE *)KeyValueInformation + offsetof(PETRA_KEY_VALUE_BASIC_INFORMATION, Name), vname, nbytes);
             else if (Length < need)
                 st = STATUS_BUFFER_OVERFLOW;
         }

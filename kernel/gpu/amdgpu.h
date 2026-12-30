@@ -13,6 +13,10 @@
 #endif
 
 #define PCI_VENDOR_AMD          0x1002u
+#define AMD_PCI_CLASS_DISPLAY   0x03
+#define AMD_PCI_CAP_MSI         0x05
+#define AMD_PCI_CAP_MSIX        0x11
+#define AMD_PCI_CFG_REV_ID      0x08u
 
 /* Navi 21 (Sienna Cichlid, RDNA 2 / GFX10.3.0 / gfx1030) PCI device IDs */
 #define PCI_DEV_NAVI21_XTX      0x73BFu     /* RX 6900 XT / RX 6800 XT / RX 6800 */
@@ -29,6 +33,7 @@
 
 /* ------------------------------------------- GFX10.3 GPUVM PTE/PDE bits */
 #define GPU_PAGE_SIZE           4096ull
+#define AMDGPU_GPU_PAGE_SHIFT   12
 #define GPU_PTE_VALID           (1ull << 0)
 #define GPU_PTE_SYSTEM          (1ull << 1) /* 1 = host RAM (GTT), 0 = VRAM      */
 #define GPU_PTE_SNOOPED         (1ull << 2) /* PCIe cache-coherent snoop         */
@@ -37,7 +42,8 @@
 #define GPU_PTE_WRITE           (1ull << 6)
 #define GPU_PTE_FRAG(f)         (((u64)(f) & 0x1Full) << 7)
 #define GPU_PTE_ADDR_MASK       0x0000FFFFFFFFF000ull
-#define GPU_PTE_MTYPE_NV10(m)   (((u64)(m) & 7ull) << 48)
+#define AMDGPU_PTE_MTYPE_NV10_SHIFT 48
+#define GPU_PTE_MTYPE_NV10(m)   (((u64)(m) & 7ull) << AMDGPU_PTE_MTYPE_NV10_SHIFT)
 #define GPU_PTE_PRT             (1ull << 51)
 #define GPU_PDE_BFS(a)          (((u64)(a) & 0x1Full) << 59)
 
@@ -90,6 +96,19 @@
 #define PM4_EVENT_CS_PARTIAL_FLUSH    7u          /* VGT_EVENT_TYPE CS_PARTIAL_FLUSH        */
 #define PM4_EVENT_INDEX_PARTIAL_FLUSH (4u << 8)   /* EVENT_WRITE EVENT_INDEX(4)             */
 #define PM4_IB_VALID                  (1u << 23)  /* INDIRECT_BUFFER_VALID (nvd.h)          */
+#define PACKET3_INDIRECT_BUFFER__IB_SIZE    0xFFFFFu
+#define PACKET3_INDIRECT_BUFFER__VMID(x)    (((u32)(x) & 0xFu) << 24)
+#define CACHE_FLUSH_AND_INV_TS_EVENT        0x14u
+#define BOTTOM_OF_PIPE_TS                   0x28u
+#define PACKET3_RELEASE_MEM_EVENT_INDEX(x)  (((u32)(x)) << 8)
+#define PACKET3_RELEASE_MEM_GCR_GLM_WB      (1u << 12)
+#define PACKET3_RELEASE_MEM_GCR_GLM_INV     (1u << 13)
+#define PACKET3_RELEASE_MEM_GCR_GL2_INV     (1u << 20)
+#define PACKET3_RELEASE_MEM_GCR_GL2_WB      (1u << 21)
+#define PACKET3_RELEASE_MEM_GCR_SEQ         (1u << 22)
+#define PACKET3_RELEASE_MEM_CACHE_POLICY(x) (((u32)(x)) << 25)
+#define PACKET3_RELEASE_MEM_INT_SEL(x)      (((u32)(x)) << 24)
+#define PACKET3_RELEASE_MEM_DATA_SEL(x)     (((u32)(x)) << 29)
 #define PM4_WRITE_DATA_DST_TC_L2      (5u << 8)   /* WRITE_DATA_DST_SEL(5) TC_L2 (nvd.h)    */
 #define PM4_WRITE_DATA_WR_CONFIRM     (1u << 20)  /* WRITE_DATA WR_CONFIRM (nvd.h)          */
 #define PM4_DISPATCH_INIT_WAVE32      0x00008005u /* COMPUTE_SHADER_EN|FORCE_START|CS_W32_EN*/
@@ -104,6 +123,7 @@
 #define GCR_CNTL_GL1_INV        (1u << 9)   /* bit 9: GL1 cache invalidate       */
 #define GCR_CNTL_GL2_INV        (1u << 14)  /* bit 14: GL2 cache invalidate      */
 #define GCR_CNTL_GL2_WB         (1u << 15)  /* bit 15: GL2 cache writeback       */
+#define GCR_CNTL_SEQ            (1u << 16)  /* bit 16: sequential ordering       */
 
 /* GFXHUB 2.1 / 3.0 GCMC_VM_MX_L1_TLB_CNTL bit fields (gfxhub_v2_1.c / gfxhub_v3_0.c) */
 #define L1_TLB_ENABLE                  (1u << 0)  /* ENABLE_L1_TLB                   */
@@ -126,6 +146,8 @@
 #define PM4_SH_REG_END          0x00003000u
 
 /* GFX10.3 (RDNA 2 / gfx1030) Compute SH registers (dword offsets) */
+#define AMD_COMPUTE_DISPATCH_INITIATOR 0x00002E00u
+#define COMPUTE_DISPATCH_INITIATOR__COMPUTE_SHADER_EN_MASK 0x00000001u
 #define AMD_COMPUTE_NUM_THREAD_X    0x00002E07u
 #define AMD_COMPUTE_NUM_THREAD_Y    0x00002E08u
 #define AMD_COMPUTE_NUM_THREAD_Z    0x00002E09u
@@ -145,9 +167,17 @@
 #define AMD_COMPUTE_PGM_RSRC1_PRIV       (1u << 20)
 #define AMD_COMPUTE_PGM_RSRC1_DEBUG_MODE (1u << 22)
 #define COMPUTE_PGM_RSRC1_WGP_ORDERED    ((1u << 29) | (1u << 30) | (1u << 31))
+#define COMPUTE_PGM_RSRC1_SGPRS_SHIFT       6u
+#define COMPUTE_PGM_RSRC1_WGP_MODE          (1u << 29)
+#define COMPUTE_PGM_RSRC1_MEM_ORDERED       (1u << 30)
+#define COMPUTE_PGM_RSRC1_FWD_PROGRESS      (1u << 31)
+#define COMPUTE_PGM_RSRC2_USER_SGPR_SHIFT   1u
+#define COMPUTE_PGM_RSRC2_TGID_X_EN         (1u << 7)
+#define COMPUTE_PGM_RSRC2_TGID_Y_EN         (1u << 8)
 
 /* Core BAR5 MMIO register dword offsets (verified from Linux 6.12 amdgpu headers) */
 #define AMD_MM_INDEX                0x0000u     /* bit 31 = 0x80000000 -> VRAM aper */
+#define MM_INDEX__MM_APER_MASK      0x80000000u
 #define AMD_MM_DATA                 0x0001u
 #define AMD_MM_INDEX_HI             0x0006u     /* vram_byte_offset >> 31           */
 #define AMD_RCC_CONFIG_MEMSIZE      0x0DE3u     /* total VRAM size in MB (NBIO b2+c3) */
@@ -156,6 +186,7 @@
 
 /* NBIO 2.3 / 3.3 offsets (relative to HWID_NBIF base[2] = 0x0d20) */
 #define NBIO_RCC_DOORBELL_APER_EN   0x00C0u     /* bit 0 = BIF_DOORBELL_APER_EN     */
+#define RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN__BIF_DOORBELL_APER_EN_MASK 1u
 #define NBIO_RCC_CONFIG_MEMSIZE     0x00C3u
 #define NBIO_HDP_FLUSH_CNTL         0x00F7u     /* BIF_BX_PF_HDP_MEM_COHERENCY_FLUSH */
 #define NBIO_BIF_FB_EN              0x00FFu     /* bits 0..1 = READ_EN | WRITE_EN   */
@@ -198,6 +229,9 @@
 #define SMU13_ENABLE_IMU_GFXOFF_EN  1u
 
 /* GC 10.3.0 / GFXHUB 2.1 offsets (base[0] = 0x1260, base[1] = 0xa000) */
+#define GC_BASE__INST0_SEG0         0x00001260u
+#define GC_BASE__INST0_SEG1         0x0000A000u
+#define AMDGPU_NUM_VMID             16u
 #define GC_GRBM_CNTL                0x0DA0u     /* base[0] */
 #define GC_GRBM_STATUS2             0x0DA2u     /* base[0] */
 #define GRBM_STATUS2_SDMA_BUSY      (1u << 21)
@@ -398,6 +432,7 @@
 #define GCVM_FAULT_CNTL_DEFAULT_EN  0x00001FFDu /* bits[12:2]=*_ENABLE_DEFAULT, bit0=CLEAR */
 #define GC_VM_L2_FAULT_CNTL2        0x15C5u     /* base[0] */
 #define GC_VM_L2_FAULT_STATUS       0x15C8u     /* base[0] */
+#define GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT 20
 #define GC_VM_L2_FAULT_ADDR_LO32    0x15C9u     /* base[0] */
 #define GC_VM_L2_FAULT_ADDR_HI32    0x15CAu     /* base[0] */
 #define GC_VM_L2_FAULT_DEF_LO32     0x15CBu     /* base[0] */
@@ -437,6 +472,9 @@
 #define GC_MC_VM_FB_OFFSET          0x16E7u     /* base[0] */
 #define GC_MC_VM_FB_LOC_BASE        0x16FCu     /* base[0] */
 #define GC_MC_VM_FB_LOC_TOP         0x16FDu     /* base[0] */
+#define GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK 0x00FFFFFFu
+#define GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK   0x00FFFFFFu
+#define GCMC_VM_FB_OFFSET__FB_OFFSET_MASK      0x00FFFFFFu
 #define GC_MC_VM_AGP_TOP            0x16FEu     /* base[0] */
 #define GC_MC_VM_AGP_BOT            0x16FFu     /* base[0] */
 #define GC_MC_VM_AGP_BASE           0x1700u     /* base[0] */

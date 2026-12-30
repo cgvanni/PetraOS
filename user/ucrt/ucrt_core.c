@@ -178,7 +178,7 @@ void ucrt_set_errno_from_win32(DWORD err)
     UCRT_PTD *ptd = ucrt_get_ptd();
     ptd->doserrno_val = err;
     switch (err) {
-    case 0:                     ptd->errno_val = 0; break;
+    case ERROR_SUCCESS:         ptd->errno_val = 0; break;
     case ERROR_FILE_NOT_FOUND:
     case ERROR_PATH_NOT_FOUND:
     case ERROR_INVALID_DRIVE:
@@ -582,9 +582,9 @@ void __cdecl ucrt_invoke_watson(const wchar_t *expr, const wchar_t *func,
 
 void __cdecl ucrt_assert(const char *msg, const char *file, unsigned int line)
 {
-    ucrt_fprintf(ucrt_iob_func(2), "Assertion failed: %s, file %s, line %u\n",
+    ucrt_fprintf(ucrt_iob_func(STDERR_FILENO), "Assertion failed: %s, file %s, line %u\n",
                  msg ? msg : "", file ? file : "", line);
-    ucrt_fflush(ucrt_iob_func(2));
+    ucrt_fflush(ucrt_iob_func(STDERR_FILENO));
     ucrt_abort();
 }
 
@@ -1395,14 +1395,14 @@ static intptr_t ucrt_spawn_common_w(int mode, const wchar_t *cmd, const wchar_t 
         return -1;
     }
     CloseHandle(pi.hThread);
-    if (mode == 0 /* _P_WAIT */) {
+    if (mode == _P_WAIT) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD ec = 0;
         GetExitCodeProcess(pi.hProcess, &ec);
         CloseHandle(pi.hProcess);
         return (intptr_t)(int)ec;
     }
-    if (mode == 2 /* _P_OVERLAY */) {
+    if (mode == _P_OVERLAY) {
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD ec = 0;
         GetExitCodeProcess(pi.hProcess, &ec);
@@ -1476,12 +1476,12 @@ intptr_t __cdecl ucrt_wspawnvp(int mode, const wchar_t *cmd, const wchar_t *cons
 }
 intptr_t __cdecl ucrt_wexecv(const wchar_t *cmd, const wchar_t *const *argv)
 {
-    return ucrt_spawn_common_w(2, cmd, argv, 0);
+    return ucrt_spawn_common_w(_P_OVERLAY, cmd, argv, 0);
 }
 intptr_t __cdecl ucrt_wexecve(const wchar_t *cmd, const wchar_t *const *argv, const wchar_t *const *envp)
 {
     (void)envp;
-    return ucrt_spawn_common_w(2, cmd, argv, 0);
+    return ucrt_spawn_common_w(_P_OVERLAY, cmd, argv, 0);
 }
 
 static intptr_t ucrt_spawn_narrow(int mode, const char *cmd, const char *const *argv, int search_path)
@@ -1504,8 +1504,8 @@ static intptr_t ucrt_spawn_narrow(int mode, const char *cmd, const char *const *
 intptr_t __cdecl ucrt_spawnv(int mode, const char *cmd, const char *const *argv) { return ucrt_spawn_narrow(mode, cmd, argv, 0); }
 intptr_t __cdecl ucrt_spawnvp(int mode, const char *cmd, const char *const *argv){ return ucrt_spawn_narrow(mode, cmd, argv, 1); }
 intptr_t __cdecl ucrt_spawnve(int mode, const char *cmd, const char *const *argv, const char *const *envp) { (void)envp; return ucrt_spawn_narrow(mode, cmd, argv, 0); }
-intptr_t __cdecl ucrt_execv(const char *cmd, const char *const *argv) { return ucrt_spawn_narrow(2, cmd, argv, 0); }
-intptr_t __cdecl ucrt_execvp(const char *cmd, const char *const *argv){ return ucrt_spawn_narrow(2, cmd, argv, 1); }
+intptr_t __cdecl ucrt_execv(const char *cmd, const char *const *argv) { return ucrt_spawn_narrow(_P_OVERLAY, cmd, argv, 0); }
+intptr_t __cdecl ucrt_execvp(const char *cmd, const char *const *argv){ return ucrt_spawn_narrow(_P_OVERLAY, cmd, argv, 1); }
 intptr_t __cdecl ucrt_execl(const char *cmd, const char *arg0, ...)
 {
     const char *av[64];
@@ -1522,7 +1522,7 @@ intptr_t __cdecl ucrt_execl(const char *cmd, const char *arg0, ...)
         va_end(ap);
     }
     av[n] = NULL;
-    return ucrt_spawn_narrow(2, cmd, av, 0);
+    return ucrt_spawn_narrow(_P_OVERLAY, cmd, av, 0);
 }
 intptr_t __cdecl ucrt_execlp(const char *cmd, const char *arg0, ...)
 {
@@ -1540,7 +1540,7 @@ intptr_t __cdecl ucrt_execlp(const char *cmd, const char *arg0, ...)
         va_end(ap);
     }
     av[n] = NULL;
-    return ucrt_spawn_narrow(2, cmd, av, 1);
+    return ucrt_spawn_narrow(_P_OVERLAY, cmd, av, 1);
 }
 
 /* --------------------------------------------------- qsort, qsort_s, bsearch, rand, div, abs, swab */
@@ -1662,7 +1662,7 @@ int __cdecl ucrt_rand(void)
 {
     UCRT_PTD *ptd = ucrt_get_ptd();
     ptd->rand_seed = ptd->rand_seed * 214013u + 2531011u;
-    return (int)((ptd->rand_seed >> 16) & 0x7FFFu);
+    return (int)((ptd->rand_seed >> 16) & UCRT_RAND_MAX);
 }
 
 errno_t __cdecl ucrt_rand_s(unsigned int *out)

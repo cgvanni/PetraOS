@@ -206,15 +206,15 @@ static int fix_pointers(const char *exe_a, const char *exe_b)
     FILE *f;
     if (!a || !b) why = "the linked file cannot be read back";
     else if (na != nb || na < 0x200) why = "the two links differ in size";
-    else if ((pe = (long)rd32(a + 0x3C)) < 0 || pe + 24 + 112 > na || rd32(a + pe) != 0x4550 || (a[pe + 24] | a[pe + 25] << 8) != 0x20B)
+    else if ((pe = (long)rd32(a + 0x3C)) < 0 || pe + (long)(sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER)) + 112 > na || rd32(a + pe) != 0x4550 || (a[pe + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader)] | a[pe + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader) + 1] << 8) != 0x20B)
         why = "the output is not a 64-bit PE file";
     for (o = 0; !why && o < na; o++) {
         long p = o - 3;
         unsigned long long v;
         if (a[o] == b[o]) continue;
-        skip0 = pe + 24 + 24;                       /* ImageBase, 8 bytes */
+        skip0 = pe + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.ImageBase);
         skip1 = skip0 + 8;
-        sum0 = pe + 24 + 64;                        /* CheckSum, 4 bytes */
+        sum0 = pe + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.CheckSum);
         if ((o >= skip0 && o < skip1) || (o >= sum0 && o < sum0 + 4)) continue;
         /* a 32-bit address that grew by BASE_B - BASE_A = 0x10000000 changes in byte 3 only */
         if (p < 0 || p + 8 > na || rd32(b + p) - rd32(a + p) != (unsigned)(BASE_B - BASE_A) ||
@@ -229,7 +229,7 @@ static int fix_pointers(const char *exe_a, const char *exe_b)
         o = p + 7;
     }
     if (!why) {
-        long c = pe + 24 + 64;
+        long c = pe + FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.CheckSum);
         a[c] = a[c + 1] = a[c + 2] = a[c + 3] = 0;  /* no checksum: neither loader checks one in an .exe */
         f = fopen(exe_a, "wb");
         if (!f || fwrite(a, 1, (size_t)na, f) != (size_t)na) why = "the output file cannot be written";

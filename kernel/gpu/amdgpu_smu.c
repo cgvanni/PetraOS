@@ -45,6 +45,50 @@
 #define SMU_SIENNA_DRV_HDR_SIZE         802u    /* offsetof(smu_11_0_7_powerplay_table, smc_pptable) */
 #define SMU_SIENNA_I2C_OFF              1344u   /* offsetof(PPTable_t, I2cControllers) */
 #define SMU_SIENNA_I2C_LEN              292u    /* I2cControllers..BoardReserved (1344..1636) */
+#define SMU_SIENNA_FREQ_GFX_OFF         524     /* offsetof(PPTable_t, FreqTableGfx) */
+#define SMU_SIENNA_FREQ_UCLK_OFF        604     /* offsetof(PPTable_t, FreqTableUclk) */
+#define SMU_SIENNA_FREQ_FCLK_OFF        692     /* offsetof(PPTable_t, FreqTableFclk) */
+#define PPSMC_Result_OK                 1u
+
+/* SmuMetrics_t u16 element indices (smu11_driver_if_sienna_cichlid.h) */
+#define SMU_METRICS_AVG_GFXCLK_POSTDS_IDX 27
+#define SMU_METRICS_AVG_FCLK_POSTDS_IDX   29
+#define SMU_METRICS_AVG_UCLK_POSTDS_IDX   31
+#define SMU_METRICS_AVG_GFX_ACTIVITY_IDX  32
+#define SMU_METRICS_AVG_UMC_ACTIVITY_IDX  33
+#define SMU_METRICS_AVG_SOCKET_PWR_IDX    36
+#define SMU_METRICS_TEMP_EDGE_IDX         37
+#define SMU_METRICS_TEMP_HOTSPOT_IDX      38
+#define SMU_METRICS_TEMP_MEM_IDX          39
+
+/* ACPI VFCT & AtomBIOS table offsets (atomfirmware.h / amdgpu_bios.c) */
+#define UEFI_ACPI_VFCT_SIZE             76u     /* sizeof(UEFI_ACPI_VFCT) = 0x4C */
+#define UEFI_ACPI_VFCT_IMG_OFF          0x34u   /* offsetof(UEFI_ACPI_VFCT, VBIOSImageOffset) */
+#define VFCT_IMAGE_HEADER_SIZE          28u     /* sizeof(VFCT_IMAGE_HEADER) */
+#define ATOM_COMMON_HDR_SIZE            4
+#define ATOM_COMMON_HDR_FMT_REV_OFF     2       /* atom_common_table_header.format_revision */
+#define ATOM_COMMON_HDR_CNT_REV_OFF     3       /* atom_common_table_header.content_revision */
+#define ATOM_DATA_TBL_SMC_DPM_INFO      2       /* atom_master_list_of_data_tables_v2_1.smc_dpm_info */
+#define ATOM_DATA_TBL_POWERPLAYINFO     15      /* atom_master_list_of_data_tables_v2_1.powerplayinfo */
+#define SMU11_PPTABLE_REV_OFF           4       /* smu_11_0_7_powerplay_table.table_revision */
+#define SMU_11_0_7_TABLE_FORMAT_REVISION 15u
+
+/* SMU 11.0.7 feature bit indices (smu11_driver_if_sienna_cichlid.h) */
+#define FEATURE_DPM_PREFETCHER_BIT      0u
+#define FEATURE_DPM_GFXCLK_BIT          1u
+#define FEATURE_DPM_FCLK_BIT            4u
+#define FEATURE_DPM_SOCCLK_BIT          5u
+#define FEATURE_DPM_MP0CLK_BIT          6u
+#define FEATURE_PPT_BIT                 24u
+#define FEATURE_TDC_BIT                 25u
+#define FEATURE_VR0HOT_BIT              29u
+#define FEATURE_FW_CTF_BIT              31u
+#define FEATURE_FAN_CONTROL_BIT         32u
+#define FEATURE_THERMAL_BIT             33u
+#define FEATURE_GFX_SS_BIT              37u
+#define FEATURE_APCC_DFLL_BIT           42u
+
+#define GUARD_PIN_MAX                   2000u
 
 int smu_send_msg(u32 msg, u32 param, u32 *out_arg)
 {
@@ -72,7 +116,7 @@ int smu_send_msg(u32 msg, u32 param, u32 *out_arg)
         amdgpu_poll_pause(t0, 50u, &s_fw_imgs[0]);
     }
     if (out_arg) *out_arg = ip_r32(HWID_MP1, b, MP1_C2PMSG_82);
-    return resp == 1u;
+    return resp == PPSMC_Result_OK;
 }
 
 /* SMU 13.0.4 (Phoenix / Hawk Point): power up GFX via IMU after PSP RLC autoload
@@ -154,13 +198,18 @@ void amdgpu_cmd_clocks_ex(int dump_raw)
         /* PPCLK_COUNT = 13 -> CurrClock[13] = 52 B (u16[0..25]); AvgGFX_PostDs=u16[27],
            AvgFCLK_PostDs=u16[29], AvgUCLK_PostDs=u16[31], Power=u16[36], Edge=u16[37],
            Hotspot=u16[38], Mem=u16[39]; FanSpeed=u16[83] in V3 (after ThrottlingPercentage[64]), u16[51] in V1. */
-        u16 pwr = m16[36], t_edge = m16[37], t_hot = m16[38], t_mem = m16[39];
+        u16 pwr    = m16[SMU_METRICS_AVG_SOCKET_PWR_IDX];
+        u16 t_edge = m16[SMU_METRICS_TEMP_EDGE_IDX];
+        u16 t_hot  = m16[SMU_METRICS_TEMP_HOTSPOT_IDX];
+        u16 t_mem  = m16[SMU_METRICS_TEMP_MEM_IDX];
         u16 fan = is_v3 ? m16[83] : m16[51];
         kprintf("  Live Clocks: GFX=%u MHz  UCLK(GDDR6)=%u MHz  FCLK=%u MHz  SOC=%u MHz\n",
                 m32[SMU_PPCLK_GFXCLK], m32[SMU_PPCLK_UCLK],
                 m32[SMU_PPCLK_FCLK],   m32[SMU_PPCLK_SOCCLK]);
         kprintf("  Avg  Clocks: GFX=%u MHz  UCLK=%u MHz  FCLK=%u MHz  Act(GFX/UCLK)=%u%%/%u%%\n",
-                m16[27], m16[31], m16[29], m16[32], m16[33]);
+                m16[SMU_METRICS_AVG_GFXCLK_POSTDS_IDX], m16[SMU_METRICS_AVG_UCLK_POSTDS_IDX],
+                m16[SMU_METRICS_AVG_FCLK_POSTDS_IDX],   m16[SMU_METRICS_AVG_GFX_ACTIVITY_IDX],
+                m16[SMU_METRICS_AVG_UMC_ACTIVITY_IDX]);
         kprintf("  Sensors(%s): Power=%u W  Edge=%u C  Hotspot=%u C  Mem=%u C  Fan=%u RPM\n",
                 is_v3 ? "V3" : "V1", pwr, t_edge, t_hot, t_mem, fan);
         if (dump_raw || (pwr == 0 && t_edge == 0 && (fl | fh) != 0)) {
@@ -205,13 +254,13 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
         return 0;
     }
     u32 vlen = *(const u32 *)(vfct + 4);
-    if (vlen < 76u) {
+    if (vlen < UEFI_ACPI_VFCT_SIZE) {
         if (verbose) kprintf("  vbios: ACPI VFCT too short (%u B)\n", vlen);
         return 0;
     }
     /* UEFI_ACPI_VFCT: 36B ACPI hdr + 16B UUID + u32 VBIOSImageOffset @ +0x34 (52) */
-    u32 img_off = *(const u32 *)(vfct + 0x34u);
-    if (img_off < 0x34u || img_off >= vlen) img_off = 0x4Cu;
+    u32 img_off = *(const u32 *)(vfct + UEFI_ACPI_VFCT_IMG_OFF);
+    if (img_off < UEFI_ACPI_VFCT_IMG_OFF || img_off >= vlen) img_off = UEFI_ACPI_VFCT_SIZE;
     if (verbose)
         kprintf("  vbios: ACPI VFCT found (len=%u B, VBIOSImageOffset=0x%x)\n", vlen, img_off);
 
@@ -220,15 +269,15 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
 
     /* Pass 1: standard VFCT_IMAGE_HEADER (28 bytes: ImageLength @ +24, VbiosContent @ +28). */
     u32 off = img_off;
-    while (off + 28u <= vlen) {
+    while (off + VFCT_IMAGE_HEADER_SIZE <= vlen) {
         u32 pbus = *(const u32 *)(vfct + off + 0);
         u32 pdev = *(const u32 *)(vfct + off + 4);
         u32 pfn  = *(const u32 *)(vfct + off + 8);
         u16 ven  = *(const u16 *)(vfct + off + 12);
         u16 dev  = *(const u16 *)(vfct + off + 14);
         u32 len  = *(const u32 *)(vfct + off + 24);
-        if (!len || off + 28u + len > vlen) break;
-        const u8 *img = vfct + off + 28u;
+        if (!len || off + VFCT_IMAGE_HEADER_SIZE + len > vlen) break;
+        const u8 *img = vfct + off + VFCT_IMAGE_HEADER_SIZE;
         if (verbose)
             kprintf("    VFCT image: %02x:%02x.%u %04x:%04x  len=%u B  sig=%02x %02x\n",
                     pbus, pdev, pfn, ven, dev, len, img[0], img[1]);
@@ -238,12 +287,12 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
             ilen = len;
             if (ven == PCI_VENDOR_AMD) break;
         }
-        off += 28u + len;
+        off += VFCT_IMAGE_HEADER_SIZE + len;
     }
 
     /* Pass 2: fallback scan for 0x55 0xAA + AtomBIOS "ATOM" signature anywhere in VFCT. */
     if (!rom) {
-        for (u32 p = 0x34u; p + 0x200u <= vlen; p++) {
+        for (u32 p = UEFI_ACPI_VFCT_IMG_OFF; p + 0x200u <= vlen; p++) {
             if (vfct[p] == 0x55u && vfct[p + 1] == 0xAAu) {
                 u16 ao = *(const u16 *)(vfct + p + 0x48u);
                 if (ao >= 0x40u && p + ao + 36u <= vlen &&
@@ -268,27 +317,28 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
     }
     u16 master_data = *(const u16 *)(rom + atom_off + 32u);
     if (master_data + 64u > ilen) return 0;
-    u8 mfrev = rom[master_data + 2], mcrev = rom[master_data + 3];
+    u8 mfrev = rom[master_data + ATOM_COMMON_HDR_FMT_REV_OFF];
+    u8 mcrev = rom[master_data + ATOM_COMMON_HDR_CNT_REV_OFF];
     /* atom_master_list_of_data_tables_v2_1: u16 entries starting at master_data + 4.
        index 2 = smc_dpm_info, index 15 = powerplayinfo. */
-    u16 smc_dpm_off = *(const u16 *)(rom + master_data + 4 + 2 * 2);
-    u16 pp_off      = *(const u16 *)(rom + master_data + 4 + 15 * 2);
+    u16 smc_dpm_off = *(const u16 *)(rom + master_data + ATOM_COMMON_HDR_SIZE + ATOM_DATA_TBL_SMC_DPM_INFO * 2);
+    u16 pp_off      = *(const u16 *)(rom + master_data + ATOM_COMMON_HDR_SIZE + ATOM_DATA_TBL_POWERPLAYINFO * 2);
     if (verbose)
         kprintf("    AtomBIOS @ 0x%x | master_data v%u.%u @ 0x%x | smc_dpm=0x%x powerplay=0x%x\n",
                 atom_off, mfrev, mcrev, master_data, smc_dpm_off, pp_off);
     if (!pp_off || pp_off + 24u > ilen) return 0;
 
     u16 pp_sz   = *(const u16 *)(rom + pp_off + 0);
-    u8  pfrev   = rom[pp_off + 2];
-    u8  pcrev   = rom[pp_off + 3];
-    u8  tbl_rev = rom[pp_off + 4];
+    u8  pfrev   = rom[pp_off + ATOM_COMMON_HDR_FMT_REV_OFF];
+    u8  pcrev   = rom[pp_off + ATOM_COMMON_HDR_CNT_REV_OFF];
+    u8  tbl_rev = rom[pp_off + SMU11_PPTABLE_REV_OFF];
     u16 drv_sz  = *(const u16 *)(rom + pp_off + 5);
     u16 fmt_id  = *(const u16 *)(rom + pp_off + 15);
     if (verbose)
         kprintf("    powerplayinfo: total=%u B  rev=%u.%u  tbl_rev=%u  drv_hdr=%u B  fmt_id=0x%x\n",
                 pp_sz, pfrev, pcrev, tbl_rev, drv_sz, fmt_id);
 
-    if (pfrev != 15u || fmt_id != 0x80u || drv_sz != SMU_SIENNA_DRV_HDR_SIZE ||
+    if (pfrev != SMU_11_0_7_TABLE_FORMAT_REVISION || fmt_id != 0x80u || drv_sz != SMU_SIENNA_DRV_HDR_SIZE ||
         (u32)pp_off + drv_sz + SMU_SIENNA_PPTABLE_SIZE > ilen) {
         if (verbose)
             kprintf("    (not Sienna Cichlid PPTable: exp rev=15 fmt=0x80 drv=802)\n");
@@ -311,9 +361,9 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
 
     if (verbose) {
         u16 pwr_ac = *(const u16 *)(ppt_out + 12);
-        const u16 *fgfx  = (const u16 *)(ppt_out + 524);
-        const u16 *fuclk = (const u16 *)(ppt_out + 604);
-        const u16 *ffclk = (const u16 *)(ppt_out + 692);
+        const u16 *fgfx  = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_GFX_OFF);
+        const u16 *fuclk = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_UCLK_OFF);
+        const u16 *ffclk = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_FCLK_OFF);
         kprintf("    Sienna Cichlid PPTable_t (1668 B, smc_dpm appended=%d B): TGP=%u W\n",
                 appended, pwr_ac);
         kprintf("    Table Clocks: GFX=%u..%u MHz  UCLK=%u..%u MHz  FCLK=%u..%u MHz\n",
@@ -400,9 +450,9 @@ int smu_read_temps(u16 *pwr_out, u16 *edge_out, u16 *hot_out)
         return 0;
     amdgpu_hdp_invalidate();
     volatile u16 *m16 = (volatile u16 *)(s_stage_cpu + STAGE_SMU_METRICS_OFF);
-    if (pwr_out)  *pwr_out  = m16[36];
-    if (edge_out) *edge_out = m16[37];
-    if (hot_out)  *hot_out  = m16[38];
+    if (pwr_out)  *pwr_out  = m16[SMU_METRICS_AVG_SOCKET_PWR_IDX];
+    if (edge_out) *edge_out = m16[SMU_METRICS_TEMP_EDGE_IDX];
+    if (hot_out)  *hot_out  = m16[SMU_METRICS_TEMP_HOTSPOT_IDX];
     return 1;
 }
 
@@ -427,7 +477,7 @@ void amdgpu_cmd_boost(int mode, u32 target_gfx_mhz)
         kprintf("  boost: SMU not booted yet -> running pspboot first...\n");
         if (!amdgpu_cmd_pspboot()) return;
     }
-    u32 max_safe_pin = (mode == 1) ? 1800u : 2000u;
+    u32 max_safe_pin = (mode == 1) ? 1800u : GUARD_PIN_MAX;
     if (target_gfx_mhz > max_safe_pin) {
         kprintf("  boost: clamping pinned GFXCLK soft-min %u -> %u MHz (thermal safety)\n",
                 target_gfx_mhz, max_safe_pin);
@@ -489,13 +539,22 @@ void amdgpu_cmd_boost(int mode, u32 target_gfx_mhz)
        because GDDR6 P-state retraining without DCN coordination stalls display scanout. */
     u32 mask_lo, mask_hi;
     if (mode == 1) {
-        mask_lo = (1u << 1)  | (1u << 24) | (1u << 25) | (1u << 29) | (1u << 31);
-        mask_hi = (1u << 0)  | (1u << 1);
+        mask_lo = (1u << FEATURE_DPM_GFXCLK_BIT) | (1u << FEATURE_PPT_BIT) |
+                  (1u << FEATURE_TDC_BIT) | (1u << FEATURE_VR0HOT_BIT) |
+                  (1u << FEATURE_FW_CTF_BIT);
+        mask_hi = (1u << (FEATURE_FAN_CONTROL_BIT - 32u)) |
+                  (1u << (FEATURE_THERMAL_BIT - 32u));
     } else {
         /* Display-safe mask: PREFETCHER | GFXCLK | FCLK | SOCCLK | MP0CLK + PPT/TDC/VR0HOT/CTF/FAN/THERMAL */
-        mask_lo = (1u << 0)  | (1u << 1)  | (1u << 4)  | (1u << 5)  | (1u << 6)  |
-                  (1u << 24) | (1u << 25) | (1u << 29) | (1u << 31);
-        mask_hi = (1u << 0)  | (1u << 1)  | (1u << 5)  | (1u << 10);
+        mask_lo = (1u << FEATURE_DPM_PREFETCHER_BIT) | (1u << FEATURE_DPM_GFXCLK_BIT) |
+                  (1u << FEATURE_DPM_FCLK_BIT) | (1u << FEATURE_DPM_SOCCLK_BIT) |
+                  (1u << FEATURE_DPM_MP0CLK_BIT) | (1u << FEATURE_PPT_BIT) |
+                  (1u << FEATURE_TDC_BIT) | (1u << FEATURE_VR0HOT_BIT) |
+                  (1u << FEATURE_FW_CTF_BIT);
+        mask_hi = (1u << (FEATURE_FAN_CONTROL_BIT - 32u)) |
+                  (1u << (FEATURE_THERMAL_BIT - 32u)) |
+                  (1u << (FEATURE_GFX_SS_BIT - 32u)) |
+                  (1u << (FEATURE_APCC_DFLL_BIT - 32u));
     }
     mask_lo &= ppt_f0;
     mask_hi &= ppt_f1;
@@ -561,9 +620,9 @@ void amdgpu_cmd_freq(u32 mhz)
         amdgpu_cmd_clocks();
         return;
     }
-    if (mhz > 2000u) {
+    if (mhz > GUARD_PIN_MAX) {
         kprintf("  freq: clamping pinned soft-min %u -> 2000 MHz (thermal safety; DPM boosts above soft-min on load)\n", mhz);
-        mhz = 2000u;
+        mhz = GUARD_PIN_MAX;
     }
     if (mhz > 1600u && edge == 0u) {
         kprintf("  freq: REFUSED >1600 MHz because SMU temp sensors are inactive (run 'gpu boost' instead of 'gfxonly')\n");
@@ -593,7 +652,6 @@ void amdgpu_cmd_freq(u32 mhz)
    again at the next call. The guard only ever lowers clocks below what boost set. */
 #define SMU_MSG_SET_SOFT_MAX_FREQ 0x1Au
 #define GUARD_PIN_MHZ             1900u
-#define GUARD_PIN_MAX             2000u
 #define GUARD_STEP_MHZ            200u
 #define GUARD_BACK_C              8u
 #define GUARD_POLL_TICKS          (2u * HZ)

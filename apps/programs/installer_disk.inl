@@ -314,14 +314,51 @@ static u32 write_and_verify_state(const InstallLayout *ly, const char *version, 
 
 /* ------------------------------------ Minimal 260 MiB FAT32 Boot ESP */
 
+/* FAT32 BPB, FSInfo, directory entry, and cluster constants (FAT32 spec) */
+#define FAT_DIR_ATTR            11
+#define FAT_DIR_STARTHI         20
+#define FAT_DIR_START           26
+#define FAT_DIR_SIZE            28
+#define FAT32_MIN_CLUSTERS      65525u
+#define FAT_BPB_SECTOR_SIZE     11
+#define FAT_BPB_SEC_PER_CLUS    13
+#define FAT_BPB_RESERVED        14
+#define FAT_BPB_FATS            16
+#define FAT_BPB_DIR_ENTRIES     17
+#define FAT_BPB_SECTORS         19
+#define FAT_BPB_MEDIA           21
+#define FAT_BPB_FAT_LENGTH      22
+#define FAT_BPB_SECS_TRACK      24
+#define FAT_BPB_HEADS           26
+#define FAT_BPB_HIDDEN          28
+#define FAT_BPB_TOTAL_SECT      32
+#define FAT32_BPB_LENGTH        36
+#define FAT32_BPB_FLAGS         40
+#define FAT32_BPB_VERSION       42
+#define FAT32_BPB_ROOT_CLUSTER  44
+#define FAT32_BPB_INFO_SECTOR   48
+#define FAT32_BPB_BACKUP_BOOT   50
+#define FAT32_BPB_DRIVE_NUMBER  64
+#define FAT32_BPB_SIGNATURE     66
+#define FAT32_BPB_VOL_ID        67
+#define FAT32_FSINFO_LEAD_SIG   0x41615252u
+#define FAT32_FSINFO_STRUC_SIG  0x61417272u
+#define FAT_FSINFO_SIG2_OFF     484
+#define FAT_FSINFO_FREE_OFF     488
+#define FAT_FSINFO_NEXT_OFF     492
+#define FAT32_EOC               0x0FFFFFFFu
+#define FAT_ATTR_VOLUME_ID      0x08
+#define FAT_ATTR_DIR            0x10
+#define FAT_ATTR_ARCHIVE        0x20
+
 static void fat32_put_dir_entry(u8 *e32, const char name11[11], u8 attr, u32 cluster, u32 size)
 {
     memset(e32, 0, 32);
     memcpy(e32, name11, 11);
-    e32[11] = attr;
-    wr16le(e32 + 20, (u16)(cluster >> 16));
-    wr16le(e32 + 26, (u16)(cluster & 0xFFFFu));
-    wr32le(e32 + 28, size);
+    e32[FAT_DIR_ATTR] = attr;
+    wr16le(e32 + FAT_DIR_STARTHI, (u16)(cluster >> 16));
+    wr16le(e32 + FAT_DIR_START, (u16)(cluster & 0xFFFFu));
+    wr32le(e32 + FAT_DIR_SIZE, size);
 }
 
 static u32 write_and_verify_boot_esp(const InstallLayout *ly, const u8 *bootsel, u32 bootsel_len,
@@ -340,7 +377,7 @@ static u32 write_and_verify_boot_esp(const InstallLayout *ly, const u8 *bootsel,
         if (need <= fsz) break;
         fsz = need;
     }
-    if (nclus < 65525u || bootsel_len == 0)
+    if (nclus < FAT32_MIN_CLUSTERS || bootsel_len == 0)
         return PETRA_INST_ERR_INVAL;
 
     u32 file_clus = (bootsel_len + clus_bytes - 1u) / clus_bytes;
@@ -358,36 +395,36 @@ static u32 write_and_verify_boot_esp(const InstallLayout *ly, const u8 *bootsel,
     u8 *bpb = rsvd_buf;
     bpb[0] = 0xEB; bpb[1] = 0x58; bpb[2] = 0x90;
     memcpy(bpb + 3, "MSWIN4.1", 8);
-    wr16le(bpb + 11, (u16)INST_SECTOR);
-    bpb[13] = (u8)spc;
-    wr16le(bpb + 14, (u16)rsvd);
-    bpb[16] = (u8)nfats;
-    wr16le(bpb + 17, 0);
-    wr16le(bpb + 19, 0);
-    bpb[21] = 0xF8;
-    wr16le(bpb + 22, 0);
-    wr16le(bpb + 24, 63);
-    wr16le(bpb + 26, 255);
-    wr32le(bpb + 28, (u32)ly->boot_start);
-    wr32le(bpb + 32, (u32)ly->boot_lbas);
-    wr32le(bpb + 36, fsz);
-    wr16le(bpb + 40, 0);
-    wr16le(bpb + 42, 0);
-    wr32le(bpb + 44, 2u); /* root cluster */
-    wr16le(bpb + 48, 1u); /* FSInfo */
-    wr16le(bpb + 50, 6u); /* backup boot */
-    bpb[64] = 0x80;
-    bpb[66] = 0x29;
-    wr32le(bpb + 67, vol_serial);
+    wr16le(bpb + FAT_BPB_SECTOR_SIZE, (u16)INST_SECTOR);
+    bpb[FAT_BPB_SEC_PER_CLUS] = (u8)spc;
+    wr16le(bpb + FAT_BPB_RESERVED, (u16)rsvd);
+    bpb[FAT_BPB_FATS] = (u8)nfats;
+    wr16le(bpb + FAT_BPB_DIR_ENTRIES, 0);
+    wr16le(bpb + FAT_BPB_SECTORS, 0);
+    bpb[FAT_BPB_MEDIA] = 0xF8;
+    wr16le(bpb + FAT_BPB_FAT_LENGTH, 0);
+    wr16le(bpb + FAT_BPB_SECS_TRACK, 63);
+    wr16le(bpb + FAT_BPB_HEADS, 255);
+    wr32le(bpb + FAT_BPB_HIDDEN, (u32)ly->boot_start);
+    wr32le(bpb + FAT_BPB_TOTAL_SECT, (u32)ly->boot_lbas);
+    wr32le(bpb + FAT32_BPB_LENGTH, fsz);
+    wr16le(bpb + FAT32_BPB_FLAGS, 0);
+    wr16le(bpb + FAT32_BPB_VERSION, 0);
+    wr32le(bpb + FAT32_BPB_ROOT_CLUSTER, 2u); /* root cluster */
+    wr16le(bpb + FAT32_BPB_INFO_SECTOR, 1u); /* FSInfo */
+    wr16le(bpb + FAT32_BPB_BACKUP_BOOT, 6u); /* backup boot */
+    bpb[FAT32_BPB_DRIVE_NUMBER] = 0x80;
+    bpb[FAT32_BPB_SIGNATURE] = 0x29;
+    wr32le(bpb + FAT32_BPB_VOL_ID, vol_serial);
     memcpy(bpb + 71, "PETRABOOT  ", 11);
     memcpy(bpb + 82, "FAT32   ", 8);
     bpb[510] = 0x55; bpb[511] = 0xAA;
 
     u8 *fsi = rsvd_buf + INST_SECTOR;
-    wr32le(fsi + 0,   0x41615252u);
-    wr32le(fsi + 484, 0x61417272u);
-    wr32le(fsi + 488, nclus - total_used_clus);
-    wr32le(fsi + 492, 2u + total_used_clus);
+    wr32le(fsi + 0,   FAT32_FSINFO_LEAD_SIG);
+    wr32le(fsi + FAT_FSINFO_SIG2_OFF, FAT32_FSINFO_STRUC_SIG);
+    wr32le(fsi + FAT_FSINFO_FREE_OFF, nclus - total_used_clus);
+    wr32le(fsi + FAT_FSINFO_NEXT_OFF, 2u + total_used_clus);
     fsi[510] = 0x55; fsi[511] = 0xAA;
 
     memcpy(rsvd_buf + 6 * INST_SECTOR, bpb, INST_SECTOR);
@@ -398,13 +435,13 @@ static u32 write_and_verify_boot_esp(const InstallLayout *ly, const u8 *bootsel,
     u8 *fat_hdr = (u8 *)calloc(fat_hdr_secs, INST_SECTOR);
     if (!fat_hdr) { free(rsvd_buf); return PETRA_INST_ERR_IO; }
     wr32le(fat_hdr + 0 * 4, 0x0FFFFFF8u);
-    wr32le(fat_hdr + 1 * 4, 0x0FFFFFFFu);
-    wr32le(fat_hdr + 2 * 4, 0x0FFFFFFFu); /* root */
-    wr32le(fat_hdr + 3 * 4, 0x0FFFFFFFu); /* EFI */
-    wr32le(fat_hdr + 4 * 4, 0x0FFFFFFFu); /* BOOT */
+    wr32le(fat_hdr + 1 * 4, FAT32_EOC);
+    wr32le(fat_hdr + 2 * 4, FAT32_EOC); /* root */
+    wr32le(fat_hdr + 3 * 4, FAT32_EOC); /* EFI */
+    wr32le(fat_hdr + 4 * 4, FAT32_EOC); /* BOOT */
     for (u32 i = 0; i < file_clus; i++) {
         u32 c = 5u + i;
-        wr32le(fat_hdr + c * 4, (i + 1u < file_clus) ? (c + 1u) : 0x0FFFFFFFu);
+        wr32le(fat_hdr + c * 4, (i + 1u < file_clus) ? (c + 1u) : FAT32_EOC);
     }
 
     /* 3. Data clusters: cluster 2 (root), 3 (EFI), 4 (BOOT), 5.. (BOOTX64.EFI). */
@@ -414,20 +451,20 @@ static u32 write_and_verify_boot_esp(const InstallLayout *ly, const u8 *bootsel,
 
     /* Cluster 2: root */
     u8 *c_root = data_buf + 0 * clus_bytes;
-    fat32_put_dir_entry(c_root + 0,  "PETRABOOT  ", 0x08, 0, 0);
-    fat32_put_dir_entry(c_root + 32, "EFI        ", 0x10, 3, 0);
+    fat32_put_dir_entry(c_root + 0,  "PETRABOOT  ", FAT_ATTR_VOLUME_ID, 0, 0);
+    fat32_put_dir_entry(c_root + 32, "EFI        ", FAT_ATTR_DIR, 3, 0);
 
     /* Cluster 3: \EFI */
     u8 *c_efi = data_buf + 1 * clus_bytes;
-    fat32_put_dir_entry(c_efi + 0,  ".          ", 0x10, 3, 0);
-    fat32_put_dir_entry(c_efi + 32, "..         ", 0x10, 0, 0);
-    fat32_put_dir_entry(c_efi + 64, "BOOT       ", 0x10, 4, 0);
+    fat32_put_dir_entry(c_efi + 0,  ".          ", FAT_ATTR_DIR, 3, 0);
+    fat32_put_dir_entry(c_efi + 32, "..         ", FAT_ATTR_DIR, 0, 0);
+    fat32_put_dir_entry(c_efi + 64, "BOOT       ", FAT_ATTR_DIR, 4, 0);
 
     /* Cluster 4: \EFI\BOOT */
     u8 *c_boot = data_buf + 2 * clus_bytes;
-    fat32_put_dir_entry(c_boot + 0,  ".          ", 0x10, 4, 0);
-    fat32_put_dir_entry(c_boot + 32, "..         ", 0x10, 3, 0);
-    fat32_put_dir_entry(c_boot + 64, "BOOTX64 EFI", 0x20, 5, bootsel_len);
+    fat32_put_dir_entry(c_boot + 0,  ".          ", FAT_ATTR_DIR, 4, 0);
+    fat32_put_dir_entry(c_boot + 32, "..         ", FAT_ATTR_DIR, 3, 0);
+    fat32_put_dir_entry(c_boot + 64, "BOOTX64 EFI", FAT_ATTR_ARCHIVE, 5, bootsel_len);
 
     /* Clusters 5..: bootsel.efi */
     memcpy(data_buf + 3 * clus_bytes, bootsel, bootsel_len);
@@ -533,9 +570,18 @@ static void exfat_dos_time(u32 *ts_out, u8 *ms10_out)
 #define EXFAT_INIT_NODES 256
 #define EXFAT_MAX_NODES  16384
 
+/* exFAT directory entry types and end-of-chain marker (matching kernel/fs/exfat.c) */
+#define E_BITMAP 0x81
+#define E_UPCASE 0x82
+#define E_LABEL  0x83
+#define E_FILE   0x85
+#define E_STREAM 0xC0
+#define E_NAME   0xC1
+#define EOC      0xFFFFFFFFu
+
 typedef struct ExNode {
     char name[128];
-    char src_path[260];
+    char src_path[MAX_PATH];
     int  is_dir;
     int  parent;         /* -1 for root */
     u64  size;
@@ -618,7 +664,7 @@ static int ex_ensure_dir(ExPlan *p, const char *rel_path)
 
 static int ex_add_file(ExPlan *p, const char *dest_dir, const char *fname, const char *src_path, u64 size)
 {
-    if (!fname || !fname[0] || strlen(fname) >= 128 || strlen(src_path) >= 260) return 0;
+    if (!fname || !fname[0] || strlen(fname) >= 128 || strlen(src_path) >= MAX_PATH) return 0;
     int dir = ex_ensure_dir(p, dest_dir);
     if (dir < 0) return 0;
     int existing = ex_find_child(p, dir, fname);
@@ -846,22 +892,22 @@ static u8 *exfat_build_dir_buf(const ExPlan *p, int dir_idx, u32 *out_bytes)
     u8 *w = buf;
 
     if (dir_idx == 0) {
-        /* 0x83 Volume Label "PETRAOS" */
-        w[0] = 0x83;
+        /* Volume Label "PETRAOS" */
+        w[0] = E_LABEL;
         w[1] = 7;
         const char *lab = "PETRAOS";
         for (int i = 0; i < 7; i++) { w[2 + i * 2] = (u8)lab[i]; w[3 + i * 2] = 0; }
         w += 32;
 
-        /* 0x81 Allocation Bitmap */
-        w[0] = 0x81;
+        /* Allocation Bitmap */
+        w[0] = E_BITMAP;
         w[1] = 0;
         wr32le(w + 20, p->bm_first);
         wr64le(w + 24, p->bm_bytes);
         w += 32;
 
-        /* 0x82 Up-case Table */
-        w[0] = 0x82;
+        /* Up-case Table */
+        w[0] = E_UPCASE;
         wr32le(w + 4, p->up_sum);
         wr32le(w + 20, p->up_first);
         wr64le(w + 24, p->up_bytes);
@@ -876,19 +922,19 @@ static u8 *exfat_build_dir_buf(const ExPlan *p, int dir_idx, u32 *out_bytes)
         u32 set_bytes = (2u + nparts) * 32u;
         u8 *set = w;
 
-        /* 0x85 File entry */
-        set[0] = 0x85;
+        /* File entry */
+        set[0] = E_FILE;
         set[1] = (u8)(1u + nparts);
-        wr16le(set + 4, ch->is_dir ? 0x0010u : 0x0020u);
+        wr16le(set + 4, (u16)(ch->is_dir ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_ARCHIVE));
         wr32le(set + 8,  p->ts);
         wr32le(set + 12, p->ts);
         wr32le(set + 16, p->ts);
         set[20] = p->ms10;
         set[21] = p->ms10;
 
-        /* 0xC0 Stream Extension */
+        /* Stream Extension */
         u8 *se = set + 32;
-        se[0] = 0xC0;
+        se[0] = E_STREAM;
         se[1] = (u8)(0x01u | (ch->size ? 0x02u : 0u)); /* AllocationPossible | NoFatChain */
         se[3] = (u8)nlen;
         wr16le(se + 4, exfat_name_hash(ch->name));
@@ -896,10 +942,10 @@ static u8 *exfat_build_dir_buf(const ExPlan *p, int dir_idx, u32 *out_bytes)
         wr32le(se + 20, ch->first_clus);
         wr64le(se + 24, ch->size);
 
-        /* 0xC1 File Name entries */
+        /* File Name entries */
         for (u32 k = 0; k < nparts; k++) {
             u8 *fn = set + (2u + k) * 32u;
-            fn[0] = 0xC1;
+            fn[0] = E_NAME;
             fn[1] = 0;
             for (u32 j = 0; j < 15u; j++) {
                 u32 idx = k * 15u + j;
@@ -940,7 +986,7 @@ static u32 exfat_write_volume(const ExPlan *p, u8 *chunk_buf, u64 chunk_secs,
     u8 *fat = (u8 *)calloc(fat_secs, INST_SECTOR);
     if (!fat) return PETRA_INST_ERR_IO;
     wr32le(fat + 0 * 4, 0xFFFFFFF8u);
-    wr32le(fat + 1 * 4, 0xFFFFFFFFu);
+    wr32le(fat + 1 * 4, EOC);
     u32 chains[3][2] = {
         { p->bm_first, p->bm_nclus },
         { p->up_first, p->up_nclus },
@@ -949,7 +995,7 @@ static u32 exfat_write_volume(const ExPlan *p, u8 *chunk_buf, u64 chunk_secs,
     for (int c = 0; c < 3; c++) {
         for (u32 i = 0; i < chains[c][1]; i++) {
             u32 cl = chains[c][0] + i;
-            wr32le(fat + cl * 4, (i + 1u < chains[c][1]) ? (cl + 1u) : 0xFFFFFFFFu);
+            wr32le(fat + cl * 4, (i + 1u < chains[c][1]) ? (cl + 1u) : EOC);
         }
     }
     rc = raw_write_all(p->vol_start + p->fat_off, fat, fat_secs);
@@ -1057,7 +1103,7 @@ static u32 exfat_verify_volume(const ExPlan *p, u8 *exp_buf, u8 *rd_buf, u64 chu
     u8 *fat = (u8 *)calloc(fat_secs, INST_SECTOR);
     if (!fat) return PETRA_INST_ERR_IO;
     wr32le(fat + 0 * 4, 0xFFFFFFF8u);
-    wr32le(fat + 1 * 4, 0xFFFFFFFFu);
+    wr32le(fat + 1 * 4, EOC);
     u32 chains[3][2] = {
         { p->bm_first, p->bm_nclus },
         { p->up_first, p->up_nclus },
@@ -1066,7 +1112,7 @@ static u32 exfat_verify_volume(const ExPlan *p, u8 *exp_buf, u8 *rd_buf, u64 chu
     for (int c = 0; c < 3; c++) {
         for (u32 i = 0; i < chains[c][1]; i++) {
             u32 cl = chains[c][0] + i;
-            wr32le(fat + cl * 4, (i + 1u < chains[c][1]) ? (cl + 1u) : 0xFFFFFFFFu);
+            wr32le(fat + cl * 4, (i + 1u < chains[c][1]) ? (cl + 1u) : EOC);
         }
     }
     rc = raw_verify_buf(p->vol_start + p->fat_off, fat, fat_secs, rd_buf, chunk_secs);

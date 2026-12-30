@@ -16,6 +16,7 @@ typedef LONG NTSTATUS;
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <limits.h>
 #include <intrin.h>
 
 #ifdef _M_IX86
@@ -100,6 +101,77 @@ typedef void (__cdecl *ucrt_sig_handler_t)(int);
 #define UCRT_PATH_MAX  260
 #define UCRT_RAND_MAX  0x7FFF
 
+/* Standard POSIX file descriptor numbers */
+#ifndef STDIN_FILENO
+#define STDIN_FILENO    0
+#endif
+#ifndef STDOUT_FILENO
+#define STDOUT_FILENO   1
+#endif
+#ifndef STDERR_FILENO
+#define STDERR_FILENO   2
+#endif
+
+/* Process spawn modes (<process.h>) */
+#ifndef _P_WAIT
+#define _P_WAIT         0
+#endif
+#ifndef _P_OVERLAY
+#define _P_OVERLAY      2
+#endif
+
+/* Minimum _setmaxstdio stream count (<stdio.h>) */
+#ifndef _IOB_ENTRIES
+#define _IOB_ENTRIES    20
+#endif
+
+/* Path component limits (<stdlib.h>) */
+#ifndef _MAX_DRIVE
+#define _MAX_DRIVE      3
+#endif
+#ifndef _MAX_DIR
+#define _MAX_DIR        256
+#endif
+#ifndef _MAX_FNAME
+#define _MAX_FNAME      256
+#endif
+#ifndef _MAX_EXT
+#define _MAX_EXT        256
+#endif
+
+/* Multibyte codepage selectors (<mbctype.h>) */
+#ifndef _MB_CP_SBCS
+#define _MB_CP_SBCS     0
+#endif
+#ifndef _MB_CP_OEM
+#define _MB_CP_OEM      (-2)
+#endif
+#ifndef _MB_CP_ANSI
+#define _MB_CP_ANSI     (-3)
+#endif
+#ifndef _MB_CP_LOCALE
+#define _MB_CP_LOCALE   (-4)
+#endif
+
+/* Thread locale modes (<locale.h>) */
+#ifndef _ENABLE_PER_THREAD_LOCALE
+#define _ENABLE_PER_THREAD_LOCALE   1
+#endif
+#ifndef _DISABLE_PER_THREAD_LOCALE
+#define _DISABLE_PER_THREAD_LOCALE  2
+#endif
+
+/* IEEE-754 decimal exponent limits (<float.h>) */
+#ifndef FLT_MAX_10_EXP
+#define FLT_MAX_10_EXP  38
+#endif
+#ifndef DBL_MAX_10_EXP
+#define DBL_MAX_10_EXP  308
+#endif
+
+/* 1601-01-01 to 1970-01-01 offset in 100 ns FILETIME ticks */
+#define UCRT_EPOCH_DIFF_100NS  116444736000000000ULL
+
 /* Standard errno values (Windows UCRT ABI) */
 #define U_EPERM         1
 #define U_ENOENT        2
@@ -156,6 +228,9 @@ typedef void (__cdecl *ucrt_sig_handler_t)(int);
 #define U_O_RDONLY      0x0000
 #define U_O_WRONLY      0x0001
 #define U_O_RDWR        0x0002
+#ifndef _O_ACCMODE
+#define _O_ACCMODE      3
+#endif
 #define U_O_APPEND      0x0008
 #define U_O_CREAT       0x0100
 #define U_O_TRUNC       0x0200

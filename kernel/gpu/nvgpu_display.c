@@ -24,6 +24,15 @@
 #define NV0073_ELD_MAX_FREQ_0480KHZ                     3u
 #define NV0073_ELD_CTRL_PD                              (1u << 0)
 #define NV0073_ELD_CTRL_ELDV                            (1u << 1)
+#define ELD_FIXED_BYTES                                 20u
+#define NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER       96u
+#define NV0073_CTRL_DP_AUDIO_MUTESTREAM_MUTE_DISABLE    0u
+#define NV0073_CTRL_SPECIFIC_SET_HDMI_ENABLE_TRUE       1u
+#define NV0073_CTRL_SPECIFIC_CTRL_HDMI_ENABLE           1u
+#define NV0073_CTRL_SPECIFIC_SET_OD_PACKET_TRANSMIT_CONTROL_ENABLE_YES 1u
+#define NV0073_CTRL_SPECIFIC_SET_HDMI_AUDIO_MUTESTREAM_FALSE 0u
+#define pktType_GeneralControl                          0x03u
+#define HDMI_GENCTRL_PACKET_MUTE_DISABLE                0x10u
 
 typedef struct Nv0073SysGetSuppParams {
     u32 sub_device_instance;
@@ -57,7 +66,7 @@ typedef struct Nv0073DfpSetEldAudioCapParams {
     u32 sub_device_instance;
     u32 display_id;
     u32 num_eld_size;
-    u8  buffer_eld[96];
+    u8  buffer_eld[NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER];
     u32 max_freq_supported;
     u32 ctrl;
     u32 device_entry;
@@ -190,9 +199,9 @@ static void nv_disp_parse_edid(const u8 *edid, u32 len)
 /* Build a standard 96-byte HDA ELD v2 buffer from the monitor's EDID + CEA-861
  * extension blocks (matching open-gpu-kernel-modules nvkms-hdmi.c FillELDBuffer). */
 static void nv_disp_build_eld(u32 disp_id, int is_dp, const u8 *edid, u32 edid_len,
-                              u8 eld[96], u32 *max_freq_out)
+                              u8 eld[NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER], u32 *max_freq_out)
 {
-    memset(eld, 0, 96);
+    memset(eld, 0, NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER);
     u8 cea_rev = 3u;
     u8 speaker_alloc = 0x01u; /* FL/FR stereo default */
     u8 sads[15 * 3];
@@ -273,10 +282,11 @@ static void nv_disp_build_eld(u32 disp_id, int is_dp, const u8 *edid, u32 edid_l
     }
 
     if (mnl > 0)
-        memcpy(&eld[20], mon, mnl);
+        memcpy(&eld[ELD_FIXED_BYTES], mon, mnl);
 
-    u32 sad_off = 20u + mnl;
-    u32 max_sads = (sad_off < 96u) ? ((96u - sad_off) / 3u) : 0u;
+    u32 sad_off = ELD_FIXED_BYTES + mnl;
+    u32 max_sads = (sad_off < NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER)
+                   ? ((NV0073_CTRL_DFP_ELD_AUDIO_CAPS_ELD_BUFFER - sad_off) / 3u) : 0u;
     if (sad_cnt > max_sads) {
         sad_cnt = max_sads;
         eld[5] = (u8)(((sad_cnt & 0x0Fu) << 4) | ((is_dp ? 1u : 0u) << 2));
@@ -318,7 +328,7 @@ static void nv_disp_enable_audio(u32 h_comm, const u8 *edid, u32 edid_len)
         Nv0073DpSetAudioMuteParams dpm;
         memset(&dpm, 0, sizeof dpm);
         dpm.display_id = disp_id;
-        dpm.mute = 0; /* NV0073_CTRL_DP_AUDIO_MUTESTREAM_MUTE_DISABLE */
+        dpm.mute = NV0073_CTRL_DP_AUDIO_MUTESTREAM_MUTE_DISABLE;
         unmute_ok = nvgpu_gsp_rm_ctrl(g_nv_gsp.rm_root, h_comm, NV0073_CTRL_CMD_DP_SET_AUDIO_MUTESTREAM,
                                       &dpm, (u32)sizeof dpm);
     } else {
@@ -331,14 +341,14 @@ static void nv_disp_enable_audio(u32 h_comm, const u8 *edid, u32 edid_len)
         Nv0073SpecSetHdmiByteParams hen;
         memset(&hen, 0, sizeof hen);
         hen.display_id = disp_id;
-        hen.value = 1; /* HDMI_ENABLE_TRUE */
+        hen.value = NV0073_CTRL_SPECIFIC_SET_HDMI_ENABLE_TRUE;
         en_ok = nvgpu_gsp_rm_ctrl(g_nv_gsp.rm_root, h_comm, NV0073_CTRL_CMD_SPEC_SET_HDMI_ENABLE,
                                   &hen, (u32)sizeof hen);
 
         Nv0073SpecSetHdmiByteParams hctl;
         memset(&hctl, 0, sizeof hctl);
         hctl.display_id = disp_id;
-        hctl.value = 1; /* CTRL_HDMI_ENABLE */
+        hctl.value = NV0073_CTRL_SPECIFIC_CTRL_HDMI_ENABLE;
         ctrl_ok = nvgpu_gsp_rm_ctrl(g_nv_gsp.rm_root, h_comm, NV0073_CTRL_CMD_SPEC_CTRL_HDMI,
                                     &hctl, (u32)sizeof hctl);
 
@@ -346,17 +356,17 @@ static void nv_disp_enable_audio(u32 h_comm, const u8 *edid, u32 edid_len)
         Nv0073SpecSetOdPacketParams pkt;
         memset(&pkt, 0, sizeof pkt);
         pkt.display_id       = disp_id;
-        pkt.transmit_control = 1u; /* ENABLE_YES, VBLANK, SW_CONTROLLED */
+        pkt.transmit_control = NV0073_CTRL_SPECIFIC_SET_OD_PACKET_TRANSMIT_CONTROL_ENABLE_YES;
         pkt.packet_size      = 10u;
-        pkt.packet[0]        = 0x03u; /* pktType_GeneralControl */
-        pkt.packet[3]        = 0x10u; /* HDMI_GENCTRL_PACKET_MUTE_DISABLE (CLEAR_AVMUTE) */
+        pkt.packet[0]        = pktType_GeneralControl;
+        pkt.packet[3]        = HDMI_GENCTRL_PACKET_MUTE_DISABLE;
         pkt_ok = nvgpu_gsp_rm_ctrl(g_nv_gsp.rm_root, h_comm, NV0073_CTRL_CMD_SPEC_SET_OD_PACKET,
                                    &pkt, (u32)sizeof pkt);
 
         Nv0073SpecSetHdmiByteParams hmut;
         memset(&hmut, 0, sizeof hmut);
         hmut.display_id = disp_id;
-        hmut.value = 0; /* HDMI_AUDIO_MUTESTREAM_FALSE */
+        hmut.value = NV0073_CTRL_SPECIFIC_SET_HDMI_AUDIO_MUTESTREAM_FALSE;
         unmute_ok = nvgpu_gsp_rm_ctrl(g_nv_gsp.rm_root, h_comm, NV0073_CTRL_CMD_SPEC_SET_HDMI_AUDIO_MUTESTREAM,
                                       &hmut, (u32)sizeof hmut);
 
@@ -373,7 +383,7 @@ static void nv_disp_enable_audio(u32 h_comm, const u8 *edid, u32 edid_len)
             /* GCP: disable -> write CLEAR_AVMUTE (0x10) -> enable */
             nv_wr32(NV_PDISP_SF_HDMI_GCP_CTRL(head),
                     nv_rd32(NV_PDISP_SF_HDMI_GCP_CTRL(head)) & ~1u);
-            nv_wr32(NV_PDISP_SF_HDMI_GCP_SUBPACK(head), 0x00000010u);
+            nv_wr32(NV_PDISP_SF_HDMI_GCP_SUBPACK(head), HDMI_GENCTRL_PACKET_MUTE_DISABLE);
             nv_wr32(NV_PDISP_SF_HDMI_GCP_CTRL(head),
                     nv_rd32(NV_PDISP_SF_HDMI_GCP_CTRL(head)) | 1u);
 

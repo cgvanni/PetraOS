@@ -136,13 +136,13 @@ typedef struct MtRegMap {
 
 static const MtRegMap k_fixed_map[] = {
     { 0x820D0000u, 0x30000u, 0x10000u }, /* WF_LMAC_TOP (WF_WTBLON) */
-    { 0x820ED000u, 0x24800u, 0x00800u }, /* WF_LMAC_TOP BN0 (WF_MIB) */
-    { 0x820E4000u, 0x21000u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_TMAC) */
-    { 0x820E7000u, 0x21E00u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_DMA) */
-    { 0x820EB000u, 0x24200u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_LPON) */
-    { 0x820E2000u, 0x20800u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_AGG) */
-    { 0x820E3000u, 0x20C00u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_ARB) */
-    { 0x820E5000u, 0x21400u, 0x00800u }, /* WF_LMAC_TOP BN0 (WF_RMAC) */
+    { MT_WF_MIB_BASE(0),       0x24800u, 0x00800u }, /* WF_LMAC_TOP BN0 (WF_MIB) */
+    { MT_WF_TMAC_BASE(0),      0x21000u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_TMAC) */
+    { MT_WF_DMA_BASE(0),       0x21E00u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_DMA) */
+    { 0x820EB000u,             0x24200u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_LPON) */
+    { MT_WF_AGG_BASE(0),       0x20800u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_AGG) */
+    { MT_WF_ARB_BASE(0),       0x20C00u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_ARB) */
+    { MT_WF_RMAC_BASE(0),      0x21400u, 0x00800u }, /* WF_LMAC_TOP BN0 (WF_RMAC) */
     { 0x00400000u, 0x80000u, 0x10000u }, /* WF_MCU_SYSRAM */
     { 0x00410000u, 0x90000u, 0x10000u }, /* WF_MCU_SYSRAM (config) */
     { 0x40000000u, 0x70000u, 0x10000u }, /* WF_UMAC_SYSRAM */
@@ -158,27 +158,27 @@ static const MtRegMap k_fixed_map[] = {
     { 0x820C0000u, 0x08000u, 0x04000u }, /* WF_UMAC_TOP (PLE) */
     { 0x820C8000u, 0x0C000u, 0x02000u }, /* WF_UMAC_TOP (PSE) */
     { 0x820CC000u, 0x0E000u, 0x01000u }, /* WF_UMAC_TOP (PP) */
-    { 0x820CD000u, 0x0F000u, 0x01000u }, /* WF_MDP_TOP */
-    { 0x74030000u, 0x10000u, 0x10000u }, /* PCIE_MAC_IREG */
+    { MT_MDP_DCR0,             0x0F000u,         0x01000u }, /* WF_MDP_TOP */
+    { 0x74030000u,             MT_PCIE_MAC_BASE, 0x10000u }, /* PCIE_MAC_IREG */
     { 0x820CE000u, 0x21C00u, 0x00200u }, /* WF_LMAC_TOP (WF_SEC) */
     { 0x820CF000u, 0x22000u, 0x01000u }, /* WF_LMAC_TOP (WF_PF) */
     { 0x820E0000u, 0x20000u, 0x00400u }, /* WF_LMAC_TOP BN0 (WF_CFG) */
     { 0x820E1000u, 0x20400u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_TRB) */
-    { 0x820E9000u, 0x23400u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_WTBLOFF) */
+    { MT_WTBLOFF_TOP_BASE(0),  0x23400u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_WTBLOFF) */
     { 0x820EA000u, 0x24000u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_ETBF) */
     { 0x820EC000u, 0x24600u, 0x00200u }, /* WF_LMAC_TOP BN0 (WF_INT) */
     { 0x820F0000u, 0xA0000u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_CFG) */
     { 0x820F1000u, 0xA0600u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_TRB) */
-    { 0x820F2000u, 0xA0800u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_AGG) */
-    { 0x820F3000u, 0xA0C00u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_ARB) */
-    { 0x820F4000u, 0xA1000u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_TMAC) */
-    { 0x820F5000u, 0xA1400u, 0x00800u }, /* WF_LMAC_TOP BN1 (WF_RMAC) */
-    { 0x820F7000u, 0xA1E00u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_DMA) */
-    { 0x820F9000u, 0xA3400u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_WTBLOFF) */
+    { MT_WF_AGG_BASE(1),       0xA0800u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_AGG) */
+    { MT_WF_ARB_BASE(1),       0xA0C00u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_ARB) */
+    { MT_WF_TMAC_BASE(1),      0xA1000u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_TMAC) */
+    { MT_WF_RMAC_BASE(1),      0xA1400u, 0x00800u }, /* WF_LMAC_TOP BN1 (WF_RMAC) */
+    { MT_WF_DMA_BASE(1),       0xA1E00u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_DMA) */
+    { MT_WTBLOFF_TOP_BASE(1),  0xA3400u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_WTBLOFF) */
     { 0x820FA000u, 0xA4000u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_ETBF) */
     { 0x820FB000u, 0xA4200u, 0x00400u }, /* WF_LMAC_TOP BN1 (WF_LPON) */
     { 0x820FC000u, 0xA4600u, 0x00200u }, /* WF_LMAC_TOP BN1 (WF_INT) */
-    { 0x820FD000u, 0xA4800u, 0x00800u }, /* WF_LMAC_TOP BN1 (WF_MIB) */
+    { MT_WF_MIB_BASE(1),       0xA4800u, 0x00800u }, /* WF_LMAC_TOP BN1 (WF_MIB) */
 };
 
 static __inline u32 mt_raw_rr(MtSoftc *sc, u32 ofs)
@@ -193,8 +193,8 @@ static __inline void mt_raw_wr(MtSoftc *sc, u32 ofs, u32 val)
 
 static u32 mt_l1_map(MtSoftc *sc, u32 addr)
 {
-    u32 ofs  = addr & 0xFFFFu;
-    u32 base = (addr >> 16) & 0xFFFFu;
+    u32 ofs  = addr & MT_HIF_REMAP_L1_MASK;
+    u32 base = (addr >> 16) & MT_HIF_REMAP_L1_MASK;
     u32 cur  = mt_raw_rr(sc, MT_HIF_REMAP_L1);
     mt_raw_wr(sc, MT_HIF_REMAP_L1, (cur & ~MT_HIF_REMAP_L1_MASK) | base);
     (void)mt_raw_rr(sc, MT_HIF_REMAP_L1); /* flush posted write */
@@ -371,11 +371,11 @@ static void mt_ring_reset(MtSoftc *sc, MtRing *r)
         descs[i].ctrl = MT_DMA_CTL_DMA_DONE;
     }
     _mm_sfence();
-    mt_ring_wr(sc, r, 0x00u, (u32)r->desc_dma.pa); /* desc_base */
-    mt_ring_wr(sc, r, 0x04u, r->ndesc);            /* ring_size */
-    mt_ring_wr(sc, r, 0x08u, 0u);                  /* cpu_idx */
-    mt_ring_wr(sc, r, 0x0Cu, 0u);                  /* dma_idx */
-    r->head        = mt_ring_rr(sc, r, 0x0Cu);
+    mt_ring_wr(sc, r, MT_RING_REG_BASE, (u32)r->desc_dma.pa);
+    mt_ring_wr(sc, r, MT_RING_REG_CNT, r->ndesc);
+    mt_ring_wr(sc, r, MT_RING_REG_CIDX, 0u);
+    mt_ring_wr(sc, r, MT_RING_REG_DIDX, 0u);
+    r->head        = mt_ring_rr(sc, r, MT_RING_REG_DIDX);
     r->tail        = r->head;
     r->queued      = 0;
     r->rx_dropping = 0;
@@ -397,18 +397,18 @@ static void mt_rx_fill(MtSoftc *sc, MtRing *r)
     }
     if (added) {
         _mm_sfence();
-        mt_ring_wr(sc, r, 0x08u, r->head);
+        mt_ring_wr(sc, r, MT_RING_REG_CIDX, r->head);
     }
 }
 
 static void mt_tx_cleanup(MtSoftc *sc, MtRing *r)
 {
-    u32 dmaid = mt_ring_rr(sc, r, 0x0Cu);
+    u32 dmaid = mt_ring_rr(sc, r, MT_RING_REG_DIDX);
     while (r->queued > 0 && r->tail != dmaid) {
         r->tail = (r->tail + 1u) % r->ndesc;
         r->queued--;
         if (r->tail == dmaid)
-            dmaid = mt_ring_rr(sc, r, 0x0Cu);
+            dmaid = mt_ring_rr(sc, r, MT_RING_REG_DIDX);
     }
 }
 
@@ -427,7 +427,7 @@ static int mt_tx_submit_raw(MtSoftc *sc, MtRing *r, u32 pa, u32 len)
     r->head = (idx + 1u) % r->ndesc;
     r->queued++;
     _mm_sfence();
-    mt_ring_wr(sc, r, 0x08u, r->head);
+    mt_ring_wr(sc, r, MT_RING_REG_CIDX, r->head);
     return 1;
 }
 
@@ -739,12 +739,12 @@ static void mt_handle_rx_normal(MtSoftc *sc, const u8 *data, u32 len)
 
         u32 hlen = 24u;
         u8 fc0 = frame[0], fc1 = frame[1];
-        if ((fc0 & 0x0Cu) == 0x08u && (fc0 & 0x80u)) {
-            hlen += 2u;
-            if (fc1 & 0x80u) hlen += 4u;
+        if ((fc0 & FC0_TYPE_MASK) == FC0_TYPE_DATA && (fc0 & FC0_SUB_QOS_DATA)) {
+            hlen += IEEE80211_QOS_CTL_LEN;
+            if (fc1 & FC1_ORDER) hlen += 4u;
         }
-        if ((fc1 & 0x03u) == 0x03u) hlen += 6u;
-        if (hlen > flen || flen + 8u > WIFI_MAX_FRAME) return;
+        if ((fc1 & (FC1_TODS | FC1_FROMDS)) == (FC1_TODS | FC1_FROMDS)) hlen += ETH_ALEN;
+        if (hlen > flen || flen + IEEE80211_CCMP_HDR_LEN > WIFI_MAX_FRAME) return;
 
         static u8 ccmp_frame[WIFI_MAX_FRAME];
         u8 kid = (u8)MT_RXD1_NORMAL_KEY_ID(rxd1);
@@ -757,9 +757,9 @@ static void mt_handle_rx_normal(MtSoftc *sc, const u8 *data, u32 len)
         ccmp_frame[hlen + 5] = g1[3];
         ccmp_frame[hlen + 6] = g1[4];
         ccmp_frame[hlen + 7] = g1[5];
-        memcpy(ccmp_frame + hlen + 8u, frame + hlen, flen - hlen);
+        memcpy(ccmp_frame + hlen + IEEE80211_CCMP_HDR_LEN, frame + hlen, flen - hlen);
         frame = ccmp_frame;
-        flen += 8u;
+        flen += IEEE80211_CCMP_HDR_LEN;
         rx_flags |= WIFI_RX_HWDEC;
     }
 
@@ -1120,7 +1120,7 @@ static int mt_op_assoc_done(void *ctx, const WifiScanEntry *bss, u16 aid)
 static int mt_op_set_key(void *ctx, const WifiKey *k)
 {
     MtSoftc *sc = (MtSoftc *)ctx;
-    if (!sc->fw_running || !k || k->cipher != WIFI_CIPHER_CCMP || k->len != 16)
+    if (!sc->fw_running || !k || k->cipher != WIFI_CIPHER_CCMP || k->len != WLAN_KEY_LEN_CCMP)
         return 0;
 
     u16 wcid = k->is_group ? (u16)MT7922_WTBL_RESERVED : (u16)MT7922_WTBL_STA_WCID;
@@ -1139,8 +1139,8 @@ static int mt_op_set_key(void *ctx, const WifiKey *k)
     sec->key[0].cipher_id  = MT_MCU_CIPHER_AES_CCMP;
     sec->key[0].cipher_len = (u8)sizeof(MtSecKey);
     sec->key[0].key_id     = (u8)(k->id & 3u);
-    sec->key[0].key_len    = 16u;
-    memcpy(sec->key[0].key, k->key, 16u);
+    sec->key[0].key_len    = WLAN_KEY_LEN_CCMP;
+    memcpy(sec->key[0].key, k->key, WLAN_KEY_LEN_CCMP);
 
     int ok = mt_mcu_send(sc, MT_MCU_UNI_CMD(MT_UNI_STA_REC_UPDATE), sb.buf, sb.len,
                          1, NULL, 0, NULL, NULL);
@@ -1194,22 +1194,22 @@ static int mt_op_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, in
     }
 
     u8 fc0 = frame[0], fc1 = frame[1];
-    u8 fc_type  = (fc0 >> 2) & 0x03u;
-    u8 fc_stype = (fc0 >> 4) & 0x0Fu;
-    int is_data  = (fc_type == 2u);
-    int is_qos   = (is_data && (fc_stype & 0x08u));
+    u8 fc_type  = (fc0 >> 2) & (FC0_TYPE_MASK >> 2);
+    u8 fc_stype = (fc0 >> 4) & (FC0_SUBTYPE_MASK >> 4);
+    int is_data  = (fc_type == (FC0_TYPE_DATA >> 2));
+    int is_qos   = (is_data && (fc_stype & (FC0_SUB_QOS_DATA >> 4)));
     int is_mcast = (frame[4] & 1u) != 0;
 
     u32 hlen = is_qos ? 26u : 24u;
-    if (is_qos && (fc1 & 0x80u)) hlen += 4u;
-    if ((fc1 & 0x03u) == 0x03u) hlen += 6u;
+    if (is_qos && (fc1 & FC1_ORDER)) hlen += 4u;
+    if ((fc1 & (FC1_TODS | FC1_FROMDS)) == (FC1_TODS | FC1_FROMDS)) hlen += ETH_ALEN;
     if (hlen > len) {
         sc->tok_used[tok_id] = 0;
         sc->tok_in_flight--;
         return 0;
     }
 
-    u8 tid   = is_qos ? (u8)(frame[24] & 0x07u) : 0u;
+    u8 tid   = is_qos ? (u8)(frame[24] & IEEE80211_QOS_CTL_TAG1D_MASK) : 0u;
     u16 wcid = (is_data && !is_mcast && sc->sta_active)
                ? (u16)MT7922_WTBL_STA_WCID
                : (u16)MT7922_WTBL_GLOBAL_WCID;
@@ -1390,14 +1390,14 @@ int mt7922_init(void)
     int found = 0;
 
     for (int i = 0; pci_find_vendor(PCI_VENDOR_MEDIATEK, i, &d); i++) {
-        if (d.class_code == 0x02 && d.subclass == 0x80 && mt_dev_supported(d.vendor, d.device)) {
+        if (d.class_code == PCI_BASE_CLASS_NETWORK && d.subclass == (PCI_CLASS_NETWORK_OTHER & 0xFF) && mt_dev_supported(d.vendor, d.device)) {
             found = 1;
             break;
         }
     }
     if (!found) {
         for (int i = 0; pci_find_vendor(PCI_VENDOR_ITTIM, i, &d); i++) {
-            if (d.class_code == 0x02 && d.subclass == 0x80 && mt_dev_supported(d.vendor, d.device)) {
+            if (d.class_code == PCI_BASE_CLASS_NETWORK && d.subclass == (PCI_CLASS_NETWORK_OTHER & 0xFF) && mt_dev_supported(d.vendor, d.device)) {
                 found = 1;
                 break;
             }
@@ -1434,7 +1434,7 @@ int mt7922_init(void)
 
     u32 raw_id = mt_l1_rr(sc, MT_HW_CHIPID) & 0xFFFFu;
     if (raw_id == 0x7961u && (mt_l1_rr(sc, MT_HW_BOUND) & MT_BIT(7)))
-        raw_id = 0x7920u;
+        raw_id = PCI_DEV_MT7920;
     sc->chip_id  = (u16)raw_id;
     sc->chip_rev = (u8)(mt_l1_rr(sc, MT_HW_REV) & 0xFFu);
     mt_pick_firmware(sc);
@@ -1455,10 +1455,10 @@ int mt7922_init(void)
         pages_free(sc, sc_pages);
         return 0;
     }
-    if (pci_find_cap(&d, 0x11) && pci_enable_msix(&d, 0, vec)) {
+    if (pci_find_cap(&d, PCI_CAP_ID_MSIX) && pci_enable_msix(&d, 0, vec)) {
         sc->msix    = 1;
         sc->irq_vec = vec;
-    } else if (pci_find_cap(&d, 0x05) && pci_enable_msi(&d, vec)) {
+    } else if (pci_find_cap(&d, PCI_CAP_ID_MSI) && pci_enable_msi(&d, vec)) {
         sc->msix    = 0;
         sc->irq_vec = vec;
     } else {

@@ -37,7 +37,7 @@ static u64 nv_pde_pa(u64 pde)
 {
     if ((pde & 0x6ull) == 0)
         return 0;
-    return ((pde >> 8) & 0x0000000FFFFFFFFFull) << 12;
+    return ((pde >> NV_MMU_VER2_PDE_ADDRESS_SYS_SHIFT) & 0x0000000FFFFFFFFFull) << 12;
 }
 
 static int nv_pde_is_vram(u64 pde)
@@ -535,13 +535,14 @@ int nvgpu_vm_flush_tlb(const NvGmmuVm *vm)
     /* Aperture bit [1]: 0 = VID_MEM (VRAM), 1 (0x2) = SYS_MEM (coherent host RAM). */
     _mm_sfence();
     if (vm->pd3_in_vram) nv_fb_flush();
-    u32 aper = vm->pd3_in_vram ? 0u : 2u;
+    u32 aper = vm->pd3_in_vram ? NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_PDB_APERTURE_VID_MEM
+                               : NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_PDB_APERTURE_SYS_MEM;
     nv_wr32(NV_PFB_TLB_INV_PDB_LO, ((u32)(vm->pd3.pa >> 8) & ~3u) | aper);
     nv_wr32(NV_PFB_TLB_INV_PDB_HI, (u32)(vm->pd3.pa >> 40));
     nv_wr32(NV_PFB_TLB_INV_TRIGGER, 0x80000001u); /* TRIGGER | PAGE_ALL */
 
     u64 deadline = time_us() + 2000000ull; /* 2 s per Linux vmmtu102.c */
-    while (nv_rd32(NV_PFB_TLB_INV_TRIGGER) & 0x80000000u) {
+    while (nv_rd32(NV_PFB_TLB_INV_TRIGGER) & NV_VIRTUAL_FUNCTION_PRIV_MMU_INVALIDATE_TRIGGER_TRUE) {
         if (time_us() >= deadline) {
             kprintf("nvgpu: GMMU TLB flush timeout (pdb=0x%llx)\n", vm->pd3.pa);
             return 0;

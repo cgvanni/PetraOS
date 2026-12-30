@@ -1255,7 +1255,7 @@ static void dlg_event(Window *w, const WmEvent *e)
         if ((e->type == WE_MOUSE_MOVE || e->type == WE_MOUSE_DOWN || e->type == WE_MOUSE_UP) &&
             rect_has(d->btn[i], e->x, e->y))
             hit = i;
-        if (d->id[i] == 2) cancel = 1;
+        if (d->id[i] == IDCANCEL) cancel = 1;
     }
     switch (e->type) {
     case WE_MOUSE_MOVE: case WE_MOUSE_LEAVE:
@@ -1269,7 +1269,7 @@ static void dlg_event(Window *w, const WmEvent *e)
         if (e->button != 0) break;
         if (d->hw_only) {
             if (e->injected || dev_injected_within(HZ)) { d->down_btn = -1; break; }
-            if (hit >= 0 && d->id[hit] != 2 && time_us() < d->arm_us) { d->down_btn = -1; break; }
+            if (hit >= 0 && d->id[hit] != IDCANCEL && time_us() < d->arm_us) { d->down_btn = -1; break; }
         }
         d->down_btn = hit;
         break;
@@ -1280,7 +1280,7 @@ static void dlg_event(Window *w, const WmEvent *e)
             d->down_btn = -1;
             if (e->injected || dev_injected_within(HZ)) break;
             if (hit < 0 || hit != down) break;
-            if (d->id[hit] != 2 && time_us() < d->arm_us) break;
+            if (d->id[hit] != IDCANCEL && time_us() < d->arm_us) break;
             dlg_finish(d, d->id[hit]);
             break;
         }
@@ -1290,13 +1290,13 @@ static void dlg_event(Window *w, const WmEvent *e)
     case WE_KEY:
         if (!e->down) break;
         if (e->vk == 0x1B) {                    /* Esc = Cancel, or OK when that is the only choice */
-            if (cancel) dlg_finish(d, 2);
+            if (cancel) dlg_finish(d, IDCANCEL);
             else if (d->nbtn == 1) dlg_finish(d, d->id[0]);
             break;
         }
         if (d->hw_only && (e->injected || dev_injected_within(HZ))) break;
         if (e->vk == 0x0D || e->vk == 0x20) {
-            if (d->hw_only && d->id[d->sel] != 2 && time_us() < d->arm_us) break;
+            if (d->hw_only && d->id[d->sel] != IDCANCEL && time_us() < d->arm_us) break;
             dlg_finish(d, d->id[d->sel]);
         } else if (e->vk == 0x09 || e->vk == 0x27 || e->vk == 0x25) {
             d->sel = (d->sel + (e->vk == 0x25 ? d->nbtn - 1 : 1)) % d->nbtn;
@@ -1310,7 +1310,7 @@ static void dlg_event(Window *w, const WmEvent *e)
         }
         break;
     case WE_CLOSE:
-        if (cancel) dlg_finish(d, 2);
+        if (cancel) dlg_finish(d, IDCANCEL);
         else if (d->nbtn == 1) dlg_finish(d, d->id[0]);
         break;
     case WE_DESTROY:                    /* destroyed from outside: its process died */
@@ -1336,12 +1336,12 @@ void desktop_proc_exit(struct Process *p)
         s_rec_autostart_pid = 0;
         s_rec_autostart_us = 0;
     }
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < UI_MSGBOXES; i++) {
         Dialog *d = &s_dlg[i];
         if (!d->used || (d->owner != p && d->waiter != p)) continue;
         Window *w = d->w;
         d->w = NULL;
-        d->result = 2;
+        d->result = IDCANCEL;
         d->done = 1;
         d->used = 0;
         if (d->waited) sched_wake(d);
@@ -1379,16 +1379,16 @@ static int dlg_open_ex_cb(const char *title, const char *text, const int *ids,
     if (nbtn < 1) nbtn = 1;
     if (nbtn > DLG_MAX_BTN) nbtn = DLG_MAX_BTN;
     Dialog *d = NULL;
-    for (int i = 0; i < 4 && !d; i++)
+    for (int i = 0; i < UI_MSGBOXES && !d; i++)
         if (!s_dlg[i].used) d = &s_dlg[i];
     if (!g_gui) {                       /* no desktop: fail closed on secure prompts */
-        if (hw_only) return 2;
+        if (hw_only) return IDCANCEL;
         kprintf("[%s] %s\n", title, text);
         return ids[0];
     }
     if (!d) {
         kprintf("desktop: dialog table full (4); [%s] %s\n", title, text);
-        return hw_only ? 2 : 0;
+        return hw_only ? IDCANCEL : 0;
     }
     memset(d, 0, sizeof *d);
     d->used = 1;
@@ -1462,7 +1462,7 @@ static int dlg_open_ex_cb(const char *title, const char *text, const int *ids,
     if (!d->w) {
         d->used = 0;
         kprintf("desktop: dialog window failed; [%s] %s\n", title, text);
-        return hw_only ? 2 : 0;
+        return hw_only ? IDCANCEL : 0;
     }
     dlg_draw(d);
     wm_show(d->w, 1);
@@ -1491,8 +1491,8 @@ int gui_msgbox_secure(const char *title, const char *text, const int *ids,
 static int dlg_open(const char *title, const char *text, u32 type, struct Process *owner, int wait)
 {
     static const struct { int n; int id[3]; const char *label[3]; } kinds[4] = {
-        { 1, { 1 }, { "OK" } }, { 2, { 1, 2 }, { "OK", "Cancel" } },
-        { 3, { 6, 7, 2 }, { "Yes", "No", "Cancel" } }, { 2, { 6, 7 }, { "Yes", "No" } } };
+        { 1, { IDOK }, { "OK" } }, { 2, { IDOK, IDCANCEL }, { "OK", "Cancel" } },
+        { 3, { IDYES, IDNO, IDCANCEL }, { "Yes", "No", "Cancel" } }, { 2, { IDYES, IDNO }, { "Yes", "No" } } };
     int kind = type == 1 ? 1 : type == 3 ? 2 : type == 4 ? 3 : 0;
     return dlg_open_ex(title, text, kinds[kind].id, kinds[kind].label,
                        kinds[kind].n, 0, kind == 1 || kind == 2, owner, wait);
@@ -1748,7 +1748,7 @@ static void menu_event(Window *w, const WmEvent *e)
 static int menu_boot_app_label(const char *name, char *label, usize cap)
 {
     usize n = kstrlen(name);
-    if (n < 5 || kstricmp(name + n - 4, ".exe") || pe_subsystem(name) != 2) return 0;
+    if (n < 5 || kstricmp(name + n - 4, ".exe") || pe_subsystem(name) != IMAGE_SUBSYSTEM_WINDOWS_GUI) return 0;
     if (kstricmp(name, "settings.exe") == 0 || kstricmp(name, "chat.exe") == 0 ||
         kstricmp(name, "installer.exe") == 0) return 0;
     kstrlcpy(label, name, n - 3 < cap ? n - 3 : cap);
@@ -3319,7 +3319,7 @@ static void net_status_done(int result)
 
 static void gui_net_status(void)
 {
-    static const int ids[2] = { 100, 1 };
+    static const int ids[2] = { 100, IDOK };
     static const char *const labels[2] = { "Network Settings...", "OK" };
     NetSummary ns;
     char text[512];

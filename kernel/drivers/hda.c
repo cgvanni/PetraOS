@@ -8,6 +8,16 @@
  */
 #include "hda_int.h"
 
+/* PCI config registers and vendor-specific HDA PCI offsets */
+#define PCI_COMMAND                   0x04
+#define PCI_COMMAND_MEMORY            0x0002u
+#define PCI_COMMAND_MASTER            0x0004u
+#define PCI_CLASS_MULTIMEDIA_HD_AUDIO 0x0403
+#define AZX_PCIREG_TCSEL              0x44
+#define NVIDIA_HDA_OSTRM_COH          0x4C
+#define NVIDIA_HDA_TRANSREG_ADDR      0x4E
+#define NVIDIA_HDA_ENABLE_COHBITS     0x000Fu
+
 typedef char hda_bdl_align_chk[((HDA_SEG_BYTES % 128u) == 0u &&
                                 (HDA_BUF_BYTES % 128u) == 0u &&
                                 HDA_BUF_BYTES <= HDA_DMA_PAGES * PAGE_SIZE) ? 1 : -1];
@@ -40,7 +50,7 @@ static int hda_corb_init(HdaDev *h)
     hda_w8(m, HDA_CORBCTL, 0);
     hda_w8(m, HDA_RIRBCTL, 0);
     for (int i = 0; i < 1000; i++) {
-        if (!(hda_r8(m, HDA_CORBCTL) & 2) && !(hda_r8(m, HDA_RIRBCTL) & 2)) break;
+        if (!(hda_r8(m, HDA_CORBCTL) & AZX_CORBCTL_RUN) && !(hda_r8(m, HDA_RIRBCTL) & AZX_RBCTL_DMA_EN)) break;
         hda_delay_us(10);
     }
 
@@ -78,10 +88,10 @@ static int hda_corb_init(HdaDev *h)
     hda_w16(m, HDA_RIRBWP, 0x8000u);
     h->rirb_rp = 0;
     hda_w16(m, HDA_RINTCNT, 0x00FFu);
-    hda_w8(m, HDA_RIRBSTS, 0x05u);
+    hda_w8(m, HDA_RIRBSTS, RIRB_INT_MASK);
 
-    hda_w8(m, HDA_CORBCTL, 2);
-    hda_w8(m, HDA_RIRBCTL, 2);
+    hda_w8(m, HDA_CORBCTL, AZX_CORBCTL_RUN);
+    hda_w8(m, HDA_RIRBCTL, AZX_RBCTL_DMA_EN);
     hda_delay_us(50);
     h->use_corb = 1;
     return 1;
@@ -90,7 +100,7 @@ static int hda_corb_init(HdaDev *h)
 u32 hda_verb(HdaDev *h, u8 codec, u8 nid, u32 verb_payload)
 {
     volatile u8 *m = h->mmio;
-    u32 cmd = ((u32)(codec & 0x0Fu) << 28) | ((u32)nid << 20) | (verb_payload & 0xFFFFFu);
+    u32 cmd = ((u32)(codec & HDA_MAX_CODEC_ADDRESS) << 28) | ((u32)nid << 20) | (verb_payload & 0xFFFFFu);
 
     if (h->use_corb) {
         u16 next_wp = (u16)((h->corb_wp + 1u) % h->corb_entries);
@@ -104,7 +114,7 @@ u32 hda_verb(HdaDev *h, u8 codec, u8 nid, u32 verb_payload)
             if (rwp != h->rirb_rp) {
                 h->rirb_rp = (u16)((h->rirb_rp + 1u) % h->rirb_entries);
                 u64 resp = h->rirb[h->rirb_rp];
-                hda_w8(m, HDA_RIRBSTS, 0x05u);
+                hda_w8(m, HDA_RIRBSTS, RIRB_INT_MASK);
                 return (u32)resp;
             }
             hda_delay_us(10);
@@ -112,15 +122,15 @@ u32 hda_verb(HdaDev *h, u8 codec, u8 nid, u32 verb_payload)
         return 0;
     }
 
-    for (int i = 0; i < 1000 && (hda_r16(m, HDA_ICS) & 1u); i++) hda_delay_us(10);
-    hda_w16(m, HDA_ICS, 2u);
+    for (int i = 0; i < 1000 && (hda_r16(m, HDA_ICS) & AZX_IRS_BUSY); i++) hda_delay_us(10);
+    hda_w16(m, HDA_ICS, AZX_IRS_VALID);
     hda_w32(m, HDA_ICW, cmd);
-    hda_w16(m, HDA_ICS, 1u);
+    hda_w16(m, HDA_ICS, AZX_IRS_BUSY);
     for (int i = 0; i < 2000; i++) {
         u16 ics = hda_r16(m, HDA_ICS);
-        if ((ics & 2u) && !(ics & 1u)) {
+        if ((ics & AZX_IRS_VALID) && !(ics & AZX_IRS_BUSY)) {
             u32 resp = hda_r32(m, HDA_IRR);
-            hda_w16(m, HDA_ICS, 2u);
+            hda_w16(m, HDA_ICS, AZX_IRS_VALID);
             return resp;
         }
         hda_delay_us(10);
@@ -130,16 +140,16 @@ u32 hda_verb(HdaDev *h, u8 codec, u8 nid, u32 verb_payload)
 
 u32 hda_get_param(HdaDev *h, u8 codec, u8 nid, u8 param)
 {
-    return hda_verb(h, codec, nid, 0xF0000u | param);
+    return hda_verb(h, codec, nid, (AC_VERB_PARAMETERS << 8) | param);
 }
 
 u32 hda_get_conn(HdaDev *h, u8 codec, u8 nid, u8 idx, int long_form)
 {
     if (long_form) {
-        u32 v = hda_verb(h, codec, nid, 0xF0200u | (idx & ~1u));
+        u32 v = hda_verb(h, codec, nid, (AC_VERB_GET_CONNECT_LIST << 8) | (idx & ~1u));
         return (idx & 1u) ? ((v >> 16) & 0xFFFFu) : (v & 0xFFFFu);
     }
-    u32 v = hda_verb(h, codec, nid, 0xF0200u | (idx & ~3u));
+    u32 v = hda_verb(h, codec, nid, (AC_VERB_GET_CONNECT_LIST << 8) | (idx & ~3u));
     return (v >> ((idx & 3u) * 8u)) & 0xFFu;
 }
 
@@ -217,8 +227,8 @@ static int hda_backend_start(void *priv)
     hda_w32(m, sb + SD_BDPL, (u32)(u64)h->bdl);
     hda_w32(m, sb + SD_BDPU, (u32)((u64)h->bdl >> 32));
 
-    hda_w32(m, HDA_INTCTL, (1u << 31) | (1u << h->out_sd_idx));
-    hda_w32(m, sb + SD_CTL, (1u << 20) | SD_CTL_IOCE | SD_CTL_RUN);
+    hda_w32(m, HDA_INTCTL, AZX_INT_GLOBAL_EN | (1u << h->out_sd_idx));
+    hda_w32(m, sb + SD_CTL, (1u << SD_CTL_STREAM_TAG_SHIFT) | SD_CTL_IOCE | SD_CTL_RUN);
     h->running = 1;
 
     if (!h->thread_started) {
@@ -264,7 +274,7 @@ static void hda_quiesce_one(HdaDev *h)
     hda_w8(h->mmio, HDA_CORBCTL, 0);
     hda_w8(h->mmio, HDA_RIRBCTL, 0);
     hda_w32(h->mmio, HDA_GCTL, 0);
-    pci_write16(&h->pci, 0x04, (u16)(pci_read16(&h->pci, 0x04) & ~0x0004u));
+    pci_write16(&h->pci, PCI_COMMAND, (u16)(pci_read16(&h->pci, PCI_COMMAND) & ~PCI_COMMAND_MASTER));
 }
 
 static void hda_backend_quiesce(void *priv)
@@ -299,21 +309,21 @@ static int hda_probe_controller(const PciDev *pdev, int is_hdmi)
     if (!bar0) return 0;
 
     /* Enable Memory Space first; keep Bus Master OFF until CRST reset completes. */
-    u16 cmd = pci_read16(pdev, 0x04);
-    pci_write16(pdev, 0x04, (u16)((cmd | 0x0002u) & ~0x0004u));
+    u16 cmd = pci_read16(pdev, PCI_COMMAND);
+    pci_write16(pdev, PCI_COMMAND, (u16)((cmd | PCI_COMMAND_MEMORY) & ~PCI_COMMAND_MASTER));
 
     /* Intel TCSEL: map to TC0 (prevents DMA snoop issues on Intel PCH). */
     if (pdev->vendor == 0x8086)
-        pci_write16(pdev, 0x44, (u16)(pci_read16(pdev, 0x44) & ~0x0007u));
+        pci_write16(pdev, AZX_PCIREG_TCSEL, (u16)(pci_read16(pdev, AZX_PCIREG_TCSEL) & ~0x0007u));
 
     /* NVIDIA GPU HDA: enable PCIe DMA snooping (reg 0x4E low nibble = 0xF, per
      * FreeBSD sys/dev/sound/pci/hda/hdac.c) and output/input stream coherency
      * (regs 0x4C/0x4D bit 0, per OpenBSD/NetBSD sys/dev/pci/azalia.c). */
     if (pdev->vendor == 0x10DE) {
-        u16 coh = pci_read16(pdev, 0x4C);
-        pci_write16(pdev, 0x4C, (u16)(coh | 0x0101u));
-        u16 snoop = pci_read16(pdev, 0x4E);
-        pci_write16(pdev, 0x4E, (u16)(snoop | 0x000Fu));
+        u16 coh = pci_read16(pdev, NVIDIA_HDA_OSTRM_COH);
+        pci_write16(pdev, NVIDIA_HDA_OSTRM_COH, (u16)(coh | 0x0101u));
+        u16 snoop = pci_read16(pdev, NVIDIA_HDA_TRANSREG_ADDR);
+        pci_write16(pdev, NVIDIA_HDA_TRANSREG_ADDR, (u16)(snoop | NVIDIA_HDA_ENABLE_COHBITS));
     }
 
     volatile u8 *mmio = (volatile u8 *)mmio_map(bar0, 0x4000);
@@ -330,22 +340,22 @@ static int hda_probe_controller(const PciDev *pdev, int is_hdmi)
     h->mmio_size  = 0x4000;
 
     /* Reset controller (CRST=0 -> CRST=1) BEFORE enabling PCI Bus Mastering. */
-    hda_w32(mmio, HDA_GCTL, hda_r32(mmio, HDA_GCTL) & ~1u);
-    for (int i = 0; i < 1000 && (hda_r32(mmio, HDA_GCTL) & 1u); i++) hda_delay_us(10);
-    hda_w32(mmio, HDA_GCTL, hda_r32(mmio, HDA_GCTL) | 1u);
-    for (int i = 0; i < 1000 && !(hda_r32(mmio, HDA_GCTL) & 1u); i++) hda_delay_us(10);
-    if (!(hda_r32(mmio, HDA_GCTL) & 1u)) {
+    hda_w32(mmio, HDA_GCTL, hda_r32(mmio, HDA_GCTL) & ~AZX_GCTL_RESET);
+    for (int i = 0; i < 1000 && (hda_r32(mmio, HDA_GCTL) & AZX_GCTL_RESET); i++) hda_delay_us(10);
+    hda_w32(mmio, HDA_GCTL, hda_r32(mmio, HDA_GCTL) | AZX_GCTL_RESET);
+    for (int i = 0; i < 1000 && !(hda_r32(mmio, HDA_GCTL) & AZX_GCTL_RESET); i++) hda_delay_us(10);
+    if (!(hda_r32(mmio, HDA_GCTL) & AZX_GCTL_RESET)) {
         memset(h, 0, sizeof *h);
         return 0;
     }
     udelay(2000);
 
-    cmd = pci_read16(pdev, 0x04);
-    pci_write16(pdev, 0x04, (u16)(cmd | 0x0006u));
+    cmd = pci_read16(pdev, PCI_COMMAND);
+    pci_write16(pdev, PCI_COMMAND, (u16)(cmd | 0x0006u));
 
     u16 gcap = hda_r16(mmio, HDA_GCAP);
-    u32 iss = (gcap >> 8) & 0x0Fu;
-    u32 oss = (gcap >> 12) & 0x0Fu;
+    u32 iss = (gcap >> 8) & (AZX_GCAP_ISS >> 8);
+    u32 oss = (gcap >> 12) & (AZX_GCAP_OSS >> 12);
     if (oss == 0) {
         hda_quiesce_one(h);
         memset(h, 0, sizeof *h);
@@ -364,7 +374,7 @@ static int hda_probe_controller(const PciDev *pdev, int is_hdmi)
     hda_corb_init(h);
 
     int codec_ok = 0;
-    for (u8 c = 0; c < 15; c++) {
+    for (u8 c = 0; c < HDA_MAX_CODEC_ADDRESS; c++) {
         if (!(statests & (1u << c))) continue;
         if (hda_codec_setup(h, c)) { codec_ok = 1; break; }
     }
@@ -419,7 +429,7 @@ void hda_init(void)
      * Pass 2: GPU HDMI/DisplayPort HDA controllers (NVIDIA 10DE, AMD 1002). */
     for (int pass = 0; pass < 3 && s_nhda < HDA_MAX_CTRLS; pass++) {
         PciDev d;
-        for (int idx = 0; pci_find_class(0x04, 0x03, idx, &d) && s_nhda < HDA_MAX_CTRLS; idx++) {
+        for (int idx = 0; pci_find_class(PCI_CLASS_MULTIMEDIA_HD_AUDIO >> 8, PCI_CLASS_MULTIMEDIA_HD_AUDIO & 0xFF, idx, &d) && s_nhda < HDA_MAX_CTRLS; idx++) {
             int is_gpu = (d.vendor == 0x10DE || d.vendor == 0x1002);
             if (pass == 0 && d.vendor != 0x8086) continue;
             if (pass == 1 && (d.vendor == 0x8086 || is_gpu)) continue;

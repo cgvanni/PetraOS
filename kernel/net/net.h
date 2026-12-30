@@ -31,6 +31,7 @@
 #define ETH_MTU         1500                    /* payload bytes after the Ethernet header */
 #define ETH_FRAME_MIN   60                      /* without FCS; the device pads shorter frames */
 #define ETH_FRAME_MAX   (ETH_HDR + ETH_MTU)     /* without FCS, no VLAN tag */
+#define UDP_MAX         65507u                  /* maximum IPv4 UDP payload */
 #define MAX_NETDEV      4
 
 /* ------------------------------------------------------------------ */

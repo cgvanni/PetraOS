@@ -12,7 +12,6 @@ typedef VOID (WINAPI *PFN_WakeByAddress)(PVOID);
 
 extern IMAGE_DOS_HEADER __ImageBase;
 
-#define TEB_OFF_PEB_SYNC 0x60u
 #define PEB_TO_STARTUP   0x3800u /* INFO_STARTUP - INFO_PEB (kernel/core/pe.h) */
 
 typedef struct _PETRA_USER_STARTUP_HDR {
@@ -54,7 +53,7 @@ static __forceinline ULONG64 woa_load(const volatile VOID *addr, SIZE_T sz)
    kernel-route _PetraKernelWaitOnAddress without incrementing g_woa_buckets. */
 static int ntdll_loaded_at_startup(void)
 {
-    ULONG64 peb = __readgsqword(TEB_OFF_PEB_SYNC);
+    ULONG64 peb = __readgsqword(TEB_OFF_PEB);
     if (!peb) return 0;
     const PETRA_USER_STARTUP_HDR *us = (const PETRA_USER_STARTUP_HDR *)(peb + PEB_TO_STARTUP);
     ULONG64 n = us->ndlls;
@@ -195,21 +194,21 @@ BOOL WINAPI InitializeCriticalSectionAndSpinCount(LPCRITICAL_SECTION cs, DWORD d
     cs->RecursionCount = 0;
     cs->OwningThread   = NULL;
     cs->LockSemaphore  = NULL;
-    cs->SpinCount      = (ULONG_PTR)(dwSpinCount & 0x00FFFFFFu);
+    cs->SpinCount      = (ULONG_PTR)(dwSpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS);
     return TRUE;
 }
 
 BOOL WINAPI InitializeCriticalSectionEx(LPCRITICAL_SECTION cs, DWORD dwSpinCount, DWORD Flags)
 {
-    if (Flags & 0x00FFFFFFu) { nt_set_last_error(ERROR_INVALID_PARAMETER); return FALSE; }
+    if (Flags & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS) { nt_set_last_error(ERROR_INVALID_PARAMETER); return FALSE; }
     return InitializeCriticalSectionAndSpinCount(cs, dwSpinCount);
 }
 
 DWORD WINAPI SetCriticalSectionSpinCount(LPCRITICAL_SECTION cs, DWORD dwSpinCount)
 {
     if (!cs) { nt_set_last_error(ERROR_NOACCESS); return 0; }
-    DWORD prev = (DWORD)(cs->SpinCount & 0x00FFFFFFu);
-    cs->SpinCount = (ULONG_PTR)(dwSpinCount & 0x00FFFFFFu);
+    DWORD prev = (DWORD)(cs->SpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS);
+    cs->SpinCount = (ULONG_PTR)(dwSpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS);
     return prev;
 }
 
@@ -237,7 +236,7 @@ VOID WINAPI EnterCriticalSection(LPCRITICAL_SECTION cs)
         cs->RecursionCount = 1;
         return;
     }
-    ULONG_PTR spin = (cs->SpinCount & 0x00FFFFFFu);
+    ULONG_PTR spin = (cs->SpinCount & ~(DWORD)RTL_CRITICAL_SECTION_ALL_FLAG_BITS);
     if (!spin) spin = 200;
     for (ULONG_PTR i = 0; i < spin; i++) {
         if (cs->LockCount == -1 && _InterlockedCompareExchange(&cs->LockCount, 0, -1) == -1) {
@@ -525,8 +524,8 @@ BOOL WINAPI SleepConditionVariableCS(PCONDITION_VARIABLE cv, PCRITICAL_SECTION c
 BOOL WINAPI SleepConditionVariableSRW(PCONDITION_VARIABLE cv, PSRWLOCK srw, DWORD dwMilliseconds, ULONG Flags)
 {
     if (!cv || !srw) { nt_set_last_error(ERROR_NOACCESS); return FALSE; }
-    if (Flags & ~1u) { nt_set_last_error(ERROR_INVALID_PARAMETER); return FALSE; }
-    int shared = (Flags & 1u) != 0;
+    if (Flags & ~(ULONG)CONDITION_VARIABLE_LOCKMODE_SHARED) { nt_set_last_error(ERROR_INVALID_PARAMETER); return FALSE; }
+    int shared = (Flags & CONDITION_VARIABLE_LOCKMODE_SHARED) != 0;
 
     volatile LONG64 *pw = (volatile LONG64 *)&cv->Ptr;
     ULONG64 snap = (ULONG64)_InterlockedExchangeAdd64(pw, 1LL << 32);
@@ -547,6 +546,10 @@ BOOL WINAPI SleepConditionVariableSRW(PCONDITION_VARIABLE cv, PSRWLOCK srw, DWOR
 
 /* ---- InitOnce ----
    Low 2 bits: 0 = uninit, 1 = in progress (no waiters), 3 = in progress (waiters), 2 = done. */
+#define IO_STATE_MASK ((1ULL << INIT_ONCE_CTX_RESERVED_BITS) - 1ULL)
+#define IO_PENDING    1ULL
+#define IO_DONE       2ULL
+#define IO_WAITERS    3ULL
 
 VOID WINAPI InitOnceInitialize(PINIT_ONCE once)
 {
@@ -559,9 +562,9 @@ BOOL WINAPI InitOnceBeginInitialize(PINIT_ONCE once, DWORD dwFlags, PBOOL fPendi
     volatile LONG64 *pw = (volatile LONG64 *)&once->Ptr;
     for (;;) {
         ULONG64 v = (ULONG64)*pw;
-        if ((v & 3ULL) == 2ULL) {
+        if ((v & IO_STATE_MASK) == IO_DONE) {
             *fPending = FALSE;
-            if (lpContext) *lpContext = (LPVOID)(v & ~3ULL);
+            if (lpContext) *lpContext = (LPVOID)(v & ~IO_STATE_MASK);
             return TRUE;
         }
         if (dwFlags & INIT_ONCE_CHECK_ONLY) {
@@ -569,21 +572,21 @@ BOOL WINAPI InitOnceBeginInitialize(PINIT_ONCE once, DWORD dwFlags, PBOOL fPendi
             nt_set_last_error(ERROR_INVALID_PARAMETER);
             return FALSE;
         }
-        if ((v & 3ULL) == 0ULL) {
+        if ((v & IO_STATE_MASK) == 0ULL) {
             if (dwFlags & INIT_ONCE_ASYNC) {
                 *fPending = TRUE;
                 return TRUE;
             }
-            if ((ULONG64)_InterlockedCompareExchange64(pw, 1LL, 0LL) == 0ULL) {
+            if ((ULONG64)_InterlockedCompareExchange64(pw, (LONG64)IO_PENDING, 0LL) == 0ULL) {
                 *fPending = TRUE;
                 return TRUE;
             }
             continue;
         }
-        if ((v & 3ULL) == 1ULL) {
-            if ((ULONG64)_InterlockedCompareExchange64(pw, 3LL, 1LL) != 1ULL)
+        if ((v & IO_STATE_MASK) == IO_PENDING) {
+            if ((ULONG64)_InterlockedCompareExchange64(pw, (LONG64)IO_WAITERS, (LONG64)IO_PENDING) != IO_PENDING)
                 continue;
-            v = 3ULL;
+            v = IO_WAITERS;
         }
         woa_wait(pw, &v, sizeof(ULONG64), INFINITE);
     }
@@ -593,9 +596,9 @@ BOOL WINAPI InitOnceComplete(PINIT_ONCE once, DWORD dwFlags, LPVOID lpContext)
 {
     if (!once) { nt_set_last_error(ERROR_NOACCESS); return FALSE; }
     volatile LONG64 *pw = (volatile LONG64 *)&once->Ptr;
-    ULONG64 nv = (dwFlags & INIT_ONCE_INIT_FAILED) ? 0ULL : (((ULONG64)lpContext & ~3ULL) | 2ULL);
+    ULONG64 nv = (dwFlags & INIT_ONCE_INIT_FAILED) ? 0ULL : (((ULONG64)lpContext & ~IO_STATE_MASK) | IO_DONE);
     ULONG64 old = (ULONG64)_InterlockedExchange64(pw, (LONG64)nv);
-    if ((old & 3ULL) == 3ULL) woa_wake_all((PVOID)pw);
+    if ((old & IO_STATE_MASK) == IO_WAITERS) woa_wake_all((PVOID)pw);
     return TRUE;
 }
 
@@ -603,8 +606,8 @@ BOOL WINAPI InitOnceExecuteOnce(PINIT_ONCE once, PINIT_ONCE_FN InitFn, PVOID Par
 {
     if (!once) { nt_set_last_error(ERROR_NOACCESS); return FALSE; }
     ULONG64 v = (ULONG64)*(volatile LONG64 *)&once->Ptr;
-    if ((v & 3ULL) == 2ULL) {
-        if (Context) *Context = (LPVOID)(v & ~3ULL);
+    if ((v & IO_STATE_MASK) == IO_DONE) {
+        if (Context) *Context = (LPVOID)(v & ~IO_STATE_MASK);
         return TRUE;
     }
     BOOL pending = FALSE;

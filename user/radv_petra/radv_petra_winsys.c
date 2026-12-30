@@ -491,10 +491,10 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
                          PETRAGPU_IP_MINOR(hw.gc_ip_ver) == 0u &&
                          (PETRAGPU_IP_REV(hw.gc_ip_ver) == 1u || PETRAGPU_IP_REV(hw.gc_ip_ver) == 4u));
    bool is_phoenix = gc_is_phoenix ||
-                     hw.device_id == 0x15BFu || hw.device_id == 0x15C8u ||
-                     hw.device_id == 0x1900u;
+                     hw.device_id == PCI_DEV_PHOENIX_1 || hw.device_id == PCI_DEV_PHOENIX_2 ||
+                     hw.device_id == PCI_DEV_HAWK_POINT;
    bool is_phx2 = is_phoenix &&
-                  (PETRAGPU_IP_REV(hw.gc_ip_ver) == 4u || hw.device_id == 0x15C8u);
+                  (PETRAGPU_IP_REV(hw.gc_ip_ver) == 4u || hw.device_id == PCI_DEV_PHOENIX_2);
 
    /* Synthetic DRM structs fed to Mesa's own ac_fill_* helpers so every ASIC
     * bug workaround, compiler parameter, and tessellation/tiling limit is exact. */
@@ -516,7 +516,7 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
    dev_info.num_sqc_per_wgp = 1u;
 
    if (is_phoenix) {
-      dev_info.device_id = hw.device_id ? hw.device_id : 0x15BFu;
+      dev_info.device_id = hw.device_id ? hw.device_id : PCI_DEV_PHOENIX_1;
       dev_info.family = FAMILY_PHX;
       dev_info.external_rev = is_phx2 ? 0x80u : 0x01u;
       dev_info.ids_flags = AMDGPU_IDS_FLAGS_FUSION; /* APU unified memory */
@@ -549,7 +549,7 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
          }
       }
    } else {
-      dev_info.device_id = hw.device_id ? hw.device_id : 0x73BFu;
+      dev_info.device_id = hw.device_id ? hw.device_id : PCI_DEV_NAVI21_XTX;
       dev_info.family = FAMILY_NV;
       dev_info.external_rev = 0x28u; /* Sienna Cichlid / Navi 21 A0 */
       dev_info.ids_flags = 0;        /* discrete GPU, no TMZ, no preemption */
@@ -561,7 +561,8 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
       dev_info.num_rb_pipes = 16u;
       {
          /* CC_RB_BACKEND_DISABLE bits[23:16] hold disabled RB mask on GC 10.3.0. */
-         uint32_t dis = ((hw.rb_backend_disable | hw.user_rb_backend_disable) >> 16) & 0xFFu;
+         uint32_t dis = ((hw.rb_backend_disable | hw.user_rb_backend_disable) >>
+                         CC_RB_BACKEND_DISABLE__BACKEND_DISABLE__SHIFT) & 0xFFu;
          uint32_t enabled = 0xFFFFu;
          if (dis) {
             enabled = 0;
@@ -672,7 +673,7 @@ radv_petra_winsys_query_info(const BITSET_WORD *debug_flags, struct radeon_info 
    uint32_t def_gb_cfg = is_phoenix ? 0x00000042u : 0x00000444u;
    amdinfo.gb_addr_cfg = hw.gb_addr_config ? hw.gb_addr_config : def_gb_cfg;
    /* Validate PIPE_INTERLEAVE_SIZE == 256B before ac_fill_tiling_info's assert. */
-   if (((amdinfo.gb_addr_cfg >> 3) & 7u) != 0u)
+   if (((amdinfo.gb_addr_cfg >> GB_ADDR_CONFIG__PIPE_INTERLEAVE_SIZE__SHIFT) & 7u) != 0u)
       amdinfo.gb_addr_cfg = def_gb_cfg;
    ac_fill_tiling_info(info, &amdinfo);
 

@@ -216,7 +216,7 @@ void show_cert_page(BrowserTab *t)
     bdoc_html_escape(t->tls_info.cert_issuer[0] ? t->tls_info.cert_issuer : "(none)", iss, sizeof iss);
     bdoc_html_escape(t->tls_info.cert_san[0] ? t->tls_info.cert_san : "(none)", san, sizeof san);
     bdoc_html_escape(t->tls_info.verify_detail[0] ? t->tls_info.verify_detail : "OK", det, sizeof det);
-    const char *ver = t->tls_info.version == 0x0304 ? "TLS 1.3" : (t->tls_info.version == 0x0303 ? "TLS 1.2" : "None (Plain HTTP)");
+    const char *ver = t->tls_info.version == TLS_VER_1_3 ? "TLS 1.3" : (t->tls_info.version == TLS_VER_1_2 ? "TLS 1.2" : "None (Plain HTTP)");
     const char *vst = t->tls_info.verify_status == TLS_VERIFIED ? "Verified (trusted CA)" :
                       (t->tls_info.verify_status == TLS_UNVERIFIED_NO_CA ? "Encrypted (no CA bundle loaded - place PEM bundle at C:\\certs.pem)" :
                        "Verification failed / overridden");

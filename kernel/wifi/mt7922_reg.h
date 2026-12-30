@@ -16,6 +16,19 @@
 #define PCI_DEV_MT7921_AMD               0x0608u  /* AMD RZ608 / MT7921 */
 #define PCI_DEV_MT7920                   0x7920u
 
+#ifndef PCI_BASE_CLASS_NETWORK
+#define PCI_BASE_CLASS_NETWORK           0x02
+#endif
+#ifndef PCI_CLASS_NETWORK_OTHER
+#define PCI_CLASS_NETWORK_OTHER          0x0280
+#endif
+#ifndef PCI_CAP_ID_MSI
+#define PCI_CAP_ID_MSI                   0x05
+#endif
+#ifndef PCI_CAP_ID_MSIX
+#define PCI_CAP_ID_MSIX                  0x11
+#endif
+
 /* Bitfield helpers */
 #define MT_BIT(n)                        (1u << (n))
 #define MT_MASK(hi, lo)                  (((~0u >> (31u - (hi))) >> (lo)) << (lo))
@@ -135,6 +148,10 @@
 
 /* Ring register bases (each ring has 4x32-bit regs: base, cnt, cidx, didx) */
 #define MT_RING_STRIDE                   0x10u
+#define MT_RING_REG_BASE                 0x00u
+#define MT_RING_REG_CNT                  0x04u
+#define MT_RING_REG_CIDX                 0x08u
+#define MT_RING_REG_DIDX                 0x0Cu
 #define MT_TX_RING_BASE                  MT_WFDMA0(0x300u)
 #define MT_TXQ_BAND0_HW                  0u
 #define MT_TXQ_FWDL_HW                   16u
@@ -179,7 +196,13 @@
 #define MT_WF_TMAC_BASE(b)               ((b) ? 0x820F4000u : 0x820E4000u)
 #define MT_TMAC_CDTR(b)                  (MT_WF_TMAC_BASE(b) + 0x090u)
 #define MT_TMAC_ODTR(b)                  (MT_WF_TMAC_BASE(b) + 0x094u)
+#define MT_TIMEOUT_VAL_PLCP(v)           MT_PREP(15, 0, (v))
+#define MT_TIMEOUT_VAL_CCA(v)            MT_PREP(31, 16, (v))
 #define MT_TMAC_ICR0(b)                  (MT_WF_TMAC_BASE(b) + 0x0A4u)
+#define MT_IFS_EIFS(v)                   MT_PREP(8, 0, (v))
+#define MT_IFS_RIFS(v)                   MT_PREP(14, 10, (v))
+#define MT_IFS_SIFS(v)                   MT_PREP(22, 16, (v))
+#define MT_IFS_SLOT(v)                   MT_PREP(30, 24, (v))
 #define MT_TMAC_CTCR0(b)                 (MT_WF_TMAC_BASE(b) + 0x0F4u)
 #define MT_TMAC_CTCR0_REFTIME_MASK       MT_MASK(5, 0)
 #define MT_TMAC_CTCR0_INS_DDLMT_EN       MT_BIT(17)
@@ -833,6 +856,9 @@ typedef struct MtStaRecPhy {
     u8  rsv;
 } MtStaRecPhy;
 MT_STATIC_ASSERT(MtStaRecPhy_sz, sizeof(MtStaRecPhy) == 12);
+
+#define RA_LEGACY_CCK(v)                 MT_PREP(3, 0, (v))
+#define RA_LEGACY_OFDM(v)                MT_PREP(13, 6, (v))
 
 typedef struct MtStaRecRaInfo {
     u16 tag;

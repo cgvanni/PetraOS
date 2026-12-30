@@ -152,11 +152,15 @@ u64 ResolveDelayLoadedAPI(u64 *a)
     if (!base || !pdesc || !thunk) return fail(ERROR_INVALID_PARAMETER);
     if (!uok(pdesc, sizeof desc, 0)) return fail(ERROR_NOACCESS);
     memcpy(desc, (const void *)pdesc, sizeof desc);
-    if (!desc[1] || !desc[3] || !desc[4]) return fail(ERROR_INVALID_PARAMETER);
-    u64 dll_va = base + desc[1];
-    u64 hmod_va = desc[2] ? base + desc[2] : 0;
-    u64 iat_va = base + desc[3];
-    u64 int_va = base + desc[4];
+    if (!desc[WIN_OFF(WinImageDelayloadDesc, dll_name_rva) / 4] ||
+        !desc[WIN_OFF(WinImageDelayloadDesc, iat_rva) / 4] ||
+        !desc[WIN_OFF(WinImageDelayloadDesc, int_rva) / 4])
+        return fail(ERROR_INVALID_PARAMETER);
+    u64 dll_va = base + desc[WIN_OFF(WinImageDelayloadDesc, dll_name_rva) / 4];
+    u64 hmod_va = desc[WIN_OFF(WinImageDelayloadDesc, module_handle_rva) / 4]
+                ? base + desc[WIN_OFF(WinImageDelayloadDesc, module_handle_rva) / 4] : 0;
+    u64 iat_va = base + desc[WIN_OFF(WinImageDelayloadDesc, iat_rva) / 4];
+    u64 int_va = base + desc[WIN_OFF(WinImageDelayloadDesc, int_rva) / 4];
     if (thunk < iat_va || ((thunk - iat_va) & 7)) return fail(ERROR_INVALID_PARAMETER);
     u64 idx = (thunk - iat_va) / 8;
     u64 int_slot = int_va + idx * 8;
@@ -174,12 +178,12 @@ u64 ResolveDelayLoadedAPI(u64 *a)
 
     u64 gp_args[2];
     gp_args[0] = hmod;
-    if (int_val & (1ull << 63)) {
+    if (int_val & IMAGE_ORDINAL_FLAG64) {
         gp_args[1] = int_val & 0xFFFFu;
     } else {
         u64 hn_va = base + (int_val & 0x7FFFFFFFull);
         if (!uok(hn_va, 3, 0)) return fail(ERROR_NOACCESS);
-        gp_args[1] = hn_va + 2;
+        gp_args[1] = hn_va + WIN_OFF(WinImageImportByName, name);
     }
     u64 addr = GetProcAddress(gp_args);
     if (!addr) return 0;
@@ -201,30 +205,30 @@ u64 ResolveDelayLoadedAPI(u64 *a)
 
 static int rsrc_dir_of(const Module *m, u32 *rva_out, u32 *sz_out)
 {
-    if (!m || m->size < 0x40 || !uok(m->base, 0x40, 0)) return 0;
+    if (!m || m->size < sizeof(WinImageDosHeader) || !uok(m->base, sizeof(WinImageDosHeader), 0)) return 0;
     const u8 *img = (const u8 *)m->base;
     if (img[0] != 'M' || img[1] != 'Z') return 0;
     u64 lfa = *(const u32 *)(img + 0x3C);
     if (lfa > m->size || 26ull > m->size - lfa || !uok(m->base + lfa, 26, 0)) return 0;
     if (memcmp(img + lfa, "PE\0\0", 4) != 0) return 0;
-    u16 magic = *(const u16 *)(img + lfa + 24);
+    u16 magic = *(const u16 *)(img + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
     u32 rva = 0, sz = 0;
     if (magic == 0x020B) {
-        u64 need = 24ull + OPT64_FIXED + 3ull * 8ull;
+        u64 need = WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 3ull * 8ull;
         if (need > m->size - lfa || !uok(m->base + lfa, need, 0)) return 0;
-        const OptHdr64 *oh = (const OptHdr64 *)(img + lfa + 24);
-        if (oh->NumberOfRvaAndSizes <= 2) return 0;
-        rva = oh->Dir[2].rva; sz = oh->Dir[2].size;
+        const OptHdr64 *oh = (const OptHdr64 *)(img + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
+        if (oh->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) return 0;
+        rva = oh->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva; sz = oh->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
     } else if (magic == 0x010B) {
-        u64 need = 24ull + OPT32_FIXED + 3ull * 8ull;
+        u64 need = WIN_OFF(WinImageNtHeaders64, optional_header) + OPT32_FIXED + 3ull * 8ull;
         if (need > m->size - lfa || !uok(m->base + lfa, need, 0)) return 0;
-        const OptHdr32 *oh = (const OptHdr32 *)(img + lfa + 24);
-        if (oh->NumberOfRvaAndSizes <= 2) return 0;
-        rva = oh->Dir[2].rva; sz = oh->Dir[2].size;
+        const OptHdr32 *oh = (const OptHdr32 *)(img + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
+        if (oh->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) return 0;
+        rva = oh->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva; sz = oh->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
     } else {
         return 0;
     }
-    if (!rva || sz < 16 || (u64)rva + sz > m->size) return 0;
+    if (!rva || sz < (u32)sizeof(WinImageResourceDir) || (u64)rva + sz > m->size) return 0;
     *rva_out = rva;
     *sz_out = sz;
     return 1;
@@ -237,25 +241,26 @@ static int rsrc_find_entry(u64 rsrc_base, u32 rsrc_sz, u32 dir_off,
                            u64 key, int wide, int key_is_any,
                            u32 *out_off, int *out_isdir)
 {
-    if ((u64)dir_off + 16 > rsrc_sz || !uok(rsrc_base + dir_off, 16, 0)) return 0;
+    if ((u64)dir_off + sizeof(WinImageResourceDir) > rsrc_sz || !uok(rsrc_base + dir_off, sizeof(WinImageResourceDir), 0)) return 0;
     const u8 *dir = (const u8 *)(rsrc_base + dir_off);
     u32 n_named = *(const u16 *)(dir + 12);
     u32 n_id    = *(const u16 *)(dir + 14);
     u64 total   = (u64)n_named + n_id;
     if (total == 0 || total > 65536) return 0;
-    if ((u64)dir_off + 16 + total * 8 > rsrc_sz || !uok(rsrc_base + dir_off + 16, total * 8, 0)) return 0;
-    const u32 *ents = (const u32 *)(dir + 16);
+    if ((u64)dir_off + sizeof(WinImageResourceDir) + total * sizeof(WinImageResourceDirEntry) > rsrc_sz ||
+        !uok(rsrc_base + dir_off + sizeof(WinImageResourceDir), total * sizeof(WinImageResourceDirEntry), 0)) return 0;
+    const u32 *ents = (const u32 *)(dir + sizeof(WinImageResourceDir));
 
     if (key_is_any) {
         u32 best = 0;
         for (u32 i = 0; i < (u32)total; i++) {
             u32 nm = ents[i * 2];
-            if (!(nm & 0x80000000u) && (nm & 0xFFFFu) == 0x0409u) { best = i; break; }
-            if (!(nm & 0x80000000u) && (nm & 0xFFFFu) == 0x0009u) best = i;
+            if (!(nm & IMAGE_RESOURCE_NAME_IS_STRING) && (nm & 0xFFFFu) == 0x0409u) { best = i; break; }
+            if (!(nm & IMAGE_RESOURCE_NAME_IS_STRING) && (nm & 0xFFFFu) == 0x0009u) best = i;
         }
         u32 off = ents[best * 2 + 1];
-        *out_isdir = (off & 0x80000000u) != 0;
-        *out_off = off & 0x7FFFFFFFu;
+        *out_isdir = (off & IMAGE_RESOURCE_DATA_IS_DIRECTORY) != 0;
+        *out_off = off & ~IMAGE_RESOURCE_DATA_IS_DIRECTORY;
         return 1;
     }
 
@@ -279,10 +284,10 @@ static int rsrc_find_entry(u64 rsrc_base, u32 rsrc_sz, u32 dir_off,
     if (by_id) {
         for (u32 i = n_named; i < (u32)total; i++) {
             u32 nm = ents[i * 2];
-            if (!(nm & 0x80000000u) && (nm & 0xFFFFu) == want_id) {
+            if (!(nm & IMAGE_RESOURCE_NAME_IS_STRING) && (nm & 0xFFFFu) == want_id) {
                 u32 off = ents[i * 2 + 1];
-                *out_isdir = (off & 0x80000000u) != 0;
-                *out_off = off & 0x7FFFFFFFu;
+                *out_isdir = (off & IMAGE_RESOURCE_DATA_IS_DIRECTORY) != 0;
+                *out_off = off & ~IMAGE_RESOURCE_DATA_IS_DIRECTORY;
                 return 1;
             }
         }
@@ -292,8 +297,8 @@ static int rsrc_find_entry(u64 rsrc_base, u32 rsrc_sz, u32 dir_off,
     usize klen = kstrlen(key_buf);
     for (u32 i = 0; i < n_named; i++) {
         u32 nm = ents[i * 2];
-        if (!(nm & 0x80000000u)) continue;
-        u32 soff = nm & 0x7FFFFFFFu;
+        if (!(nm & IMAGE_RESOURCE_NAME_IS_STRING)) continue;
+        u32 soff = nm & ~IMAGE_RESOURCE_NAME_IS_STRING;
         if ((u64)soff + 2 > rsrc_sz || !uok(rsrc_base + soff, 2, 0)) continue;
         u32 slen = *(const u16 *)(rsrc_base + soff);
         if (slen != klen) continue;
@@ -308,8 +313,8 @@ static int rsrc_find_entry(u64 rsrc_base, u32 rsrc_sz, u32 dir_off,
         }
         if (j == slen) {
             u32 off = ents[i * 2 + 1];
-            *out_isdir = (off & 0x80000000u) != 0;
-            *out_off = off & 0x7FFFFFFFu;
+            *out_isdir = (off & IMAGE_RESOURCE_DATA_IS_DIRECTORY) != 0;
+            *out_off = off & ~IMAGE_RESOURCE_DATA_IS_DIRECTORY;
             return 1;
         }
     }
@@ -329,7 +334,7 @@ static u64 find_resource_impl(u64 hmod, u64 type, u64 name, u16 lang, int wide)
         return fail(ERROR_RESOURCE_NAME_NOT_FOUND);
     if (!rsrc_find_entry(rbase, rsz, off2, lang, 0, lang == 0, &off3, &isdir3) || isdir3)
         return fail(ERROR_RESOURCE_LANG_NOT_FOUND);
-    if ((u64)off3 + 16 > rsz || !uok(rbase + off3, 16, 0))
+    if ((u64)off3 + sizeof(WinImageResourceDataEntry) > rsz || !uok(rbase + off3, sizeof(WinImageResourceDataEntry), 0))
         return fail(ERROR_RESOURCE_DATA_NOT_FOUND);
     return rbase + off3;
 }
@@ -345,7 +350,7 @@ u64 FindResourceExW(u64 *a) { return find_resource_impl(a[0], a[1], a[2], (u16)a
 u64 LoadResource(u64 *a)
 {
     u64 hrsrc = a[1];
-    if (!hrsrc || !uok(hrsrc, 16, 0)) return fail(ERROR_INVALID_HANDLE);
+    if (!hrsrc || !uok(hrsrc, sizeof(WinImageResourceDataEntry), 0)) return fail(ERROR_INVALID_HANDLE);
     return hrsrc;
 }
 
@@ -353,7 +358,7 @@ u64 LockResource(u64 *a)
 {
     u64 hrsrc = a[0];
     const Module *m = pe_mod_at(hrsrc);
-    if (!m || !uok(hrsrc, 16, 0)) return 0;
+    if (!m || !uok(hrsrc, sizeof(WinImageResourceDataEntry), 0)) return 0;
     u32 drva = *(const u32 *)hrsrc;
     u32 dsz  = *(const u32 *)(hrsrc + 4);
     if ((u64)drva + dsz > m->size) return 0;
@@ -363,7 +368,7 @@ u64 LockResource(u64 *a)
 u64 SizeofResource(u64 *a)
 {
     u64 hrsrc = a[1];
-    if (!hrsrc || !uok(hrsrc, 16, 0)) return fail(ERROR_INVALID_HANDLE);
+    if (!hrsrc || !uok(hrsrc, sizeof(WinImageResourceDataEntry), 0)) return fail(ERROR_INVALID_HANDLE);
     return *(const u32 *)(hrsrc + 4);
 }
 
@@ -380,7 +385,7 @@ static u64 get_module_handle_ex(u64 *a, int wide)
     u64 h = 0;
     if (!uok(a[2], 8, 1)) return fail(ERROR_NOACCESS);
     *(u64 *)a[2] = 0;
-    if (flags & 4) {                           /* GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */
+    if (flags & GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS) {
         const Module *m = pe_mod_at(a[1]);
         if (m && m->ready) h = m->base;
         else if (a[1] >= THUNK_SYS && a[1] < THUNK_SYS + 16ull * (u64)g_nsyscalls) {
@@ -450,7 +455,7 @@ u64 GetProcAddress(u64 *a)
     char fn[256];
     const char *bname = NULL;
     u64 h = a[0], p = a[1], addr = 0;
-    int by_ord = p < 0x10000, bi;
+    int by_ord = IS_INTRESOURCE(p), bi;
     Module *m;
     if (!by_ord) {
         i64 n = ucopy(p, 0, fn, sizeof fn);

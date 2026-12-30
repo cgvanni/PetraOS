@@ -39,19 +39,29 @@ void __cdecl __std_terminate(void)
     TerminateProcess(GetCurrentProcess(), (DWORD)STATUS_STACK_BUFFER_OVERRUN);
 }
 
-/* 32-bit setjmp / longjmp (saves EBP, EBX, EDI, ESI, ESP, EIP in buf[0..5]) */
+#define VCR_CXX_EXCEPTION_CODE 0xE06D7363u
+
+/* x86 _JUMP_BUFFER register slot offsets (<setjmp.h>) */
+#define JB32_OFF_EBP  0
+#define JB32_OFF_EBX  4
+#define JB32_OFF_EDI  8
+#define JB32_OFF_ESI  12
+#define JB32_OFF_ESP  16
+#define JB32_OFF_EIP  20
+
+/* 32-bit setjmp / longjmp (saves EBP, EBX, EDI, ESI, ESP, EIP in _JUMP_BUFFER) */
 __declspec(naked) int __cdecl vcr32_setjmp(void *buf)
 {
     __asm {
         mov  edx, [esp + 4]
-        mov  [edx + 0], ebp
-        mov  [edx + 4], ebx
-        mov  [edx + 8], edi
-        mov  [edx + 12], esi
+        mov  [edx + JB32_OFF_EBP], ebp
+        mov  [edx + JB32_OFF_EBX], ebx
+        mov  [edx + JB32_OFF_EDI], edi
+        mov  [edx + JB32_OFF_ESI], esi
         lea  eax, [esp + 4]
-        mov  [edx + 16], eax
+        mov  [edx + JB32_OFF_ESP], eax
         mov  eax, [esp]
-        mov  [edx + 20], eax
+        mov  [edx + JB32_OFF_EIP], eax
         xor  eax, eax
         ret
     }
@@ -66,12 +76,12 @@ __declspec(naked) void __cdecl vcr32_longjmp(void *buf, int val)
         jnz  lj_nz
         mov  eax, 1
     lj_nz:
-        mov  ebp, [edx + 0]
-        mov  ebx, [edx + 4]
-        mov  edi, [edx + 8]
-        mov  esi, [edx + 12]
-        mov  esp, [edx + 16]
-        jmp  dword ptr [edx + 20]
+        mov  ebp, [edx + JB32_OFF_EBP]
+        mov  ebx, [edx + JB32_OFF_EBX]
+        mov  edi, [edx + JB32_OFF_EDI]
+        mov  esi, [edx + JB32_OFF_ESI]
+        mov  esp, [edx + JB32_OFF_ESP]
+        jmp  dword ptr [edx + JB32_OFF_EIP]
     }
 }
 
@@ -109,7 +119,7 @@ int __cdecl __CxxFrameHandler4(void *rec, void *frame, void *ctx, void *disp)
 void __stdcall _CxxThrowException(void *obj, void *ti)
 {
     (void)obj; (void)ti;
-    TerminateProcess(GetCurrentProcess(), 0xE06D7363u);
+    TerminateProcess(GetCurrentProcess(), VCR_CXX_EXCEPTION_CODE);
 }
 
 void *__cdecl __RTDynamicCast(void *inptr, long vfdelta, void *srctype, void *dsttype, int isref)

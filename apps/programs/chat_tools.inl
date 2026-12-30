@@ -178,10 +178,10 @@ static unsigned parse_unicode_escape(const char **vp, const char *end)
     hi[0] = v[1]; hi[1] = v[2]; hi[2] = v[3]; hi[3] = v[4]; hi[4] = 0;
     cp = (unsigned)strtoul(hi, NULL, 16);
     v += 4;
-    if (cp >= 0xD800u && cp < 0xDC00u && (end - v) > 7 && v[1] == '\\' && v[2] == 'u') {
+    if (cp >= HIGH_SURROGATE_START && cp < LOW_SURROGATE_START && (end - v) > 7 && v[1] == '\\' && v[2] == 'u') {
         char lo[5];
         lo[0] = v[3]; lo[1] = v[4]; lo[2] = v[5]; lo[3] = v[6]; lo[4] = 0;
-        cp = 0x10000u + ((cp - 0xD800u) << 10) + ((unsigned)strtoul(lo, NULL, 16) - 0xDC00u);
+        cp = 0x10000u + ((cp - HIGH_SURROGATE_START) << 10) + ((unsigned)strtoul(lo, NULL, 16) - LOW_SURROGATE_START);
         v += 6;
     }
     *vp = v;

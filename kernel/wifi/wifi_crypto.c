@@ -3,6 +3,7 @@
  * Clean, readable 7-bit ASCII C, zero CRT or FPU dependencies, verified by
  * RFC/FIPS/IEEE 802.11i known-answer test vectors in wifi_crypto_selftest().
  */
+#include "wifi.h"
 #include "wifi_crypto.h"
 
 void wifi_zero(void *p, usize n)
@@ -418,23 +419,23 @@ static u32 ccmp_build_aad_nonce(const u8 *hdr, u32 hdr_len, u64 pn,
     /* Validate minimum 24-byte 802.11 header and parse FC / QoS / Addr4. */
     if (hdr_len < 24) return 0;
     u8 fc0 = hdr[0], fc1 = hdr[1];
-    int has_a4  = ((fc1 & 0x03u) == 0x03u);
-    int is_data = ((fc0 & 0x0Cu) == 0x08u);
-    int has_qos = (is_data && (fc0 & 0x80u));
-    int is_mgmt = ((fc0 & 0x0Cu) == 0x00u);
-    u32 need = 24u + (has_a4 ? 6u : 0u) + (has_qos ? 2u : 0u);
+    int has_a4  = ((fc1 & (FC1_TODS | FC1_FROMDS)) == (FC1_TODS | FC1_FROMDS));
+    int is_data = ((fc0 & FC0_TYPE_MASK) == FC0_TYPE_DATA);
+    int has_qos = (is_data && (fc0 & FC0_SUB_QOS_DATA));
+    int is_mgmt = ((fc0 & FC0_TYPE_MASK) == FC0_TYPE_MGMT);
+    u32 need = 24u + (has_a4 ? ETH_ALEN : 0u) + (has_qos ? IEEE80211_QOS_CTL_LEN : 0u);
     if (hdr_len < need) return 0;
 
     /* Nonce (13 bytes): Priority (1B) || A2 (6B) || PN5..PN0 (6B) */
     u8 prio = 0;
     if (has_qos) {
         u32 qos_off = has_a4 ? 30u : 24u;
-        prio = (u8)(hdr[qos_off] & 0x0Fu);
+        prio = (u8)(hdr[qos_off] & IEEE80211_QOS_CTL_TID_MASK);
     } else if (is_mgmt) {
         prio = 0x10u; /* Management frame bit per 802.11w */
     }
     nonce[0] = prio;
-    memcpy(nonce + 1, hdr + 10, 6); /* A2 */
+    memcpy(nonce + 1, hdr + WIFI_HDR_A2_OFF, 6); /* A2 */
     nonce[7]  = (u8)(pn >> 40);
     nonce[8]  = (u8)(pn >> 32);
     nonce[9]  = (u8)(pn >> 24);
@@ -445,18 +446,18 @@ static u32 ccmp_build_aad_nonce(const u8 *hdr, u32 hdr_len, u64 pn,
     /* AAD per IEEE 802.11-2016 12.5.3.3.3 */
     u32 n = 0;
     aad[n++] = (u8)(fc0 & (is_data ? 0x8Fu : 0xFFu));  /* mask subtype bits 4..6 for Data */
-    aad[n++] = (u8)((fc1 & 0xC7u) | 0x40u);            /* mask Retry/PwrMgt/MoreData, force Protected=1 */
-    memcpy(aad + n, hdr + 4, 18);                      /* A1, A2, A3 */
+    aad[n++] = (u8)((fc1 & 0xC7u) | FC1_PROTECTED);    /* mask Retry/PwrMgt/MoreData, force Protected=1 */
+    memcpy(aad + n, hdr + WIFI_HDR_A1_OFF, 18); /* A1, A2, A3 */
     n += 18;
-    aad[n++] = (u8)(hdr[22] & 0x0Fu);                  /* SeqCtrl: fragment number only */
+    aad[n++] = (u8)(hdr[WIFI_HDR_SEQ_OFF] & IEEE80211_SCTL_FRAG); /* SeqCtrl: fragment number only */
     aad[n++] = 0;
     if (has_a4) {
-        memcpy(aad + n, hdr + 24, 6);
+        memcpy(aad + n, hdr + WIFI_HDR_A4_OFF, 6);
         n += 6;
     }
     if (has_qos) {
         u32 qos_off = has_a4 ? 30u : 24u;
-        aad[n++] = (u8)(hdr[qos_off] & 0x0Fu);
+        aad[n++] = (u8)(hdr[qos_off] & IEEE80211_QOS_CTL_TID_MASK);
         aad[n++] = 0;
     }
     return n;
@@ -528,7 +529,7 @@ u32 wifi_ccmp_encrypt(const u8 tk[16], u64 pn, u8 key_id,
                       const u8 *plain, u32 plain_len,
                       u8 *out_ccmp, u32 out_cap)
 {
-    if (plain_len > 65500u || plain_len + 16u > out_cap) return 0;
+    if (plain_len > 65500u || plain_len + (IEEE80211_CCMP_HDR_LEN + IEEE80211_CCMP_MIC_LEN) > out_cap) return 0;
     u8 aad[32], nonce[13];
     u32 aad_len = ccmp_build_aad_nonce(hdr, hdr_len, pn, aad, nonce);
     if (!aad_len) return 0;
@@ -547,10 +548,10 @@ u32 wifi_ccmp_encrypt(const u8 tk[16], u64 pn, u8 key_id,
     wifi_aes128_init(&aes, tk);
     u8 mic[8];
     ccmp_cbc_mac(&aes, nonce, aad, aad_len, plain, plain_len, mic);
-    ccmp_ctr_xor(&aes, nonce, plain, out_ccmp + 8, plain_len, mic);
-    memcpy(out_ccmp + 8 + plain_len, mic, 8);
+    ccmp_ctr_xor(&aes, nonce, plain, out_ccmp + IEEE80211_CCMP_HDR_LEN, plain_len, mic);
+    memcpy(out_ccmp + IEEE80211_CCMP_HDR_LEN + plain_len, mic, IEEE80211_CCMP_MIC_LEN);
     wifi_zero(&aes, sizeof aes);
-    return plain_len + 16u;
+    return plain_len + IEEE80211_CCMP_HDR_LEN + IEEE80211_CCMP_MIC_LEN;
 }
 
 u32 wifi_ccmp_decrypt(const u8 tk[16],
@@ -559,8 +560,8 @@ u32 wifi_ccmp_decrypt(const u8 tk[16],
                       u8 *out_plain, u32 out_cap,
                       u64 *out_pn, u8 *out_key_id)
 {
-    if (in_len < 16u) return 0;
-    u32 plain_len = in_len - 16u;
+    if (in_len < IEEE80211_CCMP_HDR_LEN + IEEE80211_CCMP_MIC_LEN) return 0;
+    u32 plain_len = in_len - (IEEE80211_CCMP_HDR_LEN + IEEE80211_CCMP_MIC_LEN);
     if (plain_len > out_cap) return 0;
     if (!(in_ccmp[3] & 0x20u)) return 0; /* ExtIV must be set for CCMP */
 
@@ -579,8 +580,8 @@ u32 wifi_ccmp_decrypt(const u8 tk[16],
     WifiAes128 aes;
     wifi_aes128_init(&aes, tk);
     u8 recv_mic[8], calc_mic[8];
-    memcpy(recv_mic, in_ccmp + 8 + plain_len, 8);
-    ccmp_ctr_xor(&aes, nonce, in_ccmp + 8, out_plain, plain_len, recv_mic);
+    memcpy(recv_mic, in_ccmp + IEEE80211_CCMP_HDR_LEN + plain_len, IEEE80211_CCMP_MIC_LEN);
+    ccmp_ctr_xor(&aes, nonce, in_ccmp + IEEE80211_CCMP_HDR_LEN, out_plain, plain_len, recv_mic);
     ccmp_cbc_mac(&aes, nonce, aad, aad_len, out_plain, plain_len, calc_mic);
     wifi_zero(&aes, sizeof aes);
 

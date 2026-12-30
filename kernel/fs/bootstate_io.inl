@@ -37,7 +37,7 @@ static void bootstate_init_locked(void)
     s_bs_slot = s_bs_copy = -1;
     memset(&s_bs_state, 0, sizeof s_bs_state);
 
-    if (g_boot.boot_part_type != 2u || !petra_guid_nonzero(g_boot.boot_part_sig))
+    if (g_boot.boot_part_type != EFI_HD_SIG_GUID || !petra_guid_nonzero(g_boot.boot_part_sig))
         return;
 
     u8 *page = (u8 *)pages_alloc(1, 1);

@@ -17,6 +17,7 @@
 #include "gpudev.h"
 #include "net.h"
 #include "gui.h"
+#include "win_struct.h"
 
 Process *g_procs[MAX_PROCS];
 static u32 s_next_pid = 0x100;          /* process and thread ids: one counter, never reused */
@@ -35,8 +36,8 @@ static int proc_index(const Process *p)
 
 #define PROC_PAGES ((sizeof(Process) + PAGE_SIZE - 1) / PAGE_SIZE)
 
-typedef char user_startup_fits_assert[(0x4000ull + sizeof(UserStartup) <= INFO_PAGES * PAGE_SIZE &&
-                                       0x4000ull + sizeof(UserStartup32) <= INFO_PAGES * PAGE_SIZE) ? 1 : -1];
+typedef char user_startup_fits_assert[(INFO_STARTUP_OFF + sizeof(UserStartup) <= INFO_PAGES * PAGE_SIZE &&
+                                       INFO_STARTUP_OFF + sizeof(UserStartup32) <= INFO_PAGES * PAGE_SIZE) ? 1 : -1];
 
 static void proc_free(Process *p)
 {
@@ -220,7 +221,7 @@ static int map_builtin_header_wow64(u64 va, const char *dll, u32 *scratch, u32 m
     }
     cnt = uniq;
 
-    u32 fn_off  = 40u;
+    u32 fn_off  = (u32)sizeof(WinImageExportDir);
     u32 nm_off  = fn_off + 4u * cnt;
     u32 ord_off = nm_off + 4u * cnt;
     u32 str_off = (ord_off + 2u * cnt + 3u) & ~3u;
@@ -228,8 +229,8 @@ static int map_builtin_header_wow64(u64 va, const char *dll, u32 *scratch, u32 m
     for (u32 i = 0; i < cnt; i++)
         exp_sz += (u32)kstrlen(g_syscalls[scratch[i]].name) + 1u;
 
-    int has_exp = (cnt > 0 && (u64)0x1000u + (u64)exp_sz <= 0x10000ull);
-    u64 npages = has_exp ? ((0x1000ull + (u64)exp_sz + PAGE_SIZE - 1) / PAGE_SIZE) : 1ull;
+    int has_exp = (cnt > 0 && PAGE_SIZE + (u64)exp_sz <= 0x10000ull);
+    u64 npages = has_exp ? ((PAGE_SIZE + (u64)exp_sz + PAGE_SIZE - 1) / PAGE_SIZE) : 1ull;
     if (!vm_map(va, npages, PTE_W | PTE_NX)) return 0;
 
     u8 *h = (u8 *)va;
@@ -238,24 +239,24 @@ static int map_builtin_header_wow64(u64 va, const char *dll, u32 *scratch, u32 m
     *(u32 *)(h + 0x3C) = 0x40;
     memcpy(h + 0x40, "PE\0\0", 4);
     FileHdr *fh = (FileHdr *)(h + 0x44);
-    fh->Machine = 0x014C;
+    fh->Machine = IMAGE_FILE_MACHINE_I386;
     fh->NumberOfSections = 0;
     fh->SizeOfOptionalHeader = (u16)sizeof(OptHdr32);
     fh->Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL | 0x0100;
     OptHdr32 *oh = (OptHdr32 *)(h + 0x58);
-    oh->Magic = 0x010B;
+    oh->Magic = IMAGE_NT_OPTIONAL_HDR32_MAGIC;
     oh->ImageBase = (u32)va;
-    oh->SectionAlignment = 0x1000;
+    oh->SectionAlignment = (u32)PAGE_SIZE;
     oh->FileAlignment = 0x0200;
     oh->MajorOSVersion = 10;
     oh->MajorSubsystemVersion = 6;
     oh->SizeOfImage = (u32)(npages * PAGE_SIZE);
-    oh->SizeOfHeaders = 0x1000;
-    oh->Subsystem = 3;
-    oh->NumberOfRvaAndSizes = 16;
+    oh->SizeOfHeaders = (u32)PAGE_SIZE;
+    oh->Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI;
+    oh->NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
 
     if (has_exp) {
-        u32 base_rva = 0x1000u;
+        u32 base_rva = (u32)PAGE_SIZE;
         oh->Dir[DIR_EXPORT].rva  = base_rva;
         oh->Dir[DIR_EXPORT].size = exp_sz;
 
@@ -328,21 +329,21 @@ static int map_builtin_headers(void)
         *(u32 *)(h + 0x3C) = 0x40;
         memcpy(h + 0x40, "PE\0\0", 4);
         FileHdr *fh = (FileHdr *)(h + 0x44);
-        fh->Machine = 0x8664;
+        fh->Machine = IMAGE_FILE_MACHINE_AMD64;
         fh->NumberOfSections = 0;
         fh->SizeOfOptionalHeader = (u16)sizeof(OptHdr64);
-        fh->Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL | 0x0020;
+        fh->Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL | IMAGE_FILE_LARGE_ADDRESS_AWARE;
         OptHdr64 *oh = (OptHdr64 *)(h + 0x58);
-        oh->Magic = 0x020B;
+        oh->Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
         oh->ImageBase = va;
-        oh->SectionAlignment = 0x1000;
+        oh->SectionAlignment = (u32)PAGE_SIZE;
         oh->FileAlignment = 0x0200;
         oh->MajorOSVersion = 10;
         oh->MajorSubsystemVersion = 6;
         oh->SizeOfImage = 0x10000;
-        oh->SizeOfHeaders = 0x1000;
-        oh->Subsystem = 3;
-        oh->NumberOfRvaAndSizes = 16;
+        oh->SizeOfHeaders = (u32)PAGE_SIZE;
+        oh->Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI;
+        oh->NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
         if (!vm_protect(va, 1, PTE_NX)) return 0;
     }
     return 1;
@@ -586,7 +587,7 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
     Module *exe = pe_load(exe_path, 1);
     if (exe && from_ramdisk)
         from_ramdisk = vfs_is_ramdisk_img(fs_find(exe_path));
-    p->gui = exe && pe_subsystem(exe_path) == 2;
+    p->gui = exe && pe_subsystem(exe_path) == IMAGE_SUBSYSTEM_WINDOWS_GUI;
     if (p->gui) p->con = 0;                    /* Windows gives a GUI program no console */
     img_end();
     if (!exe) return "";
@@ -690,7 +691,7 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
         *(u32 *)(peb + 0xA4)  = 10;                          /* OSMajorVersion         */
         *(u32 *)(peb + 0xA8)  = 0;                           /* OSMinorVersion         */
         *(u16 *)(peb + 0xAC)  = 19045;                       /* OSBuildNumber          */
-        *(u32 *)(peb + 0xB0)  = 2;                           /* OSPlatformId           */
+        *(u32 *)(peb + 0xB0)  = VER_PLATFORM_WIN32_NT;       /* OSPlatformId           */
 
         *(u32 *)(pp + 0x00) = 0x400;                         /* MaximumLength          */
         *(u32 *)(pp + 0x04) = 0x400;                         /* Length                 */
@@ -711,7 +712,7 @@ static const char *proc_setup(Process *p, const ProcSpawnOpts *opts)
         *(u32 *)(peb + 0x118) = 10;                          /* OSMajorVersion         */
         *(u32 *)(peb + 0x11C) = 0;                           /* OSMinorVersion         */
         *(u16 *)(peb + 0x120) = 19045;                       /* OSBuildNumber          */
-        *(u32 *)(peb + 0x124) = 2;                           /* OSPlatformId           */
+        *(u32 *)(peb + 0x124) = VER_PLATFORM_WIN32_NT;       /* OSPlatformId           */
 
         *(u32 *)(pp + 0x00) = 0x400;                         /* MaximumLength          */
         *(u32 *)(pp + 0x04) = 0x400;                         /* Length                 */
@@ -819,7 +820,7 @@ Process *proc_spawn_ex(const char *filename, const char *cmdline, const ProcSpaw
         p->w.pcon_id = opts->pcon_id;
         p->w.pcon_gen = opts->pcon_gen;
     } else if (opts && opts->parent && opts->parent->w.pcon_id &&
-               !(opts->create_flags & (0x00000008u | 0x00000010u | 0x08000000u))) {
+               !(opts->create_flags & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | 0x08000000u))) {
         p->w.pcon_id = opts->parent->w.pcon_id;
         p->w.pcon_gen = opts->parent->w.pcon_gen;
     }
@@ -852,7 +853,7 @@ Process *proc_spawn_ex(const char *filename, const char *cmdline, const ProcSpaw
     }
     t->tid = s_next_pid += 4;
     t->slot = 0;
-    t->teb = X64_INFO_BASE + 0x1000;    /* updated in proc_setup if WoW64 */
+    t->teb = X64_INFO_BASE + INFO_TEB_OFF; /* updated in proc_setup if WoW64 */
     p->threads[0] = t;
     p->nthreads = 1;
     while (p->state == P_LOADING) sched_sleep(p, 0);
@@ -1194,12 +1195,12 @@ u64 user_call(u64 fn, u64 a0, u64 a1, u64 a2, u64 a3)
 {
     Thread *t = g_thread;
     if (IS_WOW64) {
-        u64 fn64 = fn < 0x100000000ull ? (WOW64_BASE + fn) : fn;
+        u64 fn64 = fn < LOW_END ? (WOW64_BASE + fn) : fn;
         if (fn64 < WOW64_USER_MIN || fn64 >= WOW64_USER_MAX || !vm_user_ok(fn64, 1, 0)) {
             kprintf("*** %s: invalid 32-bit user callback address 0x%llX\n", g_proc_name, fn);
             return 0;
         }
-        u64 ursp = t->user_rsp < 0x100000000ull ? (WOW64_BASE + t->user_rsp) : t->user_rsp;
+        u64 ursp = t->user_rsp < LOW_END ? (WOW64_BASE + t->user_rsp) : t->user_rsp;
         u64 sp = ((ursp - 64) & ~15ull) - 20;
         if (ursp < WOW64_USER_MIN + 4096 || !vm_user_ok(sp - 256, 256 + 32, 1) || t->cb_depth >= 24)
             proc_die("stack overflow in a 32-bit callback", STATUS_STACK_OVERFLOW);
@@ -1278,7 +1279,7 @@ int proc_try_deliver_fault(TrapFrame *tf, u64 cr2)
     case 14:
         code = STATUS_ACCESS_VIOLATION;
         nparams = 2;
-        info[0] = (tf->error & 0x10) ? 8 : (tf->error & 2) ? 1 : 0;
+        info[0] = (tf->error & 0x10) ? EXCEPTION_EXECUTE_FAULT : (tf->error & 2) ? 1 : 0;
         info[1] = cr2;
         break;
     case 16:
@@ -1297,7 +1298,7 @@ int proc_try_deliver_fault(TrapFrame *tf, u64 cr2)
     u8 *ctx = (u8 *)(base + 0x30);              /* 16-byte aligned CONTEXT       */
     u8 *rec = (u8 *)(base + 0x510);             /* EXCEPTION_RECORD              */
     memset(ctx, 0, 0x4D0);
-    memset(rec, 0, 0x98);
+    memset(rec, 0, sizeof(WinExceptionRecord64));
 
     /* EXCEPTION_RECORD */
     *(u32 *)(rec + 0x00) = code;
@@ -1308,7 +1309,7 @@ int proc_try_deliver_fault(TrapFrame *tf, u64 cr2)
     *(u64 *)(rec + 0x28) = info[1];
 
     /* CONTEXT (Windows x64 layout) */
-    *(u32 *)(ctx + 0x30) = 0x0010000Fu;         /* CONTEXT_AMD64 | FULL | SEG    */
+    *(u32 *)(ctx + 0x30) = CONTEXT_FULL | CONTEXT_SEGMENTS; /* CONTEXT_AMD64 | FULL | SEG */
     *(u16 *)(ctx + 0x38) = (u16)tf->cs;
     *(u16 *)(ctx + 0x42) = (u16)tf->ss;
     *(u32 *)(ctx + 0x44) = (u32)tf->rflags;
@@ -1806,7 +1807,7 @@ NORETURN void proc_on_fault(const TrapFrame *tf, u64 cr2)
         else ksnprintf(what, sizeof what, "exception %llu", tf->vector);
     }
     int n = ksnprintf(msg, sizeof msg, "%s at %s 0x%016llX", what, IS_WOW64 ? "EIP" : "RIP", tf->rip);
-    u64 fault_pc = (IS_WOW64 && tf->rip < 0x100000000ull) ? (WOW64_BASE + tf->rip) : tf->rip;
+    u64 fault_pc = (IS_WOW64 && tf->rip < LOW_END) ? (WOW64_BASE + tf->rip) : tf->rip;
     const Module *m = pe_mod_at(fault_pc);
     if (m) n += ksnprintf(msg + n, sizeof msg - n, " (%s+0x%llX)", m->name, fault_pc - m->base);
     if ((tf->cs & 3) == 0) n += ksnprintf(msg + n, sizeof msg - n, " inside a system call");
@@ -1827,7 +1828,7 @@ NORETURN void proc_on_fault(const TrapFrame *tf, u64 cr2)
                 u64 sa = esp + (u64)i * 4ull;
                 if (!vm_user_ok(sa, 4, 0)) break;
                 u32 v = *(const u32 *)sa;
-                if (v >= 0x10000u && v < 0x7FFF0000u) {
+                if (v >= (u32)(WOW64_USER_MIN - WOW64_BASE) && v < (u32)(WOW64_USER_MAX - WOW64_BASE)) {
                     const Module *cm = pe_mod_at(WOW64_BASE + (u64)v);
                     if (cm) {
                         kprintf("  [ESP+0x%02X] = 0x%08X (%s+0x%llX)\n",
@@ -1836,11 +1837,11 @@ NORETURN void proc_on_fault(const TrapFrame *tf, u64 cr2)
                     }
                 }
             }
-            for (int f = 0; f < 8 && ebp >= WOW64_BASE + 0x10000ull && ebp < WOW64_BASE + 0x7FFF0000ull - 8ull; f++) {
+            for (int f = 0; f < 8 && ebp >= WOW64_USER_MIN && ebp < WOW64_USER_MAX - 8ull; f++) {
                 if (!vm_user_ok(ebp, 8, 0)) break;
                 u32 next_ebp = *(const u32 *)ebp;
                 u32 ret_eip  = *(const u32 *)(ebp + 4);
-                const Module *cm = (ret_eip >= 0x10000u && ret_eip < 0x7FFF0000u)
+                const Module *cm = (ret_eip >= (u32)(WOW64_USER_MIN - WOW64_BASE) && ret_eip < (u32)(WOW64_USER_MAX - WOW64_BASE))
                     ? pe_mod_at(WOW64_BASE + (u64)ret_eip) : NULL;
                 if (cm)
                     kprintf("  ebp#%d 0x%08X (%s+0x%llX)\n", f, ret_eip, cm->name, (WOW64_BASE + (u64)ret_eip) - cm->base);
@@ -1864,7 +1865,7 @@ static void fmt_mod_off(const Process *p, u64 va, char *out, usize cap)
             return;
         }
     }
-    u64 ts = p->is_wow64 ? (WOW64_THUNK_BASE + 0x1000ull) : (X64_THUNK_BASE + 0x1000ull);
+    u64 ts = p->is_wow64 ? (WOW64_THUNK_BASE + THUNK_SYS_OFF) : (X64_THUNK_BASE + THUNK_SYS_OFF);
     if (va >= ts && va < ts + (u64)g_nsyscalls * 16ull) {
         u32 nr = (u32)((va - ts) / 16ull);
         ksnprintf(out, cap, "sys:%s", g_syscalls[nr].name);

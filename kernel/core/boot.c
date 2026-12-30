@@ -5,6 +5,7 @@
    4 GB and in EfiLoaderCode/EfiLoaderData memory, which mm_init() keeps. */
 #include "kernel.h"
 #include "efi.h"
+#include "pe.h"
 #include "bootscreen.h"
 
 #define BELOW_4GB      0xFFFFFFFFull        /* AllocateMaxAddress limit     */
@@ -604,7 +605,7 @@ static u64 move_image_low(u64 base, u64 size)
     const u8 *img = (const u8 *)base;
     /* PE header at [0x3C]; optional header 24 bytes in; its data directories
        at +112, 8 bytes each; number 5 is the base relocation table. */
-    const u32 *dir = (const u32 *)(img + *(const u32 *)(img + 0x3C) + 24 + 112 + 5 * 8);
+    const u32 *dir = (const u32 *)(img + *(const u32 *)(img + 0x3C) + 24 + OPT64_FIXED + DIR_BASERELOC * 8);
     struct { u32 rva, size; } rel = { dir[0], dir[1] };
 
     if (!rel.rva || rel.rva + (u64)rel.size > size ||
@@ -612,11 +613,11 @@ static u64 move_image_low(u64 base, u64 size)
         return 0;
     memcpy((void *)to, img, size);
     /* Blocks of { u32 page_rva, block_size; u16 entry[] }, entry = type:4 offset:12. */
-    for (u32 off = 0; off + 8 <= rel.size;) {
+    for (u32 off = 0; off + IMAGE_SIZEOF_BASE_RELOCATION <= rel.size;) {
         const u32 *blk = (const u32 *)(img + rel.rva + off);
-        if (blk[1] < 8 || off + blk[1] > rel.size)
+        if (blk[1] < IMAGE_SIZEOF_BASE_RELOCATION || off + blk[1] > rel.size)
             break;
-        for (u32 i = 0; i < (blk[1] - 8) / 2; i++) {
+        for (u32 i = 0; i < (blk[1] - IMAGE_SIZEOF_BASE_RELOCATION) / 2; i++) {
             u16 e = ((const u16 *)(blk + 2))[i];
             if (e >> 12 == IMAGE_REL_BASED_DIR64 && blk[0] + (e & 0xFFFu) + 8ull <= size)
                 *(u64 *)(to + blk[0] + (e & 0xFFF)) += to - base;
@@ -664,7 +665,8 @@ static void read_boot_part(EFI_HANDLE device)
     const u8 *p = (const u8 *)dp;
     for (int step = 0; step < 64; step++) {
         u8 type = p[0], sub = p[1];
-        u16 len = (u16)p[2] | ((u16)p[3] << 8);
+        u16 len = (u16)p[EFI_OFFSETOF(EFI_DEVICE_PATH_PROTOCOL, Length)] |
+                  ((u16)p[EFI_OFFSETOF(EFI_DEVICE_PATH_PROTOCOL, Length) + 1] << 8);
         if (len < sizeof(EFI_DEVICE_PATH_PROTOCOL))
             break;
         if (type == EFI_DP_TYPE_END && sub == EFI_DP_SUBTYPE_END_ENTIRE)

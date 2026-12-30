@@ -13,6 +13,28 @@
 #define WM_WIFI   (WM_APP + 3)          /* wParam: WIFIW_*, lParam: result (1=ok, 0=fail) */
 #define WM_UPD    (WM_APP + 4)          /* wParam: 1 if worker exited, 0 on progress */
 
+/* Audio backend kinds and Wi-Fi security/state codes (matching kernel/drivers/audio.h and kernel/wifi/wifi.h) */
+#ifndef AUDIO_BACK_USB
+#define AUDIO_BACK_USB       2
+#endif
+#ifndef AUDIO_BACK_HDMI
+#define AUDIO_BACK_HDMI      3
+#endif
+#ifndef WIFI_SEC_OPEN
+#define WIFI_SEC_OPEN        0
+#define WIFI_SEC_WEP         1
+#define WIFI_SEC_WPA         2
+#define WIFI_SEC_WPA2_PSK    3
+#define WIFI_SEC_WPA3_SAE    4
+#endif
+#ifndef WIFI_STATE_SCANNING
+#define WIFI_STATE_SCANNING  2
+#define WIFI_STATE_AUTH      3
+#define WIFI_STATE_ASSOC     4
+#define WIFI_STATE_4WAY      5
+#define WIFI_STATE_CONNECTED 6
+#endif
+
 enum { PG_HOME, PG_APPS, PG_TASKBAR, PG_DISPLAY, PG_SOUND, PG_WIFI, PG_NETWORK, PG_DEVICES, PG_AI, PG_INSTR, PG_PRIVACY, PG_SYSTEM, PG_UPDATES, PG_COMPAT, PG_ADVANCED, PG_COUNT };
 
 enum {
@@ -373,7 +395,7 @@ static void sample_home(void)
 static void ip_text(const SOCKET_ADDRESS *a, char *out, int cap)
 {
     const unsigned char *b;
-    if (!a->lpSockaddr || a->lpSockaddr->sa_family != 2) return;
+    if (!a->lpSockaddr || a->lpSockaddr->sa_family != AF_INET) return;
     b = (const unsigned char *)&((const struct sockaddr_in *)a->lpSockaddr)->sin_addr;
     sfmt(out, cap, "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
 }
@@ -388,7 +410,7 @@ static void refresh_network(void)
     const IP_ADAPTER_ADDRESSES *head, *cur, *a = NULL;
     int i;
     memset(&g_net, 0, sizeof g_net);
-    if (!fn || fn(2, 0x80 /* gateways */, NULL, (PIP_ADAPTER_ADDRESSES)buf, &sz)) return;
+    if (!fn || fn(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS, NULL, (PIP_ADAPTER_ADDRESSES)buf, &sz)) return;
     head = (const IP_ADAPTER_ADDRESSES *)buf;
     for (cur = head; cur; cur = cur->Next) {
         if (cur->OperStatus == IfOperStatusUp && cur->FirstUnicastAddress) { a = cur; break; }
@@ -405,7 +427,7 @@ static void refresh_network(void)
     for (i = 0; a->Description && a->Description[i] && i + 1 < (int)sizeof g_net.name; i++) g_net.name[i] = (char)a->Description[i];
     g_net.up = a->OperStatus == IfOperStatusUp;
     g_net.mbps = (int)(a->TransmitLinkSpeed / 1000000);
-    g_net.dhcp = (a->Flags & 4) != 0;
+    g_net.dhcp = (a->Flags & IP_ADAPTER_DHCP_ENABLED) != 0;
     g_net.mtu = (int)a->Mtu;
     if (a->PhysicalAddressLength >= 6) {
         const BYTE *mac = a->PhysicalAddress;
@@ -952,7 +974,7 @@ static int page_sound(HDC dc, int x, int y, int w)
         hot(x, y, x + w, y + 56, ID_OUT, i);
         radio(dc, x + 26, y + 28, d->active);
         sfmt(t, sizeof t, "%s, %u kHz, %u-bit",
-             d->kind == 2 ? "USB Audio" : d->kind == 3 ? "HDMI / DisplayPort" : "HDA / Built-in",
+             d->kind == AUDIO_BACK_USB ? "USB Audio" : d->kind == AUDIO_BACK_HDMI ? "HDMI / DisplayPort" : "HDA / Built-in",
              d->rate / 1000, (unsigned)d->bits);
         two_lines(dc, x + 46, y + 4, w - 150, d->name, t, C_OVERLAY1);
         if (d->active) button(dc, x + w - 16 - btn_w(dc, "Test", 0), y + 13, "Test", 0, ID_TEST_SOUND, 0);
@@ -963,11 +985,11 @@ static int page_sound(HDC dc, int x, int y, int w)
 static const char *wifi_sec_label(unsigned char sec)
 {
     switch (sec) {
-    case 0: return "Open";
-    case 1: return "WEP";
-    case 2: return "WPA";
-    case 3: return "WPA2-PSK";
-    case 4: return "WPA3";
+    case WIFI_SEC_OPEN: return "Open";
+    case WIFI_SEC_WEP: return "WEP";
+    case WIFI_SEC_WPA: return "WPA";
+    case WIFI_SEC_WPA2_PSK: return "WPA2-PSK";
+    case WIFI_SEC_WPA3_SAE: return "WPA3";
     default: return "Secured";
     }
 }
@@ -1005,8 +1027,8 @@ static int page_wifi(HDC dc, int x, int y, int w)
     }
 
     {
-        int connected = (g_wifi.state == 6);
-        int active_op = busy || (g_wifi.state >= 2 && g_wifi.state <= 5);
+        int connected = (g_wifi.state == WIFI_STATE_CONNECTED);
+        int active_op = busy || (g_wifi.state >= WIFI_STATE_SCANNING && g_wifi.state <= WIFI_STATE_4WAY);
         COLORREF dot = connected ? C_GREEN : (active_op ? C_YELLOW : C_OVERLAY1);
         int right_limit = x + w - 16;
 
@@ -1018,7 +1040,7 @@ static int page_wifi(HDC dc, int x, int y, int w)
             scpy(t, "Scanning for networks...", sizeof t);
         else if (connected)
             sfmt(t, sizeof t, "Connected - %s", g_wifi.ssid);
-        else if (g_wifi.state == 3 || g_wifi.state == 4 || g_wifi.state == 5)
+        else if (g_wifi.state == WIFI_STATE_AUTH || g_wifi.state == WIFI_STATE_ASSOC || g_wifi.state == WIFI_STATE_4WAY)
             sfmt(t, sizeof t, "Connecting to %s...", g_wifi.ssid[0] ? g_wifi.ssid : "network");
         else
             scpy(t, "Not Connected", sizeof t);
@@ -1070,7 +1092,7 @@ static int page_wifi(HDC dc, int x, int y, int w)
                 int cw = width(dc, g_font_bold, "Connected");
                 text(dc, g_font_bold, r_end - cw, y + (ROW_H - g_char_h) / 2, "Connected", C_GREEN);
                 r_end -= cw + 12;
-            } else if (s->sec == 0 || s->sec == 3) {
+            } else if (s->sec == WIFI_SEC_OPEN || s->sec == WIFI_SEC_WPA2_PSK) {
                 if (!busy) {
                     int cw = btn_w(dc, "Connect", 0);
                     button(dc, r_end - cw, y + 9, "Connect", 0, ID_WIFI_CONNECT, i);
@@ -2089,7 +2111,7 @@ static void act(int id, int arg)
         if (arg >= 0 && arg < (int)g_wifi.nscans && arg < PETRA_WIFI_MAX_SCANS) {
             const PetraWifiScanAbi *s = &g_wifi.scans[arg];
             if (!s->ssid[0]) open_wifi_dialog("", 1);
-            else if (s->sec == 0) wifi_start_op(WIFIW_CONNECT, s->ssid, "", 1);
+            else if (s->sec == WIFI_SEC_OPEN) wifi_start_op(WIFIW_CONNECT, s->ssid, "", 1);
             else open_wifi_dialog(s->ssid, 0);
         }
         break;

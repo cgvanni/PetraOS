@@ -29,7 +29,6 @@
 #define LOOP_RING        (1024u * 1024)        /* loopback queue: bytes of packets (u32 length + data) */
 #define FULL_LOG_US      (10ull * 1000000)     /* "table full" messages: one per table per 10 s */
 #define NETBUF_SIZE      2048
-#define UDP_MAX          65507u
 
 NetIf       g_if[MAX_NETIF];
 int         g_nif;
@@ -441,7 +440,7 @@ void net_init(void)
     NetIf *lo = &g_if[0];
     kstrlcpy(lo->name, "lo", sizeof lo->name);
     lo->ip = IP_LOOPBACK;
-    lo->mask = 0xFF000000u;
+    lo->mask = IN_CLASSA_NET;
     lo->mtu = LOOP_MTU;
     lo->link = 1;
     g_nif = 1;
@@ -626,11 +625,11 @@ static void arp_send(NetIf *ifc, u16 op, const u8 *tha, u32 tpa)
     wr16(p + 6, op);
     memcpy(p + 8, ifc->dev->mac, ETH_ALEN);
     wr32(p + 14, ifc->ip);
-    memcpy(p + 18, op == 1 ? (const u8 *)"\0\0\0\0\0\0" : tha, ETH_ALEN);
+    memcpy(p + 18, op == ARPOP_REQUEST ? (const u8 *)"\0\0\0\0\0\0" : tha, ETH_ALEN);
     wr32(p + 24, tpa);
-    if (op == 1) g_nc.arp_req_out++;
+    if (op == ARPOP_REQUEST) g_nc.arp_req_out++;
     else g_nc.arp_rep_out++;
-    eth_send(ifc, op == 1 ? s_bcast_mac : tha, ETYPE_ARP, p, sizeof p, 0);
+    eth_send(ifc, op == ARPOP_REQUEST ? s_bcast_mac : tha, ETYPE_ARP, p, sizeof p, 0);
 }
 
 static ArpEnt *arp_find(int ifx, u32 ip)
@@ -714,7 +713,7 @@ static void arp_input(NetIf *ifc, const u8 *p, u32 len)
     sha = p + 8;
     spa = rd32(p + 14);
     tpa = rd32(p + 24);
-    if (op != 1 && op != 2) {
+    if (op != ARPOP_REQUEST && op != ARPOP_REPLY) {
         DROP(DR_ARP_BAD);
         return;
     }
@@ -737,7 +736,7 @@ static void arp_input(NetIf *ifc, const u8 *p, u32 len)
         return;
     }
     for_us = tpa == ifc->ip;
-    if (op == 2 && for_us && memcmp(p + 18, ifc->dev->mac, ETH_ALEN)) {
+    if (op == ARPOP_REPLY && for_us && memcmp(p + 18, ifc->dev->mac, ETH_ALEN)) {
         DROP(DR_ARP_SPOOF);                    /* a reply to us must name our MAC */
         return;
     }
@@ -748,7 +747,7 @@ static void arp_input(NetIf *ifc, const u8 *p, u32 len)
         else if (e) DROP(DR_ARP_SPOOF);
         return;
     }
-    if (op == 2) {
+    if (op == ARPOP_REPLY) {
         /* A reply is accepted only while we are asking for that address. */
         if (e && e->state == ARP_PENDING) arp_resolved(e, sha);
         else if (e && !memcmp(e->mac, sha, ETH_ALEN)) e->t = net_now() + ARP_TTL_US;
@@ -761,7 +760,7 @@ static void arp_input(NetIf *ifc, const u8 *p, u32 len)
     }
     if (!e) e = arp_new(ifx, spa);             /* a request for us: learn the sender (RFC 826) */
     if (e) arp_resolved(e, sha);
-    arp_send(ifc, 2, sha, spa);
+    arp_send(ifc, ARPOP_REPLY, sha, spa);
 }
 
 /* Send an IPv4 packet (header included, ETH_HDR writable bytes before it)
@@ -782,7 +781,7 @@ static int arp_output(NetIf *ifc, u32 nh, const u8 *pkt, u32 len)
         e->state = ARP_PENDING;
         e->tries = 1;
         e->t = net_now() + ARP_RETRY_US;
-        arp_send(ifc, 1, NULL, nh);
+        arp_send(ifc, ARPOP_REQUEST, NULL, nh);
     }
     if (e->nq >= ARP_QUEUE_CAP || !(b = nb_alloc())) {
         DROP(DR_ARP_QFULL);
@@ -814,7 +813,7 @@ static u64 arp_timer(u64 now)
             }
             e->tries++;
             e->t = now + ARP_RETRY_US;
-            arp_send(&g_if[e->ifx], 1, NULL, e->ip);
+            arp_send(&g_if[e->ifx], ARPOP_REQUEST, NULL, e->ip);
         }
         if (e->t < next) next = e->t;
     }
@@ -846,7 +845,7 @@ static void eth_input(NetIf *ifc, const u8 *f, u32 len, u32 csum_ok)
 
 int is_local_ip(u32 ip)
 {
-    if (ip >> 24 == 127) return 1;
+    if (ip >> 24 == IN_LOOPBACKNET) return 1;
     for (int i = 1; i < g_nif; i++)
         if (g_if[i].ip && g_if[i].ip == ip) return 1;
     return 0;
@@ -885,7 +884,7 @@ int ip_route(u32 dst, u32 *src, u32 *mtu)
     u32 nh;
     NetIf *f = is_bcast_ip(dst) ? NULL : route(dst, &nh);
     if (!f) return NE_NETUNREACH;
-    *src = f == &g_if[0] ? (dst >> 24 == 127 ? IP_LOOPBACK : dst) : f->ip;
+    *src = f == &g_if[0] ? (dst >> 24 == IN_LOOPBACKNET ? IP_LOOPBACK : dst) : f->ip;
     *mtu = f->mtu;
     return 0;
 }
@@ -1035,11 +1034,11 @@ static void icmp_error(u8 type, u8 code, u32 our, const u8 *ip, u32 len)
 static int icmp_code_err(u8 type, u8 code, int *hard)
 {
     *hard = 0;
-    if (type == 11) return NE_HOSTUNREACH;
+    if (type == ICMP_TIME_EXCEEDED) return NE_HOSTUNREACH;
     switch (code) {
-    case 0: case 6: case 9: case 11: return NE_NETUNREACH;
-    case 2: case 3: *hard = 1; return NE_PORTUNREACH;
-    case 4: return 0;                          /* fragmentation needed: no path MTU discovery */
+    case ICMP_NET_UNREACH: case ICMP_NET_UNKNOWN: case ICMP_NET_ANO: case ICMP_NET_UNR_TOS: return NE_NETUNREACH;
+    case ICMP_PROT_UNREACH: case ICMP_PORT_UNREACH: *hard = 1; return NE_PORTUNREACH;
+    case ICMP_FRAG_NEEDED: return 0;           /* fragmentation needed: no path MTU discovery */
     }
     return NE_HOSTUNREACH;
 }
@@ -1074,16 +1073,16 @@ static void icmp_input(u32 src, u32 dst, int bc, const u8 *p, u32 len)
         return;
     }
     switch (p[0]) {
-    case 8:                                    /* echo request */
+    case ICMP_ECHO:                            /* echo request */
         if (bc || p[1]) return;
         memcpy(s_big, p, len);
-        s_big[0] = 0;
+        s_big[0] = ICMP_ECHOREPLY;
         wr16(s_big + 2, 0);
         wr16(s_big + 2, cs_fold(cs_add(0, s_big, len)));
         g_nc.icmp_out++;
         ip_send(dst, src, IPPROTO_ICMP, DEFAULT_TTL, s_big, len, IPF_ROOM);
         return;
-    case 0: {                                  /* echo reply: to the ping socket with this id */
+    case ICMP_ECHOREPLY: {                     /* echo reply: to the ping socket with this id */
         u16 id = rd16(p + 4);
         for (int i = 0; i < MAX_SOCKETS; i++) {
             NSock *s = &g_ns[i];
@@ -1093,7 +1092,7 @@ static void icmp_input(u32 src, u32 dst, int bc, const u8 *p, u32 len)
         }
         return;
     }
-    case 3: case 11: {                         /* destination unreachable, time exceeded */
+    case ICMP_DEST_UNREACH: case ICMP_TIME_EXCEEDED: { /* destination unreachable, time exceeded */
         const u8 *q = p + 8;
         u32 ql = len - 8, ihl, qsrc, qdst;
         int err, hard;
@@ -1249,7 +1248,7 @@ static void ip_deliver(NetIf *ifc, u32 src, u32 dst, u8 proto, int bc, const u8 
         break;
     default:
         DROP(DR_PROTO);
-        if (!bc && hdr) icmp_error(3, 2, dst, hdr, hlen);
+        if (!bc && hdr) icmp_error(ICMP_DEST_UNREACH, ICMP_PROT_UNREACH, dst, hdr, hlen);
     }
 }
 
@@ -1277,7 +1276,7 @@ static void ip_input(NetIf *ifc, const u8 *p, u32 len, int l2bcast, u32 csum_ok)
     dst = rd32(p + 16);
     frag = rd16(p + 6);
     /* No replies to broadcast, multicast, or (from a device) loopback sources. */
-    if (src >= 0xE0000000u || (ifc->dev && (src >> 24 == 127 || src >> 24 == 0 || is_local_ip(src))) ||
+    if (src >= INADDR_UNSPEC_GROUP || (ifc->dev && (src >> 24 == IN_LOOPBACKNET || src >> 24 == 0 || is_local_ip(src))) ||
         is_bcast_ip(src) || (frag & 0x8000)) {
         DROP(DR_IP_BAD);
         return;
@@ -1351,7 +1350,7 @@ static void udp_input(NetIf *ifc, u32 src, u32 dst, int bc, const u8 *p, u32 len
     }
     sport = rd16(p);
     dport = rd16(p + 2);
-    if (ifc->dev && dport == 68 && sport == 67) {
+    if (ifc->dev && dport == DH_CLIENT_PORT && sport == DH_SERVER_PORT) {
         dhcp_input(ifc, src, p + UDP_HDR, ulen - UDP_HDR);
         return;
     }
@@ -1372,7 +1371,7 @@ static void udp_input(NetIf *ifc, u32 src, u32 dst, int bc, const u8 *p, u32 len
         }
     if (!hit) {
         DROP(DR_UDP_NOPORT);
-        if (!bc && hdr) icmp_error(3, 3, dst, hdr, hlen);
+        if (!bc && hdr) icmp_error(ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, dst, hdr, hlen);
     }
 }
 
@@ -1572,7 +1571,7 @@ int ns_connect(int id, u32 ip, u16 port)
         return 0;
     }
     if (s->type != NS_TCP) return NE_OPNOTSUPP;
-    if (!ip || !port || is_bcast_ip(ip) || ip >= 0xE0000000u) return NE_ADDRNOTAVAIL;
+    if (!ip || !port || is_bcast_ip(ip) || ip >= INADDR_UNSPEC_GROUP) return NE_ADDRNOTAVAIL;
     if (ip_route(ip, &src, &mtu)) return NE_NETUNREACH;
     if (s->tcb < 0 && (r = auto_bind(s, id)) < 0) return r;
     return tcp_connect(s, id, ip, port);
@@ -1593,7 +1592,7 @@ i64 ns_send(int id, const void *buf, u32 len, u32 ip, u16 port)
     if (s->type == NS_ICMP) {
         if (len > UDP_MAX) return NE_MSGSIZE;
         memcpy(s_big + 8, buf, len);
-        s_big[0] = 8;
+        s_big[0] = ICMP_ECHO;
         s_big[1] = 0;
         wr16(s_big + 2, 0);
         wr16(s_big + 4, s->echo_id);
@@ -1651,7 +1650,7 @@ i64 ns_recv(int id, void *buf, u32 len, int flags, u32 *ip, u16 *port, u32 *full
 int ns_shutdown(int id, int how)
 {
     NSock *s = ns_get(id);
-    if (!s || how < 0 || how > 2) return NE_INVAL;
+    if (!s || how < 0 || how > SD_BOTH) return NE_INVAL;
     if (s->type == NS_TCP) return tcp_shutdown(s, how);
     if (how != 1) s->shut_rd = 1;
     if (how != 0) s->shut_wr = 1;

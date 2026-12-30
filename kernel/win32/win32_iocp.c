@@ -159,13 +159,13 @@ u64 GetQueuedCompletionStatus(u64 *a)    /* (Port, &bytes, &key, &ov, dwMs) */
     if (!q || q->closing) return fail(ERROR_INVALID_HANDLE);
     if (!uok(a[1], 4, 1) || !uok(a[2], 8, 1) || !uok(a[3], 8, 1)) return fail(ERROR_NOACCESS);
     u32 gen = q->gen;
-    u64 end = (ms == 0xFFFFFFFFu) ? (~0ull >> 1) : (g_ticks + ((u64)ms * HZ + 999) / 1000);
+    u64 end = (ms == INFINITE) ? (~0ull >> 1) : (g_ticks + ((u64)ms * HZ + 999) / 1000);
     while (q->used && q->owner == g_proc && q->gen == gen && !q->closing && q->count == 0) {
-        if (ms == 0 || (ms != 0xFFFFFFFFu && g_ticks >= end)) {
+        if (ms == 0 || (ms != INFINITE && g_ticks >= end)) {
             if (uok(a[3], 8, 1)) *(u64 *)a[3] = 0;
             return fail(WAIT_TIMEOUT);
         }
-        sched_block(q, ms == 0xFFFFFFFFu ? 0 : end - g_ticks);
+        sched_block(q, ms == INFINITE ? 0 : end - g_ticks);
         proc_check_kill();
     }
     if (!q->used || q->owner != g_proc || q->gen != gen || q->closing) {
@@ -188,15 +188,15 @@ u64 GetQueuedCompletionStatusEx(u64 *a)  /* (Port, entries, ulCount, &ulRemoved,
     Iocp *q = iocp_lookup(a[0]);
     u32 cap = (u32)a[2], ms = (u32)a[4];
     if (!q || q->closing) return fail(ERROR_INVALID_HANDLE);
-    if (!cap || !uok(a[3], 4, 1) || !uok(a[1], (u64)cap * 32ull, 1)) return fail(ERROR_INVALID_PARAMETER);
+    if (!cap || !uok(a[3], 4, 1) || !uok(a[1], (u64)cap * sizeof(WinOverlappedEntry), 1)) return fail(ERROR_INVALID_PARAMETER);
     u32 gen = q->gen;
-    u64 end = (ms == 0xFFFFFFFFu) ? (~0ull >> 1) : (g_ticks + ((u64)ms * HZ + 999) / 1000);
+    u64 end = (ms == INFINITE) ? (~0ull >> 1) : (g_ticks + ((u64)ms * HZ + 999) / 1000);
     while (q->used && q->owner == g_proc && q->gen == gen && !q->closing && q->count == 0) {
-        if (ms == 0 || (ms != 0xFFFFFFFFu && g_ticks >= end)) {
+        if (ms == 0 || (ms != INFINITE && g_ticks >= end)) {
             if (uok(a[3], 4, 1)) *(u32 *)a[3] = 0;
             return fail(WAIT_TIMEOUT);
         }
-        sched_block(q, ms == 0xFFFFFFFFu ? 0 : end - g_ticks);
+        sched_block(q, ms == INFINITE ? 0 : end - g_ticks);
         proc_check_kill();
     }
     if (!q->used || q->owner != g_proc || q->gen != gen || q->closing) {
@@ -204,12 +204,12 @@ u64 GetQueuedCompletionStatusEx(u64 *a)  /* (Port, entries, ulCount, &ulRemoved,
         return fail(ERROR_ABANDONED_WAIT_0);
     }
     u32 n = q->count < cap ? q->count : cap;
-    if (!uok(a[1], (u64)n * 32ull, 1) || !uok(a[3], 4, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], (u64)n * sizeof(WinOverlappedEntry), 1) || !uok(a[3], 4, 1)) return fail(ERROR_NOACCESS);
     for (u32 i = 0; i < n; i++) {
         IocpPkt pkt = q->ring[q->head];
         q->head = (q->head + 1) % IOCP_RING;
         q->count--;
-        u8 *e = (u8 *)(a[1] + (u64)i * 32ull);
+        u8 *e = (u8 *)(a[1] + (u64)i * sizeof(WinOverlappedEntry));
         *(u64 *)(e + 0)  = pkt.key;
         *(u64 *)(e + 8)  = pkt.overlapped;
         *(u64 *)(e + 16) = 0;
@@ -258,7 +258,7 @@ u64 GetWindowsDirectoryW(u64 *a) { return copy_out_str(a[0], (u32)a[1], "C:\\Win
 u64 IsWow64Process(u64 *a)
 {
     if (!uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
-    if (a[0] == H_PROCESS || (u32)a[0] == 0xFFFFFFFFu) {
+    if (a[0] == H_PROCESS || (u32)a[0] == (u32)H_PROCESS) {
         *(u32 *)a[1] = IS_WOW64 ? 1u : 0u;
         return 1;
     }
@@ -394,18 +394,18 @@ u64 DragQueryFileW(u64 *a) { (void)a; return 0; }
 
 u64 DragFinish(u64 *a)     { (void)a; return 0; }
 
-u64 stub_cr_none(u64 *a)   { (void)a; return 13; } /* CR_NO_SUCH_DEVNODE */
+u64 stub_cr_none(u64 *a)   { (void)a; return CR_NO_SUCH_DEVNODE; }
 
 u64 CM_Get_Device_ID_List_SizeW(u64 *a)
 {
     if (a[0] && uok(a[0], 4, 1)) *(u32 *)a[0] = 2;
-    return 0;                                   /* CR_SUCCESS (empty double-NUL list) */
+    return CR_SUCCESS;                          /* empty double-NUL list */
 }
 
 u64 CM_Get_Device_ID_ListW(u64 *a)
 {
     if (a[1] && (u32)a[2] >= 2 && uok(a[1], 4, 1)) *(u32 *)a[1] = 0;
-    return 0;                                   /* CR_SUCCESS */
+    return CR_SUCCESS;
 }
 
 /* Brave / Chromium kernel32 helpers */
@@ -429,8 +429,8 @@ u64 TerminateJobObject(u64 *a) { (void)a; return 1; }
 u64 K32GetModuleInformation(u64 *a)
 {
     /* (hProcess, hModule, lpmodinfo, cb): MODULEINFO is 24 bytes (base, size, entry). */
-    if ((u32)a[3] < 24) return fail(ERROR_INSUFFICIENT_BUFFER);
-    if (!uok(a[2], 24, 1)) return fail(ERROR_NOACCESS);
+    if ((u32)a[3] < (u32)sizeof(WinModuleInfo)) return fail(ERROR_INSUFFICIENT_BUFFER);
+    if (!uok(a[2], sizeof(WinModuleInfo), 1)) return fail(ERROR_NOACCESS);
     const Module *m = a[1] ? pe_mod_by_base(a[1]) : (g_nmods ? &g_mods[0] : NULL);
     if (!m) return fail(ERROR_INVALID_HANDLE);
     u64 *mi = (u64 *)a[2];
@@ -460,9 +460,9 @@ u64 K32QueryWorkingSetEx(u64 *a)
 {
     /* (hProcess, pv, cb): array of PSAPI_WORKING_SET_EX_INFORMATION { PVOID VirtualAddress; ULONG_PTR Flags; } */
     u32 cb = (u32)a[2];
-    u32 n = cb / 16u;
+    u32 n = cb / (u32)sizeof(WinWorkingSetExInfo);
     if (!a[1] || !n) return fail(ERROR_INVALID_PARAMETER);
-    if (!uok(a[1], (u64)n * 16ull, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], (u64)n * sizeof(WinWorkingSetExInfo), 1)) return fail(ERROR_NOACCESS);
     u64 *ent = (u64 *)a[1];
     for (u32 i = 0; i < n; i++) {
         u64 va = ent[i * 2] & ~(u64)(PAGE_SIZE - 1);
@@ -539,7 +539,7 @@ u64 GetConsoleDisplayMode(u64 *a)
 u64 GetFirmwareType(u64 *a)
 {
     if (!uok(a[0], 4, 1)) return fail(ERROR_NOACCESS);
-    *(u32 *)a[0] = 2; /* FirmwareTypeUefi */
+    *(u32 *)a[0] = FirmwareTypeUefi;
     return 1;
 }
 
@@ -548,12 +548,12 @@ u64 GetSystemPowerStatus(u64 *a)
     /* SYSTEM_POWER_STATUS: 12 bytes */
     if (!uok(a[0], 12, 1)) return fail(ERROR_NOACCESS);
     u8 *p = (u8 *)a[0];
-    p[0] = 1;    /* ACLineStatus = online */
-    p[1] = 128;  /* BatteryFlag = no system battery */
-    p[2] = 255;  /* BatteryLifePercent = unknown */
-    p[3] = 0;    /* SystemStatusFlag = 0 */
-    *(u32 *)(p + 4) = 0xFFFFFFFFu;
-    *(u32 *)(p + 8) = 0xFFFFFFFFu;
+    p[0] = AC_LINE_ONLINE;                      /* ACLineStatus = online */
+    p[1] = BATTERY_FLAG_NO_BATTERY;             /* BatteryFlag = no system battery */
+    p[2] = BATTERY_PERCENTAGE_UNKNOWN;          /* BatteryLifePercent = unknown */
+    p[3] = 0;                                   /* SystemStatusFlag = 0 */
+    *(u32 *)(p + 4) = BATTERY_LIFE_UNKNOWN;
+    *(u32 *)(p + 8) = BATTERY_LIFE_UNKNOWN;
     return 1;
 }
 
@@ -606,14 +606,14 @@ u64 GetNamedPipeServerProcessId(u64 *a)
 u64 GetPackagePathByFullName(u64 *a)
 {
     (void)a;
-    return 15700; /* APPMODEL_ERROR_NO_PACKAGE */
+    return APPMODEL_ERROR_NO_PACKAGE;
 }
 
 u64 GetPackagesByPackageFamily(u64 *a)
 {
     if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 0;
     if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = 0;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 #define INI_PAGES     16u
@@ -657,12 +657,12 @@ static i64 ini_ucopy_utf8(u64 p, char *dst, usize cap)
             dst[pos] = 0;
             return (i64)pos;
         }
-        if (c >= 0xD800u && c <= 0xDBFFu) {
+        if (c >= HIGH_SURROGATE_START && c <= HIGH_SURROGATE_END) {
             u64 a2 = p + (i + 1) * 2ull;
             if ((((a2 + 1ull) & (PAGE_SIZE - 1)) < 2) && !uok(a2, 2, 0)) return -1;
             u32 c2 = *(const u16 *)a2;
-            if (c2 >= 0xDC00u && c2 <= 0xDFFFu) {
-                c = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+            if (c2 >= LOW_SURROGATE_START && c2 <= LOW_SURROGATE_END) {
+                c = 0x10000u + (((c - HIGH_SURROGATE_START) << 10) | (c2 - LOW_SURROGATE_START));
                 i++;
             }
         }
@@ -702,8 +702,8 @@ static u32 ini_utf8_to_u16(const char *src, usize len, u16 *out, u32 max_units, 
         if (cp > 0xFFFFu) {
             if (pos + 2u > max_units) { if (trunc_out) *trunc_out = 1; break; }
             cp -= 0x10000u;
-            out[pos++] = (u16)(0xD800u + (cp >> 10));
-            out[pos++] = (u16)(0xDC00u + (cp & 0x3FFu));
+            out[pos++] = (u16)(HIGH_SURROGATE_START + (cp >> 10));
+            out[pos++] = (u16)(LOW_SURROGATE_START + (cp & 0x3FFu));
         } else {
             if (pos + 1u > max_units) { if (trunc_out) *trunc_out = 1; break; }
             out[pos++] = (u16)cp;
@@ -767,10 +767,10 @@ static int ini_read_text(const char *full, char *buf, usize cap, usize *len_out,
         int ok = 1;
         for (usize i = 0; i < chars; i++) {
             u32 c = (u16)((u8)buf[2 + i * 2] | ((u16)(u8)buf[3 + i * 2] << 8));
-            if (c >= 0xD800u && c <= 0xDBFFu && i + 1 < chars) {
+            if (c >= HIGH_SURROGATE_START && c <= HIGH_SURROGATE_END && i + 1 < chars) {
                 u32 c2 = (u16)((u8)buf[2 + (i + 1) * 2] | ((u16)(u8)buf[3 + (i + 1) * 2] << 8));
-                if (c2 >= 0xDC00u && c2 <= 0xDFFFu) {
-                    c = 0x10000u + (((c - 0xD800u) << 10) | (c2 - 0xDC00u));
+                if (c2 >= LOW_SURROGATE_START && c2 <= LOW_SURROGATE_END) {
+                    c = 0x10000u + (((c - HIGH_SURROGATE_START) << 10) | (c2 - LOW_SURROGATE_START));
                     i++;
                 }
             }
@@ -1319,7 +1319,7 @@ u64 RasEnumConnectionsW(u64 *a)
 {
     if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 0;
     if (a[2] && uok(a[2], 4, 1)) *(u32 *)a[2] = 0;
-    return 0; /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 u64 stub_ras_err(u64 *a) { (void)a; return 600; } /* ERROR_INVALID_PORT_HANDLE */
@@ -1333,12 +1333,12 @@ u64 DWriteCreateFactory(u64 *a)
 u64 ConvertStringSecurityDescriptorToSecurityDescriptorW(u64 *a)
 {
     if (!a[2] || !uok(a[2], 8, 1)) return fail(ERROR_INVALID_PARAMETER);
-    u64 sd = heap_alloc(40, HEAP_ZERO_MEMORY);
+    u64 sd = heap_alloc(sizeof(WinSecurityDescriptor), HEAP_ZERO_MEMORY);
     if (!sd) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    *(u8 *)(sd + 0) = 1;        /* Revision = SECURITY_DESCRIPTOR_REVISION */
+    *(u8 *)(sd + 0) = SECURITY_DESCRIPTOR_REVISION;
     *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
     *(u64 *)a[2] = sd;
-    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = 40;
+    if (a[3] && uok(a[3], 4, 1)) *(u32 *)a[3] = (u32)sizeof(WinSecurityDescriptor);
     return 1;
 }
 
@@ -1348,13 +1348,13 @@ u64 BuildSecurityDescriptorW(u64 *a)
 {
     if (!a[7] || !a[8] || !uok(a[7], 4, 1) || !uok(a[8], 8, 1))
         return ERROR_INVALID_PARAMETER;
-    u64 sd = heap_alloc(40, HEAP_ZERO_MEMORY);
+    u64 sd = heap_alloc(sizeof(WinSecurityDescriptor), HEAP_ZERO_MEMORY);
     if (!sd) return ERROR_NOT_ENOUGH_MEMORY;
-    *(u8 *)(sd + 0) = 1;        /* Revision = SECURITY_DESCRIPTOR_REVISION */
+    *(u8 *)(sd + 0) = SECURITY_DESCRIPTOR_REVISION;
     *(u16 *)(sd + 2) = SE_SELF_RELATIVE | SE_DACL_PRESENT;
-    *(u32 *)a[7] = 40;
+    *(u32 *)a[7] = (u32)sizeof(WinSecurityDescriptor);
     *(u64 *)a[8] = sd;
-    return 0;                   /* ERROR_SUCCESS */
+    return ERROR_SUCCESS;
 }
 
 /* setupapi.dll: return an empty device info set cleanly (0 devices, ERROR_NO_MORE_ITEMS). */
@@ -1391,7 +1391,7 @@ u64 GetProfileType(u64 *a)
 u64 NetGetJoinInformation(u64 *a)
 {
     if (a[1] && uok(a[1], 8, 1)) *(u64 *)a[1] = 0;
-    if (a[2] && uok(a[2], 4, 1)) *(u32 *)a[2] = 1; /* NetSetupUnjoined */
+    if (a[2] && uok(a[2], 4, 1)) *(u32 *)a[2] = NetSetupUnjoined;
     return 0;
 }
 
@@ -1401,12 +1401,12 @@ u64 NetGetAadJoinInformation(u64 *a)
     return 0;
 }
 
-u64 PowerDeterminePlatformRoleEx(u64 *a) { (void)a; return 1; } /* PlatformRoleDesktop */
+u64 PowerDeterminePlatformRoleEx(u64 *a) { (void)a; return PlatformRoleDesktop; }
 
 u64 GetScaleFactorForMonitor(u64 *a)
 {
     if (!a[1] || !uok(a[1], 4, 1)) return E_INVALIDARG;
-    *(u32 *)a[1] = 100; /* DEVICE_SCALE_FACTOR = 100% */
+    *(u32 *)a[1] = SCALE_100_PERCENT; /* DEVICE_SCALE_FACTOR = 100% */
     return 0;
 }
 
@@ -1503,19 +1503,19 @@ u64 EnumDisplaySettingsW(u64 *a)
     u32 mode = (u32)a[1];
     const GpuDisplayOps *disp = gpudev_display();
     u32 hz = disp->hz();
-    if (mode != 0xFFFFFFFFu && mode != 0xFFFFFFFEu) {
+    if (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS) {
         u32 rates[16];
         int nr = disp->get_rates(rates, 16);
         if (nr <= 0 || mode >= (u32)nr) return 0;
         hz = rates[mode];
     }
-    if (!a[2] || !uok(a[2], 220, 1)) return 0;
+    if (!a[2] || !uok(a[2], sizeof(WinDevModeW), 1)) return 0;
     u8 *dm = (u8 *)a[2];
     u16 sz = *(u16 *)(dm + 68);
-    if (sz < 220) sz = 220;
-    memset(dm, 0, 220);
+    if (sz < (u16)sizeof(WinDevModeW)) sz = (u16)sizeof(WinDevModeW);
+    memset(dm, 0, sizeof(WinDevModeW));
     *(u16 *)(dm + 68) = sz;                     /* dmSize */
-    *(u32 *)(dm + 72) = 0x005C0000u;            /* DM_BITSPERPEL|DM_PELSWIDTH|DM_PELSHEIGHT|DM_DISPLAYFREQUENCY */
+    *(u32 *)(dm + 72) = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     *(u32 *)(dm + 168) = 32;                    /* dmBitsPerPel */
     *(u32 *)(dm + 172) = g_scr_w ? (u32)g_scr_w : (g_boot.fb_width ? g_boot.fb_width : 1360u);
     *(u32 *)(dm + 176) = g_scr_h ? (u32)g_scr_h : (g_boot.fb_height ? g_boot.fb_height : 768u);
@@ -1530,4 +1530,4 @@ u64 GetGuiResources(u64 *a)      { (void)a; return 16; }
 u64 GetClipboardSequenceNumber(u64 *a) { (void)a; return 1; }
 u64 stub_nt_notsup(u64 *a)       { (void)a; return STATUS_NOT_SUPPORTED; }
 u64 stub_nte_notsup(u64 *a)      { (void)a; return NTE_NOT_SUPPORTED; }
-u64 stub_esent_err(u64 *a)       { (void)a; return (u64)(i64)-1022; } /* JET_errDiskIO */
+u64 stub_esent_err(u64 *a)       { (void)a; return (u64)(i64)JET_errDiskIO; }

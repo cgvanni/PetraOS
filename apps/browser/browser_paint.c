@@ -543,7 +543,7 @@ static void draw_page(HDC dc)
             bg = g_light_page ? RGB(180, 210, 255) : RGB(60, 82, 130);
             has_bg = 1;
         } else if (i == active_hit) {
-            bg = RGB(249, 226, 175);
+            bg = C_YELLOW;
             has_bg = 1;
         } else if (g_find_open && g_find_nhits > 0) {
             for (int k = 0; k < g_find_nhits; k++) {

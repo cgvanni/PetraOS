@@ -26,6 +26,38 @@ BlockDev g_disk;
 #define REG_AQA  0x24               /* admin queue sizes                */
 #define REG_ASQ  0x28               /* admin submission queue (64 bit)  */
 #define REG_ACQ  0x30               /* admin completion queue (64 bit)  */
+#define NVME_REG_DBS 0x1000         /* doorbell base                    */
+
+/* Controller configuration / status bits */
+#define NVME_CC_ENABLE         (1u << 0)
+#define NVME_CC_IOSQES         (6u << 16)
+#define NVME_CC_IOCQES         (4u << 20)
+#define NVME_CSTS_RDY          (1u << 0)
+#define NVME_CSTS_CFS          (1u << 1)
+
+/* Queue creation flags */
+#define NVME_QUEUE_PHYS_CONTIG (1u << 0)
+#define NVME_CQ_IRQ_ENABLED    (1u << 1)
+
+/* Admin / I/O opcodes and Identify CNS values */
+#define nvme_admin_create_sq   0x01
+#define nvme_admin_create_cq   0x05
+#define nvme_admin_identify    0x06
+#define nvme_admin_abort_cmd   0x08
+#define nvme_cmd_write         0x01u
+#define nvme_cmd_read          0x02u
+#define NVME_ID_CNS_NS         0x00
+#define NVME_ID_CNS_CTRL       0x01
+
+/* Identify Controller / Namespace structure byte offsets */
+#define NVME_ID_CTRL_MN_OFF    24
+#define NVME_ID_CTRL_MDTS_OFF  77
+#define NVME_ID_NS_NLBAF_OFF   25
+#define NVME_ID_NS_FLBAS_OFF   26
+#define NVME_ID_NS_LBAF_OFF    128
+#define NVME_NS_FLBAS_LBA_MASK 0x0Fu
+
+#define PCI_CLASS_STORAGE_EXPRESS 0x010802
 
 #define NVME_MAX_CTRL  8
 #define NVME_MAX_DISKS 16
@@ -106,8 +138,8 @@ static int wait_ready(NvmeCtrl *c, u32 want, u64 timeout)
     for (;;) {
         u32 s = rd32(c, REG_CSTS);
         if (s == 0xFFFFFFFFu) return 0;         /* the device is gone */
-        if ((s & 1) == want) return 1;
-        if (want && (s & 2)) return 0;          /* controller fatal status */
+        if ((s & NVME_CSTS_RDY) == want) return 1;
+        if (want && (s & NVME_CSTS_CFS)) return 0; /* controller fatal status */
         if (g_ticks > end) return 0;
         sched_sleep(&c->adm, 1);
     }
@@ -120,7 +152,7 @@ static int wait_ready(NvmeCtrl *c, u32 want, u64 timeout)
 static void ctrl_fail(NvmeCtrl *c)
 {
     c->dead = 1;
-    wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
+    wr32(c, REG_CC, rd32(c, REG_CC) & ~NVME_CC_ENABLE);
     if (!wait_ready(c, 0, c->ready_timeout)) {
         pci_enable_mem(&c->pci);
         c->dma_unstopped = 1;
@@ -181,7 +213,7 @@ static int cq_wait_to(NvmeCtrl *c, Queue *q, u64 timeout)
             continue;
         }
         u32 csts = rd32(c, REG_CSTS);
-        if (csts == 0xFFFFFFFFu || (csts & 2u))
+        if (csts == 0xFFFFFFFFu || (csts & NVME_CSTS_CFS))
             return 0;
         if (g_ticks > end)
             return 0;
@@ -230,8 +262,8 @@ static void queue_init(NvmeCtrl *c, Queue *q, u8 *sq, u8 *cq, u16 qid, u16 size,
 {
     q->sq = (volatile u32 *)sq;
     q->cq = (volatile u32 *)cq;
-    q->sqdb = (volatile u32 *)(c->regs + 0x1000 + (2 * qid) * stride);
-    q->cqdb = (volatile u32 *)(c->regs + 0x1000 + (2 * qid + 1) * stride);
+    q->sqdb = (volatile u32 *)(c->regs + NVME_REG_DBS + (2 * qid) * stride);
+    q->cqdb = (volatile u32 *)(c->regs + NVME_REG_DBS + (2 * qid + 1) * stride);
     q->size = size;
     q->tail = q->head = 0;
     q->phase = 1;
@@ -258,7 +290,7 @@ static int nvme_reset_ctrl(NvmeCtrl *c)
         ctrl_fail(c);
         return 0;
     }
-    wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
+    wr32(c, REG_CC, rd32(c, REG_CC) & ~NVME_CC_ENABLE);
     if (!wait_ready(c, 0, c->ready_timeout)) {
         ctrl_fail(c);
         return 0;
@@ -270,15 +302,15 @@ static int nvme_reset_ctrl(NvmeCtrl *c)
     wr32(c, REG_AQA, ((u32)(c->qsize - 1) << 16) | (u32)(c->qsize - 1));
     wr64(c, REG_ASQ, (u64)c->adm.sq);
     wr64(c, REG_ACQ, (u64)c->adm.cq);
-    wr32(c, REG_CC, (6u << 16) | (4u << 20) | 1u);
+    wr32(c, REG_CC, NVME_CC_IOSQES | NVME_CC_IOCQES | NVME_CC_ENABLE);
     if (!wait_ready(c, 1, c->ready_timeout)) {
         ctrl_fail(c);
         return 0;
     }
 
-    u32 ien = c->vector >= 0 ? 2u : 0u;
-    if (admin_cmd_raw(c, 0x05, 0, (u64)c->io.cq, ((u32)(c->qsize - 1) << 16) | 1u, ien | 1u, ADMIN_TIMEOUT) != 1 ||
-        admin_cmd_raw(c, 0x01, 0, (u64)c->io.sq, ((u32)(c->qsize - 1) << 16) | 1u, (1u << 16) | 1u, ADMIN_TIMEOUT) != 1) {
+    u32 ien = c->vector >= 0 ? NVME_CQ_IRQ_ENABLED : 0u;
+    if (admin_cmd_raw(c, nvme_admin_create_cq, 0, (u64)c->io.cq, ((u32)(c->qsize - 1) << 16) | 1u, ien | NVME_QUEUE_PHYS_CONTIG, ADMIN_TIMEOUT) != 1 ||
+        admin_cmd_raw(c, nvme_admin_create_sq, 0, (u64)c->io.sq, ((u32)(c->qsize - 1) << 16) | 1u, (1u << 16) | NVME_QUEUE_PHYS_CONTIG, ADMIN_TIMEOUT) != 1) {
         ctrl_fail(c);
         return 0;
     }
@@ -296,14 +328,14 @@ static int nvme_recover_io(NvmeCtrl *c, int try_abort)
 {
     if (c->dead) return 0;
     u32 csts = rd32(c, REG_CSTS);
-    if (try_abort && c->io.busy && !c->adm.busy && (csts & 3u) == 1u) {
+    if (try_abort && c->io.busy && !c->adm.busy && (csts & (NVME_CSTS_RDY | NVME_CSTS_CFS)) == NVME_CSTS_RDY) {
         u32 stuck = c->io.busy;
         u32 nabort = 0;
         int adm_ok = 1;
         for (u32 cid = 0; cid < 32; cid++) {
             if (!((stuck >> cid) & 1u)) continue;
             /* Admin Abort (0x08): DW10 = (CID << 16) | SQID (1 = I/O SQ). */
-            int r = admin_cmd_raw(c, 0x08, 0, 0, (cid << 16) | 1u, 0, ABORT_TIMEOUT);
+            int r = admin_cmd_raw(c, nvme_admin_abort_cmd, 0, 0, (cid << 16) | 1u, 0, ABORT_TIMEOUT);
             if (r < 0) {
                 adm_ok = 0;
                 break;
@@ -315,7 +347,7 @@ static int nvme_recover_io(NvmeCtrl *c, int try_abort)
             while (c->io.busy) {
                 if (cq_take(&c->io)) continue;
                 u32 s = rd32(c, REG_CSTS);
-                if (s == 0xFFFFFFFFu || (s & 2u) || g_ticks > drain_end) break;
+                if (s == 0xFFFFFFFFu || (s & NVME_CSTS_CFS) || g_ticks > drain_end) break;
                 sched_sleep(&c->io, 1);
             }
             if (!c->io.busy) {
@@ -365,7 +397,7 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     if (timeout < 5 * HZ) timeout = 5 * HZ;
     u32 qn = (u32)(capreg & 0xFFFF) + 1;
     u16 qsize = (u16)(qn < QENTRIES ? qn : QENTRIES);
-    if (0x1000 + 4 * stride > maplen || !((capreg >> 37) & 1) || ((capreg >> 48) & 0xF) != 0 || qsize < 2)
+    if (NVME_REG_DBS + 4 * stride > maplen || !((capreg >> 37) & 1) || ((capreg >> 48) & 0xF) != 0 || qsize < 2)
         return 0;
     c->ready_timeout = timeout;
     c->stride = stride;
@@ -373,7 +405,7 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     c->nslots = qsize - 1u < NSLOTS ? qsize - 1u : NSLOTS;
 
     /* Reset controller before enabling PCI Bus Master or interrupts. */
-    wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
+    wr32(c, REG_CC, rd32(c, REG_CC) & ~NVME_CC_ENABLE);
     if (!wait_ready(c, 0, timeout)) return 0;
 
     pci_enable(d);
@@ -389,22 +421,22 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     wr32(c, REG_AQA, ((u32)(qsize - 1) << 16) | (u32)(qsize - 1));
     wr64(c, REG_ASQ, (u64)c->adm.sq);
     wr64(c, REG_ACQ, (u64)c->adm.cq);
-    wr32(c, REG_CC, (6u << 16) | (4u << 20) | 1u);
+    wr32(c, REG_CC, NVME_CC_IOSQES | NVME_CC_IOCQES | NVME_CC_ENABLE);
     if (!wait_ready(c, 1, timeout)) goto fail;
 
     /* Identify Controller (CNS = 1). */
     memset(g_ident, 0, PAGE_SIZE);
-    if (!admin_cmd(c, 0x06, 0, (u64)g_ident, 1, 0)) goto fail;
+    if (!admin_cmd(c, nvme_admin_identify, 0, (u64)g_ident, NVME_ID_CNS_CTRL, 0)) goto fail;
     int n = 40;
-    while (n > 0 && (g_ident[24 + n - 1] == ' ' || g_ident[24 + n - 1] == 0)) n--;
+    while (n > 0 && (g_ident[NVME_ID_CTRL_MN_OFF + n - 1] == ' ' || g_ident[NVME_ID_CTRL_MN_OFF + n - 1] == 0)) n--;
     for (int i = 0; i < n; i++) {
-        u8 ch = g_ident[24 + i];
+        u8 ch = g_ident[NVME_ID_CTRL_MN_OFF + i];
         c->model[i] = (char)(ch >= 32 && ch < 127 ? ch : '?');
     }
     c->model[n] = 0;
 
     /* MDTS: 2^mdts pages of CAP.MPSMIN (4 KB) per command, 0 = no limit. */
-    u32 mdts = g_ident[77];
+    u32 mdts = g_ident[NVME_ID_CTRL_MDTS_OFF];
     c->max_xfer = MAX_XFER;
     c->max_bounce = BOUNCE_PAGES * PAGE_SIZE;
     if (mdts && mdts < 20 && ((u64)PAGE_SIZE << mdts) < c->max_xfer) c->max_xfer = (u64)PAGE_SIZE << mdts;
@@ -415,9 +447,9 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     if (nn > 8) nn = 8;
 
     /* Create I/O completion and submission queues. */
-    u32 ien = c->vector >= 0 ? 2u : 0u;
-    if (!admin_cmd(c, 0x05, 0, (u64)c->io.cq, ((u32)(qsize - 1) << 16) | 1u, ien | 1u) ||
-        !admin_cmd(c, 0x01, 0, (u64)c->io.sq, ((u32)(qsize - 1) << 16) | 1u, (1u << 16) | 1u))
+    u32 ien = c->vector >= 0 ? NVME_CQ_IRQ_ENABLED : 0u;
+    if (!admin_cmd(c, nvme_admin_create_cq, 0, (u64)c->io.cq, ((u32)(qsize - 1) << 16) | 1u, ien | NVME_QUEUE_PHYS_CONTIG) ||
+        !admin_cmd(c, nvme_admin_create_sq, 0, (u64)c->io.sq, ((u32)(qsize - 1) << 16) | 1u, (1u << 16) | NVME_QUEUE_PHYS_CONTIG))
         goto fail;
 
     c->present = 1;
@@ -432,12 +464,12 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
     int found = 0;
     for (u32 nsid = 1; nsid <= nn && s_ndisks < NVME_MAX_DISKS; nsid++) {
         memset(g_ident, 0, PAGE_SIZE);
-        if (!admin_cmd(c, 0x06, nsid, (u64)g_ident, 0, 0))
+        if (!admin_cmd(c, nvme_admin_identify, nsid, (u64)g_ident, NVME_ID_CNS_NS, 0))
             continue;
         u64 nsze = *(u64 *)g_ident;
-        u32 flbas = g_ident[26], fmt = (flbas & 0xFu) | (g_ident[25] >= 16 ? ((flbas >> 5) & 3u) << 4 : 0u);
+        u32 flbas = g_ident[NVME_ID_NS_FLBAS_OFF], fmt = (flbas & NVME_NS_FLBAS_LBA_MASK) | (g_ident[NVME_ID_NS_NLBAF_OFF] >= 16 ? ((flbas >> 5) & 3u) << 4 : 0u);
         if (fmt > 63) continue;
-        u32 lbaf = *(u32 *)(g_ident + 128 + 4 * fmt);
+        u32 lbaf = *(u32 *)(g_ident + NVME_ID_NS_LBAF_OFF + 4 * fmt);
         u32 lbads = (lbaf >> 16) & 0xFFu;
         if (nsze == 0 || (lbads != 9 && lbads != 12) || (lbaf & 0xFFFFu) != 0)
             continue;
@@ -455,7 +487,7 @@ static int nvme_init_ctrl(const PciDev *d, int ctrl_idx)
 fail:
     /* The controller may still own the queue memory: leave it allocated
        unless the controller is disabled again. */
-    wr32(c, REG_CC, rd32(c, REG_CC) & ~1u);
+    wr32(c, REG_CC, rd32(c, REG_CC) & ~NVME_CC_ENABLE);
     if (wait_ready(c, 0, timeout)) {
         pages_free(c->qmem, 4 + NSLOTS + BOUNCE_PAGES);
         c->qmem = NULL;
@@ -475,8 +507,9 @@ int nvme_init_all(void)
         g_ident = (u8 *)pages_alloc(1, 1);
         if (!g_ident) return 0;
     }
-    for (int idx = 0; s_nctrls < NVME_MAX_CTRL && pci_find_class(0x01, 0x08, idx, &d); idx++) {
-        if (d.prog_if != 0x02) continue;        /* NVMe I/O controller */
+    for (int idx = 0; s_nctrls < NVME_MAX_CTRL &&
+         pci_find_class(PCI_CLASS_STORAGE_EXPRESS >> 16, (PCI_CLASS_STORAGE_EXPRESS >> 8) & 0xFF, idx, &d); idx++) {
+        if (d.prog_if != (PCI_CLASS_STORAGE_EXPRESS & 0xFF)) continue; /* NVMe I/O controller */
         if (nvme_init_ctrl(&d, s_nctrls))
             s_nctrls++;
     }
@@ -521,7 +554,7 @@ static int build_prp(NvmeCtrl *c, u32 slot, u8 *buf, u64 bytes, u64 *prp1, u64 *
 static void rw_cmd(u32 *cmd, int write, u32 nsid, u64 prp1, u64 prp2, u64 lba, u64 nb)
 {
     memset(cmd, 0, 64);
-    cmd[0] = write ? 0x01u : 0x02u;
+    cmd[0] = write ? nvme_cmd_write : nvme_cmd_read;
     cmd[1] = nsid;
     cmd[6] = (u32)prp1;
     cmd[7] = (u32)(prp1 >> 32);

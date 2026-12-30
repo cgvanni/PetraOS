@@ -25,6 +25,8 @@
 #include "vpx/vp8dx.h"
 #include "opus.h"
 #include "webm_io.h"
+#define UI_COLORS_ONLY
+#include "ui.h"
 
 /* ----------------------------------------------------- Kernel Capture ABI */
 
@@ -888,16 +890,16 @@ static RECT  g_btn[BTN_COUNT];
 static int   g_hover = -1;
 static int   g_w = 480, g_h = 188;
 
-static COLORREF c_bg      = RGB(0x1E, 0x1E, 0x2E);
-static COLORREF c_mantle  = RGB(0x18, 0x18, 0x25);
-static COLORREF c_surf0   = RGB(0x31, 0x32, 0x44);
-static COLORREF c_surf1   = RGB(0x45, 0x47, 0x5A);
-static COLORREF c_text    = RGB(0xCD, 0xD6, 0xF4);
-static COLORREF c_sub     = RGB(0xA6, 0xAD, 0xC8);
-static COLORREF c_red     = RGB(0xF3, 0x8B, 0xA8);
+static COLORREF c_bg      = C_BASE;
+static COLORREF c_mantle  = C_MANTLE;
+static COLORREF c_surf0   = C_SURFACE0;
+static COLORREF c_surf1   = C_SURFACE1;
+static COLORREF c_text    = C_TEXT;
+static COLORREF c_sub     = C_SUBTEXT;
+static COLORREF c_red     = C_RED;
 static COLORREF c_red_bg  = RGB(0x4A, 0x1D, 0x28);
-static COLORREF c_green   = RGB(0xA6, 0xE3, 0xA1);
-static COLORREF c_blue    = RGB(0x89, 0xB4, 0xFA);
+static COLORREF c_green   = C_GREEN;
+static COLORREF c_blue    = C_BLUE;
 
 static void fill_rrect(HDC dc, RECT r, int rad, COLORREF fill, COLORREF border) {
     HBRUSH br = CreateSolidBrush(fill);
@@ -990,7 +992,7 @@ static void paint_ui(HDC hdc) {
     snprintf(lbl_fps, sizeof lbl_fps, "FPS: %lu", g_rec.target_fps);
     snprintf(lbl_aud, sizeof lbl_aud, "Audio: %s", g_rec.want_audio ? "On" : "Off");
 
-    COLORREF dis_txt = RGB(0x6C, 0x70, 0x86);
+    COLORREF dis_txt = C_OVERLAY0;
     draw_btn(mem, BTN_RES,   lbl_res, (!rec && g_hover == BTN_RES)   ? c_surf1 : c_surf0, (!rec && g_hover == BTN_RES)   ? c_blue : c_surf1, rec ? dis_txt : c_text, false);
     draw_btn(mem, BTN_FPS,   lbl_fps, (!rec && g_hover == BTN_FPS)   ? c_surf1 : c_surf0, (!rec && g_hover == BTN_FPS)   ? c_blue : c_surf1, rec ? dis_txt : c_text, false);
     draw_btn(mem, BTN_AUDIO, lbl_aud, (!rec && g_hover == BTN_AUDIO) ? c_surf1 : c_surf0, (!rec && g_hover == BTN_AUDIO) ? c_blue : c_surf1, rec ? dis_txt : (g_rec.want_audio ? c_green : c_sub), false);

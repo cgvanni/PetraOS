@@ -324,10 +324,20 @@ int __cdecl ucrt_finitef(float x)
     return ((f2u(x) & 0x7F800000u) != 0x7F800000u) ? 1 : 0;
 }
 
-/* MSVC _FPCLASS_*:
- * SNAN=0x0001, QNAN=0x0002, NINF=0x0004, NN=0x0008, ND=0x0010,
- * NZ=0x0020, PZ=0x0040, PD=0x0080, PN=0x0100, PINF=0x0200
- */
+/* MSVC <float.h> _FPCLASS_* classification flags */
+#ifndef _FPCLASS_SNAN
+#define _FPCLASS_SNAN   0x0001
+#define _FPCLASS_QNAN   0x0002
+#define _FPCLASS_NINF   0x0004
+#define _FPCLASS_NN     0x0008
+#define _FPCLASS_ND     0x0010
+#define _FPCLASS_NZ     0x0020
+#define _FPCLASS_PZ     0x0040
+#define _FPCLASS_PD     0x0080
+#define _FPCLASS_PN     0x0100
+#define _FPCLASS_PINF   0x0200
+#endif
+
 int __cdecl ucrt_fpclass(double x)
 {
     uint64_t u = d2u(x);
@@ -336,15 +346,15 @@ int __cdecl ucrt_fpclass(double x)
     uint64_t frac = u & 0x000FFFFFFFFFFFFFULL;
     if (exp == 0x7FFULL) {
         if (frac == 0ULL)
-            return neg ? 0x0004 : 0x0200;
-        return (frac & 0x0008000000000000ULL) ? 0x0002 : 0x0001;
+            return neg ? _FPCLASS_NINF : _FPCLASS_PINF;
+        return (frac & 0x0008000000000000ULL) ? _FPCLASS_QNAN : _FPCLASS_SNAN;
     }
     if (exp == 0ULL) {
         if (frac == 0ULL)
-            return neg ? 0x0020 : 0x0040;
-        return neg ? 0x0010 : 0x0080;
+            return neg ? _FPCLASS_NZ : _FPCLASS_PZ;
+        return neg ? _FPCLASS_ND : _FPCLASS_PD;
     }
-    return neg ? 0x0008 : 0x0100;
+    return neg ? _FPCLASS_NN : _FPCLASS_PN;
 }
 
 /* ================================================================ FP Control & fenv */
@@ -386,6 +396,10 @@ int __cdecl ucrt_fpclass(double x)
 #define MX_PM   0x1000u
 #define MX_RC   0x6000u
 #define MX_FTZ  0x8000u
+
+#ifndef INITIAL_MXCSR
+#define INITIAL_MXCSR   0x1F80u
+#endif
 
 static unsigned int mxcsr_to_abstract_cw(unsigned int csr)
 {
@@ -472,7 +486,7 @@ unsigned int __cdecl ucrt_controlfp(unsigned int newcw, unsigned int mask)
     unsigned int cur = mxcsr_to_abstract_cw(csr);
     if (eff_mask != 0u) {
         unsigned int updated = (cur & ~eff_mask) | (newcw & eff_mask);
-        unsigned int new_csr = (csr & 0x3Fu) | abstract_cw_to_mxcsr_ctl(updated);
+        unsigned int new_csr = (csr & _MM_EXCEPT_MASK) | abstract_cw_to_mxcsr_ctl(updated);
         _mm_setcsr(new_csr);
         cur = mxcsr_to_abstract_cw(_mm_getcsr());
     }
@@ -500,13 +514,13 @@ unsigned int __cdecl ucrt_clearfp(void)
 {
     unsigned int csr = _mm_getcsr();
     unsigned int prev = mxcsr_to_abstract_stat(csr);
-    _mm_setcsr(csr & ~0x3Fu);
+    _mm_setcsr(csr & ~_MM_EXCEPT_MASK);
     return prev;
 }
 
 void __cdecl ucrt_fpreset(void)
 {
-    _mm_setcsr(0x1F80u);
+    _mm_setcsr(INITIAL_MXCSR);
 }
 
 int __cdecl ucrt_feclearexcept(int excepts)
@@ -599,7 +613,7 @@ int __cdecl ucrt_feholdexcept(void *envp)
     if (!envp) return -1;
     ucrt_fegetenv(envp);
     unsigned int csr = _mm_getcsr();
-    csr = (csr & ~0x3Fu) | (MX_IM | MX_DM | MX_ZM | MX_OM | MX_UM | MX_PM);
+    csr = (csr & ~_MM_EXCEPT_MASK) | (MX_IM | MX_DM | MX_ZM | MX_OM | MX_UM | MX_PM);
     _mm_setcsr(csr);
     return 0;
 }
@@ -795,17 +809,24 @@ float __cdecl ucrt_scalbnf(float x, int n)
     return r;
 }
 
+#ifndef FP_ILOGB0
+#define FP_ILOGB0       INT_MIN
+#endif
+#ifndef FP_ILOGBNAN
+#define FP_ILOGBNAN     INT_MAX
+#endif
+
 int __cdecl ucrt_ilogb(double x)
 {
     uint64_t u = d2u(x);
     uint64_t abs_u = u & 0x7FFFFFFFFFFFFFFFULL;
     if (abs_u == 0ULL) {
         set_math_errno(U_EDOM);
-        return (-2147483647 - 1); /* FP_ILOGB0 */
+        return FP_ILOGB0;
     }
     if (abs_u >= 0x7FF0000000000000ULL) {
         set_math_errno(U_EDOM);
-        return 2147483647; /* FP_ILOGBNAN / INT_MAX */
+        return FP_ILOGBNAN;
     }
     int e = (int)(abs_u >> 52) - 1023;
     if (e == -1023) {

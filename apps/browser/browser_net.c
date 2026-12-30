@@ -3,10 +3,13 @@
  */
 #define _CRT_SECURE_NO_WARNINGS
 #include "browser_net.h"
+#include <winhttp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+
+#define ZLIB_CM_DEFLATE 8
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -349,7 +352,7 @@ static int inflate_content(const char *enc, const uint8_t *src, size_t n,
 {
     if (bnet_str_icontains(enc, "gzip")) {
         /* RFC 1952 gzip header */
-        if (n < 18 || src[0] != 0x1F || src[1] != 0x8B || src[2] != 8) return 0;
+        if (n < 18 || src[0] != 0x1F || src[1] != 0x8B || src[2] != ZLIB_CM_DEFLATE) return 0;
         uint8_t flg = src[3];
         size_t pos = 10;
         if (flg & 0x04) {
@@ -365,7 +368,7 @@ static int inflate_content(const char *enc, const uint8_t *src, size_t n,
     }
     if (bnet_str_icontains(enc, "deflate")) {
         /* Try zlib wrapper first if valid header, else raw deflate */
-        if (n >= 6 && (src[0] & 0x0F) == 8 && (((unsigned)src[0] << 8) | src[1]) % 31 == 0) {
+        if (n >= 6 && (src[0] & 0x0F) == ZLIB_CM_DEFLATE && (((unsigned)src[0] << 8) | src[1]) % 31 == 0) {
             size_t pos = (src[1] & 0x20) ? 6 : 2;
             if (pos + 4 <= n && inf_raw(src + pos, n - pos - 4, out_p, out_len_p, max_out))
                 return 1;
@@ -451,11 +454,11 @@ int bnet_parse_url(const char *raw, BUrl *u, char *err, size_t err_cap)
     }
     if (bnet_str_iprefix(raw, "https://")) {
         u->is_https = 1;
-        u->port = 443;
+        u->port = INTERNET_DEFAULT_HTTPS_PORT;
         p = raw + 8;
     } else if (bnet_str_iprefix(raw, "http://")) {
         u->is_https = 0;
-        u->port = 80;
+        u->port = INTERNET_DEFAULT_HTTP_PORT;
         p = raw + 7;
     } else {
         if (err) snprintf(err, err_cap, "Unsupported URL scheme (use http:// or https://)");
@@ -528,7 +531,7 @@ int bnet_parse_url(const char *raw, BUrl *u, char *err, size_t err_cap)
 void bnet_format_url(const BUrl *u, char *out, size_t cap, int include_fragment)
 {
     const char *scheme = u->is_https ? "https" : "http";
-    unsigned short def_port = u->is_https ? 443 : 80;
+    unsigned short def_port = u->is_https ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
     char frag[260] = "";
     if (include_fragment && u->fragment[0]) snprintf(frag, sizeof frag, "#%s", u->fragment);
     if (u->port == def_port)
@@ -1372,7 +1375,7 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
         ns.opts = opts;
 
         char host_hdr[300];
-        unsigned short def_port = u.is_https ? 443 : 80;
+        unsigned short def_port = u.is_https ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT;
         if (u.port == def_port) scpy_n(host_hdr, u.host, sizeof host_hdr);
         else snprintf(host_hdr, sizeof host_hdr, "%s:%u", u.host, (unsigned)u.port);
 
@@ -1481,9 +1484,9 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
         }
         if (retry) { no_pool = 1; hop--; continue; }
         no_pool = 0;
-        if (status == 429 || (status == 503 && retry_after[0])) pause_set(&u, retry_after);
+        if (status == 429 || (status == HTTP_STATUS_SERVICE_UNAVAIL && retry_after[0])) pause_set(&u, retry_after);
 
-        if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && location[0]) {
+        if ((status == HTTP_STATUS_MOVED || status == HTTP_STATUS_REDIRECT || status == HTTP_STATUS_REDIRECT_METHOD || status == HTTP_STATUS_REDIRECT_KEEP_VERB || status == HTTP_STATUS_PERMANENT_REDIRECT) && location[0]) {
             free(hdrs);
             char *rbody = NULL;
             size_t rlen = 0;
@@ -1507,7 +1510,7 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
                 snprintf(with_f, sizeof with_f, "%s#%s", next_url, u.fragment);
                 scpy_n(next_url, with_f, sizeof next_url);
             }
-            if (status == 301 || status == 302 || status == 303) {
+            if (status == HTTP_STATUS_MOVED || status == HTTP_STATUS_REDIRECT || status == HTTP_STATUS_REDIRECT_METHOD) {
                 method = "GET"; post_body = NULL; post_len = 0;
             }
             scpy_n(cur, next_url, sizeof cur);
@@ -1516,7 +1519,7 @@ FetchResult *bnet_fetch(const char *start_url, const FetchOpts *opts)
 
         char *body = NULL;
         size_t blen = 0;
-        int no_body = (status == 204 || status == 205 || status == 304);
+        int no_body = (status == HTTP_STATUS_NO_CONTENT || status == HTTP_STATUS_RESET_CONTENT || status == HTTP_STATUS_NOT_MODIFIED);
         if (!no_body && !read_body(&ns, opts, chunked, content_len, max_body, &body, &blen)) keep = 0;
         if (no_body && ns.pos < ns.len) keep = 0;
         if (keep && !is_canceled(opts)) pool_put(conn);

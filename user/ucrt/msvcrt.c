@@ -98,8 +98,8 @@ int __cdecl msv_fprintf(UCRT_FILE *f, const char *fmt, ...);
 
 void __cdecl msv__amsg_exit(int rterrnum)
 {
-    msv_fprintf(__acrt_iob_func(2), "runtime error R%04d\n", rterrnum);
-    fflush(__acrt_iob_func(2));
+    msv_fprintf(__acrt_iob_func(STDERR_FILENO), "runtime error R%04d\n", rterrnum);
+    fflush(__acrt_iob_func(STDERR_FILENO));
     _exit(255);
 }
 

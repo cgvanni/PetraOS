@@ -1,6 +1,7 @@
 /* browser_dump.c -- browser --dump: prints a page without a window.
  */
 #include "browser_int.h"
+#include <winhttp.h>
 
 int           g_dump_js = 0;
 
@@ -323,7 +324,7 @@ int run_cert_selftest(int argc, const char **argv)
     if (argc >= 7) {
         memset(&fo, 0, sizeof fo);
         FetchResult *rmh = bnet_fetch(argv[6], &fo);
-        if (!rmh || !rmh->ok || rmh->http_status != 200)
+        if (!rmh || !rmh->ok || rmh->http_status != HTTP_STATUS_OK)
             failed += ct_fail("meta-hash-ok", "harmless meta refresh to # broke page load");
         else
             out_fmt("PASS meta-hash-ok: harmless meta refresh to # ignored cleanly\n");
@@ -381,7 +382,7 @@ int run_cert_selftest(int argc, const char **argv)
         fo.ca_path = g_ca_path[0] ? g_ca_path : NULL;
         fo.insecure_origin = out_o;
         FetchResult *ra_ok = bnet_fetch(out_u, &fo);
-        if (!ra_ok || !ra_ok->ok || ra_ok->http_status != 200) {
+        if (!ra_ok || !ra_ok->ok || ra_ok->http_status != HTTP_STATUS_OK) {
             failed += ct_fail("warn-click-site-a", "allowed click did not load site A");
         } else {
             out_fmt("PASS warn-click-site-a: warning click loaded %s (HTTP %d)\n", out_o, ra_ok->http_status);

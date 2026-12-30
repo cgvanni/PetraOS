@@ -277,10 +277,10 @@ int file32_dup_map(u64 h, u32 access, u32 opts, u64 *out_h)
         new_write = m->write;
         new_exec = m->exec;
     } else {
-        int want_write = (access & (0x02u | GENERIC_WRITE | GENERIC_ALL)) != 0;
-        int want_exec  = (access & (0x20u | GENERIC_EXECUTE)) != 0;
+        int want_write = (access & (FILE_MAP_WRITE | GENERIC_WRITE | GENERIC_ALL)) != 0;
+        int want_exec  = (access & (FILE_MAP_EXECUTE | GENERIC_EXECUTE)) != 0;
         if ((want_write && !m->write) || (want_exec && !m->exec)) {
-            if (opts & 1u) file32_close(h);
+            if (opts & DUPLICATE_CLOSE_SOURCE) file32_close(h);
             fail(ERROR_ACCESS_DENIED);
             return -1;
         }
@@ -291,7 +291,7 @@ int file32_dup_map(u64 h, u32 access, u32 opts, u64 *out_h)
     for (int i = 0; i < MAX_MAP; i++)
         if (!s->maps[i].used) { ni = i; break; }
     if (ni < 0) {
-        if ((opts & 1u) && m->used == 1) {
+        if ((opts & DUPLICATE_CLOSE_SOURCE) && m->used == 1) {
             m->write = new_write;
             m->exec = new_exec;
             *out_h = h;
@@ -308,7 +308,7 @@ int file32_dup_map(u64 h, u32 access, u32 opts, u64 *out_h)
     s->maps[ni].exec = new_exec;
     if (m->file >= 0) s->files[m->file].refs++;
     if (m->shm >= 0 && m->shm < MAX_SHMS && s_shms[m->shm].used) s_shms[m->shm].refs++;
-    if (opts & 1u) file32_close(h);
+    if (opts & DUPLICATE_CLOSE_SOURCE) file32_close(h);
     *out_h = H_MAP0 + 4ull * (u64)ni;
     return 1;
 }
@@ -329,11 +329,11 @@ static u64 create_mapping(u64 *a)
     u32 prot = (u32)a[2] & 0xFF;
     OFile *f = NULL;
     int i;
-    int is_write = (prot == 0x04 || prot == 0x40);
-    int is_exec  = (prot == 0x20 || prot == 0x40 || prot == 0x80);
+    int is_write = (prot == PAGE_READWRITE || prot == PAGE_EXECUTE_READWRITE);
+    int is_exec  = (prot == PAGE_EXECUTE_READ || prot == PAGE_EXECUTE_READWRITE || prot == PAGE_EXECUTE_WRITECOPY);
     u8 inh = sa_inheritable(a[1]);
-    if (prot != 0x02 && prot != 0x04 && prot != 0x08 &&
-        prot != 0x20 && prot != 0x40 && prot != 0x80)
+    if (prot != PAGE_READONLY && prot != PAGE_READWRITE && prot != PAGE_WRITECOPY &&
+        prot != PAGE_EXECUTE_READ && prot != PAGE_EXECUTE_READWRITE && prot != PAGE_EXECUTE_WRITECOPY)
         return fail(ERROR_INVALID_PARAMETER);
     if (!s) return fail(ERROR_NOT_ENOUGH_MEMORY);
     for (i = 0; i < MAX_MAP && s->maps[i].used; i++) { }
@@ -389,7 +389,9 @@ u64 _PetraQuerySection(u64 *a)
         if (a[1] && w32_uok(a[1], 8, 1)) *(u64 *)a[1] = s->maps[mi].size;
         if (a[2] && w32_uok(a[2], 4, 1)) *(u32 *)a[2] = SEC_COMMIT;
         if (a[3] && w32_uok(a[3], 4, 1)) {
-            u32 acc = s->maps[mi].write ? 0x000F0017u : 0x00020005u; /* SECTION_MAP_READ (+WRITE/EXTEND) */
+            u32 acc = s->maps[mi].write
+                ? (STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_WRITE | SECTION_MAP_READ | SECTION_EXTEND_SIZE)
+                : (STANDARD_RIGHTS_READ | SECTION_QUERY | SECTION_MAP_READ);
             if (s->maps[mi].exec) acc |= SECTION_MAP_EXECUTE;
             *(u32 *)a[3] = acc;
         }
@@ -397,7 +399,7 @@ u64 _PetraQuerySection(u64 *a)
     }
     OFile *f = file_of(a[0]);
     if (f && a[3] && w32_uok(a[3], 4, 1)) {
-        *(u32 *)a[3] = f->write ? 0x0012019Fu : 0x00120089u; /* FILE_GENERIC_READ (| FILE_GENERIC_WRITE) */
+        *(u32 *)a[3] = f->write ? (FILE_GENERIC_READ | FILE_GENERIC_WRITE) : FILE_GENERIC_READ;
     }
     if (!f && a[0] >= H_PIPE0 && !(a[0] & 3)) {
         u64 pi = (a[0] - H_PIPE0) / 4;
@@ -405,7 +407,8 @@ u64 _PetraQuerySection(u64 *a)
             const PipeEnd *pe = &s->pipes[pi];
             if (a[2] && w32_uok(a[2], 4, 1)) *(u32 *)a[2] = pe->overlapped ? 1u : 2u;
             if (a[3] && w32_uok(a[3], 4, 1)) {
-                u32 acc = (pe->wr_kpipe >= 0) ? 0x0012019Fu : (pe->is_write ? 0x00120116u : 0x00120089u);
+                u32 acc = (pe->wr_kpipe >= 0) ? (FILE_GENERIC_READ | FILE_GENERIC_WRITE)
+                        : (pe->is_write ? FILE_GENERIC_WRITE : FILE_GENERIC_READ);
                 *(u32 *)a[3] = acc;
             }
         }
@@ -545,13 +548,13 @@ static u64 map_view_impl(u64 *a, u64 req_base)
     m = s->maps[mi];                            /* a copy: the handle may be closed while we read */
     if (off & 0xFFFF) return fail(ERROR_MAPPED_ALIGNMENT);
     if (off >= m.size || len > m.size - off) return fail(ERROR_INVALID_PARAMETER);
-    if ((access & 0x02u) && !m.write) return fail(ERROR_ACCESS_DENIED);
-    if ((access & 0x20u) && !m.exec) return fail(ERROR_ACCESS_DENIED);
+    if ((access & FILE_MAP_WRITE) && !m.write) return fail(ERROR_ACCESS_DENIED);
+    if ((access & FILE_MAP_EXECUTE) && !m.exec) return fail(ERROR_ACCESS_DENIED);
     if (!len) len = m.size - off;
     u64 npages = (len + PAGE_SIZE - 1) / PAGE_SIZE;
-    u64 pte_fl = ((access & 0x03u) ? PTE_W : 0) | ((access & 0x20u) ? 0 : PTE_NX);
-    int is_cow = ((access & 0x03u) == 0x01u);     /* FILE_MAP_COPY only (not FILE_MAP_ALL_ACCESS) */
-    int lazy = m.file >= 0 && !(access & 0x02u);  /* FILE_MAP_READ or FILE_MAP_COPY */
+    u64 pte_fl = ((access & (FILE_MAP_COPY | FILE_MAP_WRITE)) ? PTE_W : 0) | ((access & FILE_MAP_EXECUTE) ? 0 : PTE_NX);
+    int is_cow = ((access & (FILE_MAP_COPY | FILE_MAP_WRITE)) == FILE_MAP_COPY); /* FILE_MAP_COPY only (not FILE_MAP_ALL_ACCESS) */
+    int lazy = m.file >= 0 && !(access & FILE_MAP_WRITE);  /* FILE_MAP_READ or FILE_MAP_COPY */
     int use_shm = (m.file < 0 && m.shm >= 0 && m.shm < MAX_SHMS && s_shms[m.shm].used &&
                    off + npages * PAGE_SIZE <= s_shms[m.shm].npages * PAGE_SIZE);
     if (req_base) {
@@ -628,9 +631,9 @@ static u64 map_view_impl(u64 *a, u64 req_base)
         }
         va = req_base;
     } else {
-        u32 rprot = (access & 0x02u) ? ((access & 0x20u) ? 0x40u : 0x04u)
-                  : is_cow           ? ((access & 0x20u) ? 0x80u : 0x08u)
-                  :                    ((access & 0x20u) ? 0x20u : 0x02u);
+        u32 rprot = (access & FILE_MAP_WRITE) ? ((access & FILE_MAP_EXECUTE) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE)
+                  : is_cow                    ? ((access & FILE_MAP_EXECUTE) ? PAGE_EXECUTE_WRITECOPY : PAGE_WRITECOPY)
+                  :                             ((access & FILE_MAP_EXECUTE) ? PAGE_EXECUTE_READ : PAGE_READONLY);
         if (use_shm) {
             va = w32_vreserve(len, rprot);
             if (!va) { err = ERROR_NOT_ENOUGH_MEMORY; goto fail_map; }
@@ -703,7 +706,7 @@ u64 file32_map_dib_section(u64 hSection, u32 offset, u64 bytes, u64 *out_view_ba
     if (base_off >= s->maps[mi].size || map_len > s->maps[mi].size - base_off)
         return 0;
     u8 is_wr = s->maps[mi].write;
-    u64 ma[5] = { hSection, is_wr ? 0x06u : 0x04u, base_off >> 32, (u32)base_off, map_len };
+    u64 ma[5] = { hSection, is_wr ? (FILE_MAP_WRITE | FILE_MAP_READ) : FILE_MAP_READ, base_off >> 32, (u32)base_off, map_len };
     u64 vbase = map_view_impl(ma, 0);
     if (!vbase) return 0;
     if (out_view_base) *out_view_base = vbase;

@@ -80,25 +80,25 @@ void ucrt_stdio_init(void)
         }
 
         /* Slot 0: stdin */
-        ensure_slot_lock(&g_ucrt_ext[0]);
-        g_ucrt_iob[0]._file = 0;
-        g_ucrt_iob[0]._flag = U_IOREAD;
-        g_ucrt_ext[0].in_use = 1;
-        g_ucrt_ext[0].buf_mode = U_IOFBF;
+        ensure_slot_lock(&g_ucrt_ext[STDIN_FILENO]);
+        g_ucrt_iob[STDIN_FILENO]._file = STDIN_FILENO;
+        g_ucrt_iob[STDIN_FILENO]._flag = U_IOREAD;
+        g_ucrt_ext[STDIN_FILENO].in_use = 1;
+        g_ucrt_ext[STDIN_FILENO].buf_mode = U_IOFBF;
 
         /* Slot 1: stdout */
-        ensure_slot_lock(&g_ucrt_ext[1]);
-        g_ucrt_iob[1]._file = 1;
-        g_ucrt_iob[1]._flag = U_IOWRT;
-        g_ucrt_ext[1].in_use = 1;
-        g_ucrt_ext[1].buf_mode = ucrt_isatty(1) ? U_IOLBF : U_IOFBF;
+        ensure_slot_lock(&g_ucrt_ext[STDOUT_FILENO]);
+        g_ucrt_iob[STDOUT_FILENO]._file = STDOUT_FILENO;
+        g_ucrt_iob[STDOUT_FILENO]._flag = U_IOWRT;
+        g_ucrt_ext[STDOUT_FILENO].in_use = 1;
+        g_ucrt_ext[STDOUT_FILENO].buf_mode = ucrt_isatty(STDOUT_FILENO) ? U_IOLBF : U_IOFBF;
 
         /* Slot 2: stderr (unbuffered) */
-        ensure_slot_lock(&g_ucrt_ext[2]);
-        g_ucrt_iob[2]._file = 2;
-        g_ucrt_iob[2]._flag = U_IOWRT | U_IONBF_F;
-        g_ucrt_ext[2].in_use = 1;
-        g_ucrt_ext[2].buf_mode = U_IONBF;
+        ensure_slot_lock(&g_ucrt_ext[STDERR_FILENO]);
+        g_ucrt_iob[STDERR_FILENO]._file = STDERR_FILENO;
+        g_ucrt_iob[STDERR_FILENO]._flag = U_IOWRT | U_IONBF_F;
+        g_ucrt_ext[STDERR_FILENO].in_use = 1;
+        g_ucrt_ext[STDERR_FILENO].buf_mode = U_IONBF;
 
         InterlockedExchange(&g_stdio_inited, 1);
     }
@@ -153,7 +153,7 @@ int __cdecl ucrt_fileno(UCRT_FILE *f)
 
 int __cdecl ucrt_setmaxstdio(int newmax)
 {
-    if (newmax < 20 || newmax > UCRT_MAX_FILES) {
+    if (newmax < _IOB_ENTRIES || newmax > UCRT_MAX_FILES) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
@@ -1405,8 +1405,8 @@ int __cdecl ucrt_fseeki64(UCRT_FILE *f, int64_t offset, int origin)
 long __cdecl ucrt_ftell_nolock(UCRT_FILE *f)
 {
     int64_t pos = ftelli64_nolock(f);
-    if (pos < 0 || pos > 0x7FFFFFFFLL) {
-        if (pos > 0x7FFFFFFFLL) *ucrt_errno_ptr() = U_ERANGE;
+    if (pos < 0 || pos > LONG_MAX) {
+        if (pos > LONG_MAX) *ucrt_errno_ptr() = U_ERANGE;
         return -1L;
     }
     return (long)pos;
@@ -1922,7 +1922,7 @@ int __cdecl ucrt_setvbuf(UCRT_FILE *f, char *buf, int mode, size_t size)
     if (mode != U_IONBF) {
         if (buf == NULL && size == 0)
             size = UCRT_BUFSIZ;
-        if (size < 2 || size > 0x7FFFFFFFu) {
+        if (size < 2 || size > INT_MAX) {
             *ucrt_errno_ptr() = U_EINVAL;
             return -1;
         }
@@ -2303,7 +2303,7 @@ void __cdecl ucrt_perror(const char *msg)
 {
     int err = *ucrt_errno_ptr();
     const char *estr = ucrt_strerror(err);
-    UCRT_FILE *se = ucrt_iob_func(2);
+    UCRT_FILE *se = ucrt_iob_func(STDERR_FILENO);
     if (!estr) estr = "Unknown error";
 
     ucrt_lock_file(se);
@@ -2320,7 +2320,7 @@ void __cdecl ucrt_wperror(const wchar_t *msg)
 {
     int err = *ucrt_errno_ptr();
     const char *estr = ucrt_strerror(err);
-    UCRT_FILE *se = ucrt_iob_func(2);
+    UCRT_FILE *se = ucrt_iob_func(STDERR_FILENO);
     if (!estr) estr = "Unknown error";
 
     ucrt_lock_file(se);
@@ -3097,7 +3097,7 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 if (w < 0) {
                     flags |= PF_FLAG_LEFT;
                     flags &= ~PF_FLAG_ZERO;
-                    width = (w == (-2147483647 - 1)) ? 2147483647 : -w;
+                    width = (w == INT_MIN) ? INT_MAX : -w;
                 } else {
                     width = w;
                 }

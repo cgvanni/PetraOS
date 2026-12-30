@@ -795,11 +795,11 @@ static int run_selftest()
                 PetraGpuDispatchAbi batch[8] = {};
                 for (int i = 0; i < 8; i++) {
                     batch[i].shader_va = va;
-                    batch[i].rsrc1 = (1u << 29) | (1u << 30) | (1u << 31);
+                    batch[i].rsrc1 = COMPUTE_PGM_RSRC1__WGP_MODE_MASK | COMPUTE_PGM_RSRC1__MEM_ORDERED_MASK | COMPUTE_PGM_RSRC1__FWD_PROGRESS_MASK;
                     batch[i].rsrc2 = 0u;
                     batch[i].local_x = 32u; batch[i].local_y = 1u; batch[i].local_z = 1u;
                     batch[i].grid_x = 1u; batch[i].grid_y = 1u; batch[i].grid_z = 1u;
-                    batch[i].num_user_sgprs = (i > 0 ? 0x80000000u : 0u);
+                    batch[i].num_user_sgprs = (i > 0 ? PETRAGPU_DISPATCH_BARRIER : 0u);
                 }
                 if (!shader_ready || !fn_batch(ctx, batch, 8u, &fence) || !fence || !fn_wait(ctx, fence)) {
                     printf("petrallm --selftest: FAIL PetraGpuSubmitBatch\n");

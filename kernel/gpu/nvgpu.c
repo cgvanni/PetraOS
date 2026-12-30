@@ -128,12 +128,13 @@ static u64 nv_read_vram_size(void)
     u32 reg = nv_rd32(NV_PFB_PRI_MMU_LOCAL_MEM_RANGE);
     if (reg == 0 || reg == 0xFFFFFFFFu)
         return 0;
-    u32 scale = reg & 0xFu;
-    u32 mag   = (reg >> 4) & 0x3Fu;
+    u32 scale = reg & NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_SCALE_MASK;
+    u32 mag   = (reg >> NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_MAG_SHIFT) &
+                NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_LOWER_MAG_MASK;
     if (scale > 16u || mag == 0)
         return 0;
     u64 size = (u64)mag << (scale + 20u);
-    if (reg & (1u << 30))
+    if (reg & NV_PFB_PRI_MMU_LOCAL_MEMORY_RANGE_ECC_MODE)
         size = (size / 16ull) * 15ull;
     return size;
 }
@@ -145,12 +146,12 @@ int nvgpu_probe(NvGpuInfo *out)
         memset(&g_nv_info, 0, sizeof g_nv_info);
         PciDev d;
         for (int idx = 0; pci_find_vendor(PCI_VENDOR_NVIDIA, idx, &d); idx++) {
-            if (d.class_code != 0x03) continue; /* Display controller */
+            if (d.class_code != PCI_BASE_CLASS_DISPLAY) continue;
             s_nv_pci = d;
             g_nv_info.present      = 1;
             g_nv_info.vendor       = d.vendor;
             g_nv_info.device       = d.device;
-            g_nv_info.rev          = pci_read8(&d, 0x08);
+            g_nv_info.rev          = pci_read8(&d, PCI_REVISION_ID);
             g_nv_info.bus          = d.bus;
             g_nv_info.dev          = d.dev;
             g_nv_info.func         = d.fn;
@@ -302,18 +303,18 @@ int nv_fw_parse_bin(const u8 *data, u64 size, NvFwBinHdr *out)
 int nv_fw_find_elf64_section(const u8 *elf, u64 elf_size, const char *sec_name,
                              const u8 **out_ptr, u64 *out_size)
 {
-    if (!elf || !sec_name || elf_size < 64)
+    if (!elf || !sec_name || elf_size < ELF64_EHDR_SIZE)
         return 0;
-    if (elf[0] != 0x7Fu || elf[1] != 'E' || elf[2] != 'L' || elf[3] != 'F')
+    if (elf[0] != ELFMAG0 || elf[1] != 'E' || elf[2] != 'L' || elf[3] != 'F')
         return 0;
-    if (elf[4] != 2u || elf[5] != 1u) /* ELFCLASS64, ELFDATA2LSB */
+    if (elf[EI_CLASS] != ELFCLASS64 || elf[EI_DATA] != ELFDATA2LSB)
         return 0;
 
     u64 e_shoff     = *(const u64 *)(elf + 40);
     u16 e_shentsize = *(const u16 *)(elf + 58);
     u16 e_shnum     = *(const u16 *)(elf + 60);
     u16 e_shstrndx  = *(const u16 *)(elf + 62);
-    if (e_shentsize < 64u || e_shnum == 0 || e_shstrndx >= e_shnum)
+    if (e_shentsize < ELF64_SHDR_SIZE || e_shnum == 0 || e_shstrndx >= e_shnum)
         return 0;
     if (e_shoff > elf_size || (u64)e_shnum * (u64)e_shentsize > elf_size - e_shoff)
         return 0;
@@ -372,7 +373,7 @@ static u32 nv_vbios_read_chain(u32 mmio_base, u32 mmio_limit, u8 *buf, u32 cap, 
     u32 off = 0, total = 0;
     if (has_e0) *has_e0 = 0;
 
-    while (off + 512u <= max_len) {
+    while (off + PCI_ROM_IMAGE_BLOCK_SIZE <= max_len) {
         u16 sig = nv_mmio_rd16(mmio_base, off);
         if (sig != 0xAA55u && sig != 0xBB77u && sig != 0x4E56u && sig != 0x564Eu) {
             if (off > 0)
@@ -380,8 +381,8 @@ static u32 nv_vbios_read_chain(u32 mmio_base, u32 mmio_limit, u8 *buf, u32 cap, 
                         off, sig, nv_rd32(mmio_base + off));
             break;
         }
-        u32 pcir_off = nv_mmio_rd16(mmio_base, off + 0x18u);
-        if (!pcir_off || off + pcir_off + 24u > max_len)
+        u32 pcir_off = nv_mmio_rd16(mmio_base, off + OFFSETOF_PCI_EXP_ROM_PCI_DATA_STRUCT_PTR);
+        if (!pcir_off || off + pcir_off + PCI_DATA_STRUCT_SIZE > max_len)
             break;
         u32 pcir_sig = nv_mmio_rd32_unaligned(mmio_base, off + pcir_off);
         /* Linux bios/pcir.c: accept PCIR, RGIS, and NPDS (NVIDIA 0xE0 FWSEC image). */
@@ -391,37 +392,39 @@ static u32 nv_vbios_read_chain(u32 mmio_base, u32 mmio_limit, u8 *buf, u32 cap, 
             break;
         }
 
-        u32 img_len  = (u32)nv_mmio_rd16(mmio_base, off + pcir_off + 0x10u) * 512u;
-        u16 ty_ind   = nv_mmio_rd16(mmio_base, off + pcir_off + 0x14u);
+        u32 img_len  = (u32)nv_mmio_rd16(mmio_base, off + pcir_off + OFFSETOF_PCI_DATA_STRUCT_IMAGE_LEN) *
+                       PCI_ROM_IMAGE_BLOCK_SIZE;
+        u16 ty_ind   = nv_mmio_rd16(mmio_base, off + pcir_off + OFFSETOF_PCI_DATA_STRUCT_CODE_TYPE);
         u8  img_type = (u8)(ty_ind & 0xFFu);
         u8  ind      = (u8)(ty_ind >> 8);
-        u32 pcir_len = nv_mmio_rd16(mmio_base, off + pcir_off + 0x0Au);
+        u32 pcir_len = nv_mmio_rd16(mmio_base, off + pcir_off + OFFSETOF_PCI_DATA_STRUCT_LEN);
         if (img_type == 0xE0u && has_e0) *has_e0 = 1;
 
         /* Linux bios/npde.c & bios/image.c: NPDE ("NPDE" = 0x4544504E) overrides size (+0x08)
            and last-image flag (+0x0A bit 7) for all non-0x70 images. */
         if (img_type != 0x70u) {
-            u32 npde_off = (pcir_off + (pcir_len ? pcir_len : 0x18u) + 0xFu) & ~0xFu;
+            u32 npde_off = (pcir_off + (pcir_len ? pcir_len : PCI_DATA_STRUCT_SIZE) + 0xFu) & ~0xFu;
             if (off + npde_off + 16u <= max_len &&
                 nv_mmio_rd32_unaligned(mmio_base, off + npde_off) == 0x4544504Eu) {
-                u32 npde_len = (u32)nv_mmio_rd16(mmio_base, off + npde_off + 0x08u) * 512u;
-                u8  npde_ind = (u8)(nv_mmio_rd16(mmio_base, off + npde_off + 0x0Au) & 0xFFu);
+                u32 npde_len = (u32)nv_mmio_rd16(mmio_base, off + npde_off + OFFSETOF_PCI_DATA_EXT_STRUCT_SUBIMAGE_LEN) *
+                               PCI_ROM_IMAGE_BLOCK_SIZE;
+                u8  npde_ind = (u8)(nv_mmio_rd16(mmio_base, off + npde_off + OFFSETOF_PCI_DATA_EXT_STRUCT_LAST_IMAGE) & 0xFFu);
                 if (npde_len) img_len = npde_len;
                 ind = npde_ind;
             }
         } else {
-            ind = 0x80u;
+            ind = PCI_LAST_IMAGE;
         }
 
         if (!img_len || (img_len & 3u) || off + img_len > max_len)
             break;
         kprintf("nvgpu: vbios img @ 0x%x sig=0x%04x type=0x%02x len=0x%x last=%u\n",
-                off, sig, img_type, img_len, (ind & 0x80u) ? 1u : 0u);
+                off, sig, img_type, img_len, (ind & PCI_LAST_IMAGE) ? 1u : 0u);
         for (u32 i = 0; i < img_len; i += 4u)
             *(u32 *)(buf + off + i) = nv_rd32(mmio_base + off + i);
         off += img_len;
         total = off;
-        if (ind & 0x80u)
+        if (ind & PCI_LAST_IMAGE)
             break;
     }
     return total;
@@ -505,7 +508,7 @@ int nvgpu_init(void)
         kprintf("nvgpu: BAR0 read returned 0xFFFFFFFF (device unreachable)\n");
         return 0;
     }
-    g_nv_info.chipset   = (boot42 >> 20) & 0x1FFu;
+    g_nv_info.chipset   = (boot42 >> NV_PMC_BOOT_42_CHIP_ID_SHIFT) & NV_PMC_BOOT_42_CHIP_ID_MASK;
     if (g_nv_info.chipset != 0x172u) {
         kprintf("nvgpu: chipset 0x%X not supported by GA102 535.113.01 firmware\n", g_nv_info.chipset);
         return 0;
@@ -582,7 +585,8 @@ int nvgpu_init(void)
         (void)nv_rd32(NV_PMC_BOOT_0);
         kprintf("nvgpu: BAR1 VRAM probe @ +64MB: %s (got=0x%08x BAR1_BLOCK=0x%08x fault=0x%08x)\n",
                 (got == 0x5A3CC3A5u) ? "PASS" : "FAIL",
-                got, nv_rd32(0x00B80F40u), nv_rd32(0x00B83094u));
+                got, nv_rd32(NV_VIRTUAL_FUNCTION_PRIV_BAR1_BLOCK),
+                nv_rd32(NV_VIRTUAL_FUNCTION_PRIV_MMU_FAULT_STATUS));
     }
     return 1;
 }

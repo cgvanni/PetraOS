@@ -89,12 +89,29 @@ static int s_dmap_ready;                /* 1 once DMAP_BASE + 0..4GB is mapped (
    IRETQ (enter_user) raise #GP. */
 #define SFMASK_BITS ((1ull << 8) | (1ull << 9) | (1ull << 10) | (1ull << 14) | (1ull << 18))
 
-#define PIC1_CMD  0x20
-#define PIC1_DATA 0x21
-#define PIC2_CMD  0xA0
-#define PIC2_DATA 0xA1
-#define PIC_EOI   0x20
-#define PIT_DIV   ((1193182 + HZ / 2) / HZ)
+#define PIC1_CMD            0x20
+#define PIC1_DATA           0x21
+#define PIC2_CMD            0xA0
+#define PIC2_DATA           0xA1
+#define PIC_EOI             0x20
+#define PIT_TICK_RATE       1193182
+#define PIT_CH0             0x40
+#define PIT_CH2             0x42
+#define PIT_MODE            0x43
+#define PIT_DIV             ((PIT_TICK_RATE + HZ / 2) / HZ)
+#define ACPI_PM_MASK        0x00FFFFFFu
+#define PMTMR_TICKS_PER_SEC 3579545
+#define RTC_SECONDS         0
+#define RTC_MINUTES         2
+#define RTC_HOURS           4
+#define RTC_DAY_OF_MONTH    7
+#define RTC_MONTH           8
+#define RTC_YEAR            9
+#define RTC_REG_A           0x0A
+#define RTC_REG_B           0x0B
+#define RTC_UIP             0x80
+#define RTC_24H             0x02
+#define RTC_DM_BINARY       0x04
 
 /* Vectors: 0..31 exceptions, 0x20..0x2F the PICs' IRQs (boot CPU), 48..79
    device MSIs (irq_alloc, boot CPU), then the local APIC's own: */
@@ -459,8 +476,8 @@ void cpu_kexec_quiesce(void)
         lapic_wr(LAPIC_TIMER, 0x10000u);                /* mask LAPIC timer */
         lapic_wr(LAPIC_TICR, 0);
     }
-    __outbyte(0x21, 0xFF);                              /* mask legacy 8259 PIC */
-    __outbyte(0xA1, 0xFF);
+    __outbyte(PIC1_DATA, 0xFF);                         /* mask legacy 8259 PIC */
+    __outbyte(PIC2_DATA, 0xFF);
 }
 
 /* Intel P-state / turbo / energy-performance bias setup.
@@ -698,11 +715,11 @@ static void pic_init(void)
 static int pit_wait_10ms(void)
 {
     u8 p61 = (u8)((__inbyte(0x61) & ~0x02) | 0x01);     /* gate on, speaker off */
-    u32 n = 1193182 / 100, i;
+    u32 n = PIT_TICK_RATE / 100, i;
     __outbyte(0x61, p61 & ~0x01);
-    __outbyte(0x43, 0xB0);              /* channel 2, lobyte/hibyte, mode 0 */
-    __outbyte(0x42, (u8)n);
-    __outbyte(0x42, (u8)(n >> 8));
+    __outbyte(PIT_MODE, 0xB0);          /* channel 2, lobyte/hibyte, mode 0 */
+    __outbyte(PIT_CH2, (u8)n);
+    __outbyte(PIT_CH2, (u8)(n >> 8));
     __outbyte(0x61, p61);               /* rising gate edge is not needed in mode 0, but harmless */
     for (i = 0; i < 50000000 && !(__inbyte(0x61) & 0x20); i++) { }
     return i < 50000000 && i > 16;
@@ -719,7 +736,7 @@ static void pmtmr_init(void)
     if (len < 116)
         return;
     u32 flags = *(const u32 *)(fadt + 112);
-    s_pmtmr_mask = (flags & (1u << 8)) ? 0xFFFFFFFFu : 0x00FFFFFFu;
+    s_pmtmr_mask = (flags & (1u << 8)) ? 0xFFFFFFFFu : ACPI_PM_MASK;
     if (len >= 220) {
         u8 space = fadt[208];
         u64 addr = *(const u64 *)(fadt + 212);
@@ -749,7 +766,7 @@ static int pmtmr_wait_10ms(void)
     u32 t0 = pmtmr_read(), i;
     for (i = 0; i < 50000000; i++) {
         u32 dt = (pmtmr_read() - t0) & s_pmtmr_mask;
-        if (dt >= 35795)                /* 3,579,545 Hz / 100 = 10.000 ms */
+        if (dt >= PMTMR_TICKS_PER_SEC / 100) /* 3,579,545 Hz / 100 = 10.000 ms */
             return i > 8;
     }
     return 0;
@@ -901,17 +918,17 @@ static void rtc_read(void)
     u8 b, hr, min, sec, d, m, y, hr2, min2, sec2, d2, m2, y2;
     int tries = 0;
     do {
-        for (int i = 0; i < 100000 && (cmos(0x0A) & 0x80); i++) { }    /* update in progress */
-        sec = cmos(0); min = cmos(2); hr = cmos(4);
-        d = cmos(7); m = cmos(8); y = cmos(9);
-        for (int i = 0; i < 100000 && (cmos(0x0A) & 0x80); i++) { }
-        sec2 = cmos(0); min2 = cmos(2); hr2 = cmos(4);
-        d2 = cmos(7); m2 = cmos(8); y2 = cmos(9);
+        for (int i = 0; i < 100000 && (cmos(RTC_REG_A) & RTC_UIP); i++) { } /* update in progress */
+        sec = cmos(RTC_SECONDS); min = cmos(RTC_MINUTES); hr = cmos(RTC_HOURS);
+        d = cmos(RTC_DAY_OF_MONTH); m = cmos(RTC_MONTH); y = cmos(RTC_YEAR);
+        for (int i = 0; i < 100000 && (cmos(RTC_REG_A) & RTC_UIP); i++) { }
+        sec2 = cmos(RTC_SECONDS); min2 = cmos(RTC_MINUTES); hr2 = cmos(RTC_HOURS);
+        d2 = cmos(RTC_DAY_OF_MONTH); m2 = cmos(RTC_MONTH); y2 = cmos(RTC_YEAR);
     } while ((sec != sec2 || min != min2 || hr != hr2 || d != d2 || m != m2 || y != y2) && ++tries < 8);
-    b = cmos(0x0B);
-    int bin = b & 4, pm = hr & 0x80;
+    b = cmos(RTC_REG_B);
+    int bin = b & RTC_DM_BINARY, pm = hr & 0x80;
     u32 h = bcd(hr & 0x7F, bin);
-    if (!(b & 2)) h = h % 12 + (pm ? 12 : 0);           /* 12-hour mode */
+    if (!(b & RTC_24H)) h = h % 12 + (pm ? 12 : 0);     /* 12-hour mode */
     u32 mn = bcd(min, bin), sc = bcd(sec, bin);
     u32 dy = bcd(d, bin), mo = bcd(m, bin), yr = 2000u + bcd(y, bin);
     if (h > 23u) h = 0;
@@ -973,9 +990,9 @@ void cpu_init(void)
     cpu_fpu_init();
 
     pic_init();
-    __outbyte(0x43, 0x36);              /* PIT ch0, lobyte/hibyte, mode 3, binary (fallback if no LAPIC) */
-    __outbyte(0x40, (u8)(PIT_DIV & 0xFF));
-    __outbyte(0x40, (u8)(PIT_DIV >> 8));
+    __outbyte(PIT_MODE, 0x36);          /* PIT ch0, lobyte/hibyte, mode 3, binary (fallback if no LAPIC) */
+    __outbyte(PIT_CH0, (u8)(PIT_DIV & 0xFF));
+    __outbyte(PIT_CH0, (u8)(PIT_DIV >> 8));
     rtc_read();
     bkl_lock();                         /* all kernel code runs under it from here on */
 }
@@ -992,10 +1009,6 @@ void cpu_init(void)
 #define CR4_OSFXSR     (1ull << 9)
 #define CR4_OSXMMEXCPT (1ull << 10)
 #define CR4_OSXSAVE    (1ull << 18)
-#define XCR0_X87   1ull
-#define XCR0_SSE   2ull
-#define XCR0_AVX   4ull
-#define XCR0_AVX512 0xE0ull                 /* opmask | ZMM_Hi256 | Hi16_ZMM */
 
 static u64 s_xcr0;                          /* 0: no XSAVE, FXSAVE is used */
 static u32 s_fpu_size = 512;
@@ -1051,7 +1064,7 @@ void *fpu_alloc(void)
     u8 *a = pages_alloc(FPU_PAGES, 1);
     if (a) {
         *(u16 *)(a + 0) = 0x037F;           /* x87 control word: all exceptions masked */
-        *(u32 *)(a + 24) = 0x1F80;          /* MXCSR: all exceptions masked */
+        *(u32 *)(a + 24) = INITIAL_MXCSR;   /* MXCSR: all exceptions masked */
     }
     return a;
 }
@@ -1060,7 +1073,7 @@ void fpu_reset(void *a)
 {
     memset(a, 0, s_fpu_size);
     *(u16 *)((u8 *)a + 0) = 0x037F;         /* x87 control word: all exceptions masked */
-    *(u32 *)((u8 *)a + 24) = 0x1F80;        /* MXCSR: all exceptions masked */
+    *(u32 *)((u8 *)a + 24) = INITIAL_MXCSR; /* MXCSR: all exceptions masked */
 }
 
 void fpu_free(void *a) { pages_free(a, FPU_PAGES); }
@@ -1283,8 +1296,8 @@ void trap_dispatch(TrapFrame *tf)
         /* A committed page without memory yet: give it, run the instruction again.
            A WoW64 thread faulting at cr2 >= 4 GB (e.g. after a far jump to 64-bit CS)
            must not demand-commit pages in Process.as; treat as access violation. */
-        if (v == 14 && user && g_proc_active && !(g_thread->wow64_as && cr2 >= 0x100000000ull)) {
-            u64 fva = (g_thread->wow64_as && cr2 < 0x100000000ull) ? (WOW64_BASE + cr2) : cr2;
+        if (v == 14 && user && g_proc_active && !(g_thread->wow64_as && cr2 >= LOW_END)) {
+            u64 fva = (g_thread->wow64_as && cr2 < LOW_END) ? (WOW64_BASE + cr2) : cr2;
             u64 f0 = g_perf_on ? perf_now() : 0;
             int given = vm_fault(fva, tf->error);
             if (f0) perf_fault(perf_now() - f0);

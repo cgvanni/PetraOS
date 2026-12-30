@@ -367,7 +367,7 @@ static int ai_models(const AiCfgText *cfg, AiModel *m, int cap, int *sel)
         h = FindFirstFileA(pat, &fd);
         if (h == INVALID_HANDLE_VALUE) continue;
         do {
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == cap || mlen(dirs[d]) + mlen(fd.cFileName) > 257) continue;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || n == cap || mlen(dirs[d]) + mlen(fd.cFileName) > MAX_PATH - 3) continue;
             scpy(m[n].path, dirs[d], sizeof m[n].path);
             scat(m[n].path, "\\", sizeof m[n].path);
             scat(m[n].path, fd.cFileName, sizeof m[n].path);

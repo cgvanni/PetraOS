@@ -263,7 +263,7 @@ static void fill_mix_format_ext(WfxExtensible *w)
     w->Format.wBitsPerSample  = 32;
     w->Format.nBlockAlign     = 8;
     w->Format.nAvgBytesPerSec = AUDIO_MIX_RATE * 8u;
-    w->Format.cbSize          = 22;
+    w->Format.cbSize          = sizeof(WfxExtensible) - sizeof(WfxHeader);
     w->wValidBitsPerSample    = 32;
     w->dwChannelMask          = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
     memcpy(w->SubFormat, K_SUBTYPE_FLOAT, 16);
@@ -284,7 +284,7 @@ static int parse_wfx(u64 wfx_va, AudioStreamFmt *out_fmt, u32 *out_block_align)
     } else if (h.wFormatTag == WAVE_FORMAT_IEEE_FLOAT) {
         is_float = 1;
     } else if (h.wFormatTag == WAVE_FORMAT_EXTENSIBLE) {
-        if (h.cbSize < 22 || !uok(wfx_va, sizeof(WfxExtensible), 0)) return 0;
+        if (h.cbSize < (int)(sizeof(WfxExtensible) - sizeof(WfxHeader)) || !uok(wfx_va, sizeof(WfxExtensible), 0)) return 0;
         WfxExtensible ext;
         memcpy(&ext, (const void *)wfx_va, sizeof ext);
         if (memcmp(ext.SubFormat, K_SUBTYPE_FLOAT, 16) == 0) is_float = 1;
@@ -614,7 +614,7 @@ u64 aud_enum_endpoints(u64 *a) /* (this, flow, mask, &ppDevices) */
 {
     if (!a[3] || !uok(a[3], 8, 1)) return E_POINTER;
     u32 flow = (u32)a[1]; /* 0=eRender, 1=eCapture, 2=eAll */
-    u32 cnt = ((flow == 0 || flow == 2) && audio_has_device()) ? 1u : 0u;
+    u32 cnt = ((flow == eRender || flow == eAll) && audio_has_device()) ? 1u : 0u;
     u64 coll = aud_create_collection(cnt);
     if (!coll) return E_OUTOFMEMORY;
     *(u64 *)a[3] = coll;
@@ -626,7 +626,7 @@ u64 aud_get_default(u64 *a) /* (this, flow, role, &ppEndpoint) */
     if (!a[3] || !uok(a[3], 8, 1)) return E_POINTER;
     *(u64 *)a[3] = 0;
     u32 flow = (u32)a[1];
-    if (flow != 0 || !audio_has_device()) return E_NOTFOUND;
+    if (flow != eRender || !audio_has_device()) return E_NOTFOUND;
     u64 dev = aud_create_device();
     if (!dev) return E_OUTOFMEMORY;
     *(u64 *)a[3] = dev;
@@ -723,14 +723,14 @@ u64 aud_dev_get_state(u64 *a) /* (this, &pdwState) */
         return 0;
     }
     if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
-    *(u32 *)a[1] = audio_has_device() ? 1u : 8u; /* DEVICE_STATE_ACTIVE : UNPLUGGED */
+    *(u32 *)a[1] = audio_has_device() ? DEVICE_STATE_ACTIVE : DEVICE_STATE_UNPLUGGED;
     return 0;
 }
 
 u64 aud_endpt_get_flow(u64 *a) /* IMMEndpoint::GetDataFlow(this, EDataFlow *pDataFlow) */
 {
     if (!a[1] || !uok(a[1], 4, 1)) return E_POINTER;
-    *(u32 *)a[1] = 0u; /* eRender */
+    *(u32 *)a[1] = eRender;
     return 0;
 }
 
@@ -767,32 +767,32 @@ u64 aud_prop_get(u64 *a) /* (this, const PROPERTYKEY *key, PROPVARIANT *pv) */
         return 0;
     }
     if (!ko || ko->magic != AUD_MAGIC_PROP) return E_INVALIDARG;
-    if (!a[1] || !uok(a[1], 20, 0) || !a[2] || !uok(a[2], 24, 1)) return E_POINTER;
+    if (!a[1] || !uok(a[1], sizeof(WinPropertyKey), 0) || !a[2] || !uok(a[2], sizeof(WinPropVariant), 1)) return E_POINTER;
     u8 fmtid[16];
     memcpy(fmtid, (const void *)a[1], 16);
-    u32 pid = *(const u32 *)(a[1] + 16);
-    memset((void *)a[2], 0, 24);
+    u32 pid = *(const u32 *)(a[1] + WIN_OFF(WinPropertyKey, pid));
+    memset((void *)a[2], 0, sizeof(WinPropVariant));
 
-    if ((memcmp(fmtid, K_PKEY_DEV_FMTID, 16) == 0 && (pid == 14 || pid == 2)) ||
-        (memcmp(fmtid, K_PKEY_IF_FMTID, 16) == 0 && pid == 2)) {
+    if ((memcmp(fmtid, K_PKEY_DEV_FMTID, 16) == 0 && (pid == PKEY_DEV_FRIENDLYNAME_PID || pid == PKEY_DEV_DEVICEDESC_PID)) ||
+        (memcmp(fmtid, K_PKEY_IF_FMTID, 16) == 0 && pid == PKEY_DEVIF_FRIENDLYNAME_PID)) {
         AudioBackendInfo bi;
         const char *name = audio_get_active_backend(&bi) ? bi.name : "PetraOS Audio";
         u64 ws = alloc_wstr_cotask(name);
         if (!ws) return E_OUTOFMEMORY;
-        *(u16 *)a[2] = 31u; /* VT_LPWSTR */
+        *(u16 *)a[2] = VT_LPWSTR;
         *(u64 *)(a[2] + 8) = ws;
         return 0;
     }
-    if (memcmp(fmtid, K_PKEY_AE_FMTID, 16) == 0 && pid == 0) {
+    if (memcmp(fmtid, K_PKEY_AE_FMTID, 16) == 0 && pid == PKEY_AUDIOENGINE_DEVICEFORMAT_PID) {
         u64 blob = heap_alloc(sizeof(WfxExtensible), HEAP_ZERO_MEMORY);
         if (!blob) return E_OUTOFMEMORY;
         fill_mix_format_ext((WfxExtensible *)blob);
-        *(u16 *)a[2] = 65u; /* VT_BLOB */
+        *(u16 *)a[2] = VT_BLOB;
         *(u32 *)(a[2] + 8) = (u32)sizeof(WfxExtensible);
         *(u64 *)(a[2] + 16) = blob;
         return 0;
     }
-    return 0; /* VT_EMPTY */
+    return S_OK; /* pv->vt == VT_EMPTY */
 }
 
 /* ----------------------------------------------------- IAudioClient / IAudioClient3 */
@@ -840,7 +840,7 @@ u64 ac_initialize(u64 *a) /* (this, ShareMode, StreamFlags, hnsBufDur, hnsPer, p
 {
     AudKernObj *cl = ac_obj(a[0]);
     if (!cl) return E_INVALIDARG;
-    if ((u32)a[1] != 0u) return AUDCLNT_E_UNSUPPORTED_FMT; /* shared mode only */
+    if ((u32)a[1] != AUDCLNT_SHAREMODE_SHARED) return AUDCLNT_E_UNSUPPORTED_FMT; /* shared mode only */
     AudioStreamFmt fmt;
     u32 ba = 0;
     if (!parse_wfx(a[5], &fmt, &ba)) return AUDCLNT_E_UNSUPPORTED_FMT;
@@ -887,10 +887,10 @@ u64 ac_get_padding(u64 *a)
 u64 ac_is_fmt_supported(u64 *a) /* (this, ShareMode, pFormat, ppClosestMatch) */
 {
     if (a[3] && uok(a[3], 8, 1)) *(u64 *)a[3] = 0;
-    if ((u32)a[1] != 0u) return AUDCLNT_E_UNSUPPORTED_FMT; /* shared mode only */
+    if ((u32)a[1] != AUDCLNT_SHAREMODE_SHARED) return AUDCLNT_E_UNSUPPORTED_FMT; /* shared mode only */
     AudioStreamFmt fmt;
     if (parse_wfx(a[2], &fmt, NULL))
-        return 0; /* S_OK */
+        return S_OK;
     if (a[3] && uok(a[3], 8, 1)) {
         u64 mem = heap_alloc(sizeof(WfxExtensible), HEAP_ZERO_MEMORY);
         if (!mem) return E_OUTOFMEMORY;
@@ -1121,7 +1121,7 @@ u64 clk_get_pos(u64 *a)
 
 u64 clk_get_char(u64 *a)
 {
-    if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 1u; /* AUDIOCLOCK_CHARACTERISTIC_FIXED_FREQ */
+    if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = AUDIOCLOCK_CHARACTERISTIC_FIXED_FREQ;
     return 0;
 }
 
@@ -1188,7 +1188,7 @@ u64 aud_get_mute(u64 *a)
 
 u64 aud_hw_support(u64 *a)
 {
-    if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = 3u; /* VOLUME | MUTE */
+    if (a[1] && uok(a[1], 4, 1)) *(u32 *)a[1] = ENDPOINT_HARDWARE_SUPPORT_VOLUME | ENDPOINT_HARDWARE_SUPPORT_MUTE;
     return 0;
 }
 
@@ -1201,7 +1201,6 @@ u64 aud_hw_support(u64 *a)
 #define WAVERR_BADFORMAT      32u
 
 #define CALLBACK_NULL         0x00000000u
-#define WAVE_FORMAT_QUERY     0x0001u
 
 #define WHDR_DONE             0x00000001u
 #define WHDR_PREPARED         0x00000002u
@@ -1268,7 +1267,7 @@ u64 waveOutGetNumDevs(u64 *a)
 u64 waveOutGetDevCapsA(u64 *a) /* (uDeviceID, pwoc, cbwoc) */
 {
     if (!audio_has_device()) return MMSYSERR_NODRIVER;
-    if (!a[1] || a[2] < 52 || !uok(a[1], a[2], 1)) return MMSYSERR_INVALPARAM;
+    if (!a[1] || a[2] < sizeof(WinWaveOutCapsA) || !uok(a[1], a[2], 1)) return MMSYSERR_INVALPARAM;
     u8 *p = (u8 *)a[1];
     memset(p, 0, a[2]);
     *(u16 *)(p + 0) = 1;           /* wMid */
@@ -1276,17 +1275,17 @@ u64 waveOutGetDevCapsA(u64 *a) /* (uDeviceID, pwoc, cbwoc) */
     *(u32 *)(p + 4) = 0x0100u;     /* vDriverVersion */
     AudioBackendInfo bi;
     const char *name = audio_get_active_backend(&bi) ? bi.name : "PetraOS Audio";
-    kstrlcpy((char *)(p + 8), name, 32);
+    kstrlcpy((char *)(p + 8), name, MAXPNAMELEN);
     *(u32 *)(p + 40) = 0x00000FFFu; /* dwFormats */
     *(u16 *)(p + 44) = 2;          /* wChannels */
-    *(u32 *)(p + 48) = 0x000Cu;    /* WAVECAPS_VOLUME | WAVECAPS_LRVOLUME */
+    *(u32 *)(p + 48) = WAVECAPS_VOLUME | WAVECAPS_LRVOLUME;
     return MMSYSERR_NOERROR;
 }
 
 u64 waveOutGetDevCapsW(u64 *a) /* (uDeviceID, pwoc, cbwoc) */
 {
     if (!audio_has_device()) return MMSYSERR_NODRIVER;
-    if (!a[1] || a[2] < 84 || !uok(a[1], a[2], 1)) return MMSYSERR_INVALPARAM;
+    if (!a[1] || a[2] < sizeof(WinWaveOutCapsW) || !uok(a[1], a[2], 1)) return MMSYSERR_INVALPARAM;
     u8 *p = (u8 *)a[1];
     memset(p, 0, a[2]);
     *(u16 *)(p + 0) = 1;
@@ -1296,12 +1295,12 @@ u64 waveOutGetDevCapsW(u64 *a) /* (uDeviceID, pwoc, cbwoc) */
     const char *name = audio_get_active_backend(&bi) ? bi.name : "PetraOS Audio";
     u16 *wp = (u16 *)(p + 8);
     usize n = kstrlen(name);
-    if (n > 31) n = 31;
+    if (n > MAXPNAMELEN - 1) n = MAXPNAMELEN - 1;
     for (usize i = 0; i < n; i++) wp[i] = (u16)(u8)name[i];
     wp[n] = 0;
     *(u32 *)(p + 72) = 0x00000FFFu;
     *(u16 *)(p + 76) = 2;
-    *(u32 *)(p + 80) = 0x000Cu;
+    *(u32 *)(p + 80) = WAVECAPS_VOLUME | WAVECAPS_LRVOLUME;
     return MMSYSERR_NOERROR;
 }
 
@@ -1536,15 +1535,15 @@ u64 waveOutGetPosition(u64 *a) /* (hwo, pmmt, cbmmt) */
 {
     WaveOutInst *w = wo_from_h(a[0]);
     if (!w) return MMSYSERR_INVALHANDLE;
-    if (!a[1] || a[2] < 12 || !uok(a[1], 12, 1)) return MMSYSERR_INVALPARAM;
+    if (!a[1] || a[2] < sizeof(WinMmTime) || !uok(a[1], sizeof(WinMmTime), 1)) return MMSYSERR_INVALPARAM;
     u32 wtype = *(u32 *)a[1];
     u64 frames = audio_stream_frames_played(g_proc, w->sid);
-    if (wtype == 2u) { /* TIME_SAMPLES */
+    if (wtype == TIME_SAMPLES) {
         *(u32 *)(a[1] + 4) = (u32)frames;
-    } else if (wtype == 1u) { /* TIME_MS */
+    } else if (wtype == TIME_MS) {
         *(u32 *)(a[1] + 4) = (u32)((frames * 1000ull) / (w->rate ? w->rate : AUDIO_MIX_RATE));
-    } else { /* TIME_BYTES (4) */
-        *(u32 *)(a[1] + 0) = 4u;
+    } else {
+        *(u32 *)(a[1] + 0) = TIME_BYTES;
         *(u32 *)(a[1] + 4) = (u32)(frames * w->block_align);
     }
     return MMSYSERR_NOERROR;
@@ -1912,13 +1911,12 @@ u64 xa_get_dev_count(u64 *a) /* (this, pCount) */
 
 u64 xa_get_dev_details(u64 *a) /* (this, Index, pDeviceDetails) */
 {
-    if (!a[2] || !uok(a[2], 1068, 1)) return E_POINTER;
-    memset((void *)a[2], 0, 1068);
-    /* Role = GlobalDefaultDevice (0xF) at offset 1024, OutputFormat WfxExtensible at 1028 */
-    *(u32 *)(a[2] + 1024) = 0xFu;
+    if (!a[2] || !uok(a[2], sizeof(WinXAudio2DeviceDetails), 1)) return E_POINTER;
+    memset((void *)a[2], 0, sizeof(WinXAudio2DeviceDetails));
+    *(u32 *)(a[2] + WIN_OFF(WinXAudio2DeviceDetails, role)) = GlobalDefaultDevice;
     WfxExtensible w;
     fill_mix_format_ext(&w);
-    memcpy((void *)(a[2] + 1028), &w, sizeof w);
+    memcpy((void *)(a[2] + WIN_OFF(WinXAudio2DeviceDetails, output_format)), &w, sizeof w);
     return 0;
 }
 
@@ -1969,7 +1967,7 @@ u64 xa_create_source(u64 *a) /* (this, ppSrc, pWfx, Flags, MaxFreq, pCb, pSend, 
         WfxHeader h;
         if (!a[2] || !uok(a[2], sizeof h, 0)) return E_INVALIDARG;
         memcpy(&h, (const void *)a[2], sizeof h);
-        if (h.nSamplesPerSec < 1000 || h.nSamplesPerSec > 200000 || !h.nChannels || !h.nAvgBytesPerSec)
+        if (h.nSamplesPerSec < XAUDIO2_MIN_SAMPLE_RATE || h.nSamplesPerSec > XAUDIO2_MAX_SAMPLE_RATE || !h.nChannels || !h.nAvgBytesPerSec)
             return E_INVALIDARG;
         fmt.rate     = h.nSamplesPerSec;
         fmt.channels = h.nChannels;
@@ -2017,7 +2015,7 @@ u64 xa_create_source(u64 *a) /* (this, ppSrc, pWfx, Flags, MaxFreq, pCb, pSend, 
 
 u64 xa_get_perf(u64 *a) /* (this, pPerfData) */
 {
-    if (a[1] && uok(a[1], 64, 1)) memset((void *)a[1], 0, 64);
+    if (a[1] && uok(a[1], sizeof(WinXAudio2PerformanceData), 1)) memset((void *)a[1], 0, sizeof(WinXAudio2PerformanceData));
     return 0;
 }
 
@@ -2104,10 +2102,10 @@ u64 xa_submit_buffer(u64 *a) /* (this, pBuffer, pBufferWMA) */
         ctx = ctx32;
     } else {
         /* xaudio2.h packs its structures to 1 byte: pContext follows LoopCount at 36. */
-        if (!uok(a[1], 44, 0)) return E_INVALIDARG;
+        if (!uok(a[1], sizeof(WinXAudio2Buffer), 0)) return E_INVALIDARG;
         audio_bytes = *(const u32 *)(a[1] + 4);
         data_va     = *(const u64 *)(a[1] + 8);
-        memcpy(&ctx, (const void *)(a[1] + 36), 8);
+        memcpy(&ctx, (const void *)(a[1] + WIN_OFF(WinXAudio2Buffer, context)), 8);
     }
     if (!audio_bytes || !data_va || !uok(data_va, audio_bytes, 0)) return E_INVALIDARG;
 
@@ -2157,10 +2155,10 @@ u64 xa_get_state(u64 *a) /* (this, pVoiceState) */
         *(u32 *)(a[1] + 4) = queued;
         *(u64 *)(a[1] + 8) = played;
     } else {
-        if (!uok(a[1], 20, 1)) return 0;
+        if (!uok(a[1], sizeof(WinXAudio2VoiceState), 1)) return 0;
         *(u64 *)(a[1] + 0)  = ctx;
         *(u32 *)(a[1] + 8)  = queued;
-        memcpy((void *)(a[1] + 12), &played, 8);
+        memcpy((void *)(a[1] + WIN_OFF(WinXAudio2VoiceState, samples_played)), &played, 8);
     }
     return 0;
 }

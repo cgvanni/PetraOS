@@ -12,7 +12,6 @@
 /* ------------------------------------------- FERMI_TWOD_A (0x902D) methods */
 /* Register offsets and enum values cross-checked against NVIDIA cl902d.h (MIT). */
 #define NV902D_SUBCH                        3u
-#define NVC7B5_SUBCH                        4u
 
 #define NV902D_SET_OBJECT                   0x0000u
 #define NV902D_SET_DST_FORMAT               0x0200u
@@ -70,6 +69,9 @@
 #define NV902D_OP_BLEND_PREMULT             6u
 #define NV902D_SAMPLE_POINT_CORNER          0x01u /* ORIGIN_CORNER | FILTER_POINT    */
 #define NV902D_SAMPLE_BILINEAR_CORNER       0x11u /* ORIGIN_CORNER | FILTER_BILINEAR */
+#define NV902D_SET_COLOR_KEY_ENABLE_V_TRUE                       1u
+#define NV902D_SET_PIXELS_FROM_MEMORY_SAFE_OVERLAP_V_TRUE        1u
+#define NV902D_SET_RENDER_ENABLE_OVERRIDE_MODE_ALWAYS_RENDER     1u
 
 /* GA102 NVDisplay RG vertical raster counter (same as nvgpu_display.c) */
 #define NV_COMP_RG_RASTER_V_CNT(h)          (0x616340u + (u32)(h) * 0x800u)
@@ -835,7 +837,7 @@ int nvgpu_comp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDis
     /* One-time engine subchannel binding and default 2D state initialization. */
     NcPush p;
     np_init(&p);
-    np_begin(&p, NVC7B5_SUBCH, 0x0000u, 1u);
+    np_begin(&p, NVC7B5_SUBCH, NVC56F_SET_OBJECT, 1u);
     np_data(&p, NV_CLS_DMA_COPY_B);
 
     np_begin(&p, NV902D_SUBCH, NV902D_SET_OBJECT, 1u);
@@ -853,9 +855,9 @@ int nvgpu_comp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDis
     np_begin(&p, NV902D_SUBCH, NV902D_SET_PFM_CORRAL_SIZE, 1u);
     np_data(&p, 0x3Fu);
     np_begin(&p, NV902D_SUBCH, NV902D_SET_PFM_SAFE_OVERLAP, 1u);
-    np_data(&p, 1u);
+    np_data(&p, NV902D_SET_PIXELS_FROM_MEMORY_SAFE_OVERLAP_V_TRUE);
     np_begin(&p, NV902D_SUBCH, NV902D_SET_RENDER_ENABLE_OVERRIDE, 1u);
-    np_data(&p, 1u);
+    np_data(&p, NV902D_SET_RENDER_ENABLE_OVERRIDE_MODE_ALWAYS_RENDER);
 
     if (!nc_submit_and_wait_locked(&p, 3000u))
         goto fail_chan;
@@ -1365,7 +1367,7 @@ int nvgpu_comp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen)
                 np_begin(&p, NV902D_SUBCH, NV902D_SET_COLOR_KEY_FORMAT, 3u);
                 np_data(&p, NV902D_CK_FMT_A8R8G8B8);
                 np_data(&p, ck);
-                np_data(&p, 1u);
+                np_data(&p, NV902D_SET_COLOR_KEY_ENABLE_V_TRUE);
                 if (wa == 255u) {
                     np_begin(&p, NV902D_SUBCH, NV902D_SET_OPERATION, 1u);
                     np_data(&p, NV902D_OP_SRCCOPY);

@@ -158,9 +158,9 @@ u64 DefDlgProcW(u64 *a) { Win *w = win_mine(a[0]); return w ? def_dlg_proc_impl(
 static u64 is_dialog_msg(u64 *a, int wide)
 {
     Win *dlg = win_mine(a[0]);
-    if (!dlg || !uok(a[1], 48, 0)) return 0;
+    if (!dlg || !uok(a[1], sizeof(WinMsg), 0)) return 0;
     u64 m[6];
-    memcpy(m, (const void *)a[1], 48);
+    memcpy(m, (const void *)a[1], sizeof(WinMsg));
     Win *mw = win_get(m[0]);
     if (mw && mw != dlg && !win_is_descendant(mw, dlg)) return 0;
     u32 msg = (u32)m[1];
@@ -234,7 +234,7 @@ static int dlg_read_sz_or_ord(u64 *pp, char *out, usize cap, u16 *ord_out)
 
 static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dlg_proc, u64 init_param, int force_show)
 {
-    if (!tmpl || !uok(tmpl, 18, 0)) return 0;
+    if (!tmpl || !uok(tmpl, sizeof(WinDlgTemplate), 0)) return 0;
     u16 ver = *(const u16 *)tmpl, sig = *(const u16 *)(tmpl + 2);
     int is_ex = (ver == 1 && sig == 0xFFFFu);
     u32 style, exstyle, cdit;
@@ -254,7 +254,7 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         cdit    = *(const u16 *)(tmpl + 8);
         dx  = *(const i16 *)(tmpl + 10); dy  = *(const i16 *)(tmpl + 12);
         dcx = *(const i16 *)(tmpl + 14); dcy = *(const i16 *)(tmpl + 16);
-        p = tmpl + 18;
+        p = tmpl + sizeof(WinDlgTemplate);
     }
     char cls_name[64], title[128], tmp[64];
     u16 cls_ord = 0;
@@ -278,14 +278,14 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
 
     /* Create dialog window using built-in #32770 class (atom 0x8002). */
     u32 wstyle = (style & ~WS_VISIBLE) | WS_CAPTION;
-    u64 ca[12] = { exstyle, 0x8002ull, 0, wstyle, (u64)(i64)px, (u64)(i64)py, (u64)(i64)pw, (u64)(i64)ph,
+    u64 ca[12] = { exstyle, WC_DIALOG, 0, wstyle, (u64)(i64)px, (u64)(i64)py, (u64)(i64)pw, (u64)(i64)ph,
                    hwnd_parent, 0, hinst, 0 };
     u64 hdlg = create_window(ca, 1);
     Win *dlg = hdlg ? win_mine(hdlg) : NULL;
     if (!dlg) return 0;
     dlg->is_dlg = 1;
     dlg->dlg_proc = dlg_proc;
-    dlg->bg = g_syscolor[15];
+    dlg->bg = g_syscolor[COLOR_BTNFACE];
     if (dlg->wm) {
         dlg->wm->bg = dlg->bg;
         wm_set_title(dlg->wm, title);
@@ -308,13 +308,13 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
             iid = *(const u32 *)(p + 20);
             p += 24;
         } else {
-            if (!uok(p, 18, 0)) break;
+            if (!uok(p, sizeof(WinDlgItemTemplate), 0)) break;
             istyle = *(const u32 *)(p + 0);
             iex    = *(const u32 *)(p + 4);
             ix  = *(const i16 *)(p + 8);  iy  = *(const i16 *)(p + 10);
             icx = *(const i16 *)(p + 12); icy = *(const i16 *)(p + 14);
             iid = *(const u16 *)(p + 16);
-            p += 18;
+            p += sizeof(WinDlgItemTemplate);
         }
         char icls[64], ititle[128];
         u16 iord = 0;
@@ -424,7 +424,7 @@ static u64 run_modal_dialog(u64 hdlg, int wide)
             gp->key_ch = m.ch;
         }
         u64 msg_va = proc_teb() + TEB_SCRATCH_MSG;
-        if (!uok(msg_va, 48, 1)) break;
+        if (!uok(msg_va, sizeof(WinMsg), 1)) break;
         u64 *o = (u64 *)msg_va;
         o[0] = m.hwnd; o[1] = m.msg; o[2] = m.wp; o[3] = m.lp;
         o[4] = m.time | ((u64)(u32)m.x << 32);

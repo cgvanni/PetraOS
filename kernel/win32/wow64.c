@@ -37,15 +37,15 @@ typedef struct W64Desc {
 static u64 w64_ptr(u32 p32)
 {
     if (!p32) return 0;
-    if (p32 < 0x10000u) return (u64)p32;       /* ATOM / MAKEINTRESOURCE / ordinal */
-    if (p32 >= 0x7FFF0000u) return ~0ull;      /* non-canonical -> always rejected by uok() */
+    if (p32 < (u32)(WOW64_USER_MIN - WOW64_BASE)) return (u64)p32; /* ATOM / MAKEINTRESOURCE / ordinal */
+    if (p32 >= (u32)(WOW64_USER_MAX - WOW64_BASE)) return ~0ull;   /* non-canonical -> always rejected by uok() */
     return WOW64_BASE + (u64)p32;
 }
 
 static u64 w64_ptr_strict(u32 p32)
 {
     if (!p32) return 0;
-    if (p32 < 0x10000u || p32 >= 0x7FFF0000u) return ~0ull;
+    if (p32 < (u32)(WOW64_USER_MIN - WOW64_BASE) || p32 >= (u32)(WOW64_USER_MAX - WOW64_BASE)) return ~0ull;
     return WOW64_BASE + (u64)p32;
 }
 
@@ -53,7 +53,7 @@ static u64 w64_handle(u32 h32)
 {
     /* Sign-extend pseudo-handles (-16..-1: H_PROCESS, H_THREAD, HWND_*, STD_*_HANDLE)
        and predefined registry root keys (HKEY_CLASSES_ROOT 0x80000000 .. 0x8000000F). */
-    if (h32 >= 0xFFFFFFF0u || (h32 & 0xFFFFFFF0u) == 0x80000000u)
+    if (h32 >= 0xFFFFFFF0u || (h32 & 0xFFFFFFF0u) == HKEY_CLASSES_ROOT)
         return (u64)(i64)(i32)h32;
     return (u64)h32;
 }
@@ -87,11 +87,11 @@ static u64 stage_sa(u32 sa32, u64 scratch_off, int *bad_out)
     if (!sa32) return 0;
     u64 src = w64_ptr_strict(sa32);
     if (!uok(src, 12, 0)) { *bad_out = 1; return 0; }
-    u64 dst = w64_scratch(scratch_off, 24);
+    u64 dst = w64_scratch(scratch_off, sizeof(WinSecurityAttributes));
     if (!dst) { *bad_out = 1; return 0; }
     u32 *s = (u32 *)src;
-    memset((void *)dst, 0, 24);
-    *(u32 *)(dst + 0)  = 24;
+    memset((void *)dst, 0, sizeof(WinSecurityAttributes));
+    *(u32 *)(dst + 0)  = (u32)sizeof(WinSecurityAttributes);
     *(u64 *)(dst + 8)  = w64_ptr_strict(s[1]);
     *(u32 *)(dst + 16) = s[2];
     return dst;
@@ -103,8 +103,8 @@ static u64 stage_ov_in(u32 ov32, u64 scratch_off, int *bad_out)
     *bad_out = 0;
     if (!ov32) return 0;
     u64 src = w64_ptr_strict(ov32);
-    if (!uok(src, 20, 1)) { *bad_out = 1; return 0; }
-    u64 dst = w64_scratch(scratch_off, 32);
+    if (!uok(src, sizeof(WinOverlapped32), 1)) { *bad_out = 1; return 0; }
+    u64 dst = w64_scratch(scratch_off, sizeof(WinOverlapped));
     if (!dst) { *bad_out = 1; return 0; }
     const u32 *s = (const u32 *)src;
     *(u64 *)(dst + 0)  = s[0];
@@ -119,7 +119,7 @@ static void stage_ov_out(u32 ov32, u64 dst)
 {
     if (!ov32 || !dst) return;
     u64 src = w64_ptr_strict(ov32);
-    if (!uok(src, 20, 1)) return;
+    if (!uok(src, sizeof(WinOverlapped32), 1)) return;
     u32 *s = (u32 *)src;
     s[0] = (u32)*(const u64 *)(dst + 0);
     s[1] = (u32)*(const u64 *)(dst + 8);
@@ -131,7 +131,7 @@ static u64 w64_get_startup_info(const u32 *r, SysFn orig, const char *name)
 {
     (void)orig; (void)name;
     u64 dst = w64_ptr_strict(r[0]);
-    u8 si[68];
+    u8 si[sizeof(WinStartupInfo32)];
     memset(si, 0, sizeof si);
     *(u32 *)si = sizeof si;
     if (!uput(dst, si, sizeof si)) return fail(ERROR_NOACCESS);
@@ -150,14 +150,14 @@ static u64 w64_create_process(const u32 *r, SysFn orig, const char *name)
     a[5] = r[5] & ~EXTENDED_STARTUPINFO_PRESENT; /* strip x64 attr list */
     a[6] = w64_ptr_strict(r[6]);
     a[7] = w64_ptr_strict(r[7]);
-    u64 si64 = w64_scratch(0, 104);
-    u64 pi64 = w64_scratch(128, 24);
+    u64 si64 = w64_scratch(0, sizeof(WinStartupInfo));
+    u64 pi64 = w64_scratch(128, sizeof(WinProcessInfo));
     if (!si64 || !pi64) return fail(ERROR_NOACCESS);
-    memset((void *)si64, 0, 104);
-    *(u32 *)si64 = 104;
+    memset((void *)si64, 0, sizeof(WinStartupInfo));
+    *(u32 *)si64 = (u32)sizeof(WinStartupInfo);
     if (r[8]) {
         u64 si32 = w64_ptr_strict(r[8]);
-        if (!uok(si32, 68, 0)) return fail(ERROR_NOACCESS);
+        if (!uok(si32, sizeof(WinStartupInfo32), 0)) return fail(ERROR_NOACCESS);
         u32 flags = *(const u32 *)(si32 + 44);
         *(u32 *)(si64 + 60) = flags;
         if (flags & STARTF_USESTDHANDLES) {
@@ -168,10 +168,10 @@ static u64 w64_create_process(const u32 *r, SysFn orig, const char *name)
         a[8] = si64;
     }
     u64 pi32 = w64_ptr_strict(r[9]);
-    if (pi32 && !uok(pi32, 16, 1)) return fail(ERROR_NOACCESS);
+    if (pi32 && !uok(pi32, sizeof(WinProcessInfo32), 1)) return fail(ERROR_NOACCESS);
     a[9] = pi32 ? pi64 : 0;
     u64 ret = orig(a);
-    if (ret && pi32 && uok(pi32, 16, 1)) {
+    if (ret && pi32 && uok(pi32, sizeof(WinProcessInfo32), 1)) {
         u32 *out = (u32 *)pi32;
         out[0] = (u32)*(const u64 *)(pi64 + 0);
         out[1] = (u32)*(const u64 *)(pi64 + 8);
@@ -185,19 +185,19 @@ static u64 w64_get_system_info(const u32 *r, SysFn orig, const char *name)
 {
     (void)orig;
     u64 dst = w64_ptr_strict(r[0]);
-    if (!uok(dst, 36, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(dst, sizeof(WinSystemInfo32), 1)) return fail(ERROR_NOACCESS);
     int is_native = !kstrcmp(name, "GetNativeSystemInfo");
     int cpuid_r[4];
     __cpuid(cpuid_r, 1);
-    u8 si[36];
+    u8 si[sizeof(WinSystemInfo32)];
     memset(si, 0, sizeof si);
-    *(u16 *)(si + 0)  = is_native ? 9u : 0u;   /* AMD64 : INTEL */
+    *(u16 *)(si + 0)  = is_native ? PROCESSOR_ARCHITECTURE_AMD64 : PROCESSOR_ARCHITECTURE_INTEL;
     *(u32 *)(si + 4)  = PAGE_SIZE;
-    *(u32 *)(si + 8)  = 0x00010000u;
-    *(u32 *)(si + 12) = 0x7FFEFFFFu;
+    *(u32 *)(si + 8)  = (u32)(WOW64_USER_MIN - WOW64_BASE);
+    *(u32 *)(si + 12) = (u32)(WOW64_USER_MAX - WOW64_BASE - 1);
     *(u32 *)(si + 16) = cpu_count() >= 32 ? 0xFFFFFFFFu : ((1u << cpu_count()) - 1u);
     *(u32 *)(si + 20) = (u32)cpu_count();
-    *(u32 *)(si + 24) = is_native ? 8664u : 586u;
+    *(u32 *)(si + 24) = is_native ? PROCESSOR_AMD_X8664 : PROCESSOR_INTEL_PENTIUM;
     *(u32 *)(si + 28) = 0x10000u;
     *(u16 *)(si + 32) = (u16)((cpuid_r[0] >> 8) & 15);
     *(u16 *)(si + 34) = (u16)(((cpuid_r[0] >> 4) & 15) << 8 | (cpuid_r[0] & 15));
@@ -233,24 +233,24 @@ static u64 w64_virtual_query(const u32 *r, SysFn orig, const char *name)
     u32 addr32 = is_ex ? r[1] : r[0];
     u32 buf32  = is_ex ? r[2] : r[1];
     u32 len32  = is_ex ? r[3] : r[2];
-    if (len32 < 28) return fail(ERROR_INVALID_PARAMETER);
+    if (len32 < (u32)sizeof(WinMemoryBasicInfo32)) return fail(ERROR_INVALID_PARAMETER);
     u64 dst = w64_ptr_strict(buf32);
-    if (!uok(dst, 28, 1)) return fail(ERROR_NOACCESS);
-    u64 mbi64 = w64_scratch(0, 48);
+    if (!uok(dst, sizeof(WinMemoryBasicInfo32), 1)) return fail(ERROR_NOACCESS);
+    u64 mbi64 = w64_scratch(0, sizeof(WinMemoryBasicInfo));
     if (!mbi64) return fail(ERROR_NOACCESS);
     u64 a[4] = { 0, 0, 0, 0 };
     if (is_ex) {
         a[0] = w64_handle(r[0]);
         a[1] = WOW64_BASE + (u64)addr32;
         a[2] = mbi64;
-        a[3] = 48;
+        a[3] = sizeof(WinMemoryBasicInfo);
     } else {
         a[0] = WOW64_BASE + (u64)addr32;
         a[1] = mbi64;
-        a[2] = 48;
+        a[2] = sizeof(WinMemoryBasicInfo);
     }
     u64 ret = orig(a);
-    if (!ret || !uok(dst, 28, 1)) return 0;
+    if (!ret || !uok(dst, sizeof(WinMemoryBasicInfo32), 1)) return 0;
     u32 mbi32[7];
     mbi32[0] = (u32)*(const u64 *)(mbi64 + 0);   /* BaseAddress */
     mbi32[1] = (u32)*(const u64 *)(mbi64 + 8);   /* AllocationBase */
@@ -260,7 +260,7 @@ static u64 w64_virtual_query(const u32 *r, SysFn orig, const char *name)
     mbi32[5] = *(const u32 *)(mbi64 + 36);       /* Protect */
     mbi32[6] = *(const u32 *)(mbi64 + 40);       /* Type */
     memcpy((void *)dst, mbi32, sizeof mbi32);
-    return 28;
+    return sizeof(WinMemoryBasicInfo32);
 }
 
 static u64 w64_get_proc_affinity(const u32 *r, SysFn orig, const char *name)
@@ -418,11 +418,11 @@ static u64 w64_create_sync_sa(const u32 *r, SysFn orig, const char *name)
 static u64 w64_wait_multiple(const u32 *r, SysFn orig, const char *name)
 {
     u32 n = r[0];
-    if (!n || n > 64) { w32_set_err(ERROR_INVALID_PARAMETER); return 0xFFFFFFFFu; }
+    if (!n || n > MAXIMUM_WAIT_OBJECTS) { w32_set_err(ERROR_INVALID_PARAMETER); return WAIT_FAILED; }
     u64 src = w64_ptr_strict(r[1]);
-    if (!uok(src, 4ull * n, 0)) { w32_set_err(ERROR_NOACCESS); return 0xFFFFFFFFu; }
+    if (!uok(src, 4ull * n, 0)) { w32_set_err(ERROR_NOACCESS); return WAIT_FAILED; }
     u64 hs64 = w64_scratch(0, 8ull * n);
-    if (!hs64) { w32_set_err(ERROR_NOACCESS); return 0xFFFFFFFFu; }
+    if (!hs64) { w32_set_err(ERROR_NOACCESS); return WAIT_FAILED; }
     const u32 *h32 = (const u32 *)src;
     u64 *h64 = (u64 *)hs64;
     for (u32 i = 0; i < n; i++) h64[i] = w64_handle(h32[i]);
@@ -472,17 +472,17 @@ static u64 w64_register_class(const u32 *r, SysFn orig, const char *name)
 {
     int is_ex = !kstrcmp(name, "RegisterClassExA") || !kstrcmp(name, "RegisterClassExW");
     u64 src = w64_ptr_strict(r[0]);
-    u32 sz32 = is_ex ? 48u : 40u;
+    u32 sz32 = is_ex ? (u32)sizeof(WinWndClassEx32) : 40u;
     if (!uok(src, sz32, 0)) return fail(ERROR_NOACCESS);
-    u64 dst = w64_scratch(0, 80);
+    u64 dst = w64_scratch(0, sizeof(WinWndClassEx));
     if (!dst) return fail(ERROR_NOACCESS);
     const u32 *s = (const u32 *)src;
     u64 *q = (u64 *)dst;
-    memset(q, 0, 80);
+    memset(q, 0, sizeof(WinWndClassEx));
     if (is_ex) {
         /* WNDCLASSEX32: 0 cbSize, 1 style, 2 lpfnWndProc, 3 cbClsExtra, 4 cbWndExtra,
            5 hInstance, 6 hIcon, 7 hCursor, 8 hbrBackground, 9 lpszMenuName, 10 lpszClassName, 11 hIconSm */
-        q[0] = (u64)80u | ((u64)s[1] << 32);
+        q[0] = (u64)sizeof(WinWndClassEx) | ((u64)s[1] << 32);
         q[1] = w64_ptr_strict(s[2]);
         q[2] = (u64)s[3] | ((u64)s[4] << 32);
         q[3] = w64_ptr(s[5]);
@@ -513,12 +513,12 @@ static u64 w64_get_peek_msg(const u32 *r, SysFn orig, const char *name)
 {
     int is_peek = !kstrcmp(name, "PeekMessageA") || !kstrcmp(name, "PeekMessageW");
     u64 dst32 = w64_ptr_strict(r[0]);
-    if (!uok(dst32, 28, 1)) return fail(ERROR_NOACCESS);
-    u64 m64 = w64_scratch(0, 48);
+    if (!uok(dst32, sizeof(WinMsg32), 1)) return fail(ERROR_NOACCESS);
+    u64 m64 = w64_scratch(0, sizeof(WinMsg));
     if (!m64) return fail(ERROR_NOACCESS);
     u64 a[5] = { m64, w64_handle(r[1]), r[2], r[3], is_peek ? r[4] : 0 };
     u64 ret = orig(a);
-    if ((i64)ret != -1 && (is_peek ? ret != 0 : 1) && uok(dst32, 28, 1)) {
+    if ((i64)ret != -1 && (is_peek ? ret != 0 : 1) && uok(dst32, sizeof(WinMsg32), 1)) {
         /* Copy MSG64 -> MSG32 (28 B): hwnd, message, wParam, lParam, time, pt.x, pt.y */
         u32 *m32 = (u32 *)dst32;
         m32[0] = (u32)*(const u64 *)(m64 + 0);
@@ -536,11 +536,11 @@ static u64 w64_trans_dispatch_msg(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u64 src32 = w64_ptr_strict(r[0]);
-    if (!uok(src32, 28, 0)) return 0;
-    u64 m64 = w64_scratch(0, 48);
+    if (!uok(src32, sizeof(WinMsg32), 0)) return 0;
+    u64 m64 = w64_scratch(0, sizeof(WinMsg));
     if (!m64) return 0;
     const u32 *m32 = (const u32 *)src32;
-    memset((void *)m64, 0, 48);
+    memset((void *)m64, 0, sizeof(WinMsg));
     *(u64 *)(m64 + 0)  = (u64)m32[0];
     *(u32 *)(m64 + 8)  = m32[1];
     *(u64 *)(m64 + 16) = (u64)m32[2];
@@ -556,12 +556,12 @@ static u64 w64_begin_paint(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u64 ps32 = w64_ptr_strict(r[1]);
-    if (!uok(ps32, 64, 1)) return 0;
-    u64 ps64 = w64_scratch(0, 72);
+    if (!uok(ps32, sizeof(WinPaintStruct32), 1)) return 0;
+    u64 ps64 = w64_scratch(0, sizeof(WinPaintStruct));
     if (!ps64) return 0;
     u64 a[2] = { w64_handle(r[0]), ps64 };
     u64 hdc = orig(a);
-    if (hdc && uok(ps32, 64, 1)) {
+    if (hdc && uok(ps32, sizeof(WinPaintStruct32), 1)) {
         *(u32 *)(ps32 + 0) = (u32)*(const u64 *)(ps64 + 0);   /* hdc (4B vs 8B) */
         memcpy((void *)(ps32 + 4), (const void *)(ps64 + 8), 60); /* fErase..rgbReserved */
     }
@@ -572,10 +572,10 @@ static u64 w64_end_paint(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u64 ps32 = w64_ptr_strict(r[1]);
-    if (!uok(ps32, 64, 0)) return 0;
-    u64 ps64 = w64_scratch(0, 72);
+    if (!uok(ps32, sizeof(WinPaintStruct32), 0)) return 0;
+    u64 ps64 = w64_scratch(0, sizeof(WinPaintStruct));
     if (!ps64) return 0;
-    memset((void *)ps64, 0, 72);
+    memset((void *)ps64, 0, sizeof(WinPaintStruct));
     *(u64 *)(ps64 + 0) = (u64)*(const u32 *)(ps32 + 0);
     memcpy((void *)(ps64 + 8), (const void *)(ps32 + 4), 60);
     u64 a[2] = { w64_handle(r[0]), ps64 };
@@ -599,7 +599,7 @@ static u64 w64_set_window_long(const u32 *r, SysFn orig, const char *name)
     (void)name;
     /* If GWL_WNDPROC (-4), translate 32-bit callback address -> WOW64_BASE + fn32. */
     i32 idx = (i32)r[1];
-    u64 val = (idx == -4) ? w64_ptr_strict(r[2]) : (u64)r[2];
+    u64 val = (idx == GWLP_WNDPROC) ? w64_ptr_strict(r[2]) : (u64)r[2];
     u64 a[3] = { w64_handle(r[0]), (u64)(i64)idx, val };
     return orig(a);
 }
@@ -625,22 +625,22 @@ static u64 w64_get_object(const u32 *r, SysFn orig, const char *name)
     (void)name;
     u64 a[3] = { (u64)r[0], r[1], w64_ptr_strict(r[2]) };
     if (r[2] && r[1] == 24) {
-        u64 sc = w64_scratch(0, 32);
+        u64 sc = w64_scratch(0, sizeof(WinBitmap));
         if (!sc) return 0;
-        u64 b[3] = { (u64)r[0], 32, sc };
+        u64 b[3] = { (u64)r[0], sizeof(WinBitmap), sc };
         u64 got = orig(b);
-        if (got == 32 && uok(a[2], 24, 1)) {
+        if (got == sizeof(WinBitmap) && uok(a[2], 24, 1)) {
             memcpy((void *)a[2], (const void *)sc, 20);
             *(u32 *)(a[2] + 20) = (u32)*(const u64 *)(sc + 24);
             return 24;
         }
     }
     if (r[2] && r[1] == 12) {
-        u64 sc = w64_scratch(0, 16);
+        u64 sc = w64_scratch(0, sizeof(WinLogBrush));
         if (!sc) return 0;
-        u64 b[3] = { (u64)r[0], 16, sc };
+        u64 b[3] = { (u64)r[0], sizeof(WinLogBrush), sc };
         u64 got = orig(b);
-        if (got == 16 && uok(a[2], 12, 1)) {
+        if (got == sizeof(WinLogBrush) && uok(a[2], 12, 1)) {
             memcpy((void *)a[2], (const void *)sc, 8);
             *(u32 *)(a[2] + 8) = (u32)*(const u64 *)(sc + 8);
             return 12;
@@ -667,8 +667,8 @@ static u64 w64_enum_windows(const u32 *r, SysFn orig, const char *name)
 static u64 w64_proc32_entry(const u32 *r, SysFn orig, const char *name)
 {
     int wide = !kstrcmp(name, "Process32FirstW") || !kstrcmp(name, "Process32NextW");
-    u32 sz32 = wide ? 556u : 296u;
-    u32 sz64 = wide ? 568u : 304u;
+    u32 sz32 = wide ? (u32)sizeof(WinProcessEntry32W_x86) : (u32)sizeof(WinProcessEntry32A_x86);
+    u32 sz64 = wide ? (u32)sizeof(WinProcessEntry32W) : (u32)sizeof(WinProcessEntry32A);
     u64 dst32 = w64_ptr_strict(r[1]);
     if (!uok(dst32, sz32, 1)) return fail(ERROR_NOACCESS);
     if (*(const u32 *)dst32 < sz32) return fail(ERROR_INVALID_PARAMETER);
@@ -685,7 +685,7 @@ static u64 w64_proc32_entry(const u32 *r, SysFn orig, const char *name)
     *(u32 *)(o + 8)  = *(const u32 *)(s + 8);    /* th32ProcessID */
     *(u32 *)(o + 20) = *(const u32 *)(s + 28);   /* cntThreads */
     *(u32 *)(o + 24) = *(const u32 *)(s + 32);   /* th32ParentProcessID */
-    memcpy(o + 36, s + 44, wide ? 520 : 260);    /* szExeFile */
+    memcpy(o + 36, s + 44, wide ? MAX_PATH * 2 : MAX_PATH); /* szExeFile */
     return 1;
 }
 
@@ -693,7 +693,7 @@ static u64 w64_mod32_entry(const u32 *r, SysFn orig, const char *name)
 {
     int wide = !kstrcmp(name, "Module32FirstW") || !kstrcmp(name, "Module32NextW");
     u32 sz32 = wide ? 1064u : 548u;
-    u32 sz64 = wide ? 1080u : 568u;
+    u32 sz64 = wide ? (u32)sizeof(WinModuleEntry32W) : (u32)sizeof(WinModuleEntry32);
     u64 dst32 = w64_ptr_strict(r[1]);
     if (!uok(dst32, sz32, 1)) return fail(ERROR_NOACCESS);
     if (*(const u32 *)dst32 < sz32) return fail(ERROR_INVALID_PARAMETER);
@@ -714,7 +714,7 @@ static u64 w64_mod32_entry(const u32 *r, SysFn orig, const char *name)
     *(u32 *)(o + 0x14) = (u32)*(const u64 *)(s + 0x18); /* modBaseAddr */
     *(u32 *)(o + 0x18) = *(const u32 *)(s + 0x20);      /* modBaseSize */
     *(u32 *)(o + 0x1C) = (u32)*(const u64 *)(s + 0x28); /* hModule */
-    memcpy(o + 0x20, s + 0x30, wide ? (512 + 520) : (256 + 260));
+    memcpy(o + 0x20, s + WIN_OFF(WinModuleEntry32W, module), wide ? ((MAX_MODULE_NAME32 + 1) * 2 + MAX_PATH * 2) : ((MAX_MODULE_NAME32 + 1) + MAX_PATH));
     return 1;
 }
 
@@ -905,7 +905,7 @@ static u64 w64_class_long(const u32 *r, SysFn orig, const char *name)
 {
     int is_set = (name[0] == 'S');
     i32 idx = (i32)r[1];
-    u64 val = (is_set && idx == -24) ? w64_ptr_strict(r[2]) : (u64)r[2];
+    u64 val = (is_set && idx == GCLP_WNDPROC) ? w64_ptr_strict(r[2]) : (u64)r[2];
     u64 a[3] = { w64_handle(r[0]), (u64)(i64)idx, val };
     return orig(a);
 }
@@ -1073,7 +1073,7 @@ static u64 w64_wave_out_open(const u32 *r, SysFn orig, const char *name)
     u64 phwo32 = w64_ptr_strict(r[0]);
     u32 flags  = r[5];
     u64 sc = 0;
-    if (!(flags & 0x0001u)) {                  /* !WAVE_FORMAT_QUERY */
+    if (!(flags & WAVE_FORMAT_QUERY)) {
         if (!phwo32 || !uok(phwo32, 4, 1)) return MMSYSERR_INVALPARAM;
         sc = w64_scratch(0, 8);
         if (!sc) return MMSYSERR_INVALPARAM;
@@ -1130,25 +1130,25 @@ static u64 w64_send_input(const u32 *r, SysFn orig, const char *name)
     if (r[2] != 28u) return fail(ERROR_INVALID_PARAMETER);
     u64 src = w64_ptr_strict(r[1]);
     if (!uok(src, 28ull * cnt, 0)) return fail(ERROR_NOACCESS);
-    u64 dst = w64_scratch(0, 40ull * cnt);
+    u64 dst = w64_scratch(0, sizeof(WinInput) * cnt);
     if (!dst) return fail(ERROR_NOACCESS);
-    memset((void *)dst, 0, 40ull * cnt);
+    memset((void *)dst, 0, sizeof(WinInput) * cnt);
     for (u32 i = 0; i < cnt; i++) {
         const u8 *in = (const u8 *)(src + 28ull * i);
-        u8 *out = (u8 *)(dst + 40ull * i);
+        u8 *out = (u8 *)(dst + sizeof(WinInput) * i);
         u32 type = *(const u32 *)in;
         *(u32 *)out = type;
-        if (type == 0) {                       /* INPUT_MOUSE: dx, dy, mouseData, dwFlags, time, extra */
+        if (type == INPUT_MOUSE) {             /* dx, dy, mouseData, dwFlags, time, extra */
             memcpy(out + 8, in + 4, 20);
             *(u64 *)(out + 32) = *(const u32 *)(in + 24);
-        } else if (type == 1) {                /* INPUT_KEYBOARD: wVk, wScan, dwFlags, time, extra */
+        } else if (type == INPUT_KEYBOARD) {   /* wVk, wScan, dwFlags, time, extra */
             memcpy(out + 8, in + 4, 12);
             *(u64 *)(out + 24) = *(const u32 *)(in + 16);
         } else {
             memcpy(out + 8, in + 4, 8);
         }
     }
-    u64 a[3] = { cnt, dst, 40 };
+    u64 a[3] = { cnt, dst, sizeof(WinInput) };
     return orig(a);
 }
 
@@ -2438,7 +2438,7 @@ void wow64_syscall(TrapFrame *tf)
         if (d->custom && !want) want = 12u;
         if (want > 14u) want = 14u;
         /* Read 32-bit stack arguments starting at [esp32 + 4] (skipping return address). */
-        if (esp32 >= 0x10000u && esp32 < 0x7FFF0000u - 64u) {
+        if (esp32 >= (u32)(WOW64_USER_MIN - WOW64_BASE) && esp32 < (u32)(WOW64_USER_MAX - WOW64_BASE) - 64u) {
             u64 arg_va = WOW64_BASE + (u64)esp32 + 4ull;
             for (u32 i = 0; i < want; i++) {
                 if (!vm_user_ok(arg_va + 4ull * i, 4, 0)) break;
@@ -2469,7 +2469,7 @@ void wow64_syscall(TrapFrame *tf)
     }
 
     u32 x, y;
-    con_set_attr(0x0C);
+    con_set_attr(FOREGROUND_RED | FOREGROUND_INTENSITY);
     con_get_cursor(&x, &y);
     if (x) con_putc('\n');
     if (nr >= SYS_UNIMPL_BASE && nr - SYS_UNIMPL_BASE < g_nunimpl) {

@@ -58,7 +58,8 @@
 #define THREAD_THUNK  (THUNK_BASE + 0xC00)     /* copy of thread_stub              */
 #define SYS_THREAD_ATTACH 0x7FFEu              /* run PE TLS DLL_THREAD_ATTACH     */
 #define SYS_CBRET     0x7FFFu                  /* its system call number           */
-#define THUNK_SYS     (THUNK_BASE + 0x1000)    /* thunk n of g_syscalls[]          */
+#define THUNK_SYS_OFF 0x1000ull
+#define THUNK_SYS     (THUNK_BASE + THUNK_SYS_OFF) /* thunk n of g_syscalls[]      */
 #define THUNK_UNIMPL  (THUNK_BASE + 0x10000)   /* MAX_UNIMPL "unimplemented" thunks */
 #define THUNK_SPAN    (0x10000ull + MAX_UNIMPL * 16ull)
 #define THUNK_END     (THUNK_BASE + THUNK_SPAN)
@@ -71,7 +72,8 @@ typedef char thunk_end_aligned_assert[(THUNK_SPAN % PAGE_SIZE == 0 && X64_THUNK_
 #define INFO_IMAGEPATHW  (INFO_BASE + 0x0000)  /* UTF-16 full EXE path              */
 #define INFO_PEB         (INFO_BASE + 0x0800)
 #define INFO_PEB_PP      (INFO_PEB  + 0x0200)  /* RTL_USER_PROCESS_PARAMETERS       */
-#define INFO_TEB         (INFO_BASE + 0x1000)  /* TEB of the first thread (2 pages) */
+#define INFO_TEB_OFF     0x1000ull
+#define INFO_TEB         (INFO_BASE + INFO_TEB_OFF) /* TEB of the first thread (2 pages) */
 #define INFO_MODNAME     (INFO_BASE + 0x3C00)  /* "C:\<exe name>"                   */
 #define INFO_LOCALE_LCID (INFO_BASE + 0x3E00)  /* L"00000409"                       */
 #define INFO_LOCALE_NAME (INFO_BASE + 0x3E20)  /* L"en-US"                          */
@@ -82,7 +84,8 @@ typedef char thunk_end_aligned_assert[(THUNK_SPAN % PAGE_SIZE == 0 && X64_THUNK_
 #define INFO_K32_WOA     (INFO_BASE + 0x3FA0)  /* ring-3 target for WaitOnAddress        */
 #define INFO_K32_WAKE1   (INFO_BASE + 0x3FA8)  /* ring-3 target for WakeByAddressSingle  */
 #define INFO_K32_WAKEALL (INFO_BASE + 0x3FB0)  /* ring-3 target for WakeByAddressAll     */
-#define INFO_STARTUP     (INFO_BASE + 0x4000)  /* UserStartup (2 pages, 0x1020 B)   */
+#define INFO_STARTUP_OFF 0x4000ull
+#define INFO_STARTUP     (INFO_BASE + INFO_STARTUP_OFF) /* UserStartup (2 pages, 0x1020 B) */
 #define INFO_CMDA        (INFO_BASE + 0x6000)  /* ANSI command line (8 KB)          */
 #define INFO_CMDW        (INFO_BASE + 0x8000)  /* UTF-16 command line (16 KB)       */
 #define INFO_PAGES       12ull

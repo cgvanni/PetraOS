@@ -879,21 +879,21 @@ static u8 ascii_to_vk(u8 ch, int *shift)
     if (ch >= 'A' && ch <= 'Z') { *shift = 1; return ch; }
     if (ch >= '0' && ch <= '9') return ch;
     switch (ch) {
-    case ' ':  return 0x20;
-    case '\n': case '\r': return 0x0D;
-    case '\t': return 0x09;
-    case '\b': return 0x08;
-    case '-':  return 0xBD; case '_': *shift = 1; return 0xBD;
-    case '=':  return 0xBB; case '+': *shift = 1; return 0xBB;
-    case '[':  return 0xDB; case '{': *shift = 1; return 0xDB;
-    case ']':  return 0xDD; case '}': *shift = 1; return 0xDD;
-    case '\\': return 0xDC; case '|': *shift = 1; return 0xDC;
-    case ';':  return 0xBA; case ':': *shift = 1; return 0xBA;
-    case '\'': return 0xDE; case '"': *shift = 1; return 0xDE;
-    case ',':  return 0xBC; case '<': *shift = 1; return 0xBC;
-    case '.':  return 0xBE; case '>': *shift = 1; return 0xBE;
-    case '/':  return 0xBF; case '?': *shift = 1; return 0xBF;
-    case '`':  return 0xC0; case '~': *shift = 1; return 0xC0;
+    case ' ':  return VK_SPACE;
+    case '\n': case '\r': return VK_RETURN;
+    case '\t': return VK_TAB;
+    case '\b': return VK_BACK;
+    case '-':  return VK_OEM_MINUS;  case '_': *shift = 1; return VK_OEM_MINUS;
+    case '=':  return VK_OEM_PLUS;   case '+': *shift = 1; return VK_OEM_PLUS;
+    case '[':  return VK_OEM_4;      case '{': *shift = 1; return VK_OEM_4;
+    case ']':  return VK_OEM_6;      case '}': *shift = 1; return VK_OEM_6;
+    case '\\': return VK_OEM_5;      case '|': *shift = 1; return VK_OEM_5;
+    case ';':  return VK_OEM_1;      case ':': *shift = 1; return VK_OEM_1;
+    case '\'': return VK_OEM_7;      case '"': *shift = 1; return VK_OEM_7;
+    case ',':  return VK_OEM_COMMA;  case '<': *shift = 1; return VK_OEM_COMMA;
+    case '.':  return VK_OEM_PERIOD; case '>': *shift = 1; return VK_OEM_PERIOD;
+    case '/':  return VK_OEM_2;      case '?': *shift = 1; return VK_OEM_2;
+    case '`':  return VK_OEM_3;      case '~': *shift = 1; return VK_OEM_3;
     case '!': *shift = 1; return '1';
     case '@': *shift = 1; return '2';
     case '#': *shift = 1; return '3';
@@ -955,17 +955,17 @@ static int handle_input(int sock, u32 seq, const u8 *payload, u32 len)
         if (len < 5) return dev_send_err(sock, seq, "KEY needs 5 bytes");
         u8 vk = payload[1], ch = payload[2], act = payload[3], mods = payload[4];
         if (act == 2) {
-            if (mods & MOD_CTRL)  emit_key_raw(0x11, 0, 1);
-            if (mods & MOD_ALT)   emit_key_raw(0x12, 0, 1);
-            if (mods & MOD_SHIFT) emit_key_raw(0x10, 0, 1);
-            if (mods & MOD_WIN)   emit_key_raw(0x5B, 0, 1);
+            if (mods & MOD_CTRL)  emit_key_raw(VK_CONTROL, 0, 1);
+            if (mods & MOD_ALT)   emit_key_raw(VK_MENU, 0, 1);
+            if (mods & MOD_SHIFT) emit_key_raw(VK_SHIFT, 0, 1);
+            if (mods & MOD_WIN)   emit_key_raw(VK_LWIN, 0, 1);
             emit_key_raw(vk, ch, 1);
             sched_sleep((void *)&s_dev_on, HZ / 60);
             emit_key_raw(vk, 0, 0);
-            if (mods & MOD_WIN)   emit_key_raw(0x5B, 0, 0);
-            if (mods & MOD_SHIFT) emit_key_raw(0x10, 0, 0);
-            if (mods & MOD_ALT)   emit_key_raw(0x12, 0, 0);
-            if (mods & MOD_CTRL)  emit_key_raw(0x11, 0, 0);
+            if (mods & MOD_WIN)   emit_key_raw(VK_LWIN, 0, 0);
+            if (mods & MOD_SHIFT) emit_key_raw(VK_SHIFT, 0, 0);
+            if (mods & MOD_ALT)   emit_key_raw(VK_MENU, 0, 0);
+            if (mods & MOD_CTRL)  emit_key_raw(VK_CONTROL, 0, 0);
         } else {
             emit_key_raw(vk, ch, act ? 1 : 0);
         }
@@ -980,10 +980,10 @@ static int handle_input(int sock, u32 seq, const u8 *payload, u32 len)
             u8 ch = payload[3 + i];
             u8 vk = ascii_to_vk(ch, &shift);
             if (!vk) continue;
-            if (shift) emit_key_raw(0x10, 0, 1);
+            if (shift) emit_key_raw(VK_SHIFT, 0, 1);
             emit_key_raw(vk, ch, 1);
             emit_key_raw(vk, 0, 0);
-            if (shift) emit_key_raw(0x10, 0, 0);
+            if (shift) emit_key_raw(VK_SHIFT, 0, 0);
             if ((i & 7u) == 7u) sched_sleep((void *)&s_dev_on, HZ / 100);
         }
         break;

@@ -824,7 +824,7 @@ int gui_filedlg(const char *title, int mode, const char *dir_in, const char *nam
 {
     if (!g_gui || !out_path || !out_cap) return 0;
     FileDlg *d = NULL;
-    for (int i = 0; i < 2 && !d; i++)
+    for (int i = 0; i < UI_FILEDLGS && !d; i++)
         if (!s_fdlg[i].used) d = &s_fdlg[i];
     if (!d) return 0;
     memset(d, 0, sizeof *d);

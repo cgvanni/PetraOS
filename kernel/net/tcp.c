@@ -585,8 +585,8 @@ static void established(Tcb *t, const Seg *g, u32 wnd)
 static void syn_options(Tcb *t, const Seg *g)
 {
     u32 mtu, src;
-    u32 ours = ip_route(t->rip, &src, &mtu) ? 536 : mtu - IP_HDR - TCP_HDR;
-    u32 peer = g->has_mss ? g->mss : 536;
+    u32 ours = ip_route(t->rip, &src, &mtu) ? TCP_MSS_DEFAULT : mtu - IP_HDR - TCP_HDR;
+    u32 peer = g->has_mss ? g->mss : TCP_MSS_DEFAULT;
     t->mss = peer < ours ? peer : ours;
     if (t->mss < 64) t->mss = 64;
     t->ws_ok = g->has_ws;
@@ -1242,7 +1242,7 @@ int tcp_connect(NSock *s, int id, u32 ip, u16 port)
     t->sq.cap = s->sndbuf;
     t->rcv_auto = !s->rcvbuf_set;
     t->snd_auto = !s->sndbuf_set;
-    t->mss = 536;
+    t->mss = TCP_MSS_DEFAULT;
     s->tcb = tix(t);
     s->rip = ip;
     s->rport = port;

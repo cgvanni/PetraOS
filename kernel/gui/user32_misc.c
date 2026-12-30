@@ -20,13 +20,13 @@ u64 GetCursor(u64 *a) { (void)a; return H_CURSOR; }
 
 u64 GetCursorInfo(u64 *a)
 {
-    if (!uok(a[0], 24, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[0], sizeof(WinCursorInfo), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[0];
-    if (cb < 24 || !uok(a[0], cb, 1)) return 0;
+    if (cb < sizeof(WinCursorInfo) || !uok(a[0], cb, 1)) return 0;
     u8 *p = (u8 *)a[0];
     i32 mx = 0, my = 0;
     wm_cursor_pos(&mx, &my);
-    *(u32 *)(p + 4)  = 1;                   /* CURSOR_SHOWING */
+    *(u32 *)(p + 4)  = CURSOR_SHOWING;
     *(u64 *)(p + 8)  = H_CURSOR;
     *(i32 *)(p + 16) = mx;
     *(i32 *)(p + 20) = my;
@@ -75,10 +75,10 @@ static int icon_alloc_bitmaps(u64 *hmask_out, u64 *hcolor_out)
 u64 GetIconInfo(u64 *a)
 {
     if (!a[0]) return fail(ERROR_INVALID_PARAMETER);
-    if (!uok(a[1], 32, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], sizeof(WinIconInfo), 1)) return fail(ERROR_NOACCESS);
     u64 hm = 0, hc = 0;
     if (!icon_alloc_bitmaps(&hm, &hc)) return 0;
-    u8 info[32];
+    u8 info[sizeof(WinIconInfo)];
     memset(info, 0, sizeof info);
     *(u32 *)(info + 0)  = 1;
     *(u32 *)(info + 4)  = 0;
@@ -94,7 +94,7 @@ u64 GetIconInfo(u64 *a)
    wResID 32, szModName 34, szResName 294/554. */
 static u64 get_icon_info_ex(u64 *a, int wide)
 {
-    u32 min_cb = wide ? 1080u : 560u;
+    u32 min_cb = wide ? (u32)sizeof(WinIconInfoExW) : (u32)sizeof(WinIconInfoExA);
     if (!a[0]) return fail(ERROR_INVALID_PARAMETER);
     if (!uok(a[1], 4, 0)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[1];
@@ -223,7 +223,7 @@ u64 GetAncestor(u64 *a)
     Win *w = win_get(a[0]);
     if (!w) return 0;
     u32 flags = (u32)a[1];
-    if (flags == 1u) return w->parent;      /* GA_PARENT */
+    if (flags == GA_PARENT) return w->parent;
     Win *root = win_root(w);
     return root ? hwnd_of(root) : a[0];     /* GA_ROOT / GA_ROOTOWNER */
 }
@@ -390,7 +390,7 @@ static u64 find_window_ex(u64 hwnd_par, u64 hwnd_after, u64 cls_arg, u64 title_a
         start = (int)(aw - g_wins) + 1;
     }
 
-    int msg_only_scope = (hwnd_par == (u64)(i64)-3);    /* HWND_MESSAGE */
+    int msg_only_scope = (hwnd_par == (u64)(i64)HWND_MESSAGE);
     for (int i = start; i < MAX_GUI_WIN; i++) {
         Win *w = &g_wins[i];
         if (!w->used || w->owner != g_proc) continue;
@@ -490,7 +490,7 @@ static u64 class_long(u64 *a, int set)
         return old;
     }
     switch (idx) {
-    case -26:
+    case GCL_STYLE:
         old = c->style;
         if (can_set) {
             c->style = (u32)v;
@@ -498,15 +498,15 @@ static u64 class_long(u64 *a, int set)
                 if (g_wins[i].used && g_wins[i].owner == w->owner && !kstricmp(g_wins[i].class_name, c->name))
                     g_wins[i].cls_style = (u32)v;
         }
-        break;   /* GCL_STYLE */
-    case -24: old = c->wndproc;      if (can_set) c->wndproc = v; break;      /* GCLP_WNDPROC */
-    case -20: old = (u32)c->cb_cls_extra; break;                              /* GCL_CBCLSEXTRA */
-    case -18: old = (u32)c->cb_wnd_extra; break;                              /* GCL_CBWNDEXTRA */
-    case -16: old = c->hinst ? c->hinst : g_mods[0].base; if (can_set) c->hinst = v; break;
-    case -14: old = c->hicon;        if (can_set) c->hicon = v; break;        /* GCLP_HICON */
-    case -12: old = c->hcursor;      if (can_set) c->hcursor = v; break;      /* GCLP_HCURSOR */
-    case -10: old = c->hbr;          if (can_set) { c->hbr = v; c->has_bg = brush_of(v, &c->bg); } break;
-    case -34: old = c->hiconsm;      if (can_set) c->hiconsm = v; break;      /* GCLP_HICONSM */
+        break;
+    case GCLP_WNDPROC:       old = c->wndproc;      if (can_set) c->wndproc = v; break;
+    case GCL_CBCLSEXTRA:     old = (u32)c->cb_cls_extra; break;
+    case GCL_CBWNDEXTRA:     old = (u32)c->cb_wnd_extra; break;
+    case GCLP_HMODULE:       old = c->hinst ? c->hinst : g_mods[0].base; if (can_set) c->hinst = v; break;
+    case GCLP_HICON:         old = c->hicon;        if (can_set) c->hicon = v; break;
+    case GCLP_HCURSOR:       old = c->hcursor;      if (can_set) c->hcursor = v; break;
+    case GCLP_HBRBACKGROUND: old = c->hbr;          if (can_set) { c->hbr = v; c->has_bg = brush_of(v, &c->bg); } break;
+    case GCLP_HICONSM:       old = c->hiconsm;      if (can_set) c->hiconsm = v; break;
     default:  return fail(ERROR_INVALID_INDEX);
     }
     return old;
@@ -523,10 +523,10 @@ u64 SetClassLongPtrW(u64 *a) { return class_long(a, 1); }
 u64 GetClassInfoW(u64 *a)
 {
     GuiProc *gp = gp_cur();
-    if (!a[1] || !uok(a[2], 72, 1)) return 0;
+    if (!a[1] || !uok(a[2], sizeof(WinWndClass), 1)) return 0;
     Class *c = class_find(gp, a[1], 1);
     if (!c) return 0;
-    memset((void *)a[2], 0, 72);
+    memset((void *)a[2], 0, sizeof(WinWndClass));
     *(u32 *)(a[2] + 0)  = c->style;
     *(u64 *)(a[2] + 8)  = c->wndproc;
     *(i32 *)(a[2] + 16) = c->cb_cls_extra;
@@ -542,12 +542,12 @@ u64 GetClassInfoW(u64 *a)
 u64 GetClassInfoExW(u64 *a)
 {
     GuiProc *gp = gp_cur();
-    if (!a[1] || !a[2] || !uok(a[2], 80, 1)) return 0;
+    if (!a[1] || !a[2] || !uok(a[2], sizeof(WinWndClassEx), 1)) return 0;
     Class *c = class_find(gp, a[1], 1);
     if (!c) return 0;
-    u8 raw[80];
+    u8 raw[sizeof(WinWndClassEx)];
     memset(raw, 0, sizeof raw);
-    *(u32 *)(raw + 0)  = 80;
+    *(u32 *)(raw + 0)  = sizeof(WinWndClassEx);
     *(u32 *)(raw + 4)  = c->style;
     *(u64 *)(raw + 8)  = c->wndproc;
     *(i32 *)(raw + 16) = c->cb_cls_extra;
@@ -746,13 +746,13 @@ u64 SetScrollInfo(u64 *a)
 {
     Win *w = win_mine(a[0]);
     ScrollState *sb = w ? win_scroll_slot(w, (i32)a[1]) : NULL;
-    if (!sb || !uok(a[2], 28, 0)) return 0;
-    u32 si[7];
-    memcpy(si, (const void *)a[2], 28);
-    u32 mask = si[1];
-    if (mask & SIF_RANGE) { sb->min = (i32)si[2]; sb->max = (i32)si[3]; }
-    if (mask & SIF_PAGE) { sb->page = (i32)si[4]; }
-    if (mask & SIF_POS) { sb->pos = (i32)si[5]; sb->track_pos = sb->pos; }
+    if (!sb || !uok(a[2], sizeof(WinScrollInfo), 0)) return 0;
+    WinScrollInfo si;
+    memcpy(&si, (const void *)a[2], sizeof(WinScrollInfo));
+    u32 mask = si.mask;
+    if (mask & SIF_RANGE) { sb->min = si.min_pos; sb->max = si.max_pos; }
+    if (mask & SIF_PAGE) { sb->page = (i32)si.page; }
+    if (mask & SIF_POS) { sb->pos = si.pos; sb->track_pos = sb->pos; }
     i32 max_pos = sb->max - (sb->page > 1 ? sb->page - 1 : 0);
     if (max_pos < sb->min) max_pos = sb->min;
     if (sb->pos < sb->min) sb->pos = sb->min;
@@ -765,13 +765,13 @@ u64 GetScrollInfo(u64 *a)
 {
     Win *w = win_mine(a[0]);
     ScrollState *sb = w ? win_scroll_slot(w, (i32)a[1]) : NULL;
-    if (!sb || !uok(a[2], 28, 1)) return 0;
-    u32 *si = (u32 *)a[2];
-    u32 mask = si[1];
-    if (mask & SIF_RANGE) { si[2] = (u32)sb->min; si[3] = (u32)sb->max; }
-    if (mask & SIF_PAGE) { si[4] = (u32)sb->page; }
-    if (mask & SIF_POS) { si[5] = (u32)sb->pos; }
-    if (mask & SIF_TRACKPOS) { si[6] = (u32)sb->track_pos; }
+    if (!sb || !uok(a[2], sizeof(WinScrollInfo), 1)) return 0;
+    WinScrollInfo *si = (WinScrollInfo *)a[2];
+    u32 mask = si->mask;
+    if (mask & SIF_RANGE) { si->min_pos = sb->min; si->max_pos = sb->max; }
+    if (mask & SIF_PAGE) { si->page = (u32)sb->page; }
+    if (mask & SIF_POS) { si->pos = sb->pos; }
+    if (mask & SIF_TRACKPOS) { si->track_pos = sb->track_pos; }
     return 1;
 }
 
@@ -823,9 +823,9 @@ u64 ShowScrollBar(u64 *a)
     Win *w = win_mine(a[0]);
     if (!w) return 0;
     i32 bar = (i32)a[1], show = (u32)a[2] != 0;
-    if (bar == 0 || bar == 3) w->sb[0].visible = show;
-    if (bar == 1 || bar == 3) w->sb[1].visible = show;
-    if (bar == 2) {
+    if (bar == SB_HORZ || bar == SB_BOTH) w->sb[0].visible = show;
+    if (bar == SB_VERT || bar == SB_BOTH) w->sb[1].visible = show;
+    if (bar == SB_CTL) {
         w->visible = show;
         if (show) win_mark_dirty(w);
     }
@@ -927,11 +927,11 @@ static void draw_edge_rect(Target *t, Rect r, u32 edge, u32 flags,
     int soft = (flags & BF_SOFT) != 0;
     int flat = (flags & BF_FLAT) != 0;
     int mono = (flags & BF_MONO) != 0;
-    u32 hi = g_syscolor[20], lt = g_syscolor[22], face = g_syscolor[15];
-    u32 sh = g_syscolor[16], dk = g_syscolor[21];
+    u32 hi = g_syscolor[COLOR_BTNHIGHLIGHT], lt = g_syscolor[COLOR_3DLIGHT], face = g_syscolor[COLOR_BTNFACE];
+    u32 sh = g_syscolor[COLOR_BTNSHADOW], dk = g_syscolor[COLOR_3DDKSHADOW];
 
     for (int pass = 0; pass < 2; pass++) {
-        u32 bits = pass == 0 ? (edge & 0x03u) : ((edge >> 2) & 0x03u);
+        u32 bits = pass == 0 ? (edge & BDR_OUTER) : ((edge >> 2) & (BDR_INNER >> 2));
         if (!bits || (pass == 1 && mono) || rect_empty(r)) continue;
         u32 tl, br;
         if (mono) {
@@ -939,11 +939,11 @@ static void draw_edge_rect(Target *t, Rect r, u32 edge, u32 flags,
         } else if (flat) {
             tl = br = (pass == 0) ? sh : face;
         } else if (pass == 0) {
-            if (bits & 1u) { tl = soft ? hi : lt; br = dk; }
-            else           { tl = soft ? dk : sh; br = hi; }
+            if (bits & BDR_RAISEDOUTER) { tl = soft ? hi : lt; br = dk; }
+            else                        { tl = soft ? dk : sh; br = hi; }
         } else {
-            if (bits & 1u) { tl = soft ? lt : hi; br = sh; }
-            else           { tl = soft ? sh : dk; br = lt; }
+            if (bits & (BDR_RAISEDINNER >> 2)) { tl = soft ? lt : hi; br = sh; }
+            else                               { tl = soft ? sh : dk; br = lt; }
         }
         if (sides & BF_TOP) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x1, r.y0 + 1), tl);
         if (sides & BF_LEFT) gfx_fill(&t->s, &t->clip, rect(r.x0, r.y0, r.x0 + 1, r.y1), tl);
@@ -993,7 +993,7 @@ u64 DrawFrameControl(u64 *a)
     int pushed   = (state & DFCS_PUSHED) != 0;
     int checked  = (state & DFCS_CHECKED) != 0;
     u32 eflags   = (BF_LEFT | BF_TOP | BF_RIGHT | BF_BOTTOM) | ((state & DFCS_FLAT) ? BF_FLAT : 0u) | ((state & DFCS_MONO) ? BF_MONO : 0u);
-    u32 fg = inactive ? 0x6C7086 : 0x000000;
+    u32 fg = inactive ? C_OVERLAY0 : 0x000000;
     i32 cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
     i32 w = r.x1 - r.x0, h = r.y1 - r.y0;
     i32 d = (w < h ? w : h) / 4;
@@ -1002,14 +1002,14 @@ u64 DrawFrameControl(u64 *a)
     if (type == DFC_BUTTON) {
         u32 sub = state & 0x1Fu;
         if (sub == DFCS_BUTTONPUSH) {
-            gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
+            gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[COLOR_BTNFACE]);
             draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
         } else if (sub == DFCS_BUTTONRADIO || sub == DFCS_BUTTONRADIOMASK) {
-            gfx_ellipse(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[15] : 0xFFFFFF, 1, 0x5C5F77, 1);
+            gfx_ellipse(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[COLOR_BTNFACE] : 0xFFFFFF, 1, 0x5C5F77, 1);
             if (checked && w > 6 && h > 6)
                 gfx_ellipse(&t.s, &t.clip, rect_grow(r, -3), fg, 1, 0, 0);
         } else {                            /* DFCS_BUTTONCHECK / 3STATE */
-            gfx_fill(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[15] : 0xFFFFFF);
+            gfx_fill(&t.s, &t.clip, r, (pushed || inactive) ? g_syscolor[COLOR_BTNFACE] : 0xFFFFFF);
             draw_edge_rect(&t, r, EDGE_SUNKEN, eflags, NULL, NULL, NULL, NULL);
             if (checked) {
                 gfx_line(&t.s, &t.clip, r.x0 + 3, cy, cx - 1, r.y1 - 4, 2, fg);
@@ -1017,7 +1017,7 @@ u64 DrawFrameControl(u64 *a)
             }
         }
     } else if (type == DFC_SCROLL) {
-        gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
+        gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[COLOR_BTNFACE]);
         draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
         u32 sub = state & 0x1Fu;
         i32 ox = pushed ? 1 : 0, oy = pushed ? 1 : 0;
@@ -1035,7 +1035,7 @@ u64 DrawFrameControl(u64 *a)
             gfx_line(&t.s, &t.clip, cx + d / 2 + ox, cy + oy, cx - d / 2 + ox, cy + d + oy, 1, fg);
         }
     } else if (type == DFC_CAPTION) {
-        gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[15]);
+        gfx_fill(&t.s, &t.clip, r, pushed ? 0xBCC0CC : g_syscolor[COLOR_BTNFACE]);
         draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
         u32 sub = state & 0x0Fu;
         if (sub == DFCS_CAPTIONCLOSE) {
@@ -1047,7 +1047,7 @@ u64 DrawFrameControl(u64 *a)
             gfx_frame(&t.s, &t.clip, rect(cx - d, cy - d, cx + d + 1, cy + d + 1), fg);
         }
     } else {
-        gfx_fill(&t.s, &t.clip, r, g_syscolor[15]);
+        gfx_fill(&t.s, &t.clip, r, g_syscolor[COLOR_BTNFACE]);
         draw_edge_rect(&t, r, pushed ? EDGE_SUNKEN : EDGE_RAISED, eflags, NULL, NULL, NULL, NULL);
     }
     if (state & DFCS_ADJUSTRECT) {
@@ -1101,9 +1101,9 @@ u64 LoadCursorFromFileW(u64 *a)        { (void)a; return H_CURSOR; }
 
 u64 GetLastInputInfo(u64 *a)
 {
-    if (!uok(a[0], 8, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[0], sizeof(WinLastInputInfo), 1)) return fail(ERROR_NOACCESS);
     u32 *p = (u32 *)a[0];
-    p[0] = 8;
+    p[0] = (u32)sizeof(WinLastInputInfo);
     p[1] = (u32)(time_us() / 1000);
     return 1;
 }
@@ -1157,7 +1157,7 @@ u64 ScrollWindowEx(u64 *a)
         Obj *o = obj_get(a[5], GOBJ_RGN);
         if (o) rgn_set_rect(o, upd);
     }
-    return 2;                               /* SIMPLEREGION */
+    return SIMPLEREGION;
 }
 
 static u64 vk_key_scan(u32 ch)
@@ -1166,22 +1166,22 @@ static u64 vk_key_scan(u32 ch)
     if (ch >= 'A' && ch <= 'Z') return (u64)(0x100u | ch);
     if (ch >= '0' && ch <= '9') return (u64)ch;
     switch (ch) {
-    case ' ':  return 0x20;
-    case '\r': return 0x0D;
-    case '\t': return 0x09;
-    case '\b': return 0x08;
-    case 0x1B: return 0x1B;
-    case ';':  return 0xBA; case ':':  return 0x1BA;
-    case '=':  return 0xBB; case '+':  return 0x1BB;
-    case ',':  return 0xBC; case '<':  return 0x1BC;
-    case '-':  return 0xBD; case '_':  return 0x1BD;
-    case '.':  return 0xBE; case '>':  return 0x1BE;
-    case '/':  return 0xBF; case '?':  return 0x1BF;
-    case '`':  return 0xC0; case '~':  return 0x1C0;
-    case '[':  return 0xDB; case '{':  return 0x1DB;
-    case '\\': return 0xDC; case '|':  return 0x1DC;
-    case ']':  return 0xDD; case '}':  return 0x1DD;
-    case '\'': return 0xDE; case '"':  return 0x1DE;
+    case ' ':  return VK_SPACE;
+    case '\r': return VK_RETURN;
+    case '\t': return VK_TAB;
+    case '\b': return VK_BACK;
+    case 0x1B: return VK_ESCAPE;
+    case ';':  return VK_OEM_1;      case ':':  return 0x100 | VK_OEM_1;
+    case '=':  return VK_OEM_PLUS;   case '+':  return 0x100 | VK_OEM_PLUS;
+    case ',':  return VK_OEM_COMMA;  case '<':  return 0x100 | VK_OEM_COMMA;
+    case '-':  return VK_OEM_MINUS;  case '_':  return 0x100 | VK_OEM_MINUS;
+    case '.':  return VK_OEM_PERIOD; case '>':  return 0x100 | VK_OEM_PERIOD;
+    case '/':  return VK_OEM_2;      case '?':  return 0x100 | VK_OEM_2;
+    case '`':  return VK_OEM_3;      case '~':  return 0x100 | VK_OEM_3;
+    case '[':  return VK_OEM_4;      case '{':  return 0x100 | VK_OEM_4;
+    case '\\': return VK_OEM_5;      case '|':  return 0x100 | VK_OEM_5;
+    case ']':  return VK_OEM_6;      case '}':  return 0x100 | VK_OEM_6;
+    case '\'': return VK_OEM_7;      case '"':  return 0x100 | VK_OEM_7;
     case ')':  return 0x130; case '!': return 0x131;
     case '@':  return 0x132; case '#': return 0x133;
     case '$':  return 0x134; case '%': return 0x135;
@@ -1279,14 +1279,14 @@ u64 EnumThreadWindows(u64 *a)              /* (dwThreadId, lpfn, lParam) */
 u64 EnumDisplayDevicesA(u64 *a)            /* DISPLAY_DEVICEA = 424 bytes */
 {
     u32 idx = (u32)a[1];
-    if (idx != 0 || !uok(a[2], 424, 1)) return 0;
+    if (idx != 0 || !uok(a[2], sizeof(WinDisplayDeviceA), 1)) return 0;
     u8 *d = (u8 *)a[2];
     u32 cb = *(const u32 *)d;
-    if (cb < 424) return 0;
-    memset(d + 4, 0, 424 - 4);
-    kstrlcpy((char *)(d + 4),   "\\\\.\\DISPLAY1", 32);
-    kstrlcpy((char *)(d + 36),  "PetraOS GOP Display", 128);
-    *(u32 *)(d + 164) = 5;                 /* DISPLAY_DEVICE_ACTIVE | PRIMARY_DEVICE */
+    if (cb < (u32)sizeof(WinDisplayDeviceA)) return 0;
+    memset(d + WIN_OFF(WinDisplayDeviceA, device_name), 0, sizeof(WinDisplayDeviceA) - WIN_OFF(WinDisplayDeviceA, device_name));
+    kstrlcpy((char *)(d + WIN_OFF(WinDisplayDeviceA, device_name)),   "\\\\.\\DISPLAY1", 32);
+    kstrlcpy((char *)(d + WIN_OFF(WinDisplayDeviceA, device_string)), "PetraOS GOP Display", 128);
+    *(u32 *)(d + WIN_OFF(WinDisplayDeviceA, state_flags)) = DISPLAY_DEVICE_ACTIVE | DISPLAY_DEVICE_PRIMARY_DEVICE;
     return 1;
 }
 
@@ -1295,17 +1295,17 @@ u64 EnumDisplaySettingsA(u64 *a)           /* DEVMODEA = 156 bytes */
     u32 mode = (u32)a[1];
     const GpuDisplayOps *disp = gpudev_display();
     u32 hz = disp->hz();
-    if (mode != 0xFFFFFFFFu && mode != 0xFFFFFFFEu) {
+    if (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS) {
         u32 rates[16];
         int nr = disp->get_rates(rates, 16);
         if (nr <= 0 || mode >= (u32)nr) return 0;
         hz = rates[mode];
     }
-    if (!uok(a[2], 156, 1)) return fail(ERROR_NOACCESS);
-    u8 dm[156];
+    if (!uok(a[2], sizeof(WinDevModeA), 1)) return fail(ERROR_NOACCESS);
+    u8 dm[sizeof(WinDevModeA)];
     memset(dm, 0, sizeof dm);
-    *(u16 *)(dm + 36)  = 156;              /* dmSize */
-    *(u32 *)(dm + 40)  = 0x005C0000u;      /* DM_BITSPERPEL|PELSWIDTH|PELSHEIGHT|DISPLAYFREQUENCY */
+    *(u16 *)(dm + WIN_OFF(WinDevModeA, size)) = (u16)sizeof(WinDevModeA); /* dmSize */
+    *(u32 *)(dm + 40)  = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     *(u32 *)(dm + 104) = 32;               /* dmBitsPerPel */
     *(u32 *)(dm + 108) = (u32)g_scr_w;     /* dmPelsWidth */
     *(u32 *)(dm + 112) = (u32)g_scr_h;     /* dmPelsHeight */
@@ -1320,16 +1320,16 @@ u64 DwmGetCompositionTimingInfo(u64 *a)
     u64 p = a[1];
     if (!p || !uok(p, 4, 0)) return E_INVALIDARG;
     u32 cb = *(const u32 *)p;
-    if (cb < 292u || !uok(p, 292, 1)) return E_INVALIDARG;
+    if (cb < (u32)sizeof(WinDwmTimingInfo) || !uok(p, sizeof(WinDwmTimingInfo), 1)) return E_INVALIDARG;
     u32 hz = gpudev_display()->hz();
     if (!hz) hz = 60u;
     u64 period = (1000000ull + (u64)hz / 2ull) / (u64)hz; /* QPC freq = 1 MHz */
     u64 qpc = win32_qpc_now();
     u64 cref = period ? (qpc / period) : 0ull;
     u64 vblank = cref * period;            /* most recent vblank <= QPC(): never yields negative latency */
-    u8 ti[292];
+    u8 ti[sizeof(WinDwmTimingInfo)];
     memset(ti, 0, sizeof ti);
-    *(u32 *)(ti + 0)  = 292u;              /* cbSize */
+    *(u32 *)(ti + 0)  = (u32)sizeof(WinDwmTimingInfo); /* cbSize */
     *(u32 *)(ti + 4)  = hz;                /* rateRefresh.uiNumerator */
     *(u32 *)(ti + 8)  = 1u;                /* rateRefresh.uiDenominator */
     memcpy(ti + 12, &period, 8);           /* qpcRefreshPeriod (packed, unaligned u64) */
@@ -1348,12 +1348,12 @@ u64 DwmGetCompositionTimingInfo(u64 *a)
 
 u64 GetGUIThreadInfo(u64 *a)               /* (idThread, GUITHREADINFO * = 72 B on x64) */
 {
-    if (!a[1] || !uok(a[1], 72, 1)) return fail(ERROR_NOACCESS);
+    if (!a[1] || !uok(a[1], sizeof(WinGuiThreadInfo), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)a[1];
-    if (cb < 72) return fail(ERROR_INVALID_PARAMETER);
-    u8 gti[72];
+    if (cb < (u32)sizeof(WinGuiThreadInfo)) return fail(ERROR_INVALID_PARAMETER);
+    u8 gti[sizeof(WinGuiThreadInfo)];
     memset(gti, 0, sizeof gti);
-    *(u32 *)(gti + 0) = 72;
+    *(u32 *)(gti + 0) = (u32)sizeof(WinGuiThreadInfo);
     u64 fg = GetForegroundWindow(a);
     *(u64 *)(gti + 8)  = fg;               /* hwndActive */
     *(u64 *)(gti + 16) = fg;               /* hwndFocus */
@@ -1363,16 +1363,16 @@ u64 GetGUIThreadInfo(u64 *a)               /* (idThread, GUITHREADINFO * = 72 B 
 
 u64 GetKeyboardLayoutNameW(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 18, 1)) return fail(ERROR_NOACCESS);
-    static const u16 us[9] = { '0','0','0','0','0','4','0','9', 0 };
+    if (!a[0] || !uok(a[0], KL_NAMELENGTH * 2, 1)) return fail(ERROR_NOACCESS);
+    static const u16 us[KL_NAMELENGTH] = { '0','0','0','0','0','4','0','9', 0 };
     memcpy((void *)a[0], us, sizeof us);
     return 1;
 }
 
 u64 GetKeyboardLayoutNameA(u64 *a)
 {
-    if (!a[0] || !uok(a[0], 9, 1)) return fail(ERROR_NOACCESS);
-    memcpy((void *)a[0], "00000409", 9);
+    if (!a[0] || !uok(a[0], KL_NAMELENGTH, 1)) return fail(ERROR_NOACCESS);
+    memcpy((void *)a[0], "00000409", KL_NAMELENGTH);
     return 1;
 }
 
@@ -1400,20 +1400,20 @@ u64 GetWindowInfo(u64 *a)
 {
     extern u64 GetWindowRect(u64 *), GetClientRect(u64 *), ClientToScreen(u64 *);
     Win *w = win_get(a[0]);
-    if (!w || !a[1] || !uok(a[1], 60, 1)) return 0;
+    if (!w || !a[1] || !uok(a[1], sizeof(WinWindowInfo), 1)) return 0;
     u8 *p = (u8 *)a[1];
-    memset(p, 0, 60);
-    *(u32 *)(p + 0) = 60;
-    u64 ra[2] = { a[0], a[1] + 4 };
+    memset(p, 0, sizeof(WinWindowInfo));
+    *(u32 *)(p + 0) = (u32)sizeof(WinWindowInfo);
+    u64 ra[2] = { a[0], a[1] + WIN_OFF(WinWindowInfo, rc_window) };
     GetWindowRect(ra);
-    ra[1] = a[1] + 20;
+    ra[1] = a[1] + WIN_OFF(WinWindowInfo, rc_client);
     GetClientRect(ra);
     ClientToScreen(ra);
-    ra[1] = a[1] + 28;
+    ra[1] = a[1] + WIN_OFF(WinWindowInfo, rc_client) + 8;
     ClientToScreen(ra);
     *(u32 *)(p + 36) = w->style;
     *(u32 *)(p + 40) = w->exstyle;
-    *(u32 *)(p + 44) = 1;
+    *(u32 *)(p + 44) = WS_ACTIVECAPTION;
     return 1;
 }
 
@@ -1425,7 +1425,7 @@ u64 AnimateWindow(u64 *a)          { (void)a; return 0; }
 
 u64 SetSysColors(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
 
-u64 DdeInitializeW(u64 *a)         { (void)a; return 0x4009u; }       /* DMLERR_NOTPROCESSED */
+u64 DdeInitializeW(u64 *a)         { (void)a; return DMLERR_NOTPROCESSED; }
 
 /* DdeInitialize fails, so there is nothing to release. */
 u64 DdeUninitialize(u64 *a) { (void)a; return 0; }
@@ -1450,14 +1450,14 @@ u64 DdeUnaccessData(u64 *a) { (void)a; return 0; }
 
 /* US-QWERTY VK <-> PS/2 Set-1 scancode mapping (0xE0xx = extended key). */
 static const struct { u8 vk; u16 sc; } s_vk_sc[] = {
-    { 0x08, 0x000E }, { 0x09, 0x000F }, { 0x0D, 0x001C },
-    { 0x10, 0x002A }, { 0xA0, 0x002A }, { 0xA1, 0x0036 },
-    { 0x11, 0x001D }, { 0xA2, 0x001D }, { 0xA3, 0xE01D },
-    { 0x12, 0x0038 }, { 0xA4, 0x0038 }, { 0xA5, 0xE038 },
-    { 0x14, 0x003A }, { 0x1B, 0x0001 }, { 0x20, 0x0039 },
-    { 0x21, 0xE049 }, { 0x22, 0xE051 }, { 0x23, 0xE04F }, { 0x24, 0xE047 },
-    { 0x25, 0xE04B }, { 0x26, 0xE048 }, { 0x27, 0xE04D }, { 0x28, 0xE050 },
-    { 0x2C, 0xE037 }, { 0x2D, 0xE052 }, { 0x2E, 0xE053 },
+    { VK_BACK, 0x000E }, { VK_TAB, 0x000F }, { VK_RETURN, 0x001C },
+    { VK_SHIFT, 0x002A }, { VK_LSHIFT, 0x002A }, { VK_RSHIFT, 0x0036 },
+    { VK_CONTROL, 0x001D }, { VK_LCONTROL, 0x001D }, { VK_RCONTROL, 0xE01D },
+    { VK_MENU, 0x0038 }, { VK_LMENU, 0x0038 }, { VK_RMENU, 0xE038 },
+    { VK_CAPITAL, 0x003A }, { VK_ESCAPE, 0x0001 }, { VK_SPACE, 0x0039 },
+    { VK_PRIOR, 0xE049 }, { VK_NEXT, 0xE051 }, { VK_END, 0xE04F }, { VK_HOME, 0xE047 },
+    { VK_LEFT, 0xE04B }, { VK_UP, 0xE048 }, { VK_RIGHT, 0xE04D }, { VK_DOWN, 0xE050 },
+    { VK_SNAPSHOT, 0xE037 }, { VK_INSERT, 0xE052 }, { VK_DELETE, 0xE053 },
     { '0',  0x000B }, { '1',  0x0002 }, { '2',  0x0003 }, { '3',  0x0004 },
     { '4',  0x0005 }, { '5',  0x0006 }, { '6',  0x0007 }, { '7',  0x0008 },
     { '8',  0x0009 }, { '9',  0x000A },
@@ -1468,18 +1468,18 @@ static const struct { u8 vk; u16 sc; } s_vk_sc[] = {
     { 'Q',  0x0010 }, { 'R',  0x0013 }, { 'S',  0x001F }, { 'T',  0x0014 },
     { 'U',  0x0016 }, { 'V',  0x002F }, { 'W',  0x0011 }, { 'X',  0x002D },
     { 'Y',  0x0015 }, { 'Z',  0x002C },
-    { 0x5B, 0xE05B }, { 0x5C, 0xE05C }, { 0x5D, 0xE05D },
-    { 0x60, 0x0052 }, { 0x61, 0x004F }, { 0x62, 0x0050 }, { 0x63, 0x0051 },
-    { 0x64, 0x004B }, { 0x65, 0x004C }, { 0x66, 0x004D }, { 0x67, 0x0047 },
-    { 0x68, 0x0048 }, { 0x69, 0x0049 },
-    { 0x6A, 0x0037 }, { 0x6B, 0x004E }, { 0x6D, 0x004A }, { 0x6E, 0x0053 }, { 0x6F, 0xE035 },
-    { 0x70, 0x003B }, { 0x71, 0x003C }, { 0x72, 0x003D }, { 0x73, 0x003E },
-    { 0x74, 0x003F }, { 0x75, 0x0040 }, { 0x76, 0x0041 }, { 0x77, 0x0042 },
-    { 0x78, 0x0043 }, { 0x79, 0x0044 }, { 0x7A, 0x0057 }, { 0x7B, 0x0058 },
-    { 0x90, 0x0045 }, { 0x91, 0x0046 },
-    { 0xBA, 0x0027 }, { 0xBB, 0x000D }, { 0xBC, 0x0033 }, { 0xBD, 0x000C },
-    { 0xBE, 0x0034 }, { 0xBF, 0x0035 }, { 0xC0, 0x0029 },
-    { 0xDB, 0x001A }, { 0xDC, 0x002B }, { 0xDD, 0x001B }, { 0xDE, 0x0028 },
+    { VK_LWIN, 0xE05B }, { VK_RWIN, 0xE05C }, { VK_APPS, 0xE05D },
+    { VK_NUMPAD0, 0x0052 }, { VK_NUMPAD1, 0x004F }, { VK_NUMPAD2, 0x0050 }, { VK_NUMPAD3, 0x0051 },
+    { VK_NUMPAD4, 0x004B }, { VK_NUMPAD5, 0x004C }, { VK_NUMPAD6, 0x004D }, { VK_NUMPAD7, 0x0047 },
+    { VK_NUMPAD8, 0x0048 }, { VK_NUMPAD9, 0x0049 },
+    { VK_MULTIPLY, 0x0037 }, { VK_ADD, 0x004E }, { VK_SUBTRACT, 0x004A }, { VK_DECIMAL, 0x0053 }, { VK_DIVIDE, 0xE035 },
+    { VK_F1, 0x003B }, { VK_F2, 0x003C }, { VK_F3, 0x003D }, { VK_F4, 0x003E },
+    { VK_F5, 0x003F }, { VK_F6, 0x0040 }, { VK_F7, 0x0041 }, { VK_F8, 0x0042 },
+    { VK_F9, 0x0043 }, { VK_F10, 0x0044 }, { VK_F11, 0x0057 }, { VK_F12, 0x0058 },
+    { VK_NUMLOCK, 0x0045 }, { VK_SCROLL, 0x0046 },
+    { VK_OEM_1, 0x0027 }, { VK_OEM_PLUS, 0x000D }, { VK_OEM_COMMA, 0x0033 }, { VK_OEM_MINUS, 0x000C },
+    { VK_OEM_PERIOD, 0x0034 }, { VK_OEM_2, 0x0035 }, { VK_OEM_3, 0x0029 },
+    { VK_OEM_4, 0x001A }, { VK_OEM_5, 0x002B }, { VK_OEM_6, 0x001B }, { VK_OEM_7, 0x0028 },
 };
 
 u32 win_vk_to_scancode(u32 vk)
@@ -1538,13 +1538,13 @@ u64 RegisterRawInputDevices(u64 *a) /* (pRawInputDevices, uiNumDevices, cbSize) 
 {
     GuiProc *gp = gp_get();
     u32 n = (u32)a[1], cb = (u32)a[2];
-    if (!gp || !a[0] || cb < 16 || !uok(a[0], (u64)n * cb, 0)) return 0;
+    if (!gp || !a[0] || cb < (u32)sizeof(WinRawInputDevice) || !uok(a[0], (u64)n * cb, 0)) return 0;
     for (u32 i = 0; i < n; i++) {
         const u8 *d = (const u8 *)a[0] + (u64)i * cb;
         u16 page = *(const u16 *)(d + 0), usage = *(const u16 *)(d + 2);
         u32 flags = *(const u32 *)(d + 4);
         u64 target = *(const u64 *)(d + 8);
-        if (page == 1 && usage == 2) {          /* HID Generic Desktop Mouse */
+        if (page == HID_USAGE_PAGE_GENERIC && usage == HID_USAGE_GENERIC_MOUSE) {
             if (flags & RIDEV_REMOVE) {
                 gp->raw_mouse_en = 0;
                 gp->raw_mouse_hwnd = 0;
@@ -1566,7 +1566,7 @@ u64 GetRawInputData(u64 *a) /* (hRawInput, uiCommand, pData, pcbSize, cbSizeHead
     u32 seq = (u32)(h - 0x70000ull);
     const RawEv *re = &gp->raw[seq % MAX_RAW];
     if (re->seq != seq) return 0xFFFFFFFFu;
-    u32 need = (cmd == RID_HEADER) ? 24u : 48u;
+    u32 need = (cmd == RID_HEADER) ? (u32)sizeof(WinRawInputHeader) : (u32)sizeof(WinRawInput);
     if (!a[2]) {
         *(u32 *)a[3] = need;
         return 0;
@@ -1577,12 +1577,12 @@ u64 GetRawInputData(u64 *a) /* (hRawInput, uiCommand, pData, pcbSize, cbSizeHead
         return 0xFFFFFFFFu;
     }
     if (!uok(a[2], need, 1)) return 0xFFFFFFFFu;
-    u8 buf[48];
+    u8 buf[sizeof(WinRawInput)];
     memset(buf, 0, sizeof buf);
     *(u32 *)(buf + 0)  = 0;                     /* RIM_TYPEMOUSE */
-    *(u32 *)(buf + 4)  = 48;                    /* dwSize */
+    *(u32 *)(buf + 4)  = (u32)sizeof(WinRawInput); /* dwSize */
     *(u64 *)(buf + 8)  = 1;                     /* hDevice */
-    if (need >= 48) {
+    if (need >= (u32)sizeof(WinRawInput)) {
         *(u16 *)(buf + 24) = 0;                 /* MOUSE_MOVE_RELATIVE */
         *(u16 *)(buf + 28) = re->btn_flags;     /* usButtonFlags */
         *(u16 *)(buf + 30) = re->btn_data;      /* usButtonData */
@@ -1598,7 +1598,7 @@ u64 GetRawInputData(u64 *a) /* (hRawInput, uiCommand, pData, pcbSize, cbSizeHead
 u64 GetRawInputDeviceList(u64 *a) /* (pRawInputDeviceList, puiNumDevices, cbSize) */
 {
     u32 cb = (u32)a[2];
-    if (cb < 16 || !a[1] || !uok(a[1], 4, 1)) return 0xFFFFFFFFu;
+    if (cb < (u32)sizeof(WinRawInputDeviceList) || !a[1] || !uok(a[1], 4, 1)) return 0xFFFFFFFFu;
     if (!a[0]) {
         *(u32 *)a[1] = 2;
         return 0;
@@ -1615,7 +1615,7 @@ u64 GetRawInputDeviceList(u64 *a) /* (pRawInputDeviceList, puiNumDevices, cbSize
     *(u64 *)(p + 0)       = 1;                  /* mouse hDevice */
     *(u32 *)(p + 8)       = 0;                  /* RIM_TYPEMOUSE */
     *(u64 *)(p + cb + 0)  = 2;                  /* keyboard hDevice */
-    *(u32 *)(p + cb + 8)  = 1;                  /* RIM_TYPEKEYBOARD */
+    *(u32 *)(p + cb + 8)  = RIM_TYPEKEYBOARD;
     *(u32 *)a[1] = 2;
     return 2;
 }
@@ -1647,34 +1647,34 @@ u64 GetRawInputDeviceInfoW(u64 *a) /* (hDevice, uiCommand, pData, pcbSize) */
     }
     if (cmd == RIDI_DEVICEINFO) {
         if (!a[2]) {
-            *(u32 *)a[3] = 32;
+            *(u32 *)a[3] = (u32)sizeof(WinRidDeviceInfo);
             return 0;
         }
         u32 cap = *(const u32 *)a[3];
-        if (cap < 32) {
-            *(u32 *)a[3] = 32;
+        if (cap < (u32)sizeof(WinRidDeviceInfo)) {
+            *(u32 *)a[3] = (u32)sizeof(WinRidDeviceInfo);
             return 0xFFFFFFFFu;
         }
-        if (!uok(a[2], 32, 1)) return 0xFFFFFFFFu;
-        u8 info[32];
+        if (!uok(a[2], sizeof(WinRidDeviceInfo), 1)) return 0xFFFFFFFFu;
+        u8 info[sizeof(WinRidDeviceInfo)];
         memset(info, 0, sizeof info);
-        *(u32 *)(info + 0) = 32;                /* cbSize */
+        *(u32 *)(info + 0) = (u32)sizeof(WinRidDeviceInfo); /* cbSize */
         if (hdev == 1) {
             *(u32 *)(info + 4)  = 0;            /* RIM_TYPEMOUSE */
             *(u32 *)(info + 8)  = 1;            /* dwId */
             *(u32 *)(info + 12) = 3;            /* dwNumberOfButtons */
             *(u32 *)(info + 16) = 200;          /* dwSampleRate */
         } else {
-            *(u32 *)(info + 4)  = 1;            /* RIM_TYPEKEYBOARD */
+            *(u32 *)(info + 4)  = RIM_TYPEKEYBOARD;
             *(u32 *)(info + 8)  = 4;            /* dwType (enhanced 101/102) */
             *(u32 *)(info + 16) = 1;            /* dwKeyboardMode (set 1) */
             *(u32 *)(info + 20) = 12;           /* dwNumberOfFunctionKeys */
             *(u32 *)(info + 24) = 3;            /* dwNumberOfIndicators */
             *(u32 *)(info + 28) = 104;          /* dwNumberOfKeysTotal */
         }
-        memcpy((void *)a[2], info, 32);
-        *(u32 *)a[3] = 32;
-        return 32;
+        memcpy((void *)a[2], info, sizeof(WinRidDeviceInfo));
+        *(u32 *)a[3] = (u32)sizeof(WinRidDeviceInfo);
+        return sizeof(WinRidDeviceInfo);
     }
     if (cmd == RIDI_PREPARSEDDATA) {
         *(u32 *)a[3] = 0;
@@ -2171,21 +2171,21 @@ u64 PetraUiSendInput(u64 *a)
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
         break;
     case UI_IN_LDOWN:
-        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, MK_LBUTTON, lp, 0, Q_BACK);
         break;
     case UI_IN_LUP:
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_CLICK:
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
-        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, MK_LBUTTON, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_DBLCLICK:
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
-        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_LBUTTONDOWN, MK_LBUTTON, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
-        post_tid(tgp, dst->tid, dh, (dst->cls_style & CS_DBLCLKS) || dst->builtin_ctrl == CTRL_LISTBOX ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, 1u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, (dst->cls_style & CS_DBLCLKS) || dst->builtin_ctrl == CTRL_LISTBOX ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, MK_LBUTTON, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_LBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_CLOSE:
@@ -2193,7 +2193,7 @@ u64 PetraUiSendInput(u64 *a)
         break;
     case UI_IN_RCLICK:
         post_tid(tgp, dst->tid, dh, WM_MOUSEMOVE, 0, lp, 0, Q_MERGE);
-        post_tid(tgp, dst->tid, dh, WM_RBUTTONDOWN, 2u, lp, 0, Q_BACK);
+        post_tid(tgp, dst->tid, dh, WM_RBUTTONDOWN, MK_RBUTTON, lp, 0, Q_BACK);
         post_tid(tgp, dst->tid, dh, WM_RBUTTONUP, 0, lp, 0, Q_BACK);
         break;
     case UI_IN_KEYDOWN:

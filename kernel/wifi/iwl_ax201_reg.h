@@ -7,7 +7,7 @@
 #pragma once
 #include "kernel.h"
 
-/* ----------------------------------------------------------- PCI IDs */
+/* ----------------------------------------------------------- PCI IDs & Caps */
 #define PCI_VENDOR_INTEL            0x8086u
 #define PCI_DEV_IWL_AX200           0x2723u
 #define PCI_DEV_IWL_AX201_CML_LP    0x02F0u
@@ -17,6 +17,28 @@
 #define PCI_DEV_IWL_AX201_TGL_H     0x43F0u
 #define PCI_DEV_IWL_AX201_JSL2      0x4DF0u
 #define PCI_DEV_IWL_AX201_TGL_LP    0xA0F0u
+
+#ifndef PCI_BASE_CLASS_NETWORK
+#define PCI_BASE_CLASS_NETWORK      0x02
+#endif
+#ifndef PCI_CLASS_NETWORK_OTHER
+#define PCI_CLASS_NETWORK_OTHER     0x0280
+#endif
+#ifndef PCI_CAP_ID_MSI
+#define PCI_CAP_ID_MSI              0x05
+#endif
+#ifndef PCI_CAP_ID_EXP
+#define PCI_CAP_ID_EXP              0x10
+#endif
+#ifndef PCI_CAP_ID_MSIX
+#define PCI_CAP_ID_MSIX             0x11
+#endif
+#ifndef PCI_EXP_DEVCTL2
+#define PCI_EXP_DEVCTL2             0x28u
+#endif
+#ifndef PCI_EXP_DEVCTL2_LTR_EN
+#define PCI_EXP_DEVCTL2_LTR_EN      (1u << 10)
+#endif
 
 /* ----------------------------------------------------------- CSR Registers */
 #define IWL_CSR_HW_IF_CONFIG        0x000u
@@ -81,6 +103,13 @@
 #define IWL_CSR_HW_IF_PREPARE       0x08000000u
 #define IWL_CSR_HW_IF_ENABLE_PME    0x10000000u
 #define IWL_CSR_HW_IF_CFG_MASK      0x0000FF0Fu
+#define CSR_HW_IF_CONFIG_REG_POS_MAC_STEP  2
+#define CSR_HW_IF_CONFIG_REG_POS_PHY_TYPE  10
+#define CSR_HW_IF_CONFIG_REG_POS_PHY_DASH  12
+#define CSR_HW_IF_CONFIG_REG_POS_PHY_STEP  14
+
+#define CSR_UCODE_SW_BIT_RFKILL            (1u << 1)
+#define CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED  (1u << 2)
 
 #define IWL_CSR_MBOX_OS_ALIVE       0x20u
 #define IWL_CSR_RESET_SW_RESET      0x00000080u
@@ -190,6 +219,84 @@
 #define IWL_PAGING_SEP              0xAAAABBBBu
 #define IWL_MAX_DRAM_ENTRY          64
 #define IWL_MAX_SECTS               69
+#define IWL_FW_CMD_VER_UNKNOWN      99u
+
+#define FW_PHY_CFG_RADIO_TYPE_POS   0
+#define FW_PHY_CFG_RADIO_TYPE       0x00000003u
+#define FW_PHY_CFG_RADIO_STEP_POS   2
+#define FW_PHY_CFG_RADIO_STEP       0x0000000Cu
+#define FW_PHY_CFG_RADIO_DASH_POS   4
+#define FW_PHY_CFG_RADIO_DASH       0x00000030u
+#define FW_PHY_CFG_TX_CHAIN_POS     16
+#define FW_PHY_CFG_TX_CHAIN         0x000F0000u
+#define FW_PHY_CFG_RX_CHAIN_POS     20
+#define FW_PHY_CFG_RX_CHAIN         0x00F00000u
+
+#define IWL_INIT_NVM                1u
+
+#define NVM_MAC_SKU_FLAGS_BAND_2_4_ENABLED  (1u << 0)
+#define NVM_MAC_SKU_FLAGS_BAND_5_2_ENABLED  (1u << 1)
+#define NVM_MAC_SKU_FLAGS_802_11N_ENABLED   (1u << 2)
+#define NVM_MAC_SKU_FLAGS_802_11AC_ENABLED  (1u << 3)
+
+#define SOC_CONFIG_CMD_FLAGS_DISCRETE       1u
+#define SOC_CONFIG_CMD_FLAGS_LOW_LATENCY    2u
+#define LTR_CFG_FLAG_FEATURE_ENABLE         1u
+
+#define IWL_CFG_TRANS_LTR_DELAY_2500US      2u
+#define IWL_CFG_TRANS_LTR_DELAY_1820US      3u
+
+#define IWL_INVALID_STA                     0xFFu
+#define IWL_SCAN_PRIORITY_EXT_6             6u
+#define IWL_UMAC_SCAN_GEN_FLAGS_V2_PASS_ALL            (1u << 1)
+#define IWL_UMAC_SCAN_GEN_FLAGS_V2_NTFY_ITER_COMPLETE  (1u << 2)
+#define IWL_UMAC_SCAN_GEN_FLAGS_V2_ADAPTIVE_DWELL      (1u << 7)
+#define IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE       (1u << 11)
+#define IWL_SCAN_CHANNEL_FLAG_ENABLE_CHAN_ORDER        (1u << 5)
+#define IWL_SCAN_DWELL_ACTIVE               10
+#define IWL_SCAN_DWELL_PASSIVE              110
+#define IWL_SCAN_ADWELL_DEFAULT_LB_N_APS    2
+#define IWL_SCAN_ADWELL_DEFAULT_HB_N_APS    8
+#define IWL_SCAN_ADWELL_DEFAULT_N_APS_SOCIAL 10
+#define IWL_SCAN_ADWELL_MAX_BUDGET_FULL_SCAN 300
+#define IWL_SCAN_ADWELL_N_APS_GO_FRIENDLY   10
+#define IWL_SCAN_ADWELL_N_APS_SOCIAL_CHS    2
+#define SCAN_MAX_NUM_CHANS_V3               67
+
+#define PHY_BAND_5                          0u
+#define PHY_BAND_24                         1u
+#define PHY_RX_CHAIN_VALID_POS              1
+#define PHY_RX_CHAIN_CNT_POS                10
+#define PHY_RX_CHAIN_MIMO_CNT_POS           12
+
+#define FW_MAC_TYPE_BSS_STA                 5u
+#define MAC_FLG_SHORT_SLOT                  (1u << 4)
+#define MAC_FILTER_ACCEPT_GRP               (1u << 2)
+#define MAC_FILTER_IN_BEACON                (1u << 6)
+
+#define IWL_GEN2_EDCA_TX_FIFO_BK            1
+#define IWL_GEN2_EDCA_TX_FIFO_BE            2
+#define IWL_GEN2_EDCA_TX_FIFO_VI            3
+#define IWL_GEN2_EDCA_TX_FIFO_VO            4
+
+#define IWL_STA_LINK                        0
+#define STA_FLG_MAX_AGG_SIZE_MSK            (0xFu << 19)
+#define STA_FLG_MAX_AGG_SIZE_64K            (3u << 19)
+#define STA_FLG_AGG_MPDU_DENS_MSK           (7u << 23)
+#define STA_FLG_AGG_MPDU_DENS_8US           (6u << 23)
+#define STA_FLG_FAT_EN_MSK                  (3u << 26)
+#define STA_FLG_MIMO_EN_MSK                 (3u << 28)
+#define IWL_ADD_STA_STATUS_MASK             0xFFu
+#define TX_QUEUE_CFG_ENABLE_QUEUE           1u
+
+#define SF_FULL_ON                          1u
+#define SF_W_MARK_LEGACY                    4096u
+#define IWL_MVM_DEFAULT_PS_RX_DATA_TIMEOUT  100000
+#define IWL_MVM_DEFAULT_PS_TX_DATA_TIMEOUT  100000
+
+#define IWL_TLC_MNG_MODE_NON_HT             0u
+#define IWL_TLC_MNG_MODE_HT                 1u
+#define IWL_TLC_MNG_CHAIN_A_MSK             1u
 
 /* Key API / CAPA bit indices (exact OpenBSD iwx(4) / Linux iwlwifi bits) */
 #define IWL_API_WIFI_MCC_UPDATE     9u
@@ -306,6 +413,7 @@
 #define IWL_RX_ST_DEC_DONE          (1u << 11)
 #define IWL_RX_MFLG2_PAD            0x20u
 #define IWL_RX_MFLG2_AMSDU          0x40u
+#define IWL_RX_MPDU_AMSDU_SUBFRAME_IDX_MASK 0x7Fu
 
 #define IWL_TX_FLG_CMD_RATE         (1u << 0)
 #define IWL_TX_FLG_ENCRYPT_DIS      (1u << 1)
@@ -317,6 +425,8 @@
 #define IWL_RATE_CCK_V2             (0u << 8)
 #define IWL_RATE_OFDM_V2            (1u << 8)
 #define IWL_RATE_CCK_V1             (1u << 9)
+#define IWL_RATE_6M_PLCP            0x0Du
+#define IWL_RATE_1M_PLCP            10u
 
 #define IWL_STA_KEY_CCM             (2u << 0)
 #define IWL_STA_KEY_WEP_MAP         (1u << 3)

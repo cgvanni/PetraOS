@@ -15,10 +15,7 @@ void *memset(void *dst, int c, size_t n)
 }
 
 /* --------------------------------------------------- User-mode TEB / TLS / FLS */
-#define TEB_OFF_STACK_BASE    0x08u
-#define TEB_OFF_STACK_LIMIT   0x10u
 #define TEB_OFF_PID           0x40u
-#define TEB_OFF_PEB           0x60u
 #define TEB_OFF_TLS_SLOTS     0x1480u
 #define TEB_OFF_TLS_EXP       0x1780u
 #define TEB_OFF_FLS_SLOTS     0x1800u
@@ -55,7 +52,7 @@ HANDLE WINAPI GetCurrentProcess(VOID)
 
 HANDLE WINAPI GetCurrentThread(VOID)
 {
-    return (HANDLE)(LONG_PTR)-2;
+    return NtCurrentThread();
 }
 
 HANDLE WINAPI GetProcessHeap(VOID)
@@ -684,7 +681,7 @@ LPVOID WINAPI ConvertThreadToFiberEx(LPVOID lpParameter, DWORD dwFlags)
     f->stack_alloc = NULL;
     f->stack_base  = __readgsqword(TEB_OFF_STACK_BASE);
     f->stack_limit = __readgsqword(TEB_OFF_STACK_LIMIT);
-    f->mxcsr       = 0x1F80u;
+    f->mxcsr       = INITIAL_MXCSR;
     __writegsqword(TEB_OFF_FIBER_DATA, (ULONG64)f);
     return f;
 }
@@ -736,7 +733,7 @@ LPVOID WINAPI CreateFiberEx(SIZE_T dwStackCommitSize, SIZE_T dwStackReserveSize,
     f->stack_limit = (ULONG64)stk;
     f->rsp         = f->stack_base - 0x20ull;  /* 16-aligned + 32B shadow space for call */
     f->rip         = (ULONG64)(void *)ntdll_fiber_entry;
-    f->mxcsr       = 0x1F80u;
+    f->mxcsr       = INITIAL_MXCSR;
     f->start_fn    = (ULONG64)(void *)lpStartAddress;
     return f;
 }

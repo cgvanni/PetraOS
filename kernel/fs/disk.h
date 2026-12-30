@@ -65,6 +65,22 @@ static __inline int disk_copy_out(void *dst, const void *src, u64 n)
 /* ------------------------------------------------------------------ */
 /* pci.c -- PCIe ECAM (ACPI MCFG) with legacy 0xCF8/0xCFC fallback      */
 /* ------------------------------------------------------------------ */
+#ifndef PCI_VENDOR_AMD
+#define PCI_VENDOR_AMD          0x1002u
+#endif
+#ifndef PCI_VENDOR_NVIDIA
+#define PCI_VENDOR_NVIDIA       0x10DEu
+#endif
+#ifndef PCI_VENDOR_INTEL
+#define PCI_VENDOR_INTEL        0x8086u
+#endif
+#ifndef PCI_VENDOR_MEDIATEK
+#define PCI_VENDOR_MEDIATEK     0x14C3u
+#endif
+#ifndef PCI_VENDOR_ITTIM
+#define PCI_VENDOR_ITTIM        0x0E8Du
+#endif
+
 typedef struct PciDev {
     u16 seg;
     u8  bus, dev, fn;

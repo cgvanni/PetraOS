@@ -165,8 +165,8 @@ static void nvtest_fw_parsers(void)
     /* 2. Synthetic minimal ELF64 with .shstrtab and .fwimage section */
     u8 elf[512];
     memset(elf, 0, sizeof elf);
-    elf[0] = 0x7Fu; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
-    elf[4] = 2u;    elf[5] = 1u;  elf[6] = 1u;
+    elf[0] = ELFMAG0; elf[1] = 'E'; elf[2] = 'L'; elf[3] = 'F';
+    elf[EI_CLASS] = ELFCLASS64; elf[EI_DATA] = ELFDATA2LSB; elf[EI_VERSION] = EV_CURRENT;
     *(u64 *)(elf + 40) = 128ull; /* e_shoff */
     *(u16 *)(elf + 58) = 64u;    /* e_shentsize */
     *(u16 *)(elf + 60) = 3u;     /* e_shnum: null, .shstrtab, .fwimage */
@@ -208,7 +208,7 @@ static void nvtest_gsp_math_and_radix3(void)
 
     nv_check(tmp.wpr2_end <= tmp.vga_ws_off, "wpr2 below vga workspace");
     nv_check(tmp.wpr2_frts_size == (1ull << 20), "frts is 1 MB");
-    nv_check((tmp.wpr2_frts_off & 0x1FFFFull) == 0, "frts 128 KB aligned");
+    nv_check((tmp.wpr2_frts_off & (WPR_ALIGNMENT - 1ull)) == 0, "frts 128 KB aligned");
     nv_check(tmp.wpr2_start < tmp.wpr2_heap_off && tmp.wpr2_heap_off < tmp.wpr2_elf_off,
              "wpr2 monotonic heap < elf");
     nv_check(tmp.wpr2_elf_off < tmp.wpr2_boot_off && tmp.wpr2_boot_off < tmp.wpr2_frts_off,
@@ -258,14 +258,14 @@ static void nvtest_gmmu_and_pushbuilder(void)
     if (vm.active) {
         u64 va0 = 0x0000100020200000ull;
         u64 va1 = 0x0001000000001000ull; /* exercises upper PD3 slot (bit 48) */
-        nv_check(nvgpu_vm_map_vram(&vm, va0, 0x00400000ull, 4, 0x06u, PETRANV_VM_WRITE),
+        nv_check(nvgpu_vm_map_vram(&vm, va0, 0x00400000ull, 4, NV_MMU_PTE_KIND_GENERIC_MEMORY, PETRANV_VM_WRITE),
                  "gmmu map vram RW kind=0x06");
         u64 pte = 0;
         nv_check(nvgpu_vm_lookup(&vm, va0 + 2 * PAGE_SIZE, &pte), "gmmu lookup vram");
         nv_check((pte & NV_PTE_VALID) != 0 &&
                  (pte & NV_PTE_RO) == 0 &&
                  (((pte >> 8) << 12) & 0xFFFFFFFFFFFFull) == 0x00402000ull &&
-                 (u8)(pte >> NV_PTE_KIND_SHIFT) == 0x06u,
+                 (u8)(pte >> NV_PTE_KIND_SHIFT) == NV_MMU_PTE_KIND_GENERIC_MEMORY,
                  "gmmu vram PTE fields exact");
 
         /* Sparse/PRT PTE: VALID=0, VOL=1 */
@@ -306,7 +306,7 @@ static void nvtest_gmmu_and_pushbuilder(void)
 
     u32 dma[16];
     u32 ndw = nvgpu_build_dma_copy_push(dma, 0x100000000ull, 0x200000000ull, 4096u);
-    nv_check(ndw == 11u && dma[0] == NV_MTHD_INCR(4u, NVC7B5_OFFSET_IN_UPPER, 8u) &&
+    nv_check(ndw == 11u && dma[0] == NV_MTHD_INCR(NVC7B5_SUBCH, NVC7B5_OFFSET_IN_UPPER, 8u) &&
              dma[7] == 4096u && dma[10] == NVC7B5_LAUNCH_DMA_LINEAR,
              "AMPERE_DMA_COPY_B push encoding");
 
@@ -433,7 +433,7 @@ static void nv_run_hwtest(void)
 
     /* Bind subchannel 4 to AMPERE_DMA_COPY_B and copy 4096 bytes from src_gva to dst_gva. */
     u32 *dw = (u32 *)pb.cpu;
-    dw[0] = NV_MTHD_INCR(4u, 0x0000u, 1u); /* SET_OBJECT on subch 4 */
+    dw[0] = NV_MTHD_INCR(NVC7B5_SUBCH, NVC56F_SET_OBJECT, 1u);
     dw[1] = NV_CLS_DMA_COPY_B;
     u32 ndw = 2u + nvgpu_build_dma_copy_push(dw + 2, src_gva, dst_gva, PAGE_SIZE);
 
@@ -449,8 +449,8 @@ static void nv_run_hwtest(void)
         kmutex_unlock(&g_nv_mtx);
         wait_ok = nvgpu_chan_wait(ch, fence, 3000u);
         kmutex_lock(&g_nv_mtx);
-        u32 gp_get = ch->userd_cpu[0x88u >> 2];
-        u32 gp_put = ch->userd_cpu[0x8Cu >> 2];
+        u32 gp_get = ch->userd_cpu[NV_USERD_GPGET_DW];
+        u32 gp_put = ch->userd_cpu[NV_USERD_GPPUT_DW];
         u64 fval   = *(volatile u64 *)((u8 *)ch->fence_cpu + PETRANV_FENCE_VALUE_OFF);
         nv_fb_flush();
         u32 d0 = dst_v[0], d511 = dst_v[511], d1023 = dst_v[1023];
@@ -481,8 +481,8 @@ static void nv_run_hwtest(void)
                 kmutex_unlock(&g_nv_mtx);
                 wait2_ok = nvgpu_chan_wait(ch2, fence2, 3000u);
                 kmutex_lock(&g_nv_mtx);
-                u32 gp_get2 = ch2->userd_cpu[0x88u >> 2];
-                u32 gp_put2 = ch2->userd_cpu[0x8Cu >> 2];
+                u32 gp_get2 = ch2->userd_cpu[NV_USERD_GPGET_DW];
+                u32 gp_put2 = ch2->userd_cpu[NV_USERD_GPPUT_DW];
                 u64 fval2   = *(volatile u64 *)((u8 *)ch2->fence_cpu + PETRANV_FENCE_VALUE_OFF);
                 nv_fb_flush();
                 u32 d0 = dst_v[0], d511 = dst_v[511], d1023 = dst_v[1023];
@@ -518,7 +518,7 @@ static void nv_run_hwtest(void)
                 nv_fb_flush();
                 int m3_ok = (dst_v[0] == 0x12340000u && dst_v[1023] == 0x123403FFu);
                 kprintf("  [12] 2nd GR0 wait: ok=%d GPGet=%u GPPut=%u -> %s\n",
-                        wait3_ok, ch3->userd_cpu[0x88u >> 2], ch3->userd_cpu[0x8Cu >> 2],
+                        wait3_ok, ch3->userd_cpu[NV_USERD_GPGET_DW], ch3->userd_cpu[NV_USERD_GPPUT_DW],
                         m3_ok ? "PASS" : "MISMATCH");
             }
             if (!sub3_ok || wait3_ok)

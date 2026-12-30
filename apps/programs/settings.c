@@ -251,8 +251,10 @@ static int pe_file_subsystem(const char *path)
         CloseHandle(h);
         return 0;
     }
-    DWORD pe_off = (DWORD)dos[0x3C] | ((DWORD)dos[0x3D] << 8) |
-                   ((DWORD)dos[0x3E] << 16) | ((DWORD)dos[0x3F] << 24);
+    DWORD pe_off = (DWORD)dos[FIELD_OFFSET(IMAGE_DOS_HEADER, e_lfanew)] |
+                   ((DWORD)dos[FIELD_OFFSET(IMAGE_DOS_HEADER, e_lfanew) + 1] << 8) |
+                   ((DWORD)dos[FIELD_OFFSET(IMAGE_DOS_HEADER, e_lfanew) + 2] << 16) |
+                   ((DWORD)dos[FIELD_OFFSET(IMAGE_DOS_HEADER, e_lfanew) + 3] << 24);
     if (pe_off < 0x40 || pe_off > 65536) {
         CloseHandle(h);
         return 0;
@@ -270,10 +272,13 @@ static int pe_file_subsystem(const char *path)
     CloseHandle(h);
 
     if (hdr[0] != 'P' || hdr[1] != 'E' || hdr[2] != 0 || hdr[3] != 0) return 0;
-    WORD machine = (WORD)(hdr[4] | (hdr[5] << 8));
-    WORD magic   = (WORD)(hdr[24] | (hdr[25] << 8));
+    WORD machine = (WORD)(hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, FileHeader.Machine)] |
+                          (hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, FileHeader.Machine) + 1] << 8));
+    WORD magic   = (WORD)(hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.Magic)] |
+                          (hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.Magic) + 1] << 8));
     if (machine != 0x8664 || magic != 0x20B) return 0;
-    WORD subsys  = (WORD)(hdr[24 + 68] | (hdr[24 + 69] << 8));
+    WORD subsys  = (WORD)(hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.Subsystem)] |
+                          (hdr[FIELD_OFFSET(IMAGE_NT_HEADERS64, OptionalHeader.Subsystem) + 1] << 8));
     return (int)subsys;
 }
 
@@ -312,7 +317,7 @@ static void seed_default_apps(void)
             if (sicmp(fd.cFileName, "settings.exe") == 0 || sicmp(fd.cFileName, "chat.exe") == 0) continue;     /* always in the menu */
             char full[260];
             sfmt(full, (int)sizeof full, "C:\\PetraOS\\system\\%s", fd.cFileName);
-            if (pe_file_subsystem(full) != 2) continue;
+            if (pe_file_subsystem(full) != IMAGE_SUBSYSTEM_WINDOWS_GUI) continue;
 
             AppEntry *a = &g_apps[g_napps++];
             a->enabled = 1;

@@ -5,6 +5,8 @@
 #pragma once
 #include "imgdec.h"
 
+#define ZLIB_CM_DEFLATE 8
+
 /* -------------------------------------------------------------- inflate */
 
 /* One Huffman code of a deflate block. Codes of up to 9 bits are found in
@@ -418,7 +420,7 @@ static const char *png_decode(const U8 *d, size_t n, Image *im)
         }
         pos += (size_t)len + 12;
     }
-    if ((zbuf[0] & 15) != 8) {
+    if ((zbuf[0] & 15) != ZLIB_CM_DEFLATE) {
         e = "the picture data is damaged";
         goto done;
     }

@@ -168,7 +168,7 @@ int amdgpu_probe(AmdGpuInfo *out)
         amdgpu_fill_regmap(&s_regs, 0, 0);
         PciDev d;
         for (int idx = 0; pci_find_vendor(PCI_VENDOR_AMD, idx, &d); idx++) {
-            if (d.class_code != 0x03) continue;         /* Display controller (VGA / 3D) */
+            if (d.class_code != AMD_PCI_CLASS_DISPLAY) continue; /* Display controller (VGA / 3D) */
             s_pci_info.present = 1;
             s_pci_info.is_navi21 = is_navi21_id(d.device);
             s_pci_info.is_phoenix = amdgpu_is_phoenix_id(d.device);
@@ -186,8 +186,8 @@ int amdgpu_probe(AmdGpuInfo *out)
             s_pci_info.mmio_bar     = pci_bar(&d, 5, &s_pci_info.mmio_size);
             pci_link_info(&d, &s_pci_info.pcie_gen, &s_pci_info.pcie_width);
             s_pci_info.has_rebar = pci_rebar_info(&d, 0, &s_pci_info.rebar_sup_mask, &s_pci_info.rebar_cur_mb);
-            s_pci_info.has_msix = pci_find_cap(&d, 0x11) != 0;
-            s_pci_info.has_msi  = pci_find_cap(&d, 0x05) != 0;
+            s_pci_info.has_msix = pci_find_cap(&d, AMD_PCI_CAP_MSIX) != 0;
+            s_pci_info.has_msi  = pci_find_cap(&d, AMD_PCI_CAP_MSI) != 0;
             amdgpu_fill_regmap(&s_regs, s_pci_info.is_phoenix, s_pci_info.gc_rev);
             s_pci_found = 1;
             break;
@@ -587,7 +587,7 @@ static u64 *gpuvm_walk(AmdGpuVm *vm, u64 gpu_va, int create)
         }
         t = (u64 *)mm_phys_to_va(t[idx] & GPU_PTE_ADDR_MASK);
     }
-    return &t[(gpu_va >> 12) & 511u];
+    return &t[(gpu_va >> AMDGPU_GPU_PAGE_SHIFT) & 511u];
 }
 
 int gpuvm_map_vram(AmdGpuVm *vm, u64 gpu_va, u64 vram_pa, u64 npages, u64 flags)
@@ -640,7 +640,7 @@ int gpuvm_map_host(AmdGpuVm *vm, u64 gpu_va, u64 host_pa, u64 npages, u64 flags)
     u64 i = 0;
     while (i < npages) {
         u64 va = gpu_va + i * GPU_PAGE_SIZE;
-        u64 slot = (va >> 12) & 511ull;
+        u64 slot = (va >> AMDGPU_GPU_PAGE_SHIFT) & 511ull;
         u64 chunk = 512ull - slot;
         if (chunk > npages - i) chunk = npages - i;
         u64 *e = gpuvm_walk(vm, va, 1);
@@ -664,7 +664,7 @@ int gpuvm_map_user(AmdGpuVm *vm, u64 gpu_va, u64 *as, u64 user_va, u64 npages, u
     u64 i = 0;
     while (i < npages) {
         u64 va = gpu_va + i * GPU_PAGE_SIZE;
-        u64 slot = (va >> 12) & 511ull;
+        u64 slot = (va >> AMDGPU_GPU_PAGE_SHIFT) & 511ull;
         u64 chunk = 512ull - slot;
         if (chunk > npages - i) chunk = npages - i;
         u64 *e = gpuvm_walk(vm, va, 1);
@@ -694,7 +694,7 @@ void gpuvm_unmap(AmdGpuVm *vm, u64 gpu_va, u64 npages)
     u64 i = 0;
     while (i < npages) {
         u64 va = gpu_va + i * GPU_PAGE_SIZE;
-        u64 slot = (va >> 12) & 511ull;
+        u64 slot = (va >> AMDGPU_GPU_PAGE_SHIFT) & 511ull;
         u64 chunk = 512ull - slot;
         if (chunk > npages - i) chunk = npages - i;
         u64 *e = gpuvm_walk(vm, va, 0);
@@ -716,7 +716,7 @@ u64 gpuvm_lookup(const AmdGpuVm *vm, u64 gpu_va)
         if (!(e & GPU_PTE_VALID)) return 0;
         t = (u64 *)mm_phys_to_va(e & GPU_PTE_ADDR_MASK);
     }
-    return t[(gpu_va >> 12) & 511u];
+    return t[(gpu_va >> AMDGPU_GPU_PAGE_SHIFT) & 511u];
 }
 
 #if AMDGPU_DIAG
@@ -794,7 +794,7 @@ void pm4_emit_nop(AmdRing *r, u32 count)
 {
     if (!count) return;
     if (count == 1) {
-        amdring_push(r, 0xFFFF1000u);           /* 1-dword Type-3 NOP header */
+        amdring_push(r, PM4_NOP_SINGLE_DW);     /* 1-dword Type-3 NOP header */
         return;
     }
     amdring_push(r, PM4_TYPE3(PM4_OP_NOP, count - 1));
@@ -836,8 +836,8 @@ void pm4_emit_dispatch_direct(AmdRing *r, u32 gx, u32 gy, u32 gz, u32 init_val)
 void pm4_emit_release_mem(AmdRing *r, u32 event_type, u64 dst_va, u64 data, int send_int)
 {
     /* GFX10 RELEASE_MEM (7 args): EOP event + 64-bit immediate fence write. */
-    u32 dw1 = (event_type & 0x3Fu) | (5u << 8);             /* EVENT_INDEX = 5 (EOP) */
-    u32 dw2 = (2u << 29) | ((send_int ? 2u : 0u) << 24);    /* DATA_SEL=2 (64-bit imm), INT_SEL */
+    u32 dw1 = (event_type & 0x3Fu) | PACKET3_RELEASE_MEM_EVENT_INDEX(5u); /* EVENT_INDEX = 5 (EOP) */
+    u32 dw2 = PACKET3_RELEASE_MEM_DATA_SEL(2u) | PACKET3_RELEASE_MEM_INT_SEL(send_int ? 2u : 0u); /* DATA_SEL=2 (64-bit imm), INT_SEL */
     amdring_push(r, PM4_TYPE3(PM4_OP_RELEASE_MEM, 7));
     amdring_push(r, dw1);
     amdring_push(r, dw2);
@@ -877,7 +877,7 @@ void pm4_emit_compute_dispatch(AmdRing *r, u64 shader_va, u64 arg_va,
     pm4_emit_dispatch_direct(r, grid_x ? grid_x : 1u,
                                 grid_y ? grid_y : 1u,
                                 grid_z ? grid_z : 1u,
-                                0x00000001u);               /* COMPUTE_SHADER_EN */
+                                COMPUTE_DISPATCH_INITIATOR__COMPUTE_SHADER_EN_MASK); /* COMPUTE_SHADER_EN */
     if (fence_va)
         pm4_emit_release_mem(r, 0x28u, fence_va, fence_seq, 1);
 }
@@ -973,9 +973,9 @@ int amdgpu_stage_init(void)
         u32 r_hi  = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_top);
         u32 r_off = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_offset);
         if (r_lo != 0xFFFFFFFFu && r_hi != 0xFFFFFFFFu && r_off != 0xFFFFFFFFu) {
-            fb_lo  = r_lo  & 0x00FFFFFFu;
-            fb_hi  = r_hi  & 0x00FFFFFFu;
-            fb_off = r_off & 0x00FFFFFFu;
+            fb_lo  = r_lo  & GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK;
+            fb_hi  = r_hi  & GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK;
+            fb_off = r_off & GCMC_VM_FB_OFFSET__FB_OFFSET_MASK;
         }
     }
     if (fb_hi <= fb_lo) {
@@ -983,9 +983,9 @@ int amdgpu_stage_init(void)
         u32 r_hi  = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top);
         u32 r_off = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_offset);
         if (r_lo != 0xFFFFFFFFu && r_hi != 0xFFFFFFFFu && r_off != 0xFFFFFFFFu) {
-            fb_lo  = r_lo  & 0x00FFFFFFu;
-            fb_hi  = r_hi  & 0x00FFFFFFu;
-            fb_off = r_off & 0x00FFFFFFu;
+            fb_lo  = r_lo  & GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK;
+            fb_hi  = r_hi  & GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK;
+            fb_off = r_off & GCMC_VM_FB_OFFSET__FB_OFFSET_MASK;
         }
     }
     if (fb_hi <= fb_lo) {
@@ -1011,7 +1011,8 @@ int amdgpu_doorbell_init(void)
     if (!s_doorbell) return 0;
     /* Ensure BAR2 doorbell aperture is enabled in NBIO. */
     u32 en = ip_r32(HWID_NBIF, 2, NBIO_RCC_DOORBELL_APER_EN);
-    ip_w32(HWID_NBIF, 2, NBIO_RCC_DOORBELL_APER_EN, en | 1u);
+    ip_w32(HWID_NBIF, 2, NBIO_RCC_DOORBELL_APER_EN,
+           en | RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN__BIF_DOORBELL_APER_EN_MASK);
     return 1;
 }
 
@@ -1038,7 +1039,7 @@ int amdgpu_vram_read(u64 vram_off, void *dst, u32 bytes)
     for (u32 off = 0; off < bytes; off += 4) {
         u64 pos = vram_off + off;
         u32 cur_hi = (u32)(pos >> 31);
-        mmio_w32(AMD_MM_INDEX, ((u32)pos) | 0x80000000u);
+        mmio_w32(AMD_MM_INDEX, ((u32)pos) | MM_INDEX__MM_APER_MASK);
         if (cur_hi != hi) {
             mmio_w32(AMD_MM_INDEX_HI, cur_hi);
             hi = cur_hi;
@@ -1057,7 +1058,7 @@ int amdgpu_vram_write(u64 vram_off, const void *src, u32 bytes)
     for (u32 off = 0; off < bytes; off += 4) {
         u64 pos = vram_off + off;
         u32 cur_hi = (u32)(pos >> 31);
-        mmio_w32(AMD_MM_INDEX, ((u32)pos) | 0x80000000u);
+        mmio_w32(AMD_MM_INDEX, ((u32)pos) | MM_INDEX__MM_APER_MASK);
         if (cur_hi != hi) {
             mmio_w32(AMD_MM_INDEX_HI, cur_hi);
             hi = cur_hi;
@@ -1220,7 +1221,7 @@ void amdgpu_cmd_vramtest(void)
 
     /* 2. Test direct BAR0 WC @ 64 MB + cross-check with MM_INDEX @ 64 MB. */
     if (s_hw_info.vram_bar && s_hw_info.vram_size >= (128ull << 20)) {
-        u64 off64 = 64ull << 20;
+        u64 off64 = VRAM_STAGE_OFF;
         volatile u32 *bar0 = (volatile u32 *)mmio_map_wc(s_hw_info.vram_bar + off64, PAGE_SIZE);
         if (bar0) {
             for (u32 i = 0; i < PAGE_SIZE / 4; i++) orig[i] = bar0[i];
@@ -1299,7 +1300,7 @@ void amdgpu_cmd_regdump(void)
     u32 fb_hi = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_loc_top);
     u32 fb_off = ip_r32(HWID_GC, 0, s_regs.mc_vm_fb_offset);
     kprintf("    GFXHUB:   FB_BASE=0x%08x (0x%llx)  FB_TOP=0x%08x  FB_OFF=0x%08x\n",
-            fb_lo, (u64)(fb_lo & 0xFFFFFFu) << 24, fb_hi, fb_off);
+            fb_lo, (u64)(fb_lo & GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK) << 24, fb_hi, fb_off);
     kprintf("    GFXHUB:   AGP_BOT=0x%08x  AGP_TOP=0x%08x  SYS_APER=[0x%08x..0x%08x]\n",
             ip_r32(HWID_GC, 0, s_regs.mc_vm_agp_bot),
             ip_r32(HWID_GC, 0, s_regs.mc_vm_agp_top),
@@ -1325,7 +1326,7 @@ void amdgpu_cmd_regdump(void)
     u32 mm_hi = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_loc_top);
     u32 mm_off = ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_fb_offset);
     kprintf("    MMHUB:    FB_BASE=0x%08x (0x%llx)  FB_TOP=0x%08x  FB_OFF=0x%08x  L2=0x%08x  CTX0=0x%08x\n",
-            mm_lo, (u64)(mm_lo & 0xFFFFFFu) << 24, mm_hi, mm_off,
+            mm_lo, (u64)(mm_lo & GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK) << 24, mm_hi, mm_off,
             ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_vm_l2_cntl),
             ip_r32(HWID_MMHUB, s_regs.mmhub_base_idx, s_regs.mmhub_vm_ctx0_cntl));
 

@@ -61,7 +61,31 @@
 #define IR_ERSTBA        0x10
 #define IR_ERDP          0x18
 
-/* TRB types */
+#define IMAN_IP          1u
+#define IMAN_IE          2u
+#define ERST_EHB         (1ull << 3)
+#define CMD_RING_CYCLE   1ull
+
+/* Capability, extended capability, and PCI constants (xHCI 1.2 / Intel PCH) */
+#define XHCI_HCC_PARAMS_OFFSET     0x10
+#define HC_LENGTH(p)               ((p) & 0xFFu)
+#define DBOFF_MASK                 (~3u)
+#define RTSOFF_MASK                (~0x1Fu)
+#define HCS_SLOTS_MASK             0xFFu
+#define HCS_MAX_SCRATCHPAD(p)      (((((p) >> 21) & 0x1Fu) << 5) | (((p) >> 27) & 0x1Fu))
+#define HCC_64BIT_ADDR             1u
+#define XHCI_EXT_CAPS_LEGACY       1
+#define XHCI_HC_BIOS_OWNED         (1u << 16)
+#define XHCI_HC_OS_OWNED           (1u << 24)
+#define XHCI_LEGACY_CONTROL_OFFSET 4
+#define XHCI_LEGACY_SMI_EVENTS     0xE0000000u
+#define PCI_CLASS_SERIAL_USB       0x0C03
+#define USB_INTEL_XUSB2PR          0xD0
+#define USB_INTEL_USB2PRM          0xD4
+#define USB_INTEL_USB3_PSSEN       0xD8
+#define USB_INTEL_USB3PRM          0xDC
+
+/* TRB types and transfer fields */
 #define TRB_NORMAL       1u
 #define TRB_SETUP        2u
 #define TRB_DATA         3u
@@ -79,18 +103,177 @@
 #define TRB_CMD_EVT      33u
 #define TRB_PORT_EVT     34u
 
-#define TRB_C            (1u << 0)
-#define TRB_TC           (1u << 1)
-#define TRB_ISP          (1u << 2)
-#define TRB_CHAIN        (1u << 4)
-#define TRB_IOC          (1u << 5)
-#define TRB_IDT          (1u << 6)
-#define TRB_TYPE(t)      ((t) << 10)
-#define TRB_GET_TYPE(c)  (((c) >> 10) & 0x3Fu)
+#define TRB_C              (1u << 0)
+#define TRB_TC             (1u << 1)
+#define TRB_ISP            (1u << 2)
+#define TRB_CHAIN          (1u << 4)
+#define TRB_IOC            (1u << 5)
+#define TRB_IDT            (1u << 6)
+#define TRB_TYPE(t)        ((t) << 10)
+#define TRB_GET_TYPE(c)    (((c) >> 10) & 0x3Fu)
+#define TRB_DATA_OUT       2u
+#define TRB_DATA_IN        3u
+#define TRB_DIR_IN         (1u << 16)
+#define TRB_MAX_BUFF_SHIFT 16
+#define TRB_MAX_BUFF_SIZE  65536u
+
+/* Slot and endpoint context fields */
+#define XHCI_MAX_INTERVAL  16
+#define EP_CTX_PER_DEV     31
+#define SLOT_FLAG          (1u << 0)
+#define EP0_FLAG           (1u << 1)
+#define ROUTE_STRING_MASK  0xFFFFFu
+#define DEV_HUB            (1u << 26)
+#define LAST_CTX_MASK      (0x1Fu << 27)
+#define LAST_CTX(p)        ((u32)(p) << 27)
+#define EP_STATE_MASK      7u
+#define EP_STATE_DISABLED  0u
+#define ERROR_COUNT(p)     ((u32)(p) << 1)
+#define EP_TYPE(p)         ((u32)(p) << 3)
+#define ISOC_OUT_EP        1u
+#define BULK_OUT_EP        2u
+#define CTRL_EP            4u
+#define BULK_IN_EP         6u
+#define INT_IN_EP          7u
+#define MAX_PACKET(p)      ((u32)(p) << 16)
+#define EP_CTX_CYCLE_MASK  1ull
 
 #define CC_SUCCESS       1u
 #define CC_STALL         6u
 #define CC_SHORT_PKT     13u
+
+/* USB standard request, descriptor, class, endpoint, and hub constants (USB ch9/ch11) */
+#define USB_DIR_IN                    0x80
+#define USB_TYPE_CLASS                0x20
+#define USB_RECIP_INTERFACE           0x01
+#define USB_RECIP_ENDPOINT            0x02
+#define USB_REQ_GET_STATUS            0x00
+#define USB_REQ_CLEAR_FEATURE         0x01
+#define USB_REQ_SET_FEATURE           0x03
+#define USB_REQ_GET_DESCRIPTOR        0x06
+#define USB_REQ_SET_CONFIGURATION     0x09
+#define USB_REQ_SET_INTERFACE         0x0B
+#define USB_ENDPOINT_HALT             0
+#define USB_DT_DEVICE                 0x01
+#define USB_DT_CONFIG                 0x02
+#define USB_DT_STRING                 3u
+#define USB_DT_INTERFACE              4
+#define USB_DT_ENDPOINT               5
+#define USB_DT_DEVICE_SIZE            18
+#define USB_DT_CONFIG_SIZE            9
+#define USB_DT_INTERFACE_SIZE         9
+#define USB_DT_ENDPOINT_SIZE          7
+#define USB_CLASS_AUDIO               1
+#define USB_CLASS_HID                 3
+#define USB_CLASS_MASS_STORAGE        8
+#define USB_CLASS_HUB                 9
+#define USB_SC_SCSI                   6
+#define USB_PR_BULK                   0x50
+#define USB_ENDPOINT_NUMBER_MASK      0x0Fu
+#define USB_ENDPOINT_DIR_MASK         0x80
+#define USB_ENDPOINT_XFERTYPE_MASK    3
+#define USB_ENDPOINT_XFER_ISOC        1u
+#define USB_ENDPOINT_XFER_BULK        2
+#define USB_ENDPOINT_XFER_INT         3
+#define USB_ENDPOINT_MAXP_MASK        0x7FFu
+#define USB_EP_MAXP_MULT_SHIFT        11
+#define USB_EP_MAXP_MULT_MASK         (3u << USB_EP_MAXP_MULT_SHIFT)
+
+#define USB_RT_HUB                    0x20
+#define USB_RT_PORT                   0x23
+#define USB_DT_HUB                    0x29u
+#define USB_DT_SS_HUB                 0x2Au
+#define USB_DT_SS_HUB_SIZE            12
+#define USB_SS_MAXPORTS               15
+#define HUB_CHAR_TTTT                 0x0060u
+#define HUB_SET_DEPTH                 0x0C
+#define USB_PORT_FEAT_RESET           4
+#define USB_PORT_FEAT_POWER           8
+#define USB_PORT_FEAT_C_CONNECTION    16
+#define USB_PORT_FEAT_C_RESET         20
+#define USB_PORT_STAT_CONNECTION      1
+#define USB_PORT_STAT_ENABLE          2
+#define USB_PORT_STAT_RESET           (1u << 4)
+#define USB_PORT_STAT_C_RESET         (1u << 4)
+#define USB_PORT_STAT_LOW_SPEED       (1u << 9)
+#define USB_PORT_STAT_HIGH_SPEED      (1u << 10)
+
+enum {
+    USB_DEVDESC_OFF_CLASS           = 4,
+    USB_DEVDESC_OFF_MAXPKT0         = 7,
+    USB_DEVDESC_OFF_VENDOR          = 8,
+    USB_DEVDESC_OFF_PRODUCT         = 10,
+    USB_DEVDESC_OFF_IPRODUCT        = 15,
+    USB_CFGDESC_OFF_TOTLEN          = 2,
+    USB_CFGDESC_OFF_CFGVAL          = 5,
+    USB_IFDESC_OFF_NUM              = 2,
+    USB_IFDESC_OFF_ALT              = 3,
+    USB_IFDESC_OFF_CLASS            = 5,
+    USB_IFDESC_OFF_SUBCLASS         = 6,
+    USB_IFDESC_OFF_PROTO            = 7,
+    USB_EPDESC_OFF_ADDR             = 2,
+    USB_EPDESC_OFF_ATTR             = 3,
+    USB_EPDESC_OFF_MAXP             = 4,
+    USB_EPDESC_OFF_INTERVAL         = 6,
+    USB_HUBDESC_OFF_NBR_PORTS       = 2,
+    USB_HUBDESC_OFF_CHAR            = 3,
+    USB_HUBDESC_OFF_PWR_ON_2_PWR_GOOD = 5,
+    USB_HIDDESC_OFF_RPTLEN          = 7,
+};
+
+/* USB HID class, report descriptor item, and keyboard usage constants */
+#define USB_INTERFACE_SUBCLASS_BOOT      1
+#define USB_INTERFACE_PROTOCOL_KEYBOARD  1
+#define USB_INTERFACE_PROTOCOL_MOUSE     2
+#define HID_DT_HID                       0x21
+#define HID_DT_REPORT                    0x22
+#define HID_REQ_SET_IDLE                 0x0A
+#define HID_REQ_SET_PROTOCOL             0x0B
+#define HID_BOOT_PROTOCOL                0
+#define HID_ITEM_TYPE_MAIN               0
+#define HID_ITEM_TYPE_GLOBAL             1
+#define HID_ITEM_TYPE_LOCAL              2
+#define HID_MAIN_ITEM_TAG_INPUT          8
+#define HID_MAIN_ITEM_CONSTANT           1u
+#define HID_MAIN_ITEM_VARIABLE           2u
+#define HID_GLOBAL_ITEM_TAG_USAGE_PAGE   0
+#define HID_GLOBAL_ITEM_TAG_REPORT_SIZE  7
+#define HID_GLOBAL_ITEM_TAG_REPORT_ID    8
+#define HID_GLOBAL_ITEM_TAG_REPORT_COUNT 9
+#define HID_LOCAL_ITEM_TAG_USAGE_MINIMUM 1
+#define HID_LOCAL_ITEM_TAG_USAGE_MAXIMUM 2
+#define HID_USAGE_PAGE_KEYBOARD          0x07
+
+enum {
+    HID_USAGE_KEYBOARD_ROLLOVER            = 0x01,
+    HID_USAGE_KEYBOARD_aA                  = 0x04,
+    HID_USAGE_KEYBOARD_zZ                  = 0x1D,
+    HID_USAGE_KEYBOARD_ONE                 = 0x1E,
+    HID_USAGE_KEYBOARD_ZERO                = 0x27,
+    HID_USAGE_KEYBOARD_RETURN              = 0x28,
+    HID_USAGE_KEYBOARD_ESCAPE              = 0x29,
+    HID_USAGE_KEYBOARD_DELETE              = 0x2A,
+    HID_USAGE_KEYBOARD_CAPS_LOCK           = 0x39,
+    HID_USAGE_KEYBOARD_F1                  = 0x3A,
+    HID_USAGE_KEYBOARD_F2                  = 0x3B,
+    HID_USAGE_KEYBOARD_F3                  = 0x3C,
+    HID_USAGE_KEYBOARD_F4                  = 0x3D,
+    HID_USAGE_KEYBOARD_F5                  = 0x3E,
+    HID_USAGE_KEYBOARD_F6                  = 0x3F,
+    HID_USAGE_KEYBOARD_F7                  = 0x40,
+    HID_USAGE_KEYBOARD_F8                  = 0x41,
+    HID_USAGE_KEYBOARD_F9                  = 0x42,
+    HID_USAGE_KEYBOARD_F10                 = 0x43,
+    HID_USAGE_KEYBOARD_F11                 = 0x44,
+    HID_USAGE_KEYBOARD_F12                 = 0x45,
+    HID_USAGE_KEYBOARD_PRINT_SCREEN        = 0x46,
+    HID_USAGE_KEYBOARD_DELETE_FORWARD      = 0x4C,
+    HID_USAGE_KEYBOARD_NUM_LOCK            = 0x53,
+    HID_USAGE_KEYBOARD_KEYPAD_1_AND_END    = 0x59,
+    HID_USAGE_KEYBOARD_KEYPAD_0_AND_INSERT = 0x62,
+    HID_USAGE_KEYBOARD_LCTRL               = 0xE0,
+    HID_USAGE_KEYBOARD_RGUI                = 0xE7,
+};
 
 typedef struct XhciTrb {
     u64 param;
@@ -349,7 +532,7 @@ static int xhci_ctrl_ok(XhciCtrl *c)
 /* ------------------------------------------------- USB HID decoding */
 
 static const struct { u8 vk; char plain, shift; } k_hid_map[0x64] = {
-    [0x04] = { 'A', 'a', 'A' }, [0x05] = { 'B', 'b', 'B' }, [0x06] = { 'C', 'c', 'C' },
+    [HID_USAGE_KEYBOARD_aA] = { 'A', 'a', 'A' }, [0x05] = { 'B', 'b', 'B' }, [0x06] = { 'C', 'c', 'C' },
     [0x07] = { 'D', 'd', 'D' }, [0x08] = { 'E', 'e', 'E' }, [0x09] = { 'F', 'f', 'F' },
     [0x0A] = { 'G', 'g', 'G' }, [0x0B] = { 'H', 'h', 'H' }, [0x0C] = { 'I', 'i', 'I' },
     [0x0D] = { 'J', 'j', 'J' }, [0x0E] = { 'K', 'k', 'K' }, [0x0F] = { 'L', 'l', 'L' },
@@ -357,45 +540,45 @@ static const struct { u8 vk; char plain, shift; } k_hid_map[0x64] = {
     [0x13] = { 'P', 'p', 'P' }, [0x14] = { 'Q', 'q', 'Q' }, [0x15] = { 'R', 'r', 'R' },
     [0x16] = { 'S', 's', 'S' }, [0x17] = { 'T', 't', 'T' }, [0x18] = { 'U', 'u', 'U' },
     [0x19] = { 'V', 'v', 'V' }, [0x1A] = { 'W', 'w', 'W' }, [0x1B] = { 'X', 'x', 'X' },
-    [0x1C] = { 'Y', 'y', 'Y' }, [0x1D] = { 'Z', 'z', 'Z' },
-    [0x1E] = { '1', '1', '!' }, [0x1F] = { '2', '2', '@' }, [0x20] = { '3', '3', '#' },
+    [0x1C] = { 'Y', 'y', 'Y' }, [HID_USAGE_KEYBOARD_zZ] = { 'Z', 'z', 'Z' },
+    [HID_USAGE_KEYBOARD_ONE] = { '1', '1', '!' }, [0x1F] = { '2', '2', '@' }, [0x20] = { '3', '3', '#' },
     [0x21] = { '4', '4', '$' }, [0x22] = { '5', '5', '%' }, [0x23] = { '6', '6', '^' },
     [0x24] = { '7', '7', '&' }, [0x25] = { '8', '8', '*' }, [0x26] = { '9', '9', '(' },
-    [0x27] = { '0', '0', ')' },
-    [0x28] = { 0x0D, '\n', '\n' },
-    [0x29] = { 0x1B, 27,   27   },
-    [0x2A] = { 0x08, '\b', '\b' },
-    [0x2B] = { 0x09, '\t', '\t' },
-    [0x2C] = { 0x20, ' ',  ' '  },
-    [0x2D] = { 0xBD, '-',  '_'  },
-    [0x2E] = { 0xBB, '=',  '+'  },
-    [0x2F] = { 0xDB, '[',  '{'  },
-    [0x30] = { 0xDD, ']',  '}'  },
-    [0x31] = { 0xDC, '\\', '|'  },
-    [0x32] = { 0xDC, '#',  '~'  },
-    [0x33] = { 0xBA, ';',  ':'  },
-    [0x34] = { 0xDE, '\'', '"'  },
-    [0x35] = { 0xC0, '`',  '~'  },
-    [0x36] = { 0xBC, ',',  '<'  },
-    [0x37] = { 0xBE, '.',  '>'  },
-    [0x38] = { 0xBF, '/',  '?'  },
-    [0x39] = { 0x14, 0,    0    },
-    [0x3A] = { 0x70, 0, 0 }, [0x3B] = { 0x71, 0, 0 }, [0x3C] = { 0x72, 0, 0 },
-    [0x3D] = { 0x73, 0, 0 }, [0x3E] = { 0x74, 0, 0 }, [0x3F] = { 0x75, 0, 0 },
-    [0x40] = { 0x76, 0, 0 }, [0x41] = { 0x77, 0, 0 }, [0x42] = { 0x78, 0, 0 },
-    [0x43] = { 0x79, 0, 0 }, [0x44] = { 0x7A, 0, 0 }, [0x45] = { 0x7B, 0, 0 },
-    [0x46] = { VK_SNAPSHOT, 0, 0 },                             /* PrintScreen */
-    [0x49] = { 0x2D, 0, 0 }, [0x4A] = { 0x24, 0, 0 }, [0x4B] = { 0x21, 0, 0 },
-    [0x4C] = { 0x2E, 0, 0 }, [0x4D] = { 0x23, 0, 0 }, [0x4E] = { 0x22, 0, 0 },
-    [0x4F] = { 0x27, 0, 0 }, [0x50] = { 0x25, 0, 0 }, [0x51] = { 0x28, 0, 0 },
-    [0x52] = { 0x26, 0, 0 }, [0x53] = { 0x90, 0, 0 },
-    [0x54] = { 0x6F, '/', '/' }, [0x55] = { 0x6A, '*', '*' },
-    [0x56] = { 0x6D, '-', '-' }, [0x57] = { 0x6B, '+', '+' },
-    [0x58] = { 0x0D, '\n', '\n' },
-    [0x59] = { 0x61, '1', '1' }, [0x5A] = { 0x62, '2', '2' }, [0x5B] = { 0x63, '3', '3' },
-    [0x5C] = { 0x64, '4', '4' }, [0x5D] = { 0x65, '5', '5' }, [0x5E] = { 0x66, '6', '6' },
-    [0x5F] = { 0x67, '7', '7' }, [0x60] = { 0x68, '8', '8' }, [0x61] = { 0x69, '9', '9' },
-    [0x62] = { 0x60, '0', '0' }, [0x63] = { 0x6E, '.', '.' },
+    [HID_USAGE_KEYBOARD_ZERO] = { '0', '0', ')' },
+    [HID_USAGE_KEYBOARD_RETURN] = { VK_RETURN,     '\n', '\n' },
+    [HID_USAGE_KEYBOARD_ESCAPE] = { VK_ESCAPE,     27,   27   },
+    [HID_USAGE_KEYBOARD_DELETE] = { VK_BACK,       '\b', '\b' },
+    [0x2B]                      = { VK_TAB,        '\t', '\t' },
+    [0x2C]                      = { VK_SPACE,      ' ',  ' '  },
+    [0x2D]                      = { VK_OEM_MINUS,  '-',  '_'  },
+    [0x2E]                      = { VK_OEM_PLUS,   '=',  '+'  },
+    [0x2F]                      = { VK_OEM_4,      '[',  '{'  },
+    [0x30]                      = { VK_OEM_6,      ']',  '}'  },
+    [0x31]                      = { VK_OEM_5,      '\\', '|'  },
+    [0x32]                      = { VK_OEM_5,      '#',  '~'  },
+    [0x33]                      = { VK_OEM_1,      ';',  ':'  },
+    [0x34]                      = { VK_OEM_7,      '\'', '"'  },
+    [0x35]                      = { VK_OEM_3,      '`',  '~'  },
+    [0x36]                      = { VK_OEM_COMMA,  ',',  '<'  },
+    [0x37]                      = { VK_OEM_PERIOD, '.',  '>'  },
+    [0x38]                      = { VK_OEM_2,      '/',  '?'  },
+    [HID_USAGE_KEYBOARD_CAPS_LOCK] = { VK_CAPITAL, 0,    0    },
+    [HID_USAGE_KEYBOARD_F1]  = { VK_F1,  0, 0 }, [HID_USAGE_KEYBOARD_F2]  = { VK_F2,  0, 0 }, [HID_USAGE_KEYBOARD_F3]  = { VK_F3,  0, 0 },
+    [HID_USAGE_KEYBOARD_F4]  = { VK_F4,  0, 0 }, [HID_USAGE_KEYBOARD_F5]  = { VK_F5,  0, 0 }, [HID_USAGE_KEYBOARD_F6]  = { VK_F6,  0, 0 },
+    [HID_USAGE_KEYBOARD_F7]  = { VK_F7,  0, 0 }, [HID_USAGE_KEYBOARD_F8]  = { VK_F8,  0, 0 }, [HID_USAGE_KEYBOARD_F9]  = { VK_F9,  0, 0 },
+    [HID_USAGE_KEYBOARD_F10] = { VK_F10, 0, 0 }, [HID_USAGE_KEYBOARD_F11] = { VK_F11, 0, 0 }, [HID_USAGE_KEYBOARD_F12] = { VK_F12, 0, 0 },
+    [HID_USAGE_KEYBOARD_PRINT_SCREEN] = { VK_SNAPSHOT, 0, 0 },  /* PrintScreen */
+    [0x49] = { VK_INSERT, 0, 0 }, [0x4A] = { VK_HOME, 0, 0 }, [0x4B] = { VK_PRIOR, 0, 0 },
+    [HID_USAGE_KEYBOARD_DELETE_FORWARD] = { VK_DELETE, 0, 0 }, [0x4D] = { VK_END, 0, 0 }, [0x4E] = { VK_NEXT, 0, 0 },
+    [0x4F] = { VK_RIGHT, 0, 0 }, [0x50] = { VK_LEFT, 0, 0 }, [0x51] = { VK_DOWN, 0, 0 },
+    [0x52] = { VK_UP, 0, 0 }, [HID_USAGE_KEYBOARD_NUM_LOCK] = { VK_NUMLOCK, 0, 0 },
+    [0x54] = { VK_DIVIDE, '/', '/' }, [0x55] = { VK_MULTIPLY, '*', '*' },
+    [0x56] = { VK_SUBTRACT, '-', '-' }, [0x57] = { VK_ADD, '+', '+' },
+    [0x58] = { VK_RETURN, '\n', '\n' },
+    [HID_USAGE_KEYBOARD_KEYPAD_1_AND_END] = { VK_NUMPAD1, '1', '1' }, [0x5A] = { VK_NUMPAD2, '2', '2' }, [0x5B] = { VK_NUMPAD3, '3', '3' },
+    [0x5C] = { VK_NUMPAD4, '4', '4' }, [0x5D] = { VK_NUMPAD5, '5', '5' }, [0x5E] = { VK_NUMPAD6, '6', '6' },
+    [0x5F] = { VK_NUMPAD7, '7', '7' }, [0x60] = { VK_NUMPAD8, '8', '8' }, [0x61] = { VK_NUMPAD9, '9', '9' },
+    [HID_USAGE_KEYBOARD_KEYPAD_0_AND_INSERT] = { VK_NUMPAD0, '0', '0' }, [0x63] = { VK_DECIMAL, '.', '.' },
 };
 
 static void hid_emit_usage(u8 usage, u8 down, u8 mod_bits)
@@ -420,7 +603,7 @@ static int hid_in_arr(u8 u, const u8 *arr)
 static void hid_emit_mods(XhciHid *h, u8 now_mods)
 {
     static const struct { u8 mask, vk; } mods[4] = {
-        { 0x11, 0x11 }, { 0x22, 0x10 }, { 0x44, 0x12 }, { 0x88, 0x5B },
+        { 0x11, VK_CONTROL }, { 0x22, VK_SHIFT }, { 0x44, VK_MENU }, { 0x88, VK_LWIN },
     };
     for (int i = 0; i < 4; i++) {
         int was = (h->prev_mods & mods[i].mask) != 0;
@@ -468,16 +651,16 @@ static void hid_parse_rdesc(XhciHid *h, const u8 *d, u32 len)
 
         u8 type = (b >> 2) & 3u;
         u8 tag  = (b >> 4) & 0xFu;
-        if (type == 1) {                            /* Global */
-            if (tag == 0) usage_page = val;
-            else if (tag == 7) rep_size = val;
-            else if (tag == 8) { cur_rid = (u8)val; any_rid = 1; }
-            else if (tag == 9) rep_cnt = val;
-        } else if (type == 2) {                     /* Local */
-            if (tag == 1) umin = val;
-            else if (tag == 2) umax = val;
-        } else if (type == 0) {                     /* Main */
-            if (tag == 8) {                         /* Input */
+        if (type == HID_ITEM_TYPE_GLOBAL) {
+            if (tag == HID_GLOBAL_ITEM_TAG_USAGE_PAGE) usage_page = val;
+            else if (tag == HID_GLOBAL_ITEM_TAG_REPORT_SIZE) rep_size = val;
+            else if (tag == HID_GLOBAL_ITEM_TAG_REPORT_ID) { cur_rid = (u8)val; any_rid = 1; }
+            else if (tag == HID_GLOBAL_ITEM_TAG_REPORT_COUNT) rep_cnt = val;
+        } else if (type == HID_ITEM_TYPE_LOCAL) {
+            if (tag == HID_LOCAL_ITEM_TAG_USAGE_MINIMUM) umin = val;
+            else if (tag == HID_LOCAL_ITEM_TAG_USAGE_MAXIMUM) umax = val;
+        } else if (type == HID_ITEM_TYPE_MAIN) {
+            if (tag == HID_MAIN_ITEM_TAG_INPUT) {
                 int slot = -1;
                 for (int s = 0; s < 16; s++)
                     if (tr[s].used && tr[s].rid == cur_rid) { slot = s; break; }
@@ -488,10 +671,10 @@ static void hid_parse_rdesc(XhciHid *h, const u8 *d, u32 len)
                 if (slot >= 0) {
                     RidTrack *r = &tr[slot];
                     u32 byte_off = (any_rid ? 1u : 0u) + (r->bit_off / 8u);
-                    int is_const = (val & 1u) != 0;
-                    int is_var   = (val & 2u) != 0;
-                    if (usage_page == 0x07 && !is_const) {
-                        if (is_var && rep_size == 1 && rep_cnt == 8 && umin == 0xE0) {
+                    int is_const = (val & HID_MAIN_ITEM_CONSTANT) != 0;
+                    int is_var   = (val & HID_MAIN_ITEM_VARIABLE) != 0;
+                    if (usage_page == HID_USAGE_PAGE_KEYBOARD && !is_const) {
+                        if (is_var && rep_size == 1 && rep_cnt == 8 && umin == HID_USAGE_KEYBOARD_LCTRL) {
                             r->has_mod = 1;
                             r->mod_off = (u8)byte_off;
                         } else if (!is_var && rep_size == 8 && rep_cnt >= 1 && rep_cnt <= 24) {
@@ -499,7 +682,7 @@ static void hid_parse_rdesc(XhciHid *h, const u8 *d, u32 len)
                             r->is_nkro = 0;
                             r->key_off = (u8)byte_off;
                             r->key_len = (u8)rep_cnt;
-                        } else if (is_var && rep_size == 1 && rep_cnt >= 48 && umin <= 0x04) {
+                        } else if (is_var && rep_size == 1 && rep_cnt >= 48 && umin <= HID_USAGE_KEYBOARD_aA) {
                             u32 kbytes = (rep_cnt + 7u) / 8u;
                             if (kbytes > 31) kbytes = 31;
                             r->has_key = 1;
@@ -582,13 +765,13 @@ static void hid_kbd_report(XhciHid *h, const u8 *rep, u32 len)
                     if (!((diff >> b) & 1u)) continue;
                     u32 usage = f->usage_base + i * 8u + b;
                     u8 down = (u8)((keys[i] >> b) & 1u);
-                    if (usage >= 0xE0 && usage <= 0xE7) {
-                        u8 bit = (u8)(1u << (usage - 0xE0));
+                    if (usage >= HID_USAGE_KEYBOARD_LCTRL && usage <= HID_USAGE_KEYBOARD_RGUI) {
+                        u8 bit = (u8)(1u << (usage - HID_USAGE_KEYBOARD_LCTRL));
                         mods = down ? (u8)(mods | bit) : (u8)(mods & ~bit);
                         hid_emit_mods(h, mods);
-                    } else if (usage >= 0x04 && usage < 0xE0) {
+                    } else if (usage >= HID_USAGE_KEYBOARD_aA && usage < HID_USAGE_KEYBOARD_LCTRL) {
                         hid_emit_usage((u8)usage, down, mods);
-                        if (down && usage != 0x39 && usage != 0x53) {
+                        if (down && usage != HID_USAGE_KEYBOARD_CAPS_LOCK && usage != HID_USAGE_KEYBOARD_NUM_LOCK) {
                             h->rep_usage = (u8)usage;
                             h->rep_next = g_ticks + HZ / 2;
                         } else if (!down && h->rep_usage == (u8)usage) {
@@ -601,10 +784,10 @@ static void hid_kbd_report(XhciHid *h, const u8 *rep, u32 len)
             return;
         }
         /* Report-ID-prefixed 6KRO/byte-array keyboard report */
-        if (f->key_len >= 1 && keys[0] == 0x01) return;
+        if (f->key_len >= 1 && keys[0] == HID_USAGE_KEYBOARD_ROLLOVER) return;
         for (u32 i = 0; i < f->key_len; i++) {
             u8 u = h->prev[i];
-            if (u < 0x04) continue;
+            if (u < HID_USAGE_KEYBOARD_aA) continue;
             int still = 0;
             for (u32 j = 0; j < f->key_len; j++) if (keys[j] == u) { still = 1; break; }
             if (!still) {
@@ -614,12 +797,12 @@ static void hid_kbd_report(XhciHid *h, const u8 *rep, u32 len)
         }
         for (u32 i = 0; i < f->key_len; i++) {
             u8 u = keys[i];
-            if (u < 0x04) continue;
+            if (u < HID_USAGE_KEYBOARD_aA) continue;
             int was = 0;
             for (u32 j = 0; j < f->key_len; j++) if (h->prev[j] == u) { was = 1; break; }
             if (!was) {
                 hid_emit_usage(u, 1, mods);
-                if (u != 0x39 && u != 0x53) {
+                if (u != HID_USAGE_KEYBOARD_CAPS_LOCK && u != HID_USAGE_KEYBOARD_NUM_LOCK) {
                     h->rep_usage = u;
                     h->rep_next = g_ticks + HZ / 2;
                 }
@@ -647,9 +830,9 @@ static void hid_kbd_report(XhciHid *h, const u8 *rep, u32 len)
                 if (!((diff >> b) & 1u)) continue;
                 u8 usage = (u8)(i * 8u + b);
                 u8 down = (u8)((rep[boff + i] >> b) & 1u);
-                if (usage >= 0x04) {
+                if (usage >= HID_USAGE_KEYBOARD_aA) {
                     hid_emit_usage(usage, down, mods);
-                    if (down && usage != 0x39 && usage != 0x53) {
+                    if (down && usage != HID_USAGE_KEYBOARD_CAPS_LOCK && usage != HID_USAGE_KEYBOARD_NUM_LOCK) {
                         h->rep_usage = usage;
                         h->rep_next = g_ticks + HZ / 2;
                     } else if (!down && h->rep_usage == usage) {
@@ -663,20 +846,20 @@ static void hid_kbd_report(XhciHid *h, const u8 *rep, u32 len)
     }
 
     /* Standard 8-byte USB HID Boot Keyboard report */
-    if (len < 8 || rep[2] == 0x01) return;
+    if (len < 8 || rep[2] == HID_USAGE_KEYBOARD_ROLLOVER) return;
     hid_emit_mods(h, rep[0]);
     for (int i = 2; i < 8; i++) {
         u8 u = h->prev[i];
-        if (u >= 0x04 && !hid_in_arr(u, rep + 2)) {
+        if (u >= HID_USAGE_KEYBOARD_aA && !hid_in_arr(u, rep + 2)) {
             hid_emit_usage(u, 0, rep[0]);
             if (h->rep_usage == u) h->rep_usage = 0;
         }
     }
     for (int i = 2; i < 8; i++) {
         u8 u = rep[i];
-        if (u >= 0x04 && !hid_in_arr(u, h->prev + 2)) {
+        if (u >= HID_USAGE_KEYBOARD_aA && !hid_in_arr(u, h->prev + 2)) {
             hid_emit_usage(u, 1, rep[0]);
-            if (u != 0x39 && u != 0x53) {
+            if (u != HID_USAGE_KEYBOARD_CAPS_LOCK && u != HID_USAGE_KEYBOARD_NUM_LOCK) {
                 h->rep_usage = u;
                 h->rep_next = g_ticks + HZ / 2;
             }
@@ -789,8 +972,8 @@ static void xhci_poll_ctrl(XhciCtrl *c)
                             u32 got = rem <= h->mps ? h->mps - rem : 0;
                             h->err_cnt = 0;
                             h->packets++;
-                            if (h->proto == 1) hid_kbd_report(h, h->buf, got);
-                            else if (h->proto == 2) hid_mouse_report(h, h->buf, got);
+                            if (h->proto == USB_INTERFACE_PROTOCOL_KEYBOARD) hid_kbd_report(h, h->buf, got);
+                            else if (h->proto == USB_INTERFACE_PROTOCOL_MOUSE) hid_mouse_report(h, h->buf, got);
                             hid_queue_in(c, h);
                         } else if (s_hotplug_ready && !c->failed) {
                             if (h->err_cnt < 5) {
@@ -800,7 +983,7 @@ static void xhci_poll_ctrl(XhciCtrl *c)
                             } else if (h->err_cnt == 5) {
                                 h->err_cnt++;
                                 kprintf("usb: HID %d (slot %u ep 0x%02x) stopped after 5 errors (cc=%u)\n",
-                                        i, h->slot_id, 0x80 | (h->dci / 2), cc);
+                                        i, h->slot_id, USB_DIR_IN | (h->dci / 2), cc);
                             }
                         }
                         break;
@@ -811,8 +994,8 @@ static void xhci_poll_ctrl(XhciCtrl *c)
     }
     if (handled) {
         wr32(c->op, OP_USBSTS, USBSTS_EINT);
-        wr32(c->rt, IR_IMAN, rd32(c->rt, IR_IMAN) | 1u);
-        wr64(c->rt, IR_ERDP, ((u64)&c->evt[c->evt_idx]) | (1ull << 3));
+        wr32(c->rt, IR_IMAN, rd32(c->rt, IR_IMAN) | IMAN_IP);
+        wr64(c->rt, IR_ERDP, ((u64)&c->evt[c->evt_idx]) | ERST_EHB);
     }
 }
 
@@ -830,7 +1013,7 @@ void xhci_poll(void)
     uac_poll_all();
     for (int i = 0; i < XHCI_MAX_HID; i++) {
         XhciHid *h = &s_hids[i];
-        if (!h->used || h->proto != 1 || !h->rep_usage) continue;
+        if (!h->used || h->proto != USB_INTERFACE_PROTOCOL_KEYBOARD || !h->rep_usage) continue;
         if (g_ticks >= h->rep_next) {
             const XhciKbdFmt *f = h->last_len ? hid_match_fmt(h, h->last_raw, h->last_len) : NULL;
             int held = 0;
@@ -883,9 +1066,9 @@ static int xhci_cmd(XhciCtrl *c, u64 param, u32 status, u32 ctrl, u8 *slot_out)
 static int xhci_ctrl_xfer(XhciCtrl *c, u8 slot, u8 req_type, u8 req, u16 val, u16 idx, void *data, u16 len)
 {
     if (!xhci_ctrl_ok(c) || slot == 0 || slot > c->nslots || len > PAGE_SIZE) return 0;
-    int dir_in = (req_type & 0x80) != 0;
+    int dir_in = (req_type & USB_DIR_IN) != 0;
     u64 setup = (u64)req_type | ((u64)req << 8) | ((u64)val << 16) | ((u64)idx << 32) | ((u64)len << 48);
-    u32 trt = len == 0 ? 0u : dir_in ? 3u : 2u;
+    u32 trt = len == 0 ? 0u : dir_in ? TRB_DATA_IN : TRB_DATA_OUT;
 
     if (len && !dir_in && data)
         memcpy(c->ep0_buf, data, len);
@@ -898,8 +1081,8 @@ static int xhci_ctrl_xfer(XhciCtrl *c, u8 slot, u8 req_type, u8 req, u16 val, u1
     c->ep0_rem = 0;
 
     c->ep0_setup_pa = ring_push(r, setup, 8, TRB_TYPE(TRB_SETUP) | TRB_IDT | (trt << 16));
-    c->ep0_data_pa = len ? ring_push(r, (u64)c->ep0_buf, len, TRB_TYPE(TRB_DATA) | (dir_in ? (1u << 16) : 0u)) : 0;
-    u32 st_dir = (len && dir_in) ? 0u : (1u << 16);
+    c->ep0_data_pa = len ? ring_push(r, (u64)c->ep0_buf, len, TRB_TYPE(TRB_DATA) | (dir_in ? TRB_DIR_IN : 0u)) : 0;
+    u32 st_dir = (len && dir_in) ? 0u : TRB_DIR_IN;
     c->ep0_status_pa = ring_push(r, 0, 0, TRB_TYPE(TRB_STATUS) | TRB_IOC | st_dir);
     ring_doorbell(c, slot, 1);
 
@@ -943,7 +1126,7 @@ static int xhci_ctrl_xfer(XhciCtrl *c, u8 slot, u8 req_type, u8 req, u16 val, u1
 static void xhci_clear_halt(XhciCtrl *c, u8 slot, u8 ep_addr, u8 dci, XhciRing *r)
 {
     xhci_cmd(c, 0, 0, TRB_TYPE(TRB_RESET_EP) | ((u32)dci << 16) | ((u32)slot << 24), NULL);
-    xhci_ctrl_xfer(c, slot, 0x02, 0x01, 0, ep_addr, NULL, 0);   /* CLEAR_FEATURE(ENDPOINT_HALT) */
+    xhci_ctrl_xfer(c, slot, USB_RECIP_ENDPOINT, USB_REQ_CLEAR_FEATURE, USB_ENDPOINT_HALT, ep_addr, NULL, 0);
     u64 deq = ((u64)&r->trbs[r->idx]) | (r->pcs & 1u);
     xhci_cmd(c, deq, 0, TRB_TYPE(TRB_SET_DEQ) | ((u32)dci << 16) | ((u32)slot << 24), NULL);
 }
@@ -1055,8 +1238,8 @@ static int xhci_bulk_xfer_buf(XhciCtrl *c, u8 root_port, u8 slot, u8 ep_addr, u8
         /* Coalesce with previous segment if physically contiguous and in the same 64 KB chunk. */
         if (nseg > 0 &&
             segs[nseg - 1].pa + segs[nseg - 1].len == pa &&
-            (segs[nseg - 1].pa >> 16) == (pa >> 16) &&
-            segs[nseg - 1].len + k <= 65536u) {
+            (segs[nseg - 1].pa >> TRB_MAX_BUFF_SHIFT) == (pa >> TRB_MAX_BUFF_SHIFT) &&
+            segs[nseg - 1].len + k <= TRB_MAX_BUFF_SIZE) {
             segs[nseg - 1].len += k;
         } else {
             if (nseg >= ARRAY_LEN(segs)) return -1;
@@ -1104,7 +1287,7 @@ static u32 hid_interval(u8 speed, u8 bInterval)
 {
     if (speed >= 3) {
         if (bInterval < 1) return 3;
-        return bInterval > 16 ? 15u : (u32)(bInterval - 1);
+        return bInterval > XHCI_MAX_INTERVAL ? 15u : (u32)(bInterval - 1);
     }
     u32 uf = (u32)(bInterval ? bInterval : 10) * 8u;
     u32 exp = 3;
@@ -1120,7 +1303,7 @@ static int xhci_config_hid_ep(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, 
         if (!s_hids[i].used) { hslot = i; break; }
     if (hslot < 0) return 0;
 
-    u8 ep_num = ep_addr & 0x0Fu;
+    u8 ep_num = ep_addr & USB_ENDPOINT_NUMBER_MASK;
     if (ep_num == 0 || ep_num > 15) return 0;
     u8 dci = (u8)(ep_num * 2u + 1u);
     if (mps < 4) mps = 8;
@@ -1142,17 +1325,17 @@ static int xhci_config_hid_ep(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, 
     u32 *icc = ctx_slot_ptr(c, c->in_ctx, 0);
     u32 *in_slot = ctx_slot_ptr(c, c->in_ctx, 1);
     u32 *dev_slot = ctx_slot_ptr(c, c->dev_ctx[slot], 0);
-    icc[1] = (1u << 0) | (1u << dci);
+    icc[1] = SLOT_FLAG | (1u << dci);
     memcpy(in_slot, dev_slot, c->csz ? 64u : 32u);
-    u32 old_ent = (in_slot[0] >> 27) & 0x1Fu;
+    u32 old_ent = (in_slot[0] >> 27) & (LAST_CTX_MASK >> 27);
     if (dci > old_ent)
-        in_slot[0] = (in_slot[0] & ~(0x1Fu << 27)) | ((u32)dci << 27);
+        in_slot[0] = (in_slot[0] & ~LAST_CTX_MASK) | LAST_CTX(dci);
 
     u32 *ep = ctx_slot_ptr(c, c->in_ctx, (int)dci + 1);
     u32 iv = hid_interval(speed, bInterval);
     ep[0] = (iv << 16);
-    ep[1] = (3u << 1) | (7u << 3) | ((u32)mps << 16);
-    u64 tr_pa = (u64)tr_page | 1ull;
+    ep[1] = ERROR_COUNT(3) | EP_TYPE(INT_IN_EP) | MAX_PACKET(mps);
+    u64 tr_pa = (u64)tr_page | EP_CTX_CYCLE_MASK;
     ep[2] = (u32)tr_pa;
     ep[3] = (u32)(tr_pa >> 32);
     ep[4] = ((u32)mps << 16) | (u32)(mps > 8 ? mps : 8);
@@ -1163,16 +1346,18 @@ static int xhci_config_hid_ep(XhciCtrl *c, int ctrl_idx, u8 root_port, u8 slot, 
         return 0;
     }
 
-    int set_ok = xhci_ctrl_xfer(c, slot, 0x21, 0x0B, 0, iface, NULL, 0); /* SET_PROTOCOL(Boot) */
-    xhci_ctrl_xfer(c, slot, 0x21, 0x0A, 0, iface, NULL, 0);              /* SET_IDLE(0) */
+    int set_ok = xhci_ctrl_xfer(c, slot, USB_TYPE_CLASS | USB_RECIP_INTERFACE,
+                                HID_REQ_SET_PROTOCOL, HID_BOOT_PROTOCOL, iface, NULL, 0);
+    xhci_ctrl_xfer(c, slot, USB_TYPE_CLASS | USB_RECIP_INTERFACE, HID_REQ_SET_IDLE, 0, iface, NULL, 0);
     sleep_ms(2);
     h->boot_ok = (u8)(set_ok != 0);
     h->rdesc_len = rdesc_len;
-    if (proto == 1) {
+    if (proto == USB_INTERFACE_PROTOCOL_KEYBOARD) {
         u16 want = (rdesc_len > 0 && rdesc_len <= 1024) ? rdesc_len : 256;
         u8 *rdesc = (u8 *)page_alloc();
         if (rdesc) {
-            if (xhci_ctrl_xfer(c, slot, 0x81, 0x06, 0x2200, iface, rdesc, want)) {
+            if (xhci_ctrl_xfer(c, slot, USB_DIR_IN | USB_RECIP_INTERFACE, USB_REQ_GET_DESCRIPTOR,
+                               HID_DT_REPORT << 8, iface, rdesc, want)) {
                 u32 rlen = c->ep0_rem <= want ? want - c->ep0_rem : 0;
                 if (rlen > 0) hid_parse_rdesc(h, rdesc, rlen);
             }
@@ -1204,78 +1389,79 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
 static void xhci_enum_hub(XhciCtrl *c, int ctrl_idx, u8 slot, u8 root_port, u32 route,
                           u8 speed, u8 cfg_val, u8 tt_slot, u8 tt_port, int depth)
 {
-    if (!xhci_ctrl_xfer(c, slot, 0x00, 0x09, cfg_val, 0, NULL, 0))
+    if (!xhci_ctrl_xfer(c, slot, 0x00, USB_REQ_SET_CONFIGURATION, cfg_val, 0, NULL, 0))
         return;
 
     u8 hdesc[16];
     memset(hdesc, 0, sizeof hdesc);
-    u16 dtype = speed >= 4 ? 0x2A00u : 0x2900u;
-    if (!xhci_ctrl_xfer(c, slot, 0xA0, 0x06, dtype, 0, hdesc, speed >= 4 ? 12 : 9))
+    u16 dtype = speed >= 4 ? (USB_DT_SS_HUB << 8) : (USB_DT_HUB << 8);
+    if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN | USB_RT_HUB, USB_REQ_GET_DESCRIPTOR,
+                        dtype, 0, hdesc, speed >= 4 ? USB_DT_SS_HUB_SIZE : 9))
         return;
-    u8 nports = hdesc[2];
-    if (nports == 0 || nports > 15) return;
-    u8 pwr_ms = hdesc[5];
+    u8 nports = hdesc[USB_HUBDESC_OFF_NBR_PORTS];
+    if (nports == 0 || nports > USB_SS_MAXPORTS) return;
+    u8 pwr_ms = hdesc[USB_HUBDESC_OFF_PWR_ON_2_PWR_GOOD];
 
     memset(c->in_ctx, 0, PAGE_SIZE);
     u32 *icc = ctx_slot_ptr(c, c->in_ctx, 0);
     u32 *in_slot = ctx_slot_ptr(c, c->in_ctx, 1);
     u32 *dev_slot = ctx_slot_ptr(c, c->dev_ctx[slot], 0);
-    icc[1] = 1u;
+    icc[1] = SLOT_FLAG;
     memcpy(in_slot, dev_slot, c->csz ? 64u : 32u);
-    in_slot[0] |= (1u << 26);
+    in_slot[0] |= DEV_HUB;
     in_slot[1] = (in_slot[1] & 0x00FFFFFFu) | ((u32)nports << 24);
     if (speed == 3) {
-        u32 ttt = (hdesc[3] >> 5) & 3u;
+        u32 ttt = (hdesc[USB_HUBDESC_OFF_CHAR] >> 5) & (HUB_CHAR_TTTT >> 5);
         in_slot[2] = (in_slot[2] & ~(3u << 16)) | (ttt << 16);
     }
     if (!xhci_cmd(c, (u64)c->in_ctx, 0, TRB_TYPE(TRB_CONFIG_EP) | ((u32)slot << 24), NULL))
         return;
 
     if (speed >= 4)
-        xhci_ctrl_xfer(c, slot, 0x20, 0x0C, (u16)depth, 0, NULL, 0);
+        xhci_ctrl_xfer(c, slot, USB_RT_HUB, HUB_SET_DEPTH, (u16)depth, 0, NULL, 0);
 
     c->hubs++;
 
     for (u8 p = 1; p <= nports; p++)
-        xhci_ctrl_xfer(c, slot, 0x23, 0x03, 8, p, NULL, 0);
+        xhci_ctrl_xfer(c, slot, USB_RT_PORT, USB_REQ_SET_FEATURE, USB_PORT_FEAT_POWER, p, NULL, 0);
     u64 wait_ms = (u64)pwr_ms * 2 + 20;
     if (wait_ms > 200) wait_ms = 200;
     sleep_ms(wait_ms);
 
     for (u8 p = 1; p <= nports; p++) {
         u8 pst[4] = { 0 };
-        if (!xhci_ctrl_xfer(c, slot, 0xA3, 0x00, 0, p, pst, 4)) continue;
+        if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN | USB_RT_PORT, USB_REQ_GET_STATUS, 0, p, pst, 4)) continue;
         u16 st = (u16)(pst[0] | (pst[1] << 8));
-        if (!(st & 1)) continue;
+        if (!(st & USB_PORT_STAT_CONNECTION)) continue;
 
-        if (!xhci_ctrl_xfer(c, slot, 0x23, 0x03, 4, p, NULL, 0)) continue;
+        if (!xhci_ctrl_xfer(c, slot, USB_RT_PORT, USB_REQ_SET_FEATURE, USB_PORT_FEAT_RESET, p, NULL, 0)) continue;
         u64 end = g_ticks + HZ / 2;
         int ok = 0;
         while (g_ticks <= end) {
             sleep_ms(10);
-            if (!xhci_ctrl_xfer(c, slot, 0xA3, 0x00, 0, p, pst, 4)) break;
+            if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN | USB_RT_PORT, USB_REQ_GET_STATUS, 0, p, pst, 4)) break;
             st = (u16)(pst[0] | (pst[1] << 8));
             u16 ch = (u16)(pst[2] | (pst[3] << 8));
-            if (!(st & (1u << 4)) || (ch & (1u << 4))) { ok = 1; break; }
+            if (!(st & USB_PORT_STAT_RESET) || (ch & USB_PORT_STAT_C_RESET)) { ok = 1; break; }
         }
         if (!ok) {
             kprintf("usb: hub ctrl %d p%u->hp%u reset fail st=0x%04x\n", ctrl_idx, root_port, p, st);
             continue;
         }
-        xhci_ctrl_xfer(c, slot, 0x23, 0x01, 20, p, NULL, 0);
-        xhci_ctrl_xfer(c, slot, 0x23, 0x01, 16, p, NULL, 0);
+        xhci_ctrl_xfer(c, slot, USB_RT_PORT, USB_REQ_CLEAR_FEATURE, USB_PORT_FEAT_C_RESET, p, NULL, 0);
+        xhci_ctrl_xfer(c, slot, USB_RT_PORT, USB_REQ_CLEAR_FEATURE, USB_PORT_FEAT_C_CONNECTION, p, NULL, 0);
         sleep_ms(10);
-        if (!xhci_ctrl_xfer(c, slot, 0xA3, 0x00, 0, p, pst, 4)) continue;
+        if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN | USB_RT_PORT, USB_REQ_GET_STATUS, 0, p, pst, 4)) continue;
         st = (u16)(pst[0] | (pst[1] << 8));
-        if (!(st & 2)) {
+        if (!(st & USB_PORT_STAT_ENABLE)) {
             kprintf("usb: hub ctrl %d p%u->hp%u not enabled st=0x%04x\n", ctrl_idx, root_port, p, st);
             continue;
         }
 
         u8 cspeed;
         if (speed >= 4) cspeed = 4;
-        else if (st & (1u << 9)) cspeed = 2;
-        else if (st & (1u << 10)) cspeed = 3;
+        else if (st & USB_PORT_STAT_LOW_SPEED) cspeed = 2;
+        else if (st & USB_PORT_STAT_HIGH_SPEED) cspeed = 3;
         else cspeed = 1;
 
         u32 child_route = route | ((u32)(p & 0xFu) << (depth * 4));
@@ -1313,15 +1499,15 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
     u32 *icc = ctx_slot_ptr(c, c->in_ctx, 0);
     u32 *sc  = ctx_slot_ptr(c, c->in_ctx, 1);
     u32 *ep0 = ctx_slot_ptr(c, c->in_ctx, 2);
-    icc[1] = 0x3u;
-    sc[0] = (route & 0xFFFFFu) | ((u32)speed << 20) | (1u << 27);
+    icc[1] = SLOT_FLAG | EP0_FLAG;
+    sc[0] = (route & ROUTE_STRING_MASK) | ((u32)speed << 20) | LAST_CTX(1);
     sc[1] = (u32)root_port << 16;
     if (tt_slot && (speed == 1 || speed == 2))
         sc[2] = (u32)tt_slot | ((u32)tt_port << 8);
 
     u32 init_mps = speed == 2 ? 8u : speed == 1 ? 8u : speed == 3 ? 64u : 512u;
-    ep0[1] = (3u << 1) | (4u << 3) | (init_mps << 16);
-    u64 ep0_pa = (u64)ep0_page | 1ull;
+    ep0[1] = ERROR_COUNT(3) | EP_TYPE(CTRL_EP) | MAX_PACKET(init_mps);
+    u64 ep0_pa = (u64)ep0_page | EP_CTX_CYCLE_MASK;
     ep0[2] = (u32)ep0_pa;
     ep0[3] = (u32)(ep0_pa >> 32);
     ep0[4] = 8u;
@@ -1331,36 +1517,36 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
         { fail_step = 1; goto fail_slot; }
     sleep_ms(10);
 
-    u8 ddesc[18];
+    u8 ddesc[USB_DT_DEVICE_SIZE];
     memset(ddesc, 0, sizeof ddesc);
-    if (!xhci_ctrl_xfer(c, slot, 0x80, 0x06, 0x0100, 0, ddesc, 8))
+    if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN, USB_REQ_GET_DESCRIPTOR, USB_DT_DEVICE << 8, 0, ddesc, 8))
         { fail_step = 2; goto fail_slot; }
-    u32 real_mps = speed >= 4 ? (1u << ddesc[7]) : (u32)ddesc[7];
+    u32 real_mps = speed >= 4 ? (1u << ddesc[USB_DEVDESC_OFF_MAXPKT0]) : (u32)ddesc[USB_DEVDESC_OFF_MAXPKT0];
     if (real_mps >= 8 && real_mps != init_mps) {
         memset(c->in_ctx, 0, PAGE_SIZE);
-        icc[1] = (1u << 1);
+        icc[1] = EP0_FLAG;
         memcpy(ep0, ctx_slot_ptr(c, dctx, 1), c->csz ? 64u : 32u);
-        ep0[1] = (ep0[1] & 0x0000FFFFu) | (real_mps << 16);
+        ep0[1] = (ep0[1] & 0x0000FFFFu) | MAX_PACKET(real_mps);
         xhci_cmd(c, (u64)c->in_ctx, 0, TRB_TYPE(TRB_EVAL_CTX) | ((u32)slot << 24), NULL);
     }
 
-    if (!xhci_ctrl_xfer(c, slot, 0x80, 0x06, 0x0100, 0, ddesc, 18))
+    if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN, USB_REQ_GET_DESCRIPTOR, USB_DT_DEVICE << 8, 0, ddesc, USB_DT_DEVICE_SIZE))
         { fail_step = 3; goto fail_slot; }
-    u16 vid = (u16)(ddesc[8]  | (ddesc[9]  << 8));
-    u16 pid = (u16)(ddesc[10] | (ddesc[11] << 8));
-    u8  dev_cls = ddesc[4];
+    u16 vid = (u16)(ddesc[USB_DEVDESC_OFF_VENDOR]  | (ddesc[USB_DEVDESC_OFF_VENDOR + 1]  << 8));
+    u16 pid = (u16)(ddesc[USB_DEVDESC_OFF_PRODUCT] | (ddesc[USB_DEVDESC_OFF_PRODUCT + 1] << 8));
+    u8  dev_cls = ddesc[USB_DEVDESC_OFF_CLASS];
 
-    u8 hdr[9];
-    if (!xhci_ctrl_xfer(c, slot, 0x80, 0x06, 0x0200, 0, hdr, 9))
+    u8 hdr[USB_DT_CONFIG_SIZE];
+    if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN, USB_REQ_GET_DESCRIPTOR, USB_DT_CONFIG << 8, 0, hdr, USB_DT_CONFIG_SIZE))
         { fail_step = 4; goto fail_slot; }
-    u16 tot = (u16)(hdr[2] | (hdr[3] << 8));
-    u8  cfg_val = hdr[5];
-    if (tot < 9) { fail_step = 5; goto fail_slot; }
+    u16 tot = (u16)(hdr[USB_CFGDESC_OFF_TOTLEN] | (hdr[USB_CFGDESC_OFF_TOTLEN + 1] << 8));
+    u8  cfg_val = hdr[USB_CFGDESC_OFF_CFGVAL];
+    if (tot < USB_DT_CONFIG_SIZE) { fail_step = 5; goto fail_slot; }
     if (tot > PAGE_SIZE) tot = PAGE_SIZE;
 
     u8 *cfg = (u8 *)page_alloc();
     if (!cfg) { fail_step = 6; goto fail_slot; }
-    if (!xhci_ctrl_xfer(c, slot, 0x80, 0x06, 0x0200, 0, cfg, tot)) {
+    if (!xhci_ctrl_xfer(c, slot, USB_DIR_IN, USB_REQ_GET_DESCRIPTOR, USB_DT_CONFIG << 8, 0, cfg, tot)) {
         page_free(cfg);
         fail_step = 7;
         goto fail_slot;
@@ -1369,7 +1555,7 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
     XhciUacCandidate uac_cand;
     uac_parse_cfg(cfg, tot, &uac_cand);
 
-    int is_hub = (dev_cls == 9);
+    int is_hub = (dev_cls == USB_CLASS_HUB);
     struct { u8 iface, proto, ep_addr, interval; u16 mps, rdesc_len; } found[4];
     int nfound = 0;
     int has_msc = 0;
@@ -1383,28 +1569,30 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
     for (u16 off = 0; off + 2 <= tot;) {
         u8 dlen = cfg[off], dtype = cfg[off + 1];
         if (dlen < 2 || off + dlen > tot) break;
-        if (dtype == 4 && dlen >= 9) {
-            u8 icls = cfg[off + 5], isub = cfg[off + 6], ipro = cfg[off + 7];
-            if (icls == 9) is_hub = 1;
-            cur_iface = cfg[off + 2];
+        if (dtype == USB_DT_INTERFACE && dlen >= USB_DT_INTERFACE_SIZE) {
+            u8 icls = cfg[off + USB_IFDESC_OFF_CLASS], isub = cfg[off + USB_IFDESC_OFF_SUBCLASS], ipro = cfg[off + USB_IFDESC_OFF_PROTO];
+            if (icls == USB_CLASS_HUB) is_hub = 1;
+            cur_iface = cfg[off + USB_IFDESC_OFF_NUM];
             cur_proto = ipro;
             cur_rdesc_len = 0;
-            if (icls == 3 && isub == 1 && (ipro == 1 || ipro == 2))
+            if (icls == USB_CLASS_HID && isub == USB_INTERFACE_SUBCLASS_BOOT &&
+                (ipro == USB_INTERFACE_PROTOCOL_KEYBOARD || ipro == USB_INTERFACE_PROTOCOL_MOUSE))
                 cur_mode = 1;
-            else if (icls == 8 && isub == 6 && ipro == 0x50 && !has_msc) {
+            else if (icls == USB_CLASS_MASS_STORAGE && isub == USB_SC_SCSI && ipro == USB_PR_BULK && !has_msc) {
                 cur_mode = 2;
                 msc_iface = cur_iface;
                 msc_in = msc_out = 0;
             } else {
                 cur_mode = 0;
             }
-        } else if (dtype == 0x21 && dlen >= 9 && cur_mode == 1) {   /* HID Class Descriptor */
-            cur_rdesc_len = (u16)(cfg[off + 7] | (cfg[off + 8] << 8));
-        } else if (dtype == 5 && dlen >= 7 && cur_mode != 0) {
-            u8 addr = cfg[off + 2], attr = cfg[off + 3];
-            u16 emps = (u16)(cfg[off + 4] | (cfg[off + 5] << 8)) & 0x7FFu;
-            u8 iv = cfg[off + 6];
-            if (cur_mode == 1 && (attr & 3) == 3 && (addr & 0x80) && nfound < 4) {
+        } else if (dtype == HID_DT_HID && dlen >= 9 && cur_mode == 1) {
+            cur_rdesc_len = (u16)(cfg[off + USB_HIDDESC_OFF_RPTLEN] | (cfg[off + USB_HIDDESC_OFF_RPTLEN + 1] << 8));
+        } else if (dtype == USB_DT_ENDPOINT && dlen >= USB_DT_ENDPOINT_SIZE && cur_mode != 0) {
+            u8 addr = cfg[off + USB_EPDESC_OFF_ADDR], attr = cfg[off + USB_EPDESC_OFF_ATTR];
+            u16 emps = (u16)(cfg[off + USB_EPDESC_OFF_MAXP] | (cfg[off + USB_EPDESC_OFF_MAXP + 1] << 8)) & USB_ENDPOINT_MAXP_MASK;
+            u8 iv = cfg[off + USB_EPDESC_OFF_INTERVAL];
+            if (cur_mode == 1 && (attr & USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_INT &&
+                (addr & USB_ENDPOINT_DIR_MASK) && nfound < 4) {
                 found[nfound].iface = cur_iface;
                 found[nfound].proto = cur_proto;
                 found[nfound].ep_addr = addr;
@@ -1413,9 +1601,9 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
                 found[nfound].rdesc_len = cur_rdesc_len;
                 nfound++;
                 cur_mode = 0;
-            } else if (cur_mode == 2 && (attr & 3) == 2) {
-                if (addr & 0x80) { msc_in = addr; msc_mps_in = emps; }
-                else             { msc_out = addr; msc_mps_out = emps; }
+            } else if (cur_mode == 2 && (attr & USB_ENDPOINT_XFERTYPE_MASK) == USB_ENDPOINT_XFER_BULK) {
+                if (addr & USB_ENDPOINT_DIR_MASK) { msc_in = addr; msc_mps_in = emps; }
+                else                              { msc_out = addr; msc_mps_out = emps; }
                 if (msc_in && msc_out) { has_msc = 1; cur_mode = 0; }
             }
         }
@@ -1429,7 +1617,7 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
     }
 
     if (nfound > 0 || has_msc || uac_cand.found) {
-        if (!xhci_ctrl_xfer(c, slot, 0x00, 0x09, cfg_val, 0, NULL, 0))
+        if (!xhci_ctrl_xfer(c, slot, 0x00, USB_REQ_SET_CONFIGURATION, cfg_val, 0, NULL, 0))
             goto fail_slot;
         int attached = 0;
         for (int i = 0; i < nfound; i++)
@@ -1442,7 +1630,7 @@ static void xhci_enum_device(XhciCtrl *c, int ctrl_idx, u8 root_port, u32 route,
                                        msc_iface, msc_in, msc_mps_in, msc_out, msc_mps_out);
         if (uac_cand.found)
             attached += xhci_setup_uac(c, ctrl_idx, root_port, slot, speed, vid, pid,
-                                       ddesc[15], &uac_cand);
+                                       ddesc[USB_DEVDESC_OFF_IPRODUCT], &uac_cand);
         if (attached > 0)
             return;
     }
@@ -1681,16 +1869,16 @@ static void xhci_bios_handoff(XhciCtrl *c, u32 hcc1, u64 maplen)
         u32 cap = rd32(c->regs, off);
         u8 id = (u8)(cap & 0xFFu);
         u8 next = (u8)((cap >> 8) & 0xFFu);
-        if (id == 1) {
-            if (cap & (1u << 16)) {
-                wr32(c->regs, off, cap | (1u << 24));
+        if (id == XHCI_EXT_CAPS_LEGACY) {
+            if (cap & XHCI_HC_BIOS_OWNED) {
+                wr32(c->regs, off, cap | XHCI_HC_OS_OWNED);
                 for (int i = 0; i < 100; i++) {
-                    if (!(rd32(c->regs, off) & (1u << 16))) break;
+                    if (!(rd32(c->regs, off) & XHCI_HC_BIOS_OWNED)) break;
                     sleep_ms(10);
                 }
             }
-            u32 ctl = rd32(c->regs, off + 4);
-            wr32(c->regs, off + 4, (ctl & 0x000E0000u) | 0xE0000000u);
+            u32 ctl = rd32(c->regs, off + XHCI_LEGACY_CONTROL_OFFSET);
+            wr32(c->regs, off + XHCI_LEGACY_CONTROL_OFFSET, (ctl & 0x000E0000u) | XHCI_LEGACY_SMI_EVENTS);
             return;
         }
         if (!next) break;
@@ -1714,38 +1902,38 @@ static int xhci_init_one(const PciDev *d, int ctrl_idx)
     if (!c->regs) return 0;
 
     u32 cap0 = rd32(c->regs, 0x00);
-    c->caplen  = cap0 & 0xFFu;
+    c->caplen  = HC_LENGTH(cap0);
     c->version = (u16)(cap0 >> 16);
     if (c->caplen < 0x20 || c->caplen + 0x40 > maplen) return 0;
 
     u32 hcs1 = rd32(c->regs, 0x04);
     u32 hcs2 = rd32(c->regs, 0x08);
-    u32 hcc1 = rd32(c->regs, 0x10);
-    u32 dboff = rd32(c->regs, 0x14) & ~3u;
-    u32 rtsoff = rd32(c->regs, 0x18) & ~0x1Fu;
+    u32 hcc1 = rd32(c->regs, XHCI_HCC_PARAMS_OFFSET);
+    u32 dboff = rd32(c->regs, 0x14) & DBOFF_MASK;
+    u32 rtsoff = rd32(c->regs, 0x18) & RTSOFF_MASK;
     if (dboff + 1024 > maplen || rtsoff + 0x40 > maplen) return 0;
 
     c->op = c->regs + c->caplen;
     c->db = (volatile u32 *)(c->regs + dboff);
     c->rt = c->regs + rtsoff + 0x20;
-    c->max_slots = (u8)(hcs1 & 0xFFu);
+    c->max_slots = (u8)(hcs1 & HCS_SLOTS_MASK);
     c->max_ports = (u8)((hcs1 >> 24) & 0xFFu);
-    c->max_scratch = (((hcs2 >> 21) & 0x1Fu) << 5) | ((hcs2 >> 27) & 0x1Fu);
+    c->max_scratch = HCS_MAX_SCRATCHPAD(hcs2);
     c->csz = (u8)((hcc1 >> 2) & 1u);
-    c->ac64 = (u8)(hcc1 & 1u);
+    c->ac64 = (u8)(hcc1 & HCC_64BIT_ADDR);
     c->nslots = c->max_slots < XHCI_MAX_SLOTS ? c->max_slots : XHCI_MAX_SLOTS;
     if (!c->nslots || !c->max_ports) return 0;
 
     xhci_bios_handoff(c, hcc1, maplen);
 
     /* Intel 7/8/9-series & C610/X99 PCH (e.g. 8086:8d31): route shared USB 2.0/3.0
-       ports from EHCI to xHCI via PCI config XUSB2PR (0xD0)/XUSB2PRM (0xD4) and
-       USB3_PSSEN (0xD8)/USB3PRM (0xDC) (Intel PCH datasheet; FreeBSD xhci_pci.c). */
+       ports from EHCI to xHCI via PCI config XUSB2PR/XUSB2PRM and
+       USB3_PSSEN/USB3PRM (Intel PCH datasheet; FreeBSD xhci_pci.c). */
     if (d->vendor == 0x8086u) {
-        u32 u3mask = pci_read32(d, 0xDC);
-        u32 u2mask = pci_read32(d, 0xD4);
-        if (u3mask && u3mask != 0xFFFFFFFFu) pci_write32(d, 0xD8, u3mask);
-        if (u2mask && u2mask != 0xFFFFFFFFu) pci_write32(d, 0xD0, u2mask);
+        u32 u3mask = pci_read32(d, USB_INTEL_USB3PRM);
+        u32 u2mask = pci_read32(d, USB_INTEL_USB2PRM);
+        if (u3mask && u3mask != 0xFFFFFFFFu) pci_write32(d, USB_INTEL_USB3_PSSEN, u3mask);
+        if (u2mask && u2mask != 0xFFFFFFFFu) pci_write32(d, USB_INTEL_XUSB2PR, u2mask);
     }
 
     u32 cmd = rd32(c->op, OP_USBCMD);
@@ -1799,13 +1987,13 @@ static int xhci_init_one(const PciDev *d, int ctrl_idx)
 
     wr32(c->op, OP_CONFIG, c->nslots);
     wr64(c->op, OP_DCBAAP, (u64)c->dcbaa);
-    wr64(c->op, OP_CRCR, (u64)cmd_page | 1ull);
+    wr64(c->op, OP_CRCR, (u64)cmd_page | CMD_RING_CYCLE);
 
     wr32(c->rt, IR_ERSTSZ, 1);
-    wr64(c->rt, IR_ERDP, (u64)c->evt | (1ull << 3));
+    wr64(c->rt, IR_ERDP, (u64)c->evt | ERST_EHB);
     wr64(c->rt, IR_ERSTBA, (u64)c->erst);
     wr32(c->rt, IR_IMOD, 40);
-    wr32(c->rt, IR_IMAN, 3u);
+    wr32(c->rt, IR_IMAN, IMAN_IP | IMAN_IE);
 
     c->vector = pci_setup_irq(d, xhci_irq, c);
 
@@ -1853,7 +2041,7 @@ void xhci_kexec_quiesce(void)
 void xhci_init(void)
 {
     PciDev d;
-    for (int idx = 0; s_nctrls < XHCI_MAX_CTRL && pci_find_class(0x0C, 0x03, idx, &d); idx++) {
+    for (int idx = 0; s_nctrls < XHCI_MAX_CTRL && pci_find_class(PCI_CLASS_SERIAL_USB >> 8, PCI_CLASS_SERIAL_USB & 0xFF, idx, &d); idx++) {
         if (d.prog_if != 0x30) continue;
         if (xhci_init_one(&d, s_nctrls))
             s_nctrls++;
@@ -1869,8 +2057,8 @@ void xhci_init(void)
         for (int i = 0; i < s_nctrls; i++) hubs += s_ctrls[i].hubs;
         for (int i = 0; i < XHCI_MAX_HID; i++) {
             if (!s_hids[i].used) continue;
-            if (s_hids[i].proto == 1) kbds++;
-            else if (s_hids[i].proto == 2) mice++;
+            if (s_hids[i].proto == USB_INTERFACE_PROTOCOL_KEYBOARD) kbds++;
+            else if (s_hids[i].proto == USB_INTERFACE_PROTOCOL_MOUSE) mice++;
         }
         kprintf("usb: %d xHCI controller(s), %d hub(s), %d keyboard(s), %d mouse(s), %d storage, %d audio\n",
                 s_nctrls, hubs, kbds, mice, s_nmscs, s_nuacs);
@@ -1895,8 +2083,8 @@ void xhci_list(void)
         XhciHid *h = &s_hids[i];
         if (!h->used) continue;
         kprintf("    HID %d: ctrl %d slot %u ep 0x%02x %s (%04x:%04x) mps %u boot=%u, %llu packets",
-                i, h->ctrl_idx, h->slot_id, 0x80 | (h->dci / 2),
-                h->proto == 1 ? "keyboard" : "mouse", h->vid, h->pid, h->mps,
+                i, h->ctrl_idx, h->slot_id, USB_DIR_IN | (h->dci / 2),
+                h->proto == USB_INTERFACE_PROTOCOL_KEYBOARD ? "keyboard" : "mouse", h->vid, h->pid, h->mps,
                 h->boot_ok, h->packets);
         for (u8 j = 0; j < h->nfmts; j++) {
             if (h->fmts[j].mod_off == 0xFFu)
@@ -1964,10 +2152,10 @@ void xhci_enum_devices(void (*cb)(const char *name, const char *bus, const char 
     for (int i = 0; i < XHCI_MAX_HID; i++) {
         XhciHid *h = &s_hids[i];
         if (!h->used) continue;
-        ksnprintf(name, sizeof name, "USB HID %s", h->proto == 1 ? "Keyboard" : "Mouse");
+        ksnprintf(name, sizeof name, "USB HID %s", h->proto == USB_INTERFACE_PROTOCOL_KEYBOARD ? "Keyboard" : "Mouse");
         ksnprintf(bus, sizeof bus, "USB %04x:%04x (xHCI %d)", h->vid, h->pid, h->ctrl_idx);
         ksnprintf(detail, sizeof detail, "EP 0x%02x, MPS %uB, %llu reports",
-                  0x80 | (h->dci / 2), h->mps, h->packets);
+                  USB_DIR_IN | (h->dci / 2), h->mps, h->packets);
         cb(name, bus, detail, "Active", 1, ctx);
     }
     for (int i = 0; i < XHCI_MAX_MSC; i++) {

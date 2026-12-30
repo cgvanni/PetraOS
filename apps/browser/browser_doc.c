@@ -382,7 +382,7 @@ COLORREF bdoc_adapt_fg(COLORREF fg, COLORREF bg)
         r = 255 - (255 - r) / 2;
         g = 255 - (255 - g) / 2;
         b = 255 - (255 - b) / 2;
-        if (color_luma(RGB(r, g, b)) < 175) return RGB(205, 214, 244);
+        if (color_luma(RGB(r, g, b)) < 175) return C_TEXT;
     } else {
         /* Light background: darken pale text */
         r /= 3; g /= 3; b /= 3;
@@ -544,8 +544,8 @@ static void css_parse_decls(const char *s, const char *end, CssProps *p)
             else if (bnet_str_ieq(val, "right")) p->align = 3;
             else if (bnet_str_ieq(val, "left")) p->align = 1;
         } else if (bnet_str_ieq(name, "font-weight")) {
-            if (bnet_str_ieq(val, "bold") || bnet_str_ieq(val, "bolder") || atoi(val) >= 600) p->bold = 1;
-            else if (bnet_str_ieq(val, "normal") || (atoi(val) > 0 && atoi(val) < 600)) p->bold = -1;
+            if (bnet_str_ieq(val, "bold") || bnet_str_ieq(val, "bolder") || atoi(val) >= FW_SEMIBOLD) p->bold = 1;
+            else if (bnet_str_ieq(val, "normal") || (atoi(val) > 0 && atoi(val) < FW_SEMIBOLD)) p->bold = -1;
         } else if (bnet_str_ieq(name, "font-style")) {
             if (bnet_str_ieq(val, "italic") || bnet_str_ieq(val, "oblique")) p->italic = 1;
             else if (bnet_str_ieq(val, "normal")) p->italic = -1;

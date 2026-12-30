@@ -13,43 +13,6 @@
 #include "file32.h"
 #include "petra_dev_abi.h"
 
-/* 802.11 Frame Control definitions */
-#define FC0_TYPE_MASK        0x0Cu
-#define FC0_TYPE_MGMT        0x00u
-#define FC0_TYPE_CTL         0x04u
-#define FC0_TYPE_DATA        0x08u
-#define FC0_SUBTYPE_MASK     0xF0u
-#define FC0_SUB_ASSOC_REQ    0x00u
-#define FC0_SUB_ASSOC_RESP   0x10u
-#define FC0_SUB_PROBE_REQ    0x40u
-#define FC0_SUB_PROBE_RESP   0x50u
-#define FC0_SUB_BEACON       0x80u
-#define FC0_SUB_DISASSOC     0xA0u
-#define FC0_SUB_AUTH         0xB0u
-#define FC0_SUB_DEAUTH       0xC0u
-#define FC0_SUB_DATA         0x00u
-#define FC0_SUB_QOS_DATA     0x80u
-#define FC0_SUB_NULL         0x40u
-#define FC0_SUB_QOS_NULL     0xC0u
-
-#define FC1_TODS             0x01u
-#define FC1_FROMDS           0x02u
-#define FC1_MORE_FRAG        0x04u
-#define FC1_PROTECTED        0x40u
-#define FC1_ORDER            0x80u
-
-/* 802.11 Information Elements */
-#define IE_SSID              0u
-#define IE_RATES             1u
-#define IE_DS_PARAM          3u
-#define IE_TIM               5u
-#define IE_HT_CAP            45u
-#define IE_RSN               48u
-#define IE_EXT_RATES         50u
-#define IE_HT_OP             61u
-#define IE_VHT_CAP           191u
-#define IE_VENDOR            221u
-
 /* EAPOL / 802.1X */
 #define ETH_TYPE_EAPOL       0x888Eu
 #define EAPOL_TYPE_KEY       3u
@@ -192,8 +155,8 @@ u8 wifi_freq_to_chan(u16 freq)
 
 static u16 next_seq_ctrl(WifiDev *w)
 {
-    u16 sc = (u16)((w->tx_seq & 0x0FFFu) << 4);
-    w->tx_seq = (u16)((w->tx_seq + 1u) & 0x0FFFu);
+    u16 sc = (u16)((w->tx_seq & IEEE80211_SN_MASK) << 4);
+    w->tx_seq = (u16)((w->tx_seq + 1u) & IEEE80211_SN_MASK);
     return sc;
 }
 
@@ -270,11 +233,11 @@ static int wifi_tx_data_frame(WifiDev *w, const u8 *eth, u32 eth_len, int is_eap
     memcpy(hdr + 4,  w->bss.bssid, 6);
     memcpy(hdr + 10, w->netdev.mac, 6);
     memcpy(hdr + 16, eth + 0, 6);
-    le16_wr(hdr + 22, next_seq_ctrl(w));
+    le16_wr(hdr + WIFI_HDR_SEQ_OFF, next_seq_ctrl(w));
 
     /* Build RFC 1042 LLC/SNAP + payload */
     static u8 llc_buf[8 + ETH_MTU];
-    llc_buf[0] = 0xAA; llc_buf[1] = 0xAA; llc_buf[2] = 0x03;
+    llc_buf[0] = LLC_SAP_SNAP; llc_buf[1] = LLC_SAP_SNAP; llc_buf[2] = 0x03;
     llc_buf[3] = 0x00; llc_buf[4] = 0x00; llc_buf[5] = 0x00;
     llc_buf[6] = eth[12]; llc_buf[7] = eth[13];
     if (pay_len) memcpy(llc_buf + 8, eth + ETH_HDR, pay_len);
@@ -373,7 +336,7 @@ static int wifi_tx_mgmt(WifiDev *w, u8 subtype, const u8 *body, u32 body_len)
     memcpy(p + 4,  w->bss.bssid, 6);
     memcpy(p + 10, w->netdev.mac, 6);
     memcpy(p + 16, w->bss.bssid, 6);
-    le16_wr(p + 22, next_seq_ctrl(w));
+    le16_wr(p + WIFI_HDR_SEQ_OFF, next_seq_ctrl(w));
     if (body_len) memcpy(p + 24, body, body_len);
     int ok = w->ops->hw_tx_80211(w->hw_ctx, p, 24u + body_len, 1, 0);
     if (ok) w->mgmt_tx++;
@@ -398,9 +361,9 @@ static int wifi_send_assoc_req(WifiDev *w)
     u8 body[256];
     u32 n = 0;
 
-    u16 cap = 0x0401u; /* ESS | ShortSlot */
-    if (w->want_sec == WIFI_SEC_WPA2_PSK) cap |= 0x0010u;
-    if (w->bss.band == WIFI_BAND_2GHZ) cap |= 0x0020u;
+    u16 cap = WLAN_CAPABILITY_ESS | WLAN_CAPABILITY_SHORT_SLOT_TIME;
+    if (w->want_sec == WIFI_SEC_WPA2_PSK) cap |= WLAN_CAPABILITY_PRIVACY;
+    if (w->bss.band == WIFI_BAND_2GHZ) cap |= WLAN_CAPABILITY_SHORT_PREAMBLE;
     le16_wr(body + n, cap); n += 2;
     le16_wr(body + n, 10u); n += 2;
 
@@ -438,11 +401,11 @@ static int wifi_send_assoc_req(WifiDev *w)
         static const u8 rsn[22] = {
             IE_RSN, 20,
             0x01, 0x00,
-            0x00, 0x0F, 0xAC, 0x04,     /* Group Cipher = AES-CCMP */
+            WLAN_SUITE_BYTES(WLAN_CIPHER_SUITE_CCMP), /* Group Cipher = AES-CCMP */
             0x01, 0x00,
-            0x00, 0x0F, 0xAC, 0x04,     /* Pairwise Cipher = AES-CCMP */
+            WLAN_SUITE_BYTES(WLAN_CIPHER_SUITE_CCMP), /* Pairwise Cipher = AES-CCMP */
             0x01, 0x00,
-            0x00, 0x0F, 0xAC, 0x02,     /* AKM = PSK (HMAC-SHA1) */
+            WLAN_SUITE_BYTES(WLAN_AKM_SUITE_PSK),     /* AKM = PSK (HMAC-SHA1) */
             0x00, 0x00
         };
         memcpy(w->assoc_rsn_ie, rsn, sizeof rsn);
@@ -457,14 +420,19 @@ static int wifi_send_assoc_req(WifiDev *w)
         memset(ht, 0, sizeof ht);
         ht[0] = IE_HT_CAP;
         ht[1] = 26;
-        ht[2] = 0x2Cu; ht[3] = 0x00u; /* SM PS disabled, Short GI 20 MHz */
-        ht[4] = 0x1Bu;                /* Max A-MPDU 64K, MPDU spacing 8us */
+        ht[2] = (u8)(IEEE80211_HT_CAP_SM_PS | IEEE80211_HT_CAP_SGI_20); ht[3] = 0x00u; /* SM PS disabled, Short GI 20 MHz */
+        ht[4] = (u8)((IEEE80211_HT_MPDU_DENSITY_8 << IEEE80211_HT_AMPDU_PARM_DENSITY_SHIFT) |
+                     IEEE80211_HT_MAX_AMPDU_64K); /* Max A-MPDU 64K, MPDU spacing 8us */
         ht[5] = 0xFFu;                /* MCS 0..7 */
         memcpy(body + n, ht, sizeof ht);
         n += sizeof ht;
 
         /* WMM Information Element (required by hostapd / modern APs for HT) */
-        static const u8 wmm[9] = { IE_VENDOR, 7, 0x00, 0x50, 0xF2, 0x02, 0x00, 0x01, 0x00 };
+        static const u8 wmm[9] = {
+            IE_VENDOR, 7,
+            WLAN_SUITE_BYTES((WLAN_OUI_MICROSOFT << 8) | WLAN_OUI_TYPE_MICROSOFT_WMM),
+            0x00, 0x01, 0x00
+        };
         memcpy(body + n, wmm, sizeof wmm);
         n += sizeof wmm;
     }
@@ -490,7 +458,7 @@ static u8 parse_rsn_ie(const u8 *ie, u32 len, u8 *out_grp, u8 *out_mfpr)
     if (pcnt == 0 || pcnt > 16 || off + (u32)pcnt * 4u + 2u > len) return WIFI_SEC_UNSUPP;
     int has_ccmp = 0;
     for (u16 i = 0; i < pcnt; i++, off += 4) {
-        if (ie[off] == 0x00 && ie[off + 1] == 0x0F && ie[off + 2] == 0xAC && ie[off + 3] == 0x04)
+        if (ie[off] == 0x00 && ie[off + 1] == 0x0F && ie[off + 2] == 0xAC && ie[off + 3] == (WLAN_CIPHER_SUITE_CCMP & 0xFFu))
             has_ccmp = 1;
     }
     u16 acnt = le16_rd(ie + off); off += 2;
@@ -498,8 +466,8 @@ static u8 parse_rsn_ie(const u8 *ie, u32 len, u8 *out_grp, u8 *out_mfpr)
     int has_psk = 0, has_sae = 0;
     for (u16 i = 0; i < acnt; i++, off += 4) {
         if (ie[off] == 0x00 && ie[off + 1] == 0x0F && ie[off + 2] == 0xAC) {
-            if (ie[off + 3] == 0x02) has_psk = 1; /* PSK HMAC-SHA1 only */
-            if (ie[off + 3] == 0x08) has_sae = 1;
+            if (ie[off + 3] == (WLAN_AKM_SUITE_PSK & 0xFFu)) has_psk = 1; /* PSK HMAC-SHA1 only */
+            if (ie[off + 3] == (WLAN_AKM_SUITE_SAE & 0xFFu)) has_sae = 1;
         }
     }
     if (off + 2 <= len) {
@@ -520,11 +488,11 @@ static int ssid_is_all_zero(const u8 *s, u8 len)
 
 static void wifi_handle_beacon(WifiDev *w, const u8 *frame, u32 len, i8 rssi, u8 rx_chan, u32 rstamp)
 {
-    if (len < 36) return;
-    const u8 *bssid = frame + 16;
-    u64 tsf = le64_rd(frame + 24);
-    u16 bint = le16_rd(frame + 32);
-    u16 cap = le16_rd(frame + 34);
+    if (len < WIFI_MGMT_BCN_IE_OFF) return;
+    const u8 *bssid = frame + WIFI_HDR_A3_OFF;
+    u64 tsf = le64_rd(frame + WIFI_MGMT_BCN_TSF_OFF);
+    u16 bint = le16_rd(frame + WIFI_MGMT_BCN_INT_OFF);
+    u16 cap = le16_rd(frame + WIFI_MGMT_BCN_CAP_OFF);
 
     WifiScanEntry e;
     memset(&e, 0, sizeof e);
@@ -537,10 +505,10 @@ static void wifi_handle_beacon(WifiDev *w, const u8 *frame, u32 len, i8 rssi, u8
     e.rssi = rssi;
     e.channel = rx_chan;
     e.dtim_period = 1;
-    e.sec = (cap & 0x0010u) ? WIFI_SEC_WEP : WIFI_SEC_OPEN;
+    e.sec = (cap & WLAN_CAPABILITY_PRIVACY) ? WIFI_SEC_WEP : WIFI_SEC_OPEN;
     e.seen_tick = (u32)g_ticks;
 
-    u32 off = 36;
+    u32 off = WIFI_MGMT_BCN_IE_OFF;
     while (off + 2 <= len) {
         u8 id = frame[off];
         u8 ilen = frame[off + 1];
@@ -573,7 +541,7 @@ static void wifi_handle_beacon(WifiDev *w, const u8 *frame, u32 len, i8 rssi, u8
             memcpy(e.rsn_ie, val, copy);
             e.rsn_len = copy;
         } else if (id == IE_VENDOR && ilen >= 8 &&
-                   val[0] == 0x00 && val[1] == 0x50 && val[2] == 0xF2 && val[3] == 0x01) {
+                   val[0] == 0x00 && val[1] == 0x50 && val[2] == 0xF2 && val[3] == WLAN_OUI_TYPE_MICROSOFT_WPA) {
             if (e.sec == WIFI_SEC_WEP) e.sec = WIFI_SEC_WPA;
         }
         off += ilen;
@@ -618,15 +586,15 @@ static int addr_is_bcast(const u8 a[6])
 
 static void wifi_handle_auth_resp(WifiDev *w, const u8 *frame, u32 len)
 {
-    if (w->state != WIFI_STATE_AUTH || !w->has_bss || len < 30) return;
-    if (memcmp(frame + 4,  w->netdev.mac, 6) != 0) return;
-    if (memcmp(frame + 10, w->bss.bssid, 6) != 0) return;
+    if (w->state != WIFI_STATE_AUTH || !w->has_bss || len < WIFI_MGMT_AUTH_IE_OFF) return;
+    if (memcmp(frame + WIFI_HDR_A1_OFF, w->netdev.mac, 6) != 0) return;
+    if (memcmp(frame + WIFI_HDR_A2_OFF, w->bss.bssid, 6) != 0) return;
 
-    u16 alg = le16_rd(frame + 24);
-    u16 seq = le16_rd(frame + 26);
-    u16 st  = le16_rd(frame + 28);
-    if (alg != 0 || seq != 2) return;
-    if (st != 0) {
+    u16 alg = le16_rd(frame + WIFI_MGMT_AUTH_ALG_OFF);
+    u16 seq = le16_rd(frame + WIFI_MGMT_AUTH_SEQ_OFF);
+    u16 st  = le16_rd(frame + WIFI_MGMT_AUTH_STATUS_OFF);
+    if (alg != WLAN_AUTH_OPEN || seq != 2) return;
+    if (st != WLAN_STATUS_SUCCESS) {
         kprintf("wifi: auth rejected by AP (status=%u)\n", st);
         w->state = WIFI_STATE_IDLE;
         sched_wake(&w->state);
@@ -639,13 +607,13 @@ static void wifi_handle_auth_resp(WifiDev *w, const u8 *frame, u32 len)
 
 static void wifi_handle_assoc_resp(WifiDev *w, const u8 *frame, u32 len)
 {
-    if (w->state != WIFI_STATE_ASSOC || !w->has_bss || len < 30) return;
-    if (memcmp(frame + 4,  w->netdev.mac, 6) != 0) return;
-    if (memcmp(frame + 10, w->bss.bssid, 6) != 0) return;
+    if (w->state != WIFI_STATE_ASSOC || !w->has_bss || len < WIFI_MGMT_ASSOC_IE_OFF) return;
+    if (memcmp(frame + WIFI_HDR_A1_OFF, w->netdev.mac, 6) != 0) return;
+    if (memcmp(frame + WIFI_HDR_A2_OFF, w->bss.bssid, 6) != 0) return;
 
-    u16 st  = le16_rd(frame + 26);
-    u16 aid = le16_rd(frame + 28) & 0x3FFFu;
-    if (st != 0 || aid == 0) {
+    u16 st  = le16_rd(frame + WIFI_MGMT_ASSOC_STATUS_OFF);
+    u16 aid = le16_rd(frame + WIFI_MGMT_ASSOC_AID_OFF) & 0x3FFFu;
+    if (st != WLAN_STATUS_SUCCESS || aid == 0) {
         kprintf("wifi: assoc rejected by AP (status=%u aid=%u)\n", st, aid);
         w->state = WIFI_STATE_IDLE;
         sched_wake(&w->state);
@@ -664,9 +632,10 @@ static void wifi_handle_assoc_resp(WifiDev *w, const u8 *frame, u32 len)
 static void wifi_handle_deauth(WifiDev *w, const u8 *frame, u32 len)
 {
     if (!w->has_bss || len < 26) return;
-    if (memcmp(frame + 4, w->netdev.mac, 6) != 0 && !addr_is_bcast(frame + 4)) return;
-    if (memcmp(frame + 10, w->bss.bssid, 6) != 0) return;
-    u16 reason = le16_rd(frame + 24);
+    if (memcmp(frame + WIFI_HDR_A1_OFF, w->netdev.mac, 6) != 0 &&
+        !addr_is_bcast(frame + WIFI_HDR_A1_OFF)) return;
+    if (memcmp(frame + WIFI_HDR_A2_OFF, w->bss.bssid, 6) != 0) return;
+    u16 reason = le16_rd(frame + WIFI_MGMT_DEAUTH_REASON_OFF);
     kprintf("wifi: disconnected by AP (reason=%u)\n", reason);
     w->netdev.link = 0;
     w->netdev.speed_mbps = 0;
@@ -903,7 +872,7 @@ static void wifi_handle_eapol(WifiDev *w, const u8 *ep, u32 len, int was_protect
         wifi_rand_bytes(snonce, 32);
         wifi_derive_tptk(w, kd + 13, snonce);
         wifi_zero(snonce, sizeof snonce);
-        (void)wifi_send_eapol_key(w, w->tptk_kck, 0x010Au, replay, w->tptk_snonce,
+        (void)wifi_send_eapol_key(w, w->tptk_kck, KEYINFO_MIC | KEYINFO_PAIRWISE | 2u, replay, w->tptk_snonce,
                                   w->assoc_rsn_ie, w->assoc_rsn_len);
         return;
     }
@@ -957,12 +926,12 @@ static void wifi_handle_eapol(WifiDev *w, const u8 *ep, u32 len, int was_protect
         memcpy(w->kek, w->tptk_kek, 16);
 
         /* Send Message 4/4 BEFORE installing PTK so initial M4 is plaintext per 802.11i. */
-        (void)wifi_send_eapol_key(w, w->kck, 0x030Au, replay, NULL, NULL, 0);
+        (void)wifi_send_eapol_key(w, w->kck, KEYINFO_SECURE | KEYINFO_MIC | KEYINFO_PAIRWISE | 2u, replay, NULL, NULL, 0);
 
-        /* Queue PTK & GTK installation to worker thread (non-blocking from RX/IRQ!). */
+        /* Queue PTK & GTK installation to worker thread (non-blocking from RX/IRQ). */
         memset(&w->pend_ptk_key, 0, sizeof w->pend_ptk_key);
         memcpy(w->pend_ptk_key.key, w->tptk_tk, 16);
-        w->pend_ptk_key.len = 16;
+        w->pend_ptk_key.len = WLAN_KEY_LEN_CCMP;
         w->pend_ptk_key.id = 0;
         w->pend_ptk_key.is_group = 0;
         w->pend_ptk_key.cipher = WIFI_CIPHER_CCMP;
@@ -970,7 +939,7 @@ static void wifi_handle_eapol(WifiDev *w, const u8 *ep, u32 len, int was_protect
 
         memset(&w->pend_gtk_key, 0, sizeof w->pend_gtk_key);
         memcpy(w->pend_gtk_key.key, gtk_bytes, 16);
-        w->pend_gtk_key.len = 16;
+        w->pend_gtk_key.len = WLAN_KEY_LEN_CCMP;
         w->pend_gtk_key.id = gtk_kid;
         w->pend_gtk_key.is_group = 1;
         w->pend_gtk_key.cipher = WIFI_CIPHER_CCMP;
@@ -1012,7 +981,7 @@ static void wifi_handle_eapol(WifiDev *w, const u8 *ep, u32 len, int was_protect
 
         memset(&w->pend_gtk_key, 0, sizeof w->pend_gtk_key);
         memcpy(w->pend_gtk_key.key, gtk_bytes, 16);
-        w->pend_gtk_key.len = 16;
+        w->pend_gtk_key.len = WLAN_KEY_LEN_CCMP;
         w->pend_gtk_key.id = gtk_kid;
         w->pend_gtk_key.is_group = 1;
         w->pend_gtk_key.cipher = WIFI_CIPHER_CCMP;
@@ -1020,7 +989,7 @@ static void wifi_handle_eapol(WifiDev *w, const u8 *ep, u32 len, int was_protect
         w->pend_gtk = 1;
         wifi_zero(gtk_bytes, sizeof gtk_bytes);
 
-        (void)wifi_send_eapol_key(w, w->kck, 0x0302u, replay, NULL, NULL, 0);
+        (void)wifi_send_eapol_key(w, w->kck, KEYINFO_SECURE | KEYINFO_MIC | 2u, replay, NULL, NULL, 0);
         sched_wake(&s_worker_chan);
     }
 }
@@ -1032,7 +1001,7 @@ static void wifi_deliver_llc(WifiDev *w, const u8 *da, const u8 *sa,
                              int allow_eapol)
 {
     if (llc_len < 8) return;
-    if (llc[0] != 0xAA || llc[1] != 0xAA || llc[2] != 0x03) return;
+    if (llc[0] != LLC_SAP_SNAP || llc[1] != LLC_SAP_SNAP || llc[2] != 0x03) return;
     if (llc[3] != 0x00 || llc[4] != 0x00 || (llc[5] != 0x00 && llc[5] != 0xF8)) return;
     u16 etype = be16_rd(llc + 6);
     const u8 *pay = llc + 8;
@@ -1061,12 +1030,12 @@ static void wifi_handle_data(WifiDev *w, const u8 *frame, u32 len, int rx_flags)
     if (sub != FC0_SUB_DATA && sub != FC0_SUB_QOS_DATA) return;
 
     /* Drop fragmented 802.11 frames (H2: prevents fragment-injection attacks). */
-    if ((fc1 & FC1_MORE_FRAG) || (frame[22] & 0x0Fu) != 0) return;
+    if ((fc1 & FC1_MORE_FRAG) || (frame[WIFI_HDR_SEQ_OFF] & IEEE80211_SCTL_FRAG) != 0) return;
 
     /* Expect FromDS=1, ToDS=0 for AP -> STA frames */
     if ((fc1 & (FC1_TODS | FC1_FROMDS)) != FC1_FROMDS) return;
-    const u8 *da    = frame + 4;   /* A1 */
-    const u8 *bssid = frame + 10;  /* A2 */
+    const u8 *da    = frame + WIFI_HDR_A1_OFF;   /* A1 */
+    const u8 *bssid = frame + WIFI_HDR_A2_OFF;   /* A2 */
     const u8 *sa    = frame + 16;  /* A3 */
     if (memcmp(bssid, w->bss.bssid, 6) != 0) return;
 
@@ -1080,8 +1049,8 @@ static void wifi_handle_data(WifiDev *w, const u8 *frame, u32 len, int rx_flags)
     if (is_qos && (fc1 & FC1_ORDER)) hdr_len += 4u; /* HT Control field */
     if (len < hdr_len) return;
 
-    u8 tid = is_qos ? (u8)(frame[24] & 0x0Fu) : 16u;
-    int is_amsdu = is_qos && ((frame[24] & 0x80u) != 0);
+    u8 tid = is_qos ? (u8)(frame[24] & IEEE80211_QOS_CTL_TID_MASK) : 16u;
+    int is_amsdu = is_qos && ((frame[24] & IEEE80211_QOS_CTL_A_MSDU_PRESENT) != 0);
     int prot = (fc1 & FC1_PROTECTED) != 0;
 
     const u8 *pay = frame + hdr_len;
@@ -1090,7 +1059,7 @@ static void wifi_handle_data(WifiDev *w, const u8 *frame, u32 len, int rx_flags)
     if (prot) {
         if (rx_flags & WIFI_RX_HWDEC) {
             /* Parse CCMP header for replay protection even when HW decrypted (H3). */
-            if (plen < 8 || !(pay[3] & 0x20u)) { w->crypto_err++; return; }
+            if (plen < IEEE80211_CCMP_HDR_LEN || !(pay[3] & 0x20u)) { w->crypto_err++; return; }
             u64 pn = ((u64)pay[0])       | ((u64)pay[1] << 8)  |
                      ((u64)pay[4] << 16) | ((u64)pay[5] << 24) |
                      ((u64)pay[6] << 32) | ((u64)pay[7] << 40);
@@ -1113,10 +1082,10 @@ static void wifi_handle_data(WifiDev *w, const u8 *frame, u32 len, int rx_flags)
                 w->ptk_rx_pn[tid] = pn;
                 w->ptk_rx_seen[tid] = 1;
             }
-            pay += 8;
-            plen -= 8;
+            pay += IEEE80211_CCMP_HDR_LEN;
+            plen -= IEEE80211_CCMP_HDR_LEN;
         } else {
-            if (plen < 16) { w->crypto_err++; return; }
+            if (plen < IEEE80211_CCMP_HDR_LEN + IEEE80211_CCMP_MIC_LEN) { w->crypto_err++; return; }
             u8 kid = (u8)((pay[3] >> 6) & 3u);
             const u8 *tk = NULL;
             u64 *last_pn = NULL;
@@ -1146,17 +1115,17 @@ static void wifi_handle_data(WifiDev *w, const u8 *frame, u32 len, int rx_flags)
 
     if (is_amsdu) {
         /* FragAttacks mitigation (CVE-2020-24588): reject A-MSDU starting with RFC 1042 LLC. */
-        static const u8 k_llc[6] = { 0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00 };
+        static const u8 k_llc[6] = { LLC_SAP_SNAP, LLC_SAP_SNAP, 0x03, 0x00, 0x00, 0x00 };
         if (plen >= 6 && memcmp(pay, k_llc, 6) == 0) {
             w->crypto_err++;
             return;
         }
         u32 off = 0;
-        while (off + 14 <= plen) {
+        while (off + ETH_HDR <= plen) {
             const u8 *sda = pay + off;
             const u8 *ssa = pay + off + 6;
             u16 slen = be16_rd(pay + off + 12);
-            off += 14;
+            off += ETH_HDR;
             if (off + slen > plen) break;
             /* Never accept EAPOL inside an A-MSDU (H1). */
             wifi_deliver_llc(w, sda, ssa, pay + off, slen, prot, 0);
@@ -1284,7 +1253,7 @@ static void wifi_do_disconnect(WifiDev *w)
 {
     if (!w) return;
     if (w->state >= WIFI_STATE_AUTH && w->has_bss)
-        (void)wifi_send_deauth(w, 3u);
+        (void)wifi_send_deauth(w, WLAN_REASON_DEAUTH_LEAVING);
     w->netdev.link = 0;
     w->netdev.speed_mbps = 0;
     net_wake();
@@ -1620,7 +1589,7 @@ int wifi_control_abi(u32 cmd, const void *arg)
         if (plen > 0) {
             if (plen == 64 && parse_hex(req->pass, pmk, 32)) {
                 has_pmk = 1;
-            } else if (plen >= 8 && plen <= 63) {
+            } else if (plen >= 8 && plen <= WIFI_MAX_PASS) {
                 wifi_pbkdf2_sha1(req->pass, plen, (const u8 *)req->ssid, slen, 4096, pmk);
                 has_pmk = 1;
             } else {
@@ -1655,7 +1624,7 @@ void wifi_kexec_quiesce(void)
     for (int i = 0; i < s_ndevs; i++) {
         WifiDev *w = s_devs[i];
         if (w->state >= WIFI_STATE_AUTH && w->has_bss && w->hw_up) {
-            (void)wifi_send_deauth(w, 3u);
+            (void)wifi_send_deauth(w, WLAN_REASON_DEAUTH_LEAVING);
             udelay(15000);
         }
         w->netdev.link = 0;
@@ -1786,7 +1755,7 @@ void wifi_cmd(const char *arg)
             usize plen = kstrlen(pass);
             if (plen == 64 && parse_hex(pass, pmk, 32)) {
                 has_pmk = 1;
-            } else if (plen >= 8 && plen <= 63) {
+            } else if (plen >= 8 && plen <= WIFI_MAX_PASS) {
                 kprintf("wifi: deriving WPA2 PMK...\n");
                 wifi_pbkdf2_sha1(pass, plen, (const u8 *)ssid, kstrlen(ssid), 4096, pmk);
                 has_pmk = 1;
@@ -1842,9 +1811,10 @@ static int mock_scan(void *ctx, const char *ssid, u8 ssid_len)
     memset(twin + 4, 0xFF, 6);
     memcpy(twin + 10, ap->twin_bssid, 6);
     memcpy(twin + 16, ap->twin_bssid, 6);
-    le16_wr(twin + 32, 100);
-    le16_wr(twin + 34, 0x0401u); /* OPEN */
-    u32 tn = 36;
+    le16_wr(twin + WIFI_MGMT_BCN_INT_OFF, 100);
+    le16_wr(twin + WIFI_MGMT_BCN_CAP_OFF,
+            WLAN_CAPABILITY_ESS | WLAN_CAPABILITY_SHORT_SLOT_TIME); /* OPEN */
+    u32 tn = WIFI_MGMT_BCN_IE_OFF;
     twin[tn++] = IE_SSID; twin[tn++] = 6; memcpy(twin + tn, "MockAP", 6); tn += 6;
     twin[tn++] = IE_DS_PARAM; twin[tn++] = 1; twin[tn++] = 44;
     wifi_rx_80211(ap->sta, twin, tn, -30, 44, 1200, 0);
@@ -1856,14 +1826,15 @@ static int mock_scan(void *ctx, const char *ssid, u8 ssid_len)
     memset(bcn + 4, 0xFF, 6);
     memcpy(bcn + 10, ap->bssid, 6);
     memcpy(bcn + 16, ap->bssid, 6);
-    le16_wr(bcn + 32, 100);
-    le16_wr(bcn + 34, 0x0411u);
-    u32 n = 36;
+    le16_wr(bcn + WIFI_MGMT_BCN_INT_OFF, 100);
+    le16_wr(bcn + WIFI_MGMT_BCN_CAP_OFF,
+            WLAN_CAPABILITY_ESS | WLAN_CAPABILITY_PRIVACY | WLAN_CAPABILITY_SHORT_SLOT_TIME);
+    u32 n = WIFI_MGMT_BCN_IE_OFF;
     bcn[n++] = IE_SSID; bcn[n++] = 6; memcpy(bcn + n, "MockAP", 6); n += 6;
     bcn[n++] = IE_DS_PARAM; bcn[n++] = 1; bcn[n++] = 44;
     static const u8 rsn[22] = {
-        IE_RSN, 20, 1, 0, 0x00,0x0F,0xAC,0x04, 1,0, 0x00,0x0F,0xAC,0x04,
-        1,0, 0x00,0x0F,0xAC,0x02, 0,0
+        IE_RSN, 20, 1, 0, WLAN_SUITE_BYTES(WLAN_CIPHER_SUITE_CCMP), 1, 0, WLAN_SUITE_BYTES(WLAN_CIPHER_SUITE_CCMP),
+        1, 0, WLAN_SUITE_BYTES(WLAN_AKM_SUITE_PSK), 0, 0
     };
     memcpy(bcn + n, rsn, sizeof rsn); n += sizeof rsn;
     wifi_rx_80211(ap->sta, bcn, n, -48, 44, 1234, 0);
@@ -1880,9 +1851,9 @@ static void mock_ap_send_eapol(MockApCtx *ap, const u8 *ep, u32 ep_len, int encr
     memcpy(hdr + 4,  ap->sta->netdev.mac, 6);
     memcpy(hdr + 10, ap->bssid, 6);
     memcpy(hdr + 16, ap->bssid, 6);
-    llc[0] = 0xAA; llc[1] = 0xAA; llc[2] = 0x03;
+    llc[0] = LLC_SAP_SNAP; llc[1] = LLC_SAP_SNAP; llc[2] = 0x03;
     llc[3] = 0; llc[4] = 0; llc[5] = 0;
-    llc[6] = 0x88; llc[7] = 0x8E;
+    llc[6] = (u8)(ETH_TYPE_EAPOL >> 8); llc[7] = (u8)(ETH_TYPE_EAPOL & 0xFFu);
     memcpy(llc + 8, ep, ep_len);
     memcpy(frm, hdr, 24);
     if (encrypt) {
@@ -1900,7 +1871,7 @@ static void mock_ap_build_m3(MockApCtx *ap, u64 replay, u8 out_m3[4 + 95 + 32])
 {
     u8 plain_kd[24];
     memset(plain_kd, 0, sizeof plain_kd);
-    plain_kd[0] = 0xDD; plain_kd[1] = 22;
+    plain_kd[0] = IE_VENDOR; plain_kd[1] = 22;
     plain_kd[2] = 0x00; plain_kd[3] = 0x0F; plain_kd[4] = 0xAC; plain_kd[5] = 0x01;
     plain_kd[6] = 1;
     memcpy(plain_kd + 8, ap->gtk, 16);
@@ -1933,7 +1904,7 @@ static int mock_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, int
         memcpy(rsp + 4,  ap->sta->netdev.mac, 6);
         memcpy(rsp + 10, ap->bssid, 6);
         memcpy(rsp + 16, ap->bssid, 6);
-        le16_wr(rsp + 26, 2);
+        le16_wr(rsp + WIFI_MGMT_AUTH_SEQ_OFF, 2);
         wifi_rx_80211(ap->sta, rsp, sizeof rsp, -48, 44, 1500, 0);
         return 1;
     }
@@ -1944,7 +1915,7 @@ static int mock_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, int
         memcpy(rsp + 4,  ap->sta->netdev.mac, 6);
         memcpy(rsp + 10, ap->bssid, 6);
         memcpy(rsp + 16, ap->bssid, 6);
-        le16_wr(rsp + 28, 0xC005u);
+        le16_wr(rsp + WIFI_MGMT_ASSOC_AID_OFF, 0xC005u);
         wifi_rx_80211(ap->sta, rsp, sizeof rsp, -48, 44, 1600, 0);
 
         u8 m1[4 + 95];
@@ -1991,7 +1962,7 @@ static int mock_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, int
             u8 dec[128];
             u32 dlen = wifi_ccmp_decrypt(ap->tk, frame, 24, frame + 24, len - 24u,
                                          dec, sizeof dec, NULL, NULL);
-            if (dlen >= 8 && dec[6] == 0x08 && dec[7] == 0x00) {
+            if (dlen >= 8 && dec[6] == (u8)(ETH_P_IP >> 8) && dec[7] == (u8)(ETH_P_IP & 0xFFu)) {
                 ap->got_enc_data = 1;
                 u8 rhdr[24], rfrm[256];
                 memset(rhdr, 0, sizeof rhdr);
@@ -2108,7 +2079,8 @@ void wifi_selftest(void)
         pfrm[0] = FC0_TYPE_DATA | FC0_SUB_DATA;
         pfrm[1] = FC1_FROMDS; /* unencrypted */
         memcpy(pfrm + 4, sta_mac, 6); memcpy(pfrm + 10, ap_mac, 6); memcpy(pfrm + 16, ap_mac, 6);
-        pfrm[24] = 0xAA; pfrm[25] = 0xAA; pfrm[26] = 0x03; pfrm[30] = 0x08; pfrm[31] = 0x00;
+        pfrm[24] = LLC_SAP_SNAP; pfrm[25] = LLC_SAP_SNAP; pfrm[26] = 0x03;
+        pfrm[30] = (u8)(ETH_P_IP >> 8); pfrm[31] = (u8)(ETH_P_IP & 0xFFu);
         u64 rx_before = w->data_rx;
         wifi_rx_80211(w, pfrm, 48, -48, 44, 4000, 0);
         int plain_ok = (w->data_rx == rx_before);

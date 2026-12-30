@@ -723,12 +723,22 @@ BOOL WINAPI UnionRect(LPRECT dst, const RECT *a, const RECT *b)
 
 /* ------------------------------------------- usp10.dll: one glyph per character, left to right */
 
+typedef struct _PETRA_SCRIPT_ITEM {
+    int   iCharPos;
+    DWORD a; /* SCRIPT_ANALYSIS (4 bytes) */
+} PETRA_SCRIPT_ITEM;
+
+#define SCRIPT_LOGATTR_SOFT_BREAK  0x01
+#define SCRIPT_LOGATTR_WHITE_SPACE 0x02
+#define SCRIPT_LOGATTR_CHAR_STOP   0x04
+#define SCRIPT_LOGATTR_WORD_STOP   0x08
+
 LONG WINAPI ScriptItemize(const WCHAR *text, int n, int max_items, const void *control, const void *state, void *items, int *count)
 {
     (void)text; (void)control; (void)state;
     if (n <= 0 || max_items < 2 || !items || !count) return E_INVALIDARG_;
-    memset(items, 0, 16);                      /* SCRIPT_ITEM: int iCharPos, SCRIPT_ANALYSIS a (4 bytes) */
-    ((int *)items)[2] = n;                     /* the item after the last */
+    memset(items, 0, 2 * sizeof(PETRA_SCRIPT_ITEM));
+    ((PETRA_SCRIPT_ITEM *)items)[1].iCharPos = n; /* the item after the last */
     *count = 1;
     return S_OK_;
 }
@@ -762,9 +772,9 @@ LONG WINAPI ScriptBreak(const WCHAR *text, int n, const void *analysis, BYTE *at
     if (n <= 0 || !text || !attr) return E_INVALIDARG_;
     for (int i = 0; i < n; i++) {
         WCHAR c = text[i];
-        BYTE fl = 0x04;                                                         /* fCharStop */
-        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') fl |= 0x02;        /* fWhiteSpace */
-        if (!i || text[i - 1] == ' ' || text[i - 1] == '\t') fl |= 0x09;        /* fSoftBreak, fWordStop */
+        BYTE fl = SCRIPT_LOGATTR_CHAR_STOP;
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') fl |= SCRIPT_LOGATTR_WHITE_SPACE;
+        if (!i || text[i - 1] == ' ' || text[i - 1] == '\t') fl |= SCRIPT_LOGATTR_SOFT_BREAK | SCRIPT_LOGATTR_WORD_STOP;
         attr[i] = fl;
     }
     return S_OK_;

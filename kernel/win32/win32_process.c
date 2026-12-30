@@ -287,9 +287,9 @@ void win32_reset(void)
     g_proc->w.std_in = H_STDIN;
     g_proc->w.std_out = H_STDOUT;
     g_proc->w.std_err = H_STDERR;
-    g_mode_in = 7;                             /* processed | line | echo input  */
-    g_mode_out = 3;                            /* processed | wrap output        */
-    g_cp_in = g_cp_out = 65001;                /* UTF-8 console decoder (FONT-1) */
+    g_mode_in = ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT;
+    g_mode_out = ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT;
+    g_cp_in = g_cp_out = CP_UTF8;              /* UTF-8 console decoder (FONT-1) */
     g_proc->w.env = page_alloc();
     if (g_proc->w.env) env_init_default(g_proc->w.env);
 }
@@ -424,8 +424,8 @@ u64 OpenProcess(u64 *a)
                 return fail(ERROR_ACCESS_DENIED);
         }
     }
-    if (access & 0x02000000u)                  /* MAXIMUM_ALLOWED -> PROCESS_ALL_ACCESS */
-        access |= 0x001FFFFFu;
+    if (access & MAXIMUM_ALLOWED)
+        access |= PROCESS_ALL_ACCESS;
     u64 h = sync_open_proc_handle_ex(pid, access);
     if (h) return h;
     for (int i = 0; i < MAX_PROCS; i++)
@@ -477,16 +477,16 @@ static u64 proc32_emit(u64 *a, int first)
     ProcSnap *s = &s_snaps[slot];
     if (first) s->idx = 0;
     if (s->idx >= s->count) return fail(ERROR_NO_MORE_FILES);
-    if (!uok(dst, 304, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(dst, sizeof(WinProcessEntry32A), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)dst;
-    if (cb < 304) return fail(ERROR_INVALID_PARAMETER);
-    u8 pe[304];
+    if (cb < (u32)sizeof(WinProcessEntry32A)) return fail(ERROR_INVALID_PARAMETER);
+    u8 pe[sizeof(WinProcessEntry32A)];
     memset(pe, 0, sizeof pe);
-    *(u32 *)(pe + 0)  = 304;
+    *(u32 *)(pe + 0)  = (u32)sizeof(WinProcessEntry32A);
     *(u32 *)(pe + 8)  = s->e[s->idx].pid;
     *(u32 *)(pe + 28) = s->e[s->idx].threads;
     *(u32 *)(pe + 32) = s->e[s->idx].parent;
-    kstrlcpy((char *)(pe + 44), s->e[s->idx].name, 260);
+    kstrlcpy((char *)(pe + 44), s->e[s->idx].name, MAX_PATH);
     s->idx++;
     memcpy((void *)dst, pe, sizeof pe);
     return 1;
@@ -506,17 +506,17 @@ static u64 proc32_emit_w(u64 *a, int first)
     ProcSnap *s = &s_snaps[slot];
     if (first) s->idx = 0;
     if (s->idx >= s->count) return fail(ERROR_NO_MORE_FILES);
-    if (!uok(dst, 568, 1)) return fail(ERROR_NOACCESS);
+    if (!uok(dst, sizeof(WinProcessEntry32W), 1)) return fail(ERROR_NOACCESS);
     u32 cb = *(const u32 *)dst;
-    if (cb < 568) return fail(ERROR_INVALID_PARAMETER);
-    u8 pe[568];
+    if (cb < (u32)sizeof(WinProcessEntry32W)) return fail(ERROR_INVALID_PARAMETER);
+    u8 pe[sizeof(WinProcessEntry32W)];
     memset(pe, 0, sizeof pe);
-    *(u32 *)(pe + 0)  = 568;
+    *(u32 *)(pe + 0)  = (u32)sizeof(WinProcessEntry32W);
     *(u32 *)(pe + 8)  = s->e[s->idx].pid;
     *(u32 *)(pe + 28) = s->e[s->idx].threads;
     *(u32 *)(pe + 32) = s->e[s->idx].parent;
     const char *nm = s->e[s->idx].name;
-    for (u32 i = 0; i < 259 && nm[i]; i++) *(u16 *)(pe + 44 + 2 * i) = (u8)nm[i];
+    for (u32 i = 0; i < MAX_PATH - 1 && nm[i]; i++) *(u16 *)(pe + 44 + 2 * i) = (u8)nm[i];
     s->idx++;
     memcpy((void *)dst, pe, sizeof pe);
     return 1;
@@ -530,7 +530,7 @@ u64 Process32NextW(u64 *a)  { return proc32_emit_w(a, 0); }
 static u64 mod32_emit(u64 *a, int first, int wide)
 {
     u64 h = a[0], dst = a[1];
-    u32 expect = wide ? 1080u : 568u;
+    u32 expect = wide ? (u32)sizeof(WinModuleEntry32W) : (u32)sizeof(WinModuleEntry32);
     if (h < H_SNAP0 || ((h - H_SNAP0) & 3)) return fail(ERROR_INVALID_HANDLE);
     u64 slot = (h - H_SNAP0) / 4;
     if (slot >= MAX_SNAPS || !s_snaps[slot].used || s_snaps[slot].owner != g_proc)
@@ -543,7 +543,7 @@ static u64 mod32_emit(u64 *a, int first, int wide)
     if (cb < expect) return fail(ERROR_INVALID_PARAMETER);
     const Module *m = &g_mods[s->mod_idx++];
     const char *path = m->path[0] ? m->path : m->name;
-    u8 me[1080];
+    u8 me[sizeof(WinModuleEntry32W)];
     memset(me, 0, expect);
     *(u32 *)(me + 0x00) = expect;
     *(u32 *)(me + 0x04) = 1;
@@ -554,11 +554,13 @@ static u64 mod32_emit(u64 *a, int first, int wide)
     *(u32 *)(me + 0x20) = (u32)m->size;
     *(u64 *)(me + 0x28) = m->base;
     if (wide) {
-        for (u32 i = 0; i < 255 && m->name[i]; i++) *(u16 *)(me + 0x30 + 2 * i) = (u8)m->name[i];
-        for (u32 i = 0; i < 259 && path[i]; i++)    *(u16 *)(me + 0x230 + 2 * i) = (u8)path[i];
+        for (u32 i = 0; i < MAX_MODULE_NAME32 && m->name[i]; i++)
+            *(u16 *)(me + WIN_OFF(WinModuleEntry32W, module) + 2 * i) = (u8)m->name[i];
+        for (u32 i = 0; i < MAX_PATH - 1 && path[i]; i++)
+            *(u16 *)(me + WIN_OFF(WinModuleEntry32W, exe_path) + 2 * i) = (u8)path[i];
     } else {
-        kstrlcpy((char *)(me + 0x30), m->name, 256);
-        kstrlcpy((char *)(me + 0x130), path, 260);
+        kstrlcpy((char *)(me + WIN_OFF(WinModuleEntry32, module)), m->name, MAX_MODULE_NAME32 + 1);
+        kstrlcpy((char *)(me + WIN_OFF(WinModuleEntry32, exe_path)), path, MAX_PATH);
     }
     memcpy((void *)dst, me, expect);
     return 1;
@@ -590,7 +592,7 @@ u64 GetCommandLineW(u64 *a) { return INFO_CMDW; }
 /* STARTUPINFOA / STARTUPINFOW: 104 bytes on x64, cb = 104. */
 u64 GetStartupInfoW(u64 *a)
 {
-    u8 si[104];
+    u8 si[sizeof(WinStartupInfo)];
     memset(si, 0, sizeof si);
     *(u32 *)si = sizeof si;
     if (!uput(a[0], si, sizeof si)) return fail(ERROR_NOACCESS);
@@ -607,7 +609,7 @@ static u64 create_process(u64 *a, int wide)
     app[0] = 0;
     if (!papp && !pcmd) return fail(ERROR_INVALID_PARAMETER);
     if (papp && ucopy(papp, wide, app, sizeof app) < 0) return fail(ERROR_NOACCESS);
-    if (ppi && !uok(ppi, 24, 1)) return fail(ERROR_NOACCESS);
+    if (ppi && !uok(ppi, sizeof(WinProcessInfo), 1)) return fail(ERROR_NOACCESS);
     char *cmd = pages_alloc(CMDLINE_MAX / PAGE_SIZE, 1);
     if (!cmd) return fail(ERROR_NOT_ENOUGH_MEMORY);
     if (pcmd && ucopy(pcmd, wide, cmd, CMDLINE_MAX) < 0) {
@@ -651,7 +653,7 @@ static u64 create_process(u64 *a, int wide)
             opts.env_len = pos + 1;
         }
     }
-    if (a[8] && uok(a[8], 104, 0)) {
+    if (a[8] && uok(a[8], sizeof(WinStartupInfo), 0)) {
         u32 flags = *(const u32 *)(a[8] + 60); /* STARTUPINFO.dwFlags */
         if (flags & STARTF_USESTDHANDLES) {
             opts.use_std = 1;
@@ -659,7 +661,7 @@ static u64 create_process(u64 *a, int wide)
             opts.h_out = *(const u64 *)(a[8] + 88);
             opts.h_err = *(const u64 *)(a[8] + 96);
         }
-        if (((u32)a[5] & EXTENDED_STARTUPINFO_PRESENT) && uok(a[8], 112, 0)) {
+        if (((u32)a[5] & EXTENDED_STARTUPINFO_PRESENT) && uok(a[8], sizeof(WinStartupInfoExW), 0)) {
             u64 al = *(const volatile u64 *)(a[8] + 104);     /* lpAttributeList */
             if (al && uok(al, 16, 0)) {
                 u32 cap = *(const volatile u32 *)(al + 0);
@@ -721,8 +723,8 @@ static u64 create_process(u64 *a, int wide)
     }
     u64 hthr = ppi ? sync_make_proc_handle(p) : 0;
     proc_detach(p);
-    if (ppi && vm_user_fill(ppi, 24, 1)) {
-        memset((void *)ppi, 0, 24);
+    if (ppi && vm_user_fill(ppi, sizeof(WinProcessInfo), 1)) {
+        memset((void *)ppi, 0, sizeof(WinProcessInfo));
         *(u64 *)(ppi + 0)  = hproc;            /* hProcess */
         *(u64 *)(ppi + 8)  = hthr;             /* hThread  */
         *(u32 *)(ppi + 16) = pid;              /* dwProcessId */
@@ -890,26 +892,26 @@ u64 IsProcessorFeaturePresent(u64 *a)
     case PF_FASTFAIL_AVAILABLE:
         return 1;
     case PF_NX_ENABLED:                        /* EFER.NXE */
-        return (__readmsr(0xC0000080) >> 11) & 1;
+        return (__readmsr(0xC0000080) & EFER_NXE) != 0;
     case PF_SSE3_INSTRUCTIONS_AVAILABLE:
         __cpuid(r, 1);
         return (u32)r[2] & 1;
     case PF_XSAVE_ENABLED:
         return cpu_xcr0() != 0;
     case PF_AVX_INSTRUCTIONS_AVAILABLE:        /* the OS saves YMM (XCR0 bits 1, 2) */
-        return (cpu_xcr0() & 6) == 6;
+        return (cpu_xcr0() & (XCR0_SSE | XCR0_AVX)) == (XCR0_SSE | XCR0_AVX);
     case PF_AVX2_INSTRUCTIONS_AVAILABLE:       /* CPUID.7.0:EBX bit 5 */
     case PF_AVX512F_INSTRUCTIONS_AVAILABLE:    /* bit 16, and XCR0 bits 5..7 */
         __cpuidex(r, 0, 0);
-        if (r[0] < 7 || (cpu_xcr0() & 6) != 6) return 0;
+        if (r[0] < 7 || (cpu_xcr0() & (XCR0_SSE | XCR0_AVX)) != (XCR0_SSE | XCR0_AVX)) return 0;
         __cpuidex(r, 7, 0);
         if ((u32)a[0] == PF_AVX2_INSTRUCTIONS_AVAILABLE) return ((u32)r[1] >> 5) & 1;
-        return ((u32)r[1] >> 16 & 1) && (cpu_xcr0() & 0xE0) == 0xE0;
+        return ((u32)r[1] >> 16 & 1) && (cpu_xcr0() & XCR0_AVX512) == XCR0_AVX512;
     }
     return 0;
 }
 
-u64 GetEnabledXStateFeatures(u64 *a) { return cpu_xcr0() ? cpu_xcr0() : 3; }   /* x87 | SSE without XSAVE */
+u64 GetEnabledXStateFeatures(u64 *a) { return cpu_xcr0() ? cpu_xcr0() : (XCR0_X87 | XCR0_SSE); }
 
 u64 GetCurrentProcessorNumber(u64 *a) { return (u32)cpu_index(); }
 
@@ -944,5 +946,5 @@ u64 SetUnhandledExceptionFilter(u64 *a)
 u64 UnhandledExceptionFilter(u64 *a)
 {
     if (g_uef) return user_call(g_uef, a[0], 0, 0, 0);
-    return 1;                                   /* EXCEPTION_EXECUTE_HANDLER */
+    return EXCEPTION_EXECUTE_HANDLER;
 }

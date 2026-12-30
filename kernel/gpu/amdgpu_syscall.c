@@ -1562,7 +1562,7 @@ u64 PetraGpuVmUnmap(u64 *a)
         u64 last_mec_seq = c->last_mec_seq;
         u64 last_gfx_seq = c->last_gfx_seq;
         u64 pte0         = is_user ? gpuvm_lookup(&c->vm, gpu_va) : 0ull;
-        int is_uc        = (((pte0 >> 48) & 7ull) == GPU_MTYPE_UC);
+        int is_uc        = (((pte0 >> AMDGPU_PTE_MTYPE_NV10_SHIFT) & 7ull) == GPU_MTYPE_UC);
         /* CAPGPU-3: only emit/wait a GL2 WB+INV barrier on rings where this context
            actually has uncompleted submissions (end-of-IB RELEASE_MEM already flushes
            GL2 on completed submissions). */
@@ -1706,7 +1706,7 @@ u64 PetraGpuSubmitCs(u64 *a)
     memcpy(kibs, (const void *)ibs_u, (usize)count * sizeof(PetraGpuCsIbAbi));
 
     for (u32 i = 0; i < count; i++) {
-        if (!kibs[i].dw_count || kibs[i].dw_count > 0xFFFFFu || (kibs[i].ib_va & 3ull))
+        if (!kibs[i].dw_count || kibs[i].dw_count > PACKET3_INDIRECT_BUFFER__IB_SIZE || (kibs[i].ib_va & 3ull))
             return 0;
         if (kibs[i].flags & ~(u32)PETRAGPU_IB_CE)
             return 0;
@@ -2584,7 +2584,7 @@ u64 PetraGpuCreateIB(u64 *a)
     if (ok) {
         u32 dw_count = mec0_compile_ib(d, count, NULL, 0);
         u64 npages = dw_count ? (((u64)dw_count * 4ull + PAGE_SIZE - 1ull) / PAGE_SIZE) : 0ull;
-        int size_ok = (dw_count && dw_count <= 0xFFFFFu &&
+        int size_ok = (dw_count && dw_count <= PACKET3_INDIRECT_BUFFER__IB_SIZE &&
                        (c->vmid == 0u || npages * GPU_PAGE_SIZE <= GPU_CTX_USER_IB_STRIDE));
         if (size_ok) {
             u64 pa = 0;
@@ -2666,7 +2666,7 @@ u64 PetraGpuSubmitIB(u64 *a)
                     mec0_push(PM4_TYPE3(PM4_OP_INDIRECT_BUFFER, 3u));
                     mec0_push((u32)(ib->gpu_va & ~3ull));
                     mec0_push((u32)(ib->gpu_va >> 32));
-                    mec0_push(PM4_IB_VALID | (ib->dw_count & 0xFFFFFu)); /* VMID = 0 */
+                    mec0_push(PM4_IB_VALID | (ib->dw_count & PACKET3_INDIRECT_BUFFER__IB_SIZE)); /* VMID = 0 */
                     s_mec_static_init = 0;
                     if (fence_out) {
                         seq = ++s_mec_fence_seq;

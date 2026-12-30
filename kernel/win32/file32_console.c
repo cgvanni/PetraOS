@@ -13,8 +13,6 @@ void con_set_cursor_info(u32 size, int visible);
 void con_get_title(char *out, usize cap);
 
 /* ------------------------------------------- console input & screen APIs */
-#define ENABLE_LINE_INPUT 0x0002u
-#define ENABLE_ECHO_INPUT 0x0004u
 
 static void write_chars_user(u64 dst, const char *src, u32 n, int wide)
 {
@@ -30,7 +28,7 @@ u32 file32_read_stdin(u64 buf, u32 n, int wide)
 {
     char tmp[512];
     if (!n) return 0;
-    u32 mode = g_proc ? g_proc->w.mode_in : 7u;
+    u32 mode = g_proc ? g_proc->w.mode_in : (ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT);
     int line_mode = (mode & ENABLE_LINE_INPUT) != 0;
     int echo_mode = (mode & ENABLE_ECHO_INPUT) != 0;
     u32 want = n < sizeof tmp ? n : (u32)sizeof tmp;
@@ -82,40 +80,40 @@ u32 file32_read_stdin(u64 buf, u32 n, int wide)
     return got;
 }
 
-static void encode_key_record(u8 rec[20], u8 ch, int wide)
+static void encode_key_record(u8 rec[sizeof(WinInputRecord)], u8 ch, int wide)
 {
     u16 vk = 0, uch = 0;
     u32 ctrl = 0;
-    memset(rec, 0, 20);
+    memset(rec, 0, sizeof(WinInputRecord));
     switch (ch) {
     case '\n':
     case '\r': vk = VK_RETURN; uch = '\r'; break;
     case '\b': vk = VK_BACK;   uch = '\b'; break;
     case '\t': vk = VK_TAB;    uch = '\t'; break;
     case 0x1B: vk = VK_ESCAPE; uch = 0x1B; break;
-    case 0x81: vk = VK_UP;     uch = 0;    break;
-    case 0x82: vk = VK_DOWN;   uch = 0;    break;
-    case 0x83: vk = VK_LEFT;   uch = 0;    break;
-    case 0x84: vk = VK_RIGHT;  uch = 0;    break;
-    case 0x85: vk = VK_HOME;   uch = 0;    break;
-    case 0x86: vk = VK_END;    uch = 0;    break;
-    case 0x87: vk = VK_DELETE; uch = 0;    break;
+    case KEY_UP:    vk = VK_UP;     uch = 0;    break;
+    case KEY_DOWN:  vk = VK_DOWN;   uch = 0;    break;
+    case KEY_LEFT:  vk = VK_LEFT;   uch = 0;    break;
+    case KEY_RIGHT: vk = VK_RIGHT;  uch = 0;    break;
+    case KEY_HOME:  vk = VK_HOME;   uch = 0;    break;
+    case KEY_END:   vk = VK_END;    uch = 0;    break;
+    case KEY_DEL:   vk = VK_DELETE; uch = 0;    break;
     default:
         uch = ch;
         if (ch >= 'a' && ch <= 'z') {
             vk = (u16)(ch - 32);
         } else if (ch >= 'A' && ch <= 'Z') {
             vk = ch;
-            ctrl = 0x10u;                       /* SHIFT_PRESSED */
+            ctrl = SHIFT_PRESSED;
         } else if ((ch >= '0' && ch <= '9') || ch == ' ') {
             vk = ch;
         } else if (ch >= 1 && ch <= 26) {
             vk = (u16)('A' + ch - 1);
-            ctrl = 0x08u;                       /* LEFT_CTRL_PRESSED */
+            ctrl = LEFT_CTRL_PRESSED;
         }
         break;
     }
-    *(u16 *)(rec + 0)  = 1;                     /* KEY_EVENT */
+    *(u16 *)(rec + 0)  = KEY_EVENT;
     *(u32 *)(rec + 4)  = 1;                     /* bKeyDown = TRUE */
     *(u16 *)(rec + 8)  = 1;                     /* wRepeatCount */
     *(u16 *)(rec + 10) = vk;                    /* wVirtualKeyCode */
@@ -130,7 +128,7 @@ static u64 con_read_input(u64 *a, int wide, int peek)
     u64 h = a[0], dst = a[1], pn = a[3];
     u32 len = (u32)a[2];
     if (h != H_STDIN) return fail(ERROR_INVALID_HANDLE);
-    if ((len && !w32_uok(dst, (u64)len * 20ull, 1)) || !w32_uok(pn, 4, 1))
+    if ((len && !w32_uok(dst, (u64)len * sizeof(WinInputRecord), 1)) || !w32_uok(pn, 4, 1))
         return fail(ERROR_NOACCESS);
     if (!len) {
         *(u32 *)pn = 0;
@@ -140,9 +138,9 @@ static u64 con_read_input(u64 *a, int wide, int peek)
         u32 avail = input_count();
         u32 n = len < avail ? len : avail;
         for (u32 i = 0; i < n; i++) {
-            u8 rec[20];
+            u8 rec[sizeof(WinInputRecord)];
             encode_key_record(rec, (u8)input_peek(i), wide);
-            memcpy((u8 *)dst + (usize)i * 20, rec, 20);
+            memcpy((u8 *)dst + (usize)i * sizeof(WinInputRecord), rec, sizeof(WinInputRecord));
         }
         *(u32 *)pn = n;
         return 1;
@@ -159,12 +157,12 @@ static u64 con_read_input(u64 *a, int wide, int peek)
             chs[got++] = (u8)c;
         }
     }
-    if ((got && !w32_uok(dst, (u64)got * 20ull, 1)) || !w32_uok(pn, 4, 1))
+    if ((got && !w32_uok(dst, (u64)got * sizeof(WinInputRecord), 1)) || !w32_uok(pn, 4, 1))
         return fail(ERROR_NOACCESS);
     for (u32 i = 0; i < got; i++) {
-        u8 rec[20];
+        u8 rec[sizeof(WinInputRecord)];
         encode_key_record(rec, chs[i], wide);
-        memcpy((u8 *)dst + (usize)i * 20, rec, 20);
+        memcpy((u8 *)dst + (usize)i * sizeof(WinInputRecord), rec, sizeof(WinInputRecord));
     }
     *(u32 *)pn = got;
     return 1;
@@ -358,7 +356,7 @@ u64 GenerateConsoleCtrlEvent(u64 *a)
 {
     u32 ev = (u32)a[0];
     u32 pgid = (u32)a[1];
-    if (ev != 0 && ev != 1) return fail(ERROR_INVALID_PARAMETER);
+    if (ev != CTRL_C_EVENT && ev != CTRL_BREAK_EVENT) return fail(ERROR_INVALID_PARAMETER);
     if (g_proc && g_proc->w.pcon_id) {
         u64 pid_tag = g_proc->w.pcon_id;
         u32 pgen    = g_proc->w.pcon_gen;
@@ -383,7 +381,7 @@ u64 CreateFile2(u64 *a)
 {
     u32 flags_attr = FILE_ATTRIBUTE_NORMAL;
     if (a[4]) {
-        if (!w32_uok(a[4], 12, 0)) return fail_h(ERROR_NOACCESS);
+        if (!w32_uok(a[4], WIN_OFF(WinCreateFile2ExtParams, security_qos_flags), 0)) return fail_h(ERROR_NOACCESS);
         u32 attr = *(const u32 *)(a[4] + 4);
         u32 fl   = *(const u32 *)(a[4] + 8);
         if (attr || fl) flags_attr = attr | fl;

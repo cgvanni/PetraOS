@@ -21,6 +21,7 @@ int bjs_error_count(const BrowserJs *js) { (void)js; return 0; }
 #else /* PETRA_HAVE_QUICKJS */
 
 #include "browser_net.h"
+#include <winhttp.h>
 #ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable: 4244)
@@ -165,7 +166,7 @@ static void bjs_console_append(BrowserJs *js, const char *prefix, const char *te
 static void bjs_compute_origin(const char *url, char *out, size_t cap) {
     BUrl u;
     if (!url || !url[0] || !bnet_parse_url(url, &u, NULL, 0)) { snprintf(out, cap, "null"); return; }
-    if ((u.is_https && u.port == 443) || (!u.is_https && u.port == 80))
+    if ((u.is_https && u.port == INTERNET_DEFAULT_HTTPS_PORT) || (!u.is_https && u.port == INTERNET_DEFAULT_HTTP_PORT))
         snprintf(out, cap, "%s://%s", u.is_https ? "https" : "http", u.host);
     else
         snprintf(out, cap, "%s://%s:%u", u.is_https ? "https" : "http", u.host, (unsigned)u.port);

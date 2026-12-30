@@ -205,20 +205,20 @@ u64 GetProcessTimes(u64 *a)
 u64 GetProcessIoCounters(u64 *a)         /* (hProcess, IO_COUNTERS *48B) */
 {
     (void)a;
-    if (!uok(a[1], 48, 1)) return fail(ERROR_NOACCESS);
-    memset((void *)a[1], 0, 48);
+    if (!uok(a[1], sizeof(WinIoCounters), 1)) return fail(ERROR_NOACCESS);
+    memset((void *)a[1], 0, sizeof(WinIoCounters));
     return 1;
 }
 
 /* K32GetPerformanceInfo(PERFORMANCE_INFORMATION *104B, cb) */
 u64 K32GetPerformanceInfo(u64 *a)
 {
-    if ((u32)a[1] < 104) return fail(ERROR_INSUFFICIENT_BUFFER);
-    if (!uok(a[0], 104, 1)) return fail(ERROR_NOACCESS);
+    if ((u32)a[1] < (u32)sizeof(WinPerformanceInfo)) return fail(ERROR_INSUFFICIENT_BUFFER);
+    if (!uok(a[0], sizeof(WinPerformanceInfo), 1)) return fail(ERROR_NOACCESS);
     u64 tot = mm_total_pages(), avail = mm_free_pages();
-    u8 pi[104];
+    u8 pi[sizeof(WinPerformanceInfo)];
     memset(pi, 0, sizeof pi);
-    *(u32 *)(pi + 0)  = 104;
+    *(u32 *)(pi + 0)  = (u32)sizeof(WinPerformanceInfo);
     *(u64 *)(pi + 8)  = tot - avail;            /* CommitTotal */
     *(u64 *)(pi + 16) = tot;                    /* CommitLimit */
     *(u64 *)(pi + 24) = tot - avail;            /* CommitPeak */
@@ -261,7 +261,7 @@ u64 GetLogicalProcessorInformation(u64 *a)
     u32 nc = (u32)cpu_count();
     if (!nc) nc = 1;
     if (IS_WOW64 && nc > 32) nc = 32;
-    u32 esz = IS_WOW64 ? 24u : 32u;
+    u32 esz = IS_WOW64 ? 24u : (u32)sizeof(WinSysLogicalProcInfo);
     u32 need = (nc + 2u) * esz, have = *(const u32 *)a[1];
     *(u32 *)a[1] = need;
     if (!a[0] || have < need) return fail(ERROR_INSUFFICIENT_BUFFER);
@@ -273,23 +273,23 @@ u64 GetLogicalProcessorInformation(u64 *a)
         u8 *e = (u8 *)a[0] + (usize)i * esz;
         if (IS_WOW64) {
             *(u32 *)(e + 0) = 1u << i;
-            *(u32 *)(e + 4) = 0;                /* RelationProcessorCore */
+            *(u32 *)(e + 4) = RelationProcessorCore;
         } else {
             *(u64 *)(e + 0) = 1ull << (i < 64 ? i : 63);
-            *(u32 *)(e + 8) = 0;                /* RelationProcessorCore */
+            *(u32 *)(e + 8) = RelationProcessorCore;
         }
     }
-    /* RelationNumaNode (1): NodeNumber = 0 */
+    /* RelationNumaNode: NodeNumber = 0 */
     {
         u8 *e = (u8 *)a[0] + (usize)nc * esz;
-        if (IS_WOW64) { *(u32 *)(e + 0) = (u32)all_mask; *(u32 *)(e + 4) = 1; }
-        else          { *(u64 *)(e + 0) = all_mask;      *(u32 *)(e + 8) = 1; }
+        if (IS_WOW64) { *(u32 *)(e + 0) = (u32)all_mask; *(u32 *)(e + 4) = RelationNumaNode; }
+        else          { *(u64 *)(e + 0) = all_mask;      *(u32 *)(e + 8) = RelationNumaNode; }
     }
-    /* RelationProcessorPackage (3) */
+    /* RelationProcessorPackage */
     {
         u8 *e = (u8 *)a[0] + (usize)(nc + 1u) * esz;
-        if (IS_WOW64) { *(u32 *)(e + 0) = (u32)all_mask; *(u32 *)(e + 4) = 3; }
-        else          { *(u64 *)(e + 0) = all_mask;      *(u32 *)(e + 8) = 3; }
+        if (IS_WOW64) { *(u32 *)(e + 0) = (u32)all_mask; *(u32 *)(e + 4) = RelationProcessorPackage; }
+        else          { *(u64 *)(e + 0) = all_mask;      *(u32 *)(e + 8) = RelationProcessorPackage; }
     }
     return 1;
 }
@@ -304,41 +304,38 @@ u64 GetLogicalProcessorInformationEx(u64 *a)
     if (IS_WOW64 && nc > 32) nc = 32;
     u32 have = *(const u32 *)a[2];
     u32 core_sz = IS_WOW64 ? 44u : 48u;
-    u32 grp_sz  = IS_WOW64 ? 76u : 80u;
+    u32 grp_sz  = IS_WOW64 ? 76u : (u32)sizeof(WinSysLogicalProcInfoEx);
     u64 all_mask = IS_WOW64 ? (nc >= 32 ? 0xFFFFFFFFull : (1ull << nc) - 1)
                             : (nc >= 64 ? ~0ull : (1ull << nc) - 1);
 
-    if (rel == 0 || rel == 0xFFFFu) {           /* RelationProcessorCore / RelationAll */
-        u32 need = nc * core_sz + (rel == 0xFFFFu ? (2u * core_sz + grp_sz) : 0u);
+    if (rel == RelationProcessorCore || rel == RelationAll) {
+        u32 need = nc * core_sz + (rel == RelationAll ? (2u * core_sz + grp_sz) : 0u);
         *(u32 *)a[2] = need;
         if (!a[1] || have < need) return fail(ERROR_INSUFFICIENT_BUFFER);
         if (!uok(a[1], need, 1)) return fail(ERROR_NOACCESS);
         memset((void *)a[1], 0, need);
         u8 *p = (u8 *)a[1];
         for (u32 i = 0; i < nc; i++) {
-            *(u32 *)(p + 0)  = 0;               /* RelationProcessorCore */
+            *(u32 *)(p + 0)  = RelationProcessorCore;
             *(u32 *)(p + 4)  = core_sz;
             *(u16 *)(p + 30) = 1;               /* GroupCount */
             if (IS_WOW64) *(u32 *)(p + 32) = 1u << i;
             else          *(u64 *)(p + 32) = 1ull << (i < 64 ? i : 63);
             p += core_sz;
         }
-        if (rel == 0xFFFFu) {
-            /* RelationNumaNode (1) */
-            *(u32 *)(p + 0) = 1;
+        if (rel == RelationAll) {
+            *(u32 *)(p + 0) = RelationNumaNode;
             *(u32 *)(p + 4) = core_sz;
             if (IS_WOW64) *(u32 *)(p + 32) = (u32)all_mask;
             else          *(u64 *)(p + 32) = all_mask;
             p += core_sz;
-            /* RelationProcessorPackage (3) */
-            *(u32 *)(p + 0)  = 3;
+            *(u32 *)(p + 0)  = RelationProcessorPackage;
             *(u32 *)(p + 4)  = core_sz;
             *(u16 *)(p + 30) = 1;
             if (IS_WOW64) *(u32 *)(p + 32) = (u32)all_mask;
             else          *(u64 *)(p + 32) = all_mask;
             p += core_sz;
-            /* RelationGroup (4) */
-            *(u32 *)(p + 0)  = 4;
+            *(u32 *)(p + 0)  = RelationGroup;
             *(u32 *)(p + 4)  = grp_sz;
             *(u16 *)(p + 8)  = 1;
             *(u16 *)(p + 10) = 1;
@@ -349,7 +346,7 @@ u64 GetLogicalProcessorInformationEx(u64 *a)
         }
         return 1;
     }
-    if (rel == 1 || rel == 3) {                 /* RelationNumaNode / RelationProcessorPackage */
+    if (rel == RelationNumaNode || rel == RelationProcessorPackage) {
         u32 need = core_sz;
         *(u32 *)a[2] = need;
         if (!a[1] || have < need) return fail(ERROR_INSUFFICIENT_BUFFER);
@@ -358,19 +355,19 @@ u64 GetLogicalProcessorInformationEx(u64 *a)
         memset(p, 0, need);
         *(u32 *)(p + 0) = rel;
         *(u32 *)(p + 4) = core_sz;
-        if (rel == 3) *(u16 *)(p + 30) = 1;
+        if (rel == RelationProcessorPackage) *(u16 *)(p + 30) = 1;
         if (IS_WOW64) *(u32 *)(p + 32) = (u32)all_mask;
         else          *(u64 *)(p + 32) = all_mask;
         return 1;
     }
-    if (rel == 4) {                             /* RelationGroup */
+    if (rel == RelationGroup) {
         u32 need = grp_sz;
         *(u32 *)a[2] = need;
         if (!a[1] || have < need) return fail(ERROR_INSUFFICIENT_BUFFER);
         if (!uok(a[1], need, 1)) return fail(ERROR_NOACCESS);
-        u8 g[80];
+        u8 g[sizeof(WinSysLogicalProcInfoEx)];
         memset(g, 0, sizeof g);
-        *(u32 *)(g + 0)  = 4;                   /* RelationGroup */
+        *(u32 *)(g + 0)  = RelationGroup;
         *(u32 *)(g + 4)  = grp_sz;
         *(u16 *)(g + 8)  = 1;                   /* MaximumGroupCount */
         *(u16 *)(g + 10) = 1;                   /* ActiveGroupCount */

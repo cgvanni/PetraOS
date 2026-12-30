@@ -68,7 +68,7 @@ static int install_is_boot_disk_locked(int idx, u8 *page)
 {
     if (idx < 0 || idx >= s_nall_disks) return 0;
     if (idx == s_active_disk && g_mounted) return 1;
-    if (g_boot.boot_part_type != 1u && g_boot.boot_part_type != 2u) return 0;
+    if (g_boot.boot_part_type != EFI_HD_SIG_MBR && g_boot.boot_part_type != EFI_HD_SIG_GUID) return 0;
 
     FsPart parts[16];
     FsDiskTable tbl;

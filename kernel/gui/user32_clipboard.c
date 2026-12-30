@@ -42,7 +42,7 @@ static u32 clip_utf8_to_utf16(const u8 *src, u32 n, u16 *dst, u32 cap)
         } else if ((c & 0xF0u) == 0xE0u && i + 2 < n &&
                    (src[i + 1] & 0xC0u) == 0x80u && (src[i + 2] & 0xC0u) == 0x80u) {
             cp = ((u32)(c & 0x0Fu) << 12) | ((u32)(src[i + 1] & 0x3Fu) << 6) | (u32)(src[i + 2] & 0x3Fu);
-            if (cp < 0x800u || (cp >= 0xD800u && cp <= 0xDFFFu)) { cp = 0xFFFDu; i++; }
+            if (cp < 0x800u || (cp >= HIGH_SURROGATE_START && cp <= LOW_SURROGATE_END)) { cp = 0xFFFDu; i++; }
             else i += 3;
         } else if ((c & 0xF8u) == 0xF0u && i + 3 < n &&
                    (src[i + 1] & 0xC0u) == 0x80u && (src[i + 2] & 0xC0u) == 0x80u &&
@@ -60,8 +60,8 @@ static u32 clip_utf8_to_utf16(const u8 *src, u32 n, u16 *dst, u32 cap)
         } else {
             if (wn + 2 > cap) break;
             cp -= 0x10000u;
-            dst[wn++] = (u16)(0xD800u | (cp >> 10));
-            dst[wn++] = (u16)(0xDC00u | (cp & 0x3FFu));
+            dst[wn++] = (u16)(HIGH_SURROGATE_START | (cp >> 10));
+            dst[wn++] = (u16)(LOW_SURROGATE_START | (cp & 0x3FFu));
         }
     }
     dst[wn] = 0;
@@ -188,9 +188,9 @@ u64 SetClipboardData(u64 *a)
         u32 n = 0;
         for (u32 i = 0; i < wn && n < CLIP_MAX_SIZE - 4; i++) {
             u32 cp = s_clip_wtext[i];
-            if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < wn &&
-                s_clip_wtext[i + 1] >= 0xDC00u && s_clip_wtext[i + 1] <= 0xDFFFu) {
-                cp = 0x10000u + (((cp - 0xD800u) << 10) | (u32)(s_clip_wtext[++i] - 0xDC00u));
+            if (cp >= HIGH_SURROGATE_START && cp <= HIGH_SURROGATE_END && i + 1 < wn &&
+                s_clip_wtext[i + 1] >= LOW_SURROGATE_START && s_clip_wtext[i + 1] <= LOW_SURROGATE_END) {
+                cp = 0x10000u + (((cp - HIGH_SURROGATE_START) << 10) | (u32)(s_clip_wtext[++i] - LOW_SURROGATE_START));
             }
             if (cp < 0x80u) s_clip_text[n++] = (u8)cp;
             else if (cp < 0x800u) {
@@ -353,16 +353,17 @@ u64 TrackPopupMenuEx(u64 *a) { (void)a; return 0; }
 u64 EnumDisplayDevicesW(u64 *a)
 {
     u32 idx = (u32)a[1];
-    if (idx != 0 || !uok(a[2], 840, 1)) return 0;
+    if (idx != 0 || !uok(a[2], sizeof(WinDisplayDeviceW), 1)) return 0;
     u8 *d = (u8 *)a[2];
     u32 cb = *(const u32 *)d;
-    if (cb < 840) return 0;
-    memset(d + 4, 0, 840 - 4);
+    if (cb < (u32)sizeof(WinDisplayDeviceW)) return 0;
+    memset(d + WIN_OFF(WinDisplayDeviceW, device_name), 0,
+           sizeof(WinDisplayDeviceW) - WIN_OFF(WinDisplayDeviceW, device_name));
     static const char nm[] = "\\\\.\\DISPLAY1";
     static const char ds[] = "PetraOS GOP Display";
-    for (int i = 0; nm[i]; i++) *(u16 *)(d + 4 + 2 * i) = (u8)nm[i];
-    for (int i = 0; ds[i]; i++) *(u16 *)(d + 68 + 2 * i) = (u8)ds[i];
-    *(u32 *)(d + 324) = 5;                  /* DISPLAY_DEVICE_ACTIVE | PRIMARY_DEVICE */
+    for (int i = 0; nm[i]; i++) *(u16 *)(d + WIN_OFF(WinDisplayDeviceW, device_name) + 2 * i) = (u8)nm[i];
+    for (int i = 0; ds[i]; i++) *(u16 *)(d + WIN_OFF(WinDisplayDeviceW, device_string) + 2 * i) = (u8)ds[i];
+    *(u32 *)(d + WIN_OFF(WinDisplayDeviceW, state_flags)) = DISPLAY_DEVICE_ACTIVE | DISPLAY_DEVICE_PRIMARY_DEVICE;
     return 1;
 }
 
@@ -374,10 +375,10 @@ u64 GetProcessWindowStation(u64 *a) { (void)a; return 0x70001ull; }
 
 u64 GetUserObjectInformationW(u64 *a)
 {
-    if ((u32)a[1] == 1 && a[2] && (u32)a[3] >= 12 && uok(a[2], 12, 1)) {
-        memset((void *)a[2], 0, 12);
-        *(u32 *)(a[2] + 8) = 1;             /* WSF_VISIBLE */
-        if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = 12;
+    if ((u32)a[1] == UOI_FLAGS && a[2] && (u32)a[3] >= (u32)sizeof(WinUserObjectFlags) && uok(a[2], sizeof(WinUserObjectFlags), 1)) {
+        memset((void *)a[2], 0, sizeof(WinUserObjectFlags));
+        *(u32 *)(a[2] + WIN_OFF(WinUserObjectFlags, flags)) = WSF_VISIBLE;
+        if (a[4] && uok(a[4], 4, 1)) *(u32 *)a[4] = (u32)sizeof(WinUserObjectFlags);
         return 1;
     }
     return 0;

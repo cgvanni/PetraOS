@@ -281,6 +281,11 @@ void dmesg_log_line(const char *s, usize n); /* dmesg ring buffer only (no seria
 /* ------------------------------------------------------------------ */
 /* input.c -- PS/2 keyboard and mouse, serial input                     */
 /* ------------------------------------------------------------------ */
+#define KBD_DATA    0x60
+#define KBD_STATUS  0x64            /* read: status, write: controller command */
+#define ST_OUT_FULL 0x01            /* a byte is waiting at port 0x60 */
+#define ST_IN_FULL  0x02            /* controller still busy with our last write */
+
 #define EV_KEY   1
 #define EV_MOUSE 2
 #define MOD_SHIFT 1
@@ -366,6 +371,10 @@ i64  input_readline_app(char *buf, usize cap, u32 owner_id);
 /* mm.c -- physical pages and address spaces                            */
 /* ------------------------------------------------------------------ */
 #define PAGE_SIZE 4096ull
+#define PAGE_2M   0x200000ull
+#define LOW_END   0x100000000ull    /* end of the identity map: kernel memory is below */
+#define EFER_NXE  (1ull << 11)
+#define CR4_PGE   (1ull << 7)
 #define PTE_P   0x001ull
 #define PTE_W   0x002ull
 #define PTE_U   0x004ull
@@ -632,6 +641,11 @@ void cpu_list(void);                /* shell command "cpus" */
    uses only xmm0-xmm5 as scratch (saved by the trap stubs; volatile across
    a system call anyway), so it never disturbs a thread's YMM/ZMM upper
    halves, mask registers or xmm6-xmm15 between two switches. */
+#define XCR0_X87    1ull
+#define XCR0_SSE    2ull
+#define XCR0_AVX    4ull
+#define XCR0_AVX512 0xE0ull         /* opmask | ZMM_Hi256 | Hi16_ZMM */
+
 void  cpu_fpu_init(void);           /* every CPU: CR0/CR4, XCR0 (x87|SSE|AVX|AVX-512 as present) */
 u64   cpu_xcr0(void);               /* the XCR0 in use, 0 if there is no XSAVE */
 void *fpu_alloc(void);              /* save area in the initial state (MXCSR 1F80, FCW 37F); NULL if no memory */

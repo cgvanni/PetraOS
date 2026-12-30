@@ -111,8 +111,8 @@ static int dp_inspect(const EFI_DEVICE_PATH_PROTOCOL *dp, UINTN *total_len,
     UINTN last_hd = 0xFFFFFFFFu;
     for (int step = 0; step < 64; step++) {
         bs_u8 type = p[0], sub = p[1];
-        bs_u16 len = rd16(p + 2);
-        if (len < 4) return 0;
+        bs_u16 len = rd16(p + EFI_OFFSETOF(EFI_DEVICE_PATH_PROTOCOL, Length));
+        if (len < (bs_u16)sizeof(EFI_DEVICE_PATH_PROTOCOL)) return 0;
         if (type == EFI_DP_TYPE_END && sub == EFI_DP_SUBTYPE_END_ENTIRE) {
             if (total_len) *total_len = (UINTN)(p - base);
             if (hd_off) *hd_off = last_hd;
@@ -352,8 +352,8 @@ static EFI_STATUS try_boot_handle(EFI_HANDLE self_image, EFI_HANDLE part_handle,
         return EFI_LOAD_ERROR;
 
     UINTN path_bytes = sizeof(k_loader);
-    UINTN fp_node_len = 4u + path_bytes;
-    if (part_len + fp_node_len + 4u > 4096u)
+    UINTN fp_node_len = sizeof(EFI_DEVICE_PATH_PROTOCOL) + path_bytes;
+    if (part_len + fp_node_len + sizeof(EFI_DEVICE_PATH_PROTOCOL) > 4096u)
         return EFI_LOAD_ERROR;
 
     bs_u8 *p = dp_buf;
@@ -364,12 +364,12 @@ static EFI_STATUS try_boot_handle(EFI_HANDLE self_image, EFI_HANDLE part_handle,
     p[1] = EFI_DP_SUBTYPE_FILEPATH;
     p[2] = (bs_u8)(fp_node_len & 0xFFu);
     p[3] = (bs_u8)((fp_node_len >> 8) & 0xFFu);
-    bs_memcpy(p + 4, k_loader, path_bytes);
+    bs_memcpy(p + sizeof(EFI_DEVICE_PATH_PROTOCOL), k_loader, path_bytes);
     p += fp_node_len;
 
     p[0] = EFI_DP_TYPE_END;
     p[1] = EFI_DP_SUBTYPE_END_ENTIRE;
-    p[2] = 4u;
+    p[2] = (bs_u8)sizeof(EFI_DEVICE_PATH_PROTOCOL);
     p[3] = 0u;
 
     EFI_HANDLE child = NULL;

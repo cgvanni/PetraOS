@@ -283,7 +283,7 @@ static u8 iwl_cmd_ver(const IwlSoftc *sc, u8 grp, u8 cmd)
         if (sc->cmd_vers[i].group == grp && sc->cmd_vers[i].cmd == cmd)
             return sc->cmd_vers[i].cmd_ver;
     }
-    return 99u;
+    return IWL_FW_CMD_VER_UNKNOWN;
 }
 
 static u8 iwl_notif_ver(const IwlSoftc *sc, u8 grp, u8 cmd)
@@ -292,19 +292,19 @@ static u8 iwl_notif_ver(const IwlSoftc *sc, u8 grp, u8 cmd)
         if (sc->cmd_vers[i].group == grp && sc->cmd_vers[i].cmd == cmd)
             return sc->cmd_vers[i].notif_ver;
     }
-    return 99u;
+    return IWL_FW_CMD_VER_UNKNOWN;
 }
 
 static u8 iwl_valid_tx_ant(const IwlSoftc *sc)
 {
-    u8 a = (u8)((sc->fw_phy_cfg >> 16) & 0xFu);
+    u8 a = (u8)((sc->fw_phy_cfg >> FW_PHY_CFG_TX_CHAIN_POS) & (FW_PHY_CFG_TX_CHAIN >> FW_PHY_CFG_TX_CHAIN_POS));
     if (sc->valid_tx_ant) a &= sc->valid_tx_ant;
     return a ? a : 3u;
 }
 
 static u8 iwl_valid_rx_ant(const IwlSoftc *sc)
 {
-    u8 a = (u8)((sc->fw_phy_cfg >> 20) & 0xFu);
+    u8 a = (u8)((sc->fw_phy_cfg >> FW_PHY_CFG_RX_CHAIN_POS) & (FW_PHY_CFG_RX_CHAIN >> FW_PHY_CFG_RX_CHAIN_POS));
     if (sc->valid_rx_ant) a &= sc->valid_rx_ant;
     return a ? a : 3u;
 }
@@ -737,12 +737,12 @@ static void iwl_handle_rx_mpdu(IwlSoftc *sc, const u8 *pkt_data, u32 max_len)
         /* Hardware inserted 2 bytes of alignment padding after MAC header (+ CCMP IV). */
         u32 hlen = 24;
         u8 fc0 = raw[0], fc1 = raw[1];
-        if ((fc0 & 0x0Cu) == 0x08u && (fc0 & 0x80u)) {
-            hlen += 2;
-            if (fc1 & 0x80u) hlen += 4; /* HT Control (Order bit) */
+        if ((fc0 & FC0_TYPE_MASK) == FC0_TYPE_DATA && (fc0 & FC0_SUB_QOS_DATA)) {
+            hlen += IEEE80211_QOS_CTL_LEN;
+            if (fc1 & FC1_ORDER) hlen += 4; /* HT Control (Order bit) */
         }
-        if ((fc1 & 0x03u) == 0x03u) hlen += 6;
-        if ((st & IWL_RX_ST_SEC_MSK) == IWL_RX_ST_SEC_CCM) hlen += 8;
+        if ((fc1 & (FC1_TODS | FC1_FROMDS)) == (FC1_TODS | FC1_FROMDS)) hlen += ETH_ALEN;
+        if ((st & IWL_RX_ST_SEC_MSK) == IWL_RX_ST_SEC_CCM) hlen += IEEE80211_CCMP_HDR_LEN;
         if (hlen + 2u > flen) return;
         memcpy(frame_buf, raw, hlen);
         memcpy(frame_buf + hlen, raw + hlen + 2u, flen - hlen - 2u);
@@ -754,13 +754,13 @@ static void iwl_handle_rx_mpdu(IwlSoftc *sc, const u8 *pkt_data, u32 max_len)
     /* Hardware de-aggregates A-MSDUs into individual frames; clear stale A-MSDU bit. */
     int rx_flags = 0;
     if ((d->mac_flags2 & IWL_RX_MFLG2_AMSDU) &&
-        (frame_buf[0] & 0x0Cu) == 0x08u && (frame_buf[0] & 0x80u) && flen >= 26) {
-        u32 qoff = ((frame_buf[1] & 0x03u) == 0x03u) ? 30u : 24u;
-        if (qoff + 2u <= flen) frame_buf[qoff] &= (u8)~0x80u;
-        if ((d->amsdu_info & 0x7Fu) > 0) rx_flags |= WIFI_RX_HWDEC_SAME_PN;
+        (frame_buf[0] & FC0_TYPE_MASK) == FC0_TYPE_DATA && (frame_buf[0] & FC0_SUB_QOS_DATA) && flen >= 26) {
+        u32 qoff = ((frame_buf[1] & (FC1_TODS | FC1_FROMDS)) == (FC1_TODS | FC1_FROMDS)) ? 30u : 24u;
+        if (qoff + 2u <= flen) frame_buf[qoff] &= (u8)~IEEE80211_QOS_CTL_A_MSDU_PRESENT;
+        if ((d->amsdu_info & IWL_RX_MPDU_AMSDU_SUBFRAME_IDX_MASK) > 0) rx_flags |= WIFI_RX_HWDEC_SAME_PN;
     }
 
-    if (frame_buf[1] & 0x40u) { /* Protected bit */
+    if (frame_buf[1] & FC1_PROTECTED) { /* Protected bit */
         if ((st & IWL_RX_ST_SEC_MSK) == IWL_RX_ST_SEC_CCM && (st & IWL_RX_ST_DEC_DONE)) {
             if (!(st & IWL_RX_ST_MIC_OK)) return; /* drop bad hardware MIC */
             rx_flags |= WIFI_RX_HWDEC;
@@ -993,8 +993,8 @@ static int iwl_apm_init(IwlSoftc *sc)
     iwl_setbits(sc, IWL_CSR_GIO_REG, IWL_GIO_L0S_DISABLED);
 
     if (sc->pcie_cap) {
-        u16 dcsr2 = pci_read16(&sc->pci, (u32)sc->pcie_cap + 0x28u);
-        sc->ltr_enabled = (dcsr2 & (1u << 10)) ? 1 : 0;
+        u16 dcsr2 = pci_read16(&sc->pci, (u32)sc->pcie_cap + PCI_EXP_DEVCTL2);
+        sc->ltr_enabled = (dcsr2 & PCI_EXP_DEVCTL2_LTR_EN) ? 1 : 0;
     }
 
     iwl_setbits(sc, IWL_CSR_GP_CNTRL, IWL_GP_INIT_DONE);
@@ -1099,17 +1099,17 @@ static int iwl_boot_ucode(IwlSoftc *sc)
 {
     if (!iwl_load_fw_file(sc)) return 0;
     iwl_disable_irqs(sc);
-    iwl_wr32(sc, IWL_CSR_UCODE_DRV_GP1_CLR, (1u << 1) | (1u << 2));
+    iwl_wr32(sc, IWL_CSR_UCODE_DRV_GP1_CLR, CSR_UCODE_SW_BIT_RFKILL | CSR_UCODE_DRV_GP1_BIT_CMD_BLOCKED);
     iwl_wr32(sc, IWL_CSR_INT, ~0u);
 
     if (!iwl_apm_init(sc)) return 0;
 
     /* Program HW_IF_CONFIG radio & MAC step/dash bits (pre-AX210) */
-    u32 rtype = (sc->fw_phy_cfg >> 0) & 3u;
-    u32 rstep = (sc->fw_phy_cfg >> 2) & 3u;
-    u32 rdash = (sc->fw_phy_cfg >> 4) & 3u;
-    u32 rv = (IWL_HW_REV_STEP(sc->hw_rev) << 2) | IWL_HW_REV_DASH(sc->hw_rev) |
-             (rtype << 10) | (rdash << 12) | (rstep << 14);
+    u32 rtype = (sc->fw_phy_cfg >> FW_PHY_CFG_RADIO_TYPE_POS) & FW_PHY_CFG_RADIO_TYPE;
+    u32 rstep = (sc->fw_phy_cfg >> FW_PHY_CFG_RADIO_STEP_POS) & (FW_PHY_CFG_RADIO_STEP >> FW_PHY_CFG_RADIO_STEP_POS);
+    u32 rdash = (sc->fw_phy_cfg >> FW_PHY_CFG_RADIO_DASH_POS) & (FW_PHY_CFG_RADIO_DASH >> FW_PHY_CFG_RADIO_DASH_POS);
+    u32 rv = (IWL_HW_REV_STEP(sc->hw_rev) << CSR_HW_IF_CONFIG_REG_POS_MAC_STEP) | IWL_HW_REV_DASH(sc->hw_rev) |
+             (rtype << CSR_HW_IF_CONFIG_REG_POS_PHY_TYPE) | (rdash << CSR_HW_IF_CONFIG_REG_POS_PHY_DASH) | (rstep << CSR_HW_IF_CONFIG_REG_POS_PHY_STEP);
     u32 cur = iwl_rd32(sc, IWL_CSR_HW_IF_CONFIG);
     iwl_wr32(sc, IWL_CSR_HW_IF_CONFIG, (cur & ~IWL_CSR_HW_IF_CFG_MASK) | rv);
 
@@ -1198,11 +1198,11 @@ static int iwl_boot_ucode(IwlSoftc *sc)
 
     iwl_enable_irqs(sc);
     u8 tx_nv = iwl_notif_ver(sc, IWL_GRP_LONG, IWL_CMD_TX);
-    sc->rate_n_flags_ver = (tx_nv != 99u && tx_nv > 6u) ? 2u : 1u;
+    sc->rate_n_flags_ver = (tx_nv != IWL_FW_CMD_VER_UNKNOWN && tx_nv > 6u) ? 2u : 1u;
 
     /* Run INIT_EXTENDED_CFG + NVM_ACCESS_COMPLETE -> wait for INIT_COMPLETE_NOTIF */
     sc->init_complete = 0;
-    u32 init_cfg = (1u << 1); /* IWL_INIT_NVM */
+    u32 init_cfg = (1u << IWL_INIT_NVM);
     u32 nvm_done = 0;
     if (!iwl_send_cmd(sc, IWL_WIDE_ID(IWL_GRP_SYSTEM, IWL_SYS_INIT_EXT_CFG), &init_cfg, 4, NULL, 0, NULL, 0))
         return 0;
@@ -1277,10 +1277,10 @@ static int iwl_read_nvm(IwlSoftc *sc)
     if (got < 28) return 0;
 
     iwl_read_mac_csr(sc, sc->wdev.netdev.mac);
-    sc->band_24_en = (rsp.mac_sku_flags & (1u << 0)) ? 1 : 0;
-    sc->band_52_en = (rsp.mac_sku_flags & (1u << 1)) ? 1 : 0;
-    sc->has_11n    = (rsp.mac_sku_flags & (1u << 2)) ? 1 : 0;
-    sc->has_11ac   = (rsp.mac_sku_flags & (1u << 3)) ? 1 : 0;
+    sc->band_24_en = (rsp.mac_sku_flags & NVM_MAC_SKU_FLAGS_BAND_2_4_ENABLED) ? 1 : 0;
+    sc->band_52_en = (rsp.mac_sku_flags & NVM_MAC_SKU_FLAGS_BAND_5_2_ENABLED) ? 1 : 0;
+    sc->has_11n    = (rsp.mac_sku_flags & NVM_MAC_SKU_FLAGS_802_11N_ENABLED) ? 1 : 0;
+    sc->has_11ac   = (rsp.mac_sku_flags & NVM_MAC_SKU_FLAGS_802_11AC_ENABLED) ? 1 : 0;
     sc->valid_tx_ant = (u8)rsp.tx_chains;
     sc->valid_rx_ant = (u8)rsp.rx_chains;
     sc->lar_enabled  = (rsp.lar_enabled && iwl_has_capa(sc, IWL_CAPA_LAR_SUPPORT)) ? 1 : 0;
@@ -1307,7 +1307,7 @@ static int iwl_init_runtime_mvm(IwlSoftc *sc)
 
     /* SOC config: bit0=discrete, bit1=low_latency_xtal, bits2..3=ltr_delay */
     u32 soc[2];
-    soc[0] = sc->integrated ? (((sc->ltr_delay << 2) & 0xCu) | (sc->low_latency_xtal ? 2u : 0u)) : 1u;
+    soc[0] = sc->integrated ? (((sc->ltr_delay << 2) & 0xCu) | (sc->low_latency_xtal ? SOC_CONFIG_CMD_FLAGS_LOW_LATENCY : 0u)) : SOC_CONFIG_CMD_FLAGS_DISCRETE;
     soc[1] = sc->xtal_latency;
     if (!iwl_send_cmd(sc, IWL_WIDE_ID(IWL_GRP_SYSTEM, IWL_SYS_SOC_CFG), soc, sizeof soc, NULL, 0, NULL, 0))
         goto out;
@@ -1323,7 +1323,7 @@ static int iwl_init_runtime_mvm(IwlSoftc *sc)
     if (sc->ltr_enabled) {
         u32 ltr[8];
         memset(ltr, 0, sizeof ltr);
-        ltr[0] = 1u; /* IWL_LTR_CFG_FLAG_FEATURE_ENABLE */
+        ltr[0] = LTR_CFG_FLAG_FEATURE_ENABLE;
         (void)iwl_send_cmd(sc, IWL_CMD_LTR_CONFIG, ltr, sizeof ltr, NULL, 0, NULL, 0);
     }
 
@@ -1352,7 +1352,7 @@ static int iwl_init_runtime_mvm(IwlSoftc *sc)
     IwlScanCfgCmd scfg;
     memset(&scfg, 0, sizeof scfg);
     u8 scv = iwl_cmd_ver(sc, IWL_GRP_LONG, IWL_CMD_SCAN_CFG);
-    if (scv == 99u || scv < 5u) scfg.bcast_sta_id = 0xFFu;
+    if (scv == IWL_FW_CMD_VER_UNKNOWN || scv < 5u) scfg.bcast_sta_id = IWL_INVALID_STA;
     scfg.tx_chains = iwl_valid_tx_ant(sc);
     scfg.rx_chains = iwl_valid_rx_ant(sc);
     if (!iwl_send_cmd(sc, IWL_WIDE_ID(IWL_GRP_LONG, IWL_CMD_SCAN_CFG), &scfg, sizeof scfg, NULL, 0, NULL, 0))
@@ -1417,17 +1417,17 @@ static int iwl_op_scan(void *ctx, const char *ssid, u8 ssid_len)
     memset(cmd, 0, sizeof *cmd);
 
     cmd->uid = 0;
-    cmd->ooc_priority = 6u; /* EXT_6 */
-    u16 gflags = (1u << 1) | (1u << 2) | (1u << 7); /* PASS_ALL | NTFY_ITER_COMPLETE | ADAPTIVE_DWELL */
-    if (ssid_len == 0) gflags |= (1u << 11);        /* FORCE_PASSIVE on wildcard scan */
+    cmd->ooc_priority = IWL_SCAN_PRIORITY_EXT_6;
+    u16 gflags = IWL_UMAC_SCAN_GEN_FLAGS_V2_PASS_ALL | IWL_UMAC_SCAN_GEN_FLAGS_V2_NTFY_ITER_COMPLETE | IWL_UMAC_SCAN_GEN_FLAGS_V2_ADAPTIVE_DWELL;
+    if (ssid_len == 0) gflags |= IWL_UMAC_SCAN_GEN_FLAGS_V2_FORCE_PASSIVE;
     cmd->gen_flags = gflags;
-    cmd->active_dwell[0] = 10; cmd->active_dwell[1] = 10;
-    cmd->passive_dwell[0] = 110; cmd->passive_dwell[1] = 110;
-    cmd->adwell_default_2g = 2;
-    cmd->adwell_default_5g = 8;
-    cmd->adwell_default_social = 10;
-    cmd->adwell_max_budget = 300;
-    cmd->scan_priority = 6u;
+    cmd->active_dwell[0] = IWL_SCAN_DWELL_ACTIVE; cmd->active_dwell[1] = IWL_SCAN_DWELL_ACTIVE;
+    cmd->passive_dwell[0] = IWL_SCAN_DWELL_PASSIVE; cmd->passive_dwell[1] = IWL_SCAN_DWELL_PASSIVE;
+    cmd->adwell_default_2g = IWL_SCAN_ADWELL_DEFAULT_LB_N_APS;
+    cmd->adwell_default_5g = IWL_SCAN_ADWELL_DEFAULT_HB_N_APS;
+    cmd->adwell_default_social = IWL_SCAN_ADWELL_DEFAULT_N_APS_SOCIAL;
+    cmd->adwell_max_budget = IWL_SCAN_ADWELL_MAX_BUDGET_FULL_SCAN;
+    cmd->scan_priority = IWL_SCAN_PRIORITY_EXT_6;
 
     /* Periodic schedule[0]: single iteration immediately */
     cmd->sched[0].interval = 0;
@@ -1436,7 +1436,7 @@ static int iwl_op_scan(void *ctx, const char *ssid, u8 ssid_len)
 
     /* Probe Request template */
     u8 *p = cmd->preq_buf;
-    p[0] = 0x40; p[1] = 0x00; /* ProbeReq */
+    p[0] = FC0_SUB_PROBE_REQ; p[1] = 0x00; /* ProbeReq */
     memset(p + 4,  0xFF, 6);
     memcpy(p + 10, sc->wdev.netdev.mac, 6);
     memset(p + 16, 0xFF, 6);
@@ -1448,18 +1448,18 @@ static int iwl_op_scan(void *ctx, const char *ssid, u8 ssid_len)
     /* 2.4 GHz band IEs */
     cmd->preq_band[0].offset = (u16)off;
     u32 b0 = off;
-    static const u8 r2[10] = { 1, 8, 0x82,0x84,0x8B,0x96,0x0C,0x12,0x18,0x24 };
-    static const u8 rx[6]  = { 50, 4, 0x30,0x48,0x60,0x6C };
+    static const u8 r2[10] = { IE_RATES, 8, 0x82,0x84,0x8B,0x96,0x0C,0x12,0x18,0x24 };
+    static const u8 rx[6]  = { IE_EXT_RATES, 4, 0x30,0x48,0x60,0x6C };
     memcpy(p + off, r2, sizeof r2); off += sizeof r2;
     memcpy(p + off, rx, sizeof rx); off += sizeof rx;
     if (iwl_has_capa(sc, IWL_CAPA_DS_PARAM_IE)) {
-        p[off++] = 3; p[off++] = 1; p[off++] = 0;
+        p[off++] = IE_DS_PARAM; p[off++] = 1; p[off++] = 0;
     }
     cmd->preq_band[0].len = (u16)(off - b0);
 
     /* 5 GHz band IEs */
     cmd->preq_band[1].offset = (u16)off;
-    static const u8 r5[10] = { 1, 8, 0x8C,0x12,0x98,0x24,0xB0,0x48,0x60,0x6C };
+    static const u8 r5[10] = { IE_RATES, 8, 0x8C,0x12,0x98,0x24,0xB0,0x48,0x60,0x6C };
     memcpy(p + off, r5, sizeof r5); off += sizeof r5;
     cmd->preq_band[1].len = (u16)sizeof r5;
 
@@ -1472,15 +1472,15 @@ static int iwl_op_scan(void *ctx, const char *ssid, u8 ssid_len)
     }
 
     /* Channel list */
-    cmd->ch_flags = (1u << 5); /* ENABLE_CHAN_ORDER */
-    cmd->n_aps_override[0] = 10;
-    cmd->n_aps_override[1] = 2;
+    cmd->ch_flags = IWL_SCAN_CHANNEL_FLAG_ENABLE_CHAN_ORDER;
+    cmd->n_aps_override[0] = IWL_SCAN_ADWELL_N_APS_GO_FRIENDLY;
+    cmd->n_aps_override[1] = IWL_SCAN_ADWELL_N_APS_SOCIAL_CHS;
     int nc = 0;
-    for (int i = 0; i < sc->wdev.nchans && nc < 67 && (u32)nc < sc->max_scan_chans; i++) {
+    for (int i = 0; i < sc->wdev.nchans && nc < SCAN_MAX_NUM_CHANS_V3 && (u32)nc < sc->max_scan_chans; i++) {
         const WifiChan *c = &sc->wdev.chans[i];
         cmd->channels[nc].flags = ch_flags;
         cmd->channels[nc].channel_num = c->hw_val;
-        cmd->channels[nc].band = (c->band == WIFI_BAND_2GHZ) ? 1u : 0u; /* IWL_PHY_BAND_24=1, 5=0 */
+        cmd->channels[nc].band = (c->band == WIFI_BAND_2GHZ) ? PHY_BAND_24 : PHY_BAND_5;
         cmd->channels[nc].iter_count = 1;
         cmd->channels[nc].iter_interval = 0;
         nc++;
@@ -1498,7 +1498,7 @@ static int iwl_phy_send_rlc(IwlSoftc *sc, u8 chains)
     IwlRlcConfigCmd cmd;
     memset(&cmd, 0, sizeof cmd);
     cmd.phy_id = 0;
-    cmd.rx_chain_info = ((u32)iwl_valid_rx_ant(sc) << 1) | ((u32)chains << 10) | ((u32)chains << 12);
+    cmd.rx_chain_info = ((u32)iwl_valid_rx_ant(sc) << PHY_RX_CHAIN_VALID_POS) | ((u32)chains << PHY_RX_CHAIN_CNT_POS) | ((u32)chains << PHY_RX_CHAIN_MIMO_CNT_POS);
     return iwl_send_cmd(sc, IWL_WIDE_ID_VER(IWL_GRP_DATA_PATH, IWL_DP_RLC_CFG, 2),
                         &cmd, sizeof cmd, NULL, 0, NULL, 0);
 }
@@ -1508,7 +1508,7 @@ static int iwl_phy_ctx(IwlSoftc *sc, u8 chan, u8 band, u8 chains, u32 action)
     u8 rlc_ver = iwl_cmd_ver(sc, IWL_GRP_DATA_PATH, IWL_DP_RLC_CFG);
     u32 lmac = (band == WIFI_BAND_2GHZ || !iwl_has_capa(sc, IWL_CAPA_CDB_SUPPORT)) ? 0u : 1u;
     u32 rxchain = (rlc_ver == 2u) ? 0u :
-                  (((u32)iwl_valid_rx_ant(sc) << 1) | ((u32)chains << 10) | ((u32)chains << 12));
+                  (((u32)iwl_valid_rx_ant(sc) << PHY_RX_CHAIN_VALID_POS) | ((u32)chains << PHY_RX_CHAIN_CNT_POS) | ((u32)chains << PHY_RX_CHAIN_MIMO_CNT_POS));
     int ok;
 
     if (iwl_has_capa(sc, IWL_CAPA_ULTRA_HB_CHANNELS)) {
@@ -1517,7 +1517,7 @@ static int iwl_phy_ctx(IwlSoftc *sc, u8 chan, u8 band, u8 chains, u32 action)
         cmd.id_and_color = 0;
         cmd.action       = action;
         cmd.channel      = chan;
-        cmd.band         = (band == WIFI_BAND_2GHZ) ? 1u : 0u;
+        cmd.band         = (band == WIFI_BAND_2GHZ) ? PHY_BAND_24 : PHY_BAND_5;
         cmd.width        = 0; /* 20 MHz */
         cmd.ctrl_pos     = 0; /* 1_BELOW */
         cmd.lmac_id      = lmac;
@@ -1528,7 +1528,7 @@ static int iwl_phy_ctx(IwlSoftc *sc, u8 chan, u8 band, u8 chains, u32 action)
         memset(&cmd, 0, sizeof cmd);
         cmd.id_and_color = 0;
         cmd.action       = action;
-        cmd.band         = (band == WIFI_BAND_2GHZ) ? 1u : 0u;
+        cmd.band         = (band == WIFI_BAND_2GHZ) ? PHY_BAND_24 : PHY_BAND_5;
         cmd.channel      = chan;
         cmd.width        = 0;
         cmd.ctrl_pos     = 0;
@@ -1550,22 +1550,22 @@ static int iwl_mac_ctx(IwlSoftc *sc, const WifiScanEntry *bss, u32 action, int a
     if (action == IWL_CTXT_REMOVE)
         return iwl_send_cmd(sc, IWL_CMD_MAC_CONTEXT, &cmd, sizeof cmd, NULL, 0, NULL, 0);
 
-    cmd.mac_type = 5u; /* BSS_STA */
+    cmd.mac_type = FW_MAC_TYPE_BSS_STA;
     cmd.tsf_id   = 0u;
     memcpy(cmd.node_addr, sc->wdev.netdev.mac, 6);
     memcpy(cmd.bssid_addr, bss->bssid, 6);
     cmd.cck_rates  = (bss->band == WIFI_BAND_2GHZ) ? 0x0Fu : 0u;
     cmd.ofdm_rates = 0x15u; /* 6, 12, 24 Mbps basic ACK rates */
-    cmd.short_slot = (bss->band == WIFI_BAND_5GHZ) ? (1u << 4) : 0u;
-    cmd.filter_flags = (1u << 2); /* ACCEPT_GRP */
-    if (!assoc) cmd.filter_flags |= (1u << 6); /* IN_BEACON */
+    cmd.short_slot = (bss->band == WIFI_BAND_5GHZ) ? MAC_FLG_SHORT_SLOT : 0u;
+    cmd.filter_flags = MAC_FILTER_ACCEPT_GRP;
+    if (!assoc) cmd.filter_flags |= MAC_FILTER_IN_BEACON;
 
     /* Default EDCA params for BE/BK/VI/VO */
     static const struct { u8 txf, aifsn; u16 cmin, cmax, txop; } edca[4] = {
-        { 2, 3, 15, 1023, 0 },     /* BE */
-        { 1, 7, 15, 1023, 0 },     /* BK */
-        { 3, 2,  7,   15, 3008 },  /* VI */
-        { 4, 2,  3,    7, 1504 },  /* VO */
+        { IWL_GEN2_EDCA_TX_FIFO_BE, 3, 15, 1023, 0 },     /* BE */
+        { IWL_GEN2_EDCA_TX_FIFO_BK, 7, 15, 1023, 0 },     /* BK */
+        { IWL_GEN2_EDCA_TX_FIFO_VI, 2,  7,   15, 3008 },  /* VI */
+        { IWL_GEN2_EDCA_TX_FIFO_VO, 2,  3,    7, 1504 },  /* VO */
     };
     for (int i = 0; i < 4; i++) {
         u8 t = edca[i].txf;
@@ -1610,18 +1610,18 @@ static int iwl_add_sta(IwlSoftc *sc, const WifiScanEntry *bss, int update)
     IwlAddStaCmd cmd;
     memset(&cmd, 0, sizeof cmd);
     cmd.sta_id = IWL_STATION_ID;
-    cmd.station_type = 0; /* STA_LINK */
+    cmd.station_type = IWL_STA_LINK;
     cmd.mac_id_n_color = 0;
     cmd.add_modify = (u8)(update ? 1u : 0u);
     if (!update) memcpy(cmd.addr, bss->bssid, 6);
-    cmd.station_flags_msk = (3u << 26) | (3u << 28); /* FAT_EN | MIMO_EN */
+    cmd.station_flags_msk = STA_FLG_FAT_EN_MSK | STA_FLG_MIMO_EN_MSK;
     if (bss->has_ht) {
-        cmd.station_flags_msk |= (0xFu << 19) | (7u << 23);
-        cmd.station_flags |= (3u << 19) | (6u << 23); /* 64K max agg, 8us density */
+        cmd.station_flags_msk |= STA_FLG_MAX_AGG_SIZE_MSK | STA_FLG_AGG_MPDU_DENS_MSK;
+        cmd.station_flags |= STA_FLG_MAX_AGG_SIZE_64K | STA_FLG_AGG_MPDU_DENS_8US;
     }
     u32 st = 0;
     return iwl_send_cmd_status(sc, IWL_CMD_ADD_STA, &cmd, sizeof cmd, &st) &&
-           ((st & 0xFFu) == IWL_ADD_STA_SUCCESS);
+           ((st & IWL_ADD_STA_STATUS_MASK) == IWL_ADD_STA_SUCCESS);
 }
 
 static int iwl_enable_data_txq(IwlSoftc *sc, int enable)
@@ -1658,7 +1658,7 @@ static int iwl_enable_data_txq(IwlSoftc *sc, int enable)
         cmd.sta_id = IWL_STATION_ID;
         cmd.tid = IWL_MGMT_TID;
         if (enable) {
-            cmd.flags = 1u; /* ENABLE_QUEUE */
+            cmd.flags = TX_QUEUE_CFG_ENABLE_QUEUE;
             cmd.cb_size = 5u; /* log2(256) - 3 */
             cmd.byte_cnt_addr = r->bc_dma.pa;
             cmd.tfdq_addr = r->desc_dma.pa;
@@ -1750,8 +1750,8 @@ static int iwl_op_assoc_done(void *ctx, const WifiScanEntry *bss, u16 aid)
     /* Enable smart FIFO (FULL_ON) */
     IwlSfCfgCmd sf;
     memset(&sf, 0, sizeof sf);
-    sf.state = 1u; /* FULL_ON */
-    sf.watermark[0] = 4096u; sf.watermark[1] = 4096u;
+    sf.state = SF_FULL_ON;
+    sf.watermark[0] = SF_W_MARK_LEGACY; sf.watermark[1] = SF_W_MARK_LEGACY;
     (void)iwl_send_cmd(sc, IWL_CMD_SF_CFG, &sf, sizeof sf, NULL, 0, NULL, 1);
 
     /* Allow multicast/broadcast from AP BSSID */
@@ -1766,8 +1766,8 @@ static int iwl_op_assoc_done(void *ctx, const WifiScanEntry *bss, u16 aid)
     IwlMacPowerCmd mp;
     memset(&mp, 0, sizeof mp);
     mp.keep_alive_seconds = 10;
-    mp.rx_data_timeout = 100000;
-    mp.tx_data_timeout = 100000;
+    mp.rx_data_timeout = IWL_MVM_DEFAULT_PS_RX_DATA_TIMEOUT;
+    mp.tx_data_timeout = IWL_MVM_DEFAULT_PS_TX_DATA_TIMEOUT;
     (void)iwl_send_cmd(sc, IWL_CMD_MAC_PM_POWER_TABLE, &mp, sizeof mp, NULL, 0, NULL, 0);
 
     /* Initialize TLC rate scaling (v4) */
@@ -1775,11 +1775,11 @@ static int iwl_op_assoc_done(void *ctx, const WifiScanEntry *bss, u16 aid)
     memset(&tlc, 0, sizeof tlc);
     tlc.sta_id = IWL_STATION_ID;
     tlc.max_ch_width = 0; /* 20 MHz */
-    tlc.mode = bss->has_ht ? 1u : 0u; /* HT or NON_HT */
-    tlc.chains = 1u; /* CHAIN_A */
+    tlc.mode = bss->has_ht ? IWL_TLC_MNG_MODE_HT : IWL_TLC_MNG_MODE_NON_HT;
+    tlc.chains = IWL_TLC_MNG_CHAIN_A_MSK;
     tlc.non_ht_rates = (bss->band == WIFI_BAND_5GHZ) ? 0x0FF0u : 0x0FFFu;
     if (bss->has_ht) tlc.ht_rates[0][0] = 0x00FFu; /* MCS 0..7 */
-    tlc.max_mpdu_len = bss->has_ht ? 3839u : 2304u;
+    tlc.max_mpdu_len = bss->has_ht ? IEEE80211_MAX_MPDU_LEN_HT_3839 : IEEE80211_MAX_DATA_LEN;
     (void)iwl_send_cmd(sc, IWL_WIDE_ID(IWL_GRP_DATA_PATH, IWL_DP_TLC_MNG_CFG),
                        &tlc, sizeof tlc, NULL, 0, NULL, 0);
     return 1;
@@ -1794,17 +1794,17 @@ static void iwl_zero_mem(void *p, usize n)
 static int iwl_op_set_key(void *ctx, const WifiKey *k)
 {
     IwlSoftc *sc = (IwlSoftc *)ctx;
-    if (!k || k->cipher != WIFI_CIPHER_CCMP || k->len != 16) return 0;
+    if (!k || k->cipher != WIFI_CIPHER_CCMP || k->len != WLAN_KEY_LEN_CCMP) return 0;
 
     u8 sec_ver = iwl_cmd_ver(sc, IWL_GRP_DATA_PATH, IWL_DP_SEC_KEY);
-    if (sec_ver != 0 && sec_ver != 99u) {
+    if (sec_ver != 0 && sec_ver != IWL_FW_CMD_VER_UNKNOWN) {
         IwlSecKeyCmd cmd;
         memset(&cmd, 0, sizeof cmd);
         cmd.action    = IWL_CTXT_ADD;
         cmd.sta_mask  = (1u << IWL_STATION_ID);
         cmd.key_id    = (u32)(k->id & 3u);
         cmd.key_flags = IWL_SEC_KEY_CCMP | (k->is_group ? IWL_SEC_KEY_MCAST : 0u);
-        memcpy(cmd.key, k->key, 16);
+        memcpy(cmd.key, k->key, WLAN_KEY_LEN_CCMP);
         cmd.tx_seq    = k->pn;
         int ok = iwl_send_cmd(sc, IWL_WIDE_ID(IWL_GRP_DATA_PATH, IWL_DP_SEC_KEY),
                               &cmd, sizeof cmd, NULL, 0, NULL, 0);
@@ -1824,13 +1824,13 @@ static int iwl_op_set_key(void *ctx, const WifiKey *k)
     cmd.key_flags = (u16)(IWL_STA_KEY_CCM | IWL_STA_KEY_WEP_MAP |
                           (((u16)k->id & 3u) << IWL_STA_KEY_ID_POS) |
                           (k->is_group ? IWL_STA_KEY_MCAST : 0u));
-    memcpy(cmd.key, k->key, 16);
+    memcpy(cmd.key, k->key, WLAN_KEY_LEN_CCMP);
     cmd.transmit_seq_cnt = k->pn;
 
     u32 st = 0;
     int ok = iwl_send_cmd_status(sc, IWL_CMD_ADD_STA_KEY, &cmd, sizeof cmd, &st);
     iwl_zero_mem(&cmd, sizeof cmd);
-    if (!ok || (st & 0xFFu) != IWL_ADD_STA_SUCCESS) {
+    if (!ok || (st & IWL_ADD_STA_STATUS_MASK) != IWL_ADD_STA_SUCCESS) {
         kprintf("iwl: ADD_STA_KEY failed (group=%u id=%u st=0x%x); falling back to SW CCMP\n",
                 k->is_group, k->id, st);
         return 0;
@@ -1846,7 +1846,7 @@ static int iwl_op_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, i
     if (r->queued >= IWL_TX_RING_COUNT - 8) return 0;
 
     u32 hlen = 24;
-    if ((frame[0] & 0x0Cu) == 0x08u && (frame[0] & 0x80u)) hlen = 26;
+    if ((frame[0] & FC0_TYPE_MASK) == FC0_TYPE_DATA && (frame[0] & FC0_SUB_QOS_DATA)) hlen = 26;
     if (len < hlen) return 0;
     u32 pad = (hlen & 3u) ? (4u - (hlen & 3u)) : 0u;
     u32 pay_len = len - hlen;
@@ -1863,17 +1863,17 @@ static int iwl_op_tx_80211(void *ctx, const u8 *frame, u32 len, int high_prio, i
 
     u32 flags = 0;
     u32 rate_n_flags = 0;
-    int is_data = ((frame[0] & 0x0Cu) == 0x08u);
+    int is_data = ((frame[0] & FC0_TYPE_MASK) == FC0_TYPE_DATA);
     int is_mcast = (frame[4] & 1u) != 0;
     if (!is_data || is_mcast || high_prio) {
         flags |= IWL_TX_FLG_CMD_RATE;
         if (high_prio) flags |= IWL_TX_FLG_HIGH_PRI;
         if (sc->cur_band == WIFI_BAND_5GHZ) {
             rate_n_flags = IWL_RATE_ANT_A |
-                           (sc->rate_n_flags_ver >= 2 ? IWL_RATE_OFDM_V2 : 0x0Du);
+                           (sc->rate_n_flags_ver >= 2 ? IWL_RATE_OFDM_V2 : IWL_RATE_6M_PLCP);
         } else {
             rate_n_flags = IWL_RATE_ANT_A |
-                           (sc->rate_n_flags_ver >= 2 ? IWL_RATE_CCK_V2 : (IWL_RATE_CCK_V1 | 10u));
+                           (sc->rate_n_flags_ver >= 2 ? IWL_RATE_CCK_V2 : (IWL_RATE_CCK_V1 | IWL_RATE_1M_PLCP));
         }
     }
     if (!encrypt_hw) flags |= IWL_TX_FLG_ENCRYPT_DIS;
@@ -1968,11 +1968,11 @@ static int iwl_pick_firmware(IwlSoftc *sc, u16 dev_id)
         sc->ltr_delay = 1u; /* 200 us */
         sc->xtal_latency = 500u;
     } else if (dev_id == PCI_DEV_IWL_AX201_TGL_H) {
-        sc->ltr_delay = 2u; /* 2500 us */
+        sc->ltr_delay = IWL_CFG_TRANS_LTR_DELAY_2500US;
         sc->xtal_latency = 12000u;
         sc->low_latency_xtal = 1;
     } else {
-        sc->ltr_delay = 3u; /* 1820 us */
+        sc->ltr_delay = IWL_CFG_TRANS_LTR_DELAY_1820US;
         sc->xtal_latency = 1820u;
     }
 
@@ -2012,7 +2012,7 @@ int iwl_ax201_init(void)
     PciDev d;
     int found = 0;
     for (int i = 0; pci_find_vendor(PCI_VENDOR_INTEL, i, &d); i++) {
-        if (d.class_code == 0x02 && d.subclass == 0x80 && iwl_dev_supported(d.device)) {
+        if (d.class_code == PCI_BASE_CLASS_NETWORK && d.subclass == (PCI_CLASS_NETWORK_OTHER & 0xFF) && iwl_dev_supported(d.device)) {
             found = 1;
             break;
         }
@@ -2028,7 +2028,7 @@ int iwl_ax201_init(void)
     if (!sc) return 0;
     memset(sc, 0, sc_pages * PAGE_SIZE);
     sc->pci = d;
-    sc->pcie_cap = pci_find_cap(&d, 0x10);
+    sc->pcie_cap = pci_find_cap(&d, PCI_CAP_ID_EXP);
 
     /* Disable PCI RETRY_TIMEOUT (0x41) to avoid C3 interference (standard Intel quirk). */
     u32 r40 = pci_read32(&d, 0x40);
@@ -2047,7 +2047,7 @@ int iwl_ax201_init(void)
     iwl_wr32(sc, IWL_CSR_FH_INT_STATUS, ~0u);
 
     u32 raw_rev = iwl_rd32(sc, IWL_CSR_HW_REV);
-    sc->hw_rev   = (raw_rev & 0xFFF0u) | (IWL_HW_REV_STEP(raw_rev << 2) << 2);
+    sc->hw_rev   = (raw_rev & 0xFFF0u) | (IWL_HW_REV_STEP(raw_rev << CSR_HW_IF_CONFIG_REG_POS_MAC_STEP) << CSR_HW_IF_CONFIG_REG_POS_MAC_STEP);
     sc->hw_rf_id = iwl_rd32(sc, IWL_CSR_HW_RF_ID);
     iwl_pick_firmware(sc, d.device);
 
@@ -2064,10 +2064,10 @@ int iwl_ax201_init(void)
         pages_free(sc, sc_pages);
         return 0;
     }
-    if (pci_find_cap(&d, 0x11) && pci_enable_msix(&d, 0, vec)) {
+    if (pci_find_cap(&d, PCI_CAP_ID_MSIX) && pci_enable_msix(&d, 0, vec)) {
         sc->msix = 1;
         sc->irq_vec = vec;
-    } else if (pci_find_cap(&d, 0x05) && pci_enable_msi(&d, vec)) {
+    } else if (pci_find_cap(&d, PCI_CAP_ID_MSI) && pci_enable_msi(&d, vec)) {
         sc->msix = 0;
         sc->irq_vec = vec;
     } else {

@@ -64,7 +64,7 @@ static u64 si_create(const char *path)
     vt[7] = builtin_fn(-1, "_PetraSiCompare");  /* Compare */
     *obj = (u64)vt;
     *(u64 *)(mem + SI_OFF_MAGIC) = SI_MAGIC;
-    kstrlcpy((char *)(mem + SI_OFF_PATH), path ? path : "", 260);
+    kstrlcpy((char *)(mem + SI_OFF_PATH), path ? path : "", MAX_PATH);
     return mem;
 }
 
@@ -103,14 +103,14 @@ u64 si_qi(u64 *a)
         memcmp(g, k_iid_shellitem, 16) == 0 ||
         memcmp(g, k_iid_shellitemarray, 16) == 0) {
         *(u64 *)a[2] = a[0];
-        return 0;                               /* S_OK */
+        return S_OK;
     }
     return E_NOINTERFACE;
 }
 
 u64 si_parent(u64 *a)
 {
-    char path[260];
+    char path[MAX_PATH];
     if (!a[1] || !uok(a[1], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[1] = 0;
     if (!si_read_path(a[0], path, sizeof path)) return E_FAIL;
@@ -127,12 +127,12 @@ u64 si_parent(u64 *a)
 
 u64 si_get_display_name(u64 *a)          /* (this, sigdnName, ppszName) */
 {
-    char path[260];
+    char path[MAX_PATH];
     if (!a[2] || !uok(a[2], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[2] = 0;
     if (!si_read_path(a[0], path, sizeof path)) return E_FAIL;
     const char *src = path;
-    if ((u32)a[1] == 0u) {                      /* SIGDN_NORMALDISPLAY */
+    if ((u32)a[1] == SIGDN_NORMALDISPLAY) {
         const char *leaf = path;
         for (const char *p = path; *p; p++)
             if ((*p == '\\' || *p == '/') && p[1]) leaf = p + 1;
@@ -148,26 +148,26 @@ u64 si_get_display_name(u64 *a)          /* (this, sigdnName, ppszName) */
 
 u64 si_get_attrs(u64 *a)                 /* (this, sfgaoMask, psfgaoAttribs) */
 {
-    char path[260];
+    char path[MAX_PATH];
     if (!a[2] || !uok(a[2], 4, 1)) return E_INVALIDARG;
     if (!si_read_path(a[0], path, sizeof path)) return E_FAIL;
-    u32 attr = 0x40000000u;                     /* SFGAO_FILESYSTEM */
+    u32 attr = SFGAO_FILESYSTEM;
     FsStat st;
     if (vfs_stat(path, &st) == FS_OK && (st.attr & FS_ATTR_DIR))
-        attr |= 0x20000000u;                    /* SFGAO_FOLDER */
+        attr |= SFGAO_FOLDER;
     u32 masked = attr & (u32)a[1];
     *(u32 *)a[2] = masked;
-    return masked == (u32)a[1] ? 0 : 1;         /* S_OK : S_FALSE */
+    return masked == (u32)a[1] ? S_OK : S_FALSE;
 }
 
 u64 si_compare(u64 *a)                   /* (this, psi, hint, piOrder) */
 {
-    char p1[260], p2[260];
+    char p1[MAX_PATH], p2[MAX_PATH];
     if (!a[3] || !uok(a[3], 4, 1)) return E_INVALIDARG;
     if (!si_read_path(a[0], p1, sizeof p1) || !si_read_path(a[1], p2, sizeof p2)) return E_FAIL;
     int c = kstricmp(p1, p2);
     *(i32 *)a[3] = c < 0 ? -1 : c > 0 ? 1 : 0;
-    return c == 0 ? 0 : 1;
+    return c == 0 ? S_OK : S_FALSE;
 }
 
 u64 SHCreateItemFromParsingName(u64 *a)  /* (pszPath, pbc, riid, ppv) */
@@ -175,7 +175,7 @@ u64 SHCreateItemFromParsingName(u64 *a)  /* (pszPath, pbc, riid, ppv) */
     if (!a[0] || !a[3] || !uok(a[3], 8, 1)) return E_INVALIDARG;
     *(u64 *)a[3] = 0;
     if (!riid_is_si(a[2])) return E_NOINTERFACE;
-    char path[260];
+    char path[MAX_PATH];
     if (ucopy(a[0], 1, path, sizeof path) < 0 || !path[0]) return E_INVALIDARG;
     u64 item = si_create(path);
     if (!item) return E_OUTOFMEMORY;
@@ -200,7 +200,7 @@ static u64 sia_create(const char *path)
     vt[8] = builtin_fn(-1, "_PetraSiaItemAt");
     vt[9] = builtin_fn(-1, "_PetraShNotImpl");
     *obj = (u64)vt;
-    kstrlcpy((char *)(mem + SIA_OFF_PATH), path ? path : "", 260);
+    kstrlcpy((char *)(mem + SIA_OFF_PATH), path ? path : "", MAX_PATH);
     return mem;
 }
 
@@ -279,7 +279,7 @@ u64 fd_show(u64 *a)                      /* (this, hwndOwner) */
     if (!ok) return HRESULT_CANCELLED;
     kstrlcpy(st->result, out, sizeof st->result);
     st->has_result = 1;
-    return 0;                                   /* S_OK */
+    return S_OK;
 }
 
 u64 fd_set_type_idx(u64 *a)
@@ -324,7 +324,7 @@ u64 fd_set_folder(u64 *a)
 {
     FdState *st = fd_state(a[0]);
     if (!st) return E_INVALIDARG;
-    char path[260];
+    char path[MAX_PATH];
     if (si_read_path(a[1], path, sizeof path))
         kstrlcpy(st->dir, path, sizeof st->dir);
     return 0;
@@ -408,7 +408,7 @@ u64 fd_set_save_as(u64 *a)
 {
     FdState *st = fd_state(a[0]);
     if (!st) return E_INVALIDARG;
-    char path[260];
+    char path[MAX_PATH];
     if (si_read_path(a[1], path, sizeof path)) {
         const char *leaf = path;
         for (const char *p = path; *p; p++)
@@ -495,11 +495,11 @@ int win32_co_create_filedlg(const u8 clsid[16], u64 ppv, u64 *out_hr)
 
 static u64 common_file_dlg(u64 ofn_va, int wide, int save)
 {
-    if (!ofn_va || !uok(ofn_va, 136, 1)) return 0;
+    if (!ofn_va || !uok(ofn_va, OPENFILENAME_SIZE_VERSION_400W, 1)) return 0;
     u8 ofn[152];
     memset(ofn, 0, sizeof ofn);
     u32 sz = *(const u32 *)ofn_va;
-    if (sz < 136) return 0;
+    if (sz < OPENFILENAME_SIZE_VERSION_400W) return 0;
     usize cp = sz < sizeof ofn ? sz : sizeof ofn;
     if (!uok(ofn_va, cp, 1)) return 0;
     memcpy(ofn, (const void *)ofn_va, cp);

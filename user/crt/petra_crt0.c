@@ -13,6 +13,7 @@ typedef LONG NTSTATUS;
 #include <ntstatus.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <limits.h>
 #include <intrin.h>
 #include <xmmintrin.h>
 
@@ -199,13 +200,15 @@ const IMAGE_TLS_DIRECTORY64 _tls_used = {
 };
 #endif
 
+#define UCRT_EPOCH_DIFF_100NS 116444736000000000ULL
+
 /* --------------------------------------------------- Thread-safe function-local statics (MSVC ABI) */
 
-__declspec(thread) int _Init_thread_epoch = (-2147483647 - 1);
+__declspec(thread) int _Init_thread_epoch = INT_MIN;
 
 static SRWLOCK            g_tss_lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_tss_cv   = CONDITION_VARIABLE_INIT;
-static int                g_tss_global_epoch = (-2147483647 - 1);
+static int                g_tss_global_epoch = INT_MIN;
 
 void __cdecl _Init_thread_header(int *pOnce)
 {
@@ -386,7 +389,7 @@ long long __cdecl _Xtime_get_ticks(void)
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     uint64_t ticks = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
-    const uint64_t EPOCH_DIFF = 116444736000000000ULL;
+    const uint64_t EPOCH_DIFF = UCRT_EPOCH_DIFF_100NS;
     return ticks >= EPOCH_DIFF ? (long long)(ticks - EPOCH_DIFF) : 0LL;
 }
 
@@ -396,7 +399,7 @@ long __cdecl _Xtime_diff_to_millis2(const petra_xtime_t *xt1, const petra_xtime_
     int64_t dn = (int64_t)xt1->nsec - (int64_t)xt2->nsec;
     int64_t ms = ds * 1000LL + (dn + 999999LL) / 1000000LL;
     if (ms < 0) return 0;
-    if (ms > 0x7FFFFFFFLL) return 0x7FFFFFFFL;
+    if (ms > LONG_MAX) return LONG_MAX;
     return (long)ms;
 }
 

@@ -12,6 +12,66 @@
 
 #define DIDEVCAPS_DX3_SIZE     24u
 #define DIDEVCAPS_SIZE         44u
+#define DIMOUSESTATE_SIZE      16u
+#define DIMOUSESTATE2_SIZE     20u
+
+/* DirectInput DIK_* scan codes not in win_const.h. */
+#define DIK_2                  0x03
+#define DIK_3                  0x04
+#define DIK_4                  0x05
+#define DIK_5                  0x06
+#define DIK_6                  0x07
+#define DIK_7                  0x08
+#define DIK_8                  0x09
+#define DIK_9                  0x0A
+#define DIK_0                  0x0B
+#define DIK_Q                  0x10
+#define DIK_W                  0x11
+#define DIK_E                  0x12
+#define DIK_R                  0x13
+#define DIK_T                  0x14
+#define DIK_Y                  0x15
+#define DIK_U                  0x16
+#define DIK_I                  0x17
+#define DIK_O                  0x18
+#define DIK_P                  0x19
+#define DIK_A                  0x1E
+#define DIK_S                  0x1F
+#define DIK_D                  0x20
+#define DIK_F                  0x21
+#define DIK_G                  0x22
+#define DIK_H                  0x23
+#define DIK_J                  0x24
+#define DIK_K                  0x25
+#define DIK_L                  0x26
+#define DIK_Z                  0x2C
+#define DIK_X                  0x2D
+#define DIK_C                  0x2E
+#define DIK_V                  0x2F
+#define DIK_B                  0x30
+#define DIK_N                  0x31
+#define DIK_M                  0x32
+#define DIK_F2                 0x3C
+#define DIK_F3                 0x3D
+#define DIK_F4                 0x3E
+#define DIK_F5                 0x3F
+#define DIK_F6                 0x40
+#define DIK_F7                 0x41
+#define DIK_F8                 0x42
+#define DIK_F9                 0x43
+#define DIK_F10                0x44
+#define DIK_NUMPAD8            0x48
+#define DIK_NUMPAD9            0x49
+#define DIK_SUBTRACT           0x4A
+#define DIK_NUMPAD4            0x4B
+#define DIK_NUMPAD5            0x4C
+#define DIK_NUMPAD6            0x4D
+#define DIK_ADD                0x4E
+#define DIK_NUMPAD1            0x4F
+#define DIK_NUMPAD2            0x50
+#define DIK_NUMPAD3            0x51
+#define DIK_NUMPAD0            0x52
+#define DIK_DECIMAL            0x53
 
 #define DI_KIND_ROOT   1u
 #define DI_KIND_KBD    2u
@@ -75,27 +135,27 @@ static u32       s_di_gen = 1;
 /* DirectInput DIK_* scancode (0..255) -> Win32 VK_* virtual key code */
 static const u8 k_dik_to_vk[256] = {
     [DIK_ESCAPE] = VK_ESCAPE,
-    [0x02] = '1',  [0x03] = '2',  [0x04] = '3',  [0x05] = '4',  [0x06] = '5',
-    [0x07] = '6',  [0x08] = '7',  [0x09] = '8',  [0x0A] = '9',  [0x0B] = '0',
+    [DIK_1] = '1', [DIK_2] = '2', [DIK_3] = '3', [DIK_4] = '4', [DIK_5] = '5',
+    [DIK_6] = '6', [DIK_7] = '7', [DIK_8] = '8', [DIK_9] = '9', [DIK_0] = '0',
     [DIK_MINUS] = VK_OEM_MINUS,
     [DIK_EQUALS] = VK_OEM_PLUS,
     [DIK_BACK] = VK_BACK,
     [DIK_TAB] = VK_TAB,
-    [0x10] = 'Q',  [0x11] = 'W',  [0x12] = 'E',  [0x13] = 'R',  [0x14] = 'T',
-    [0x15] = 'Y',  [0x16] = 'U',  [0x17] = 'I',  [0x18] = 'O',  [0x19] = 'P',
+    [DIK_Q] = 'Q', [DIK_W] = 'W', [DIK_E] = 'E', [DIK_R] = 'R', [DIK_T] = 'T',
+    [DIK_Y] = 'Y', [DIK_U] = 'U', [DIK_I] = 'I', [DIK_O] = 'O', [DIK_P] = 'P',
     [DIK_LBRACKET] = VK_OEM_4,
     [DIK_RBRACKET] = VK_OEM_6,
     [DIK_RETURN] = VK_RETURN,
     [DIK_LCONTROL] = VK_CONTROL,
-    [0x1E] = 'A',  [0x1F] = 'S',  [0x20] = 'D',  [0x21] = 'F',  [0x22] = 'G',
-    [0x23] = 'H',  [0x24] = 'J',  [0x25] = 'K',  [0x26] = 'L',
+    [DIK_A] = 'A', [DIK_S] = 'S', [DIK_D] = 'D', [DIK_F] = 'F', [DIK_G] = 'G',
+    [DIK_H] = 'H', [DIK_J] = 'J', [DIK_K] = 'K', [DIK_L] = 'L',
     [DIK_SEMICOLON] = VK_OEM_1,
     [DIK_APOSTROPHE] = VK_OEM_7,
     [DIK_GRAVE] = VK_OEM_3,
     [DIK_LSHIFT] = VK_SHIFT,
     [DIK_BACKSLASH] = VK_OEM_5,
-    [0x2C] = 'Z',  [0x2D] = 'X',  [0x2E] = 'C',  [0x2F] = 'V',  [0x30] = 'B',
-    [0x31] = 'N',  [0x32] = 'M',
+    [DIK_Z] = 'Z', [DIK_X] = 'X', [DIK_C] = 'C', [DIK_V] = 'V', [DIK_B] = 'B',
+    [DIK_N] = 'N', [DIK_M] = 'M',
     [DIK_COMMA] = VK_OEM_COMMA,
     [DIK_PERIOD] = VK_OEM_PERIOD,
     [DIK_SLASH] = VK_OEM_2,
@@ -104,13 +164,13 @@ static const u8 k_dik_to_vk[256] = {
     [DIK_LMENU] = VK_MENU,
     [DIK_SPACE] = VK_SPACE,
     [DIK_CAPITAL] = VK_CAPITAL,
-    [0x3B] = 0x70, [0x3C] = 0x71, [0x3D] = 0x72, [0x3E] = 0x73, [0x3F] = 0x74,
-    [0x40] = 0x75, [0x41] = 0x76, [0x42] = 0x77, [0x43] = 0x78, [0x44] = 0x79,
+    [DIK_F1] = VK_F1, [DIK_F2] = VK_F2, [DIK_F3] = VK_F3, [DIK_F4] = VK_F4, [DIK_F5] = VK_F5,
+    [DIK_F6] = VK_F6, [DIK_F7] = VK_F7, [DIK_F8] = VK_F8, [DIK_F9] = VK_F9, [DIK_F10] = VK_F10,
     [DIK_NUMLOCK] = VK_NUMLOCK,
     [DIK_SCROLL] = VK_SCROLL,
-    [0x47] = 0x67, [0x48] = 0x68, [0x49] = 0x69, [0x4A] = 0x6D,
-    [0x4B] = 0x64, [0x4C] = 0x65, [0x4D] = 0x66, [0x4E] = 0x6B,
-    [0x4F] = 0x61, [0x50] = 0x62, [0x51] = 0x63, [0x52] = 0x60, [0x53] = 0x6E,
+    [DIK_NUMPAD7] = VK_NUMPAD7, [DIK_NUMPAD8] = VK_NUMPAD8, [DIK_NUMPAD9] = VK_NUMPAD9, [DIK_SUBTRACT] = VK_SUBTRACT,
+    [DIK_NUMPAD4] = VK_NUMPAD4, [DIK_NUMPAD5] = VK_NUMPAD5, [DIK_NUMPAD6] = VK_NUMPAD6, [DIK_ADD] = VK_ADD,
+    [DIK_NUMPAD1] = VK_NUMPAD1, [DIK_NUMPAD2] = VK_NUMPAD2, [DIK_NUMPAD3] = VK_NUMPAD3, [DIK_NUMPAD0] = VK_NUMPAD0, [DIK_DECIMAL] = VK_DECIMAL,
     [DIK_F11] = VK_F11,
     [DIK_F12] = VK_F12,
     [DIK_NUMPADENTER] = VK_RETURN,
@@ -331,8 +391,10 @@ u64 di_get_caps(u64 *a) /* (this, lpDIDevCaps) */
     if (!uok(a[1], sz, 1)) return DIERR_INVALIDPARAM;
     memset((void *)a[1], 0, sz);
     *(u32 *)(a[1] + 0) = sz;
-    *(u32 *)(a[1] + 4) = 0x00000001u; /* DIDC_ATTACHED */
-    *(u32 *)(a[1] + 8) = (ko->kind == DI_KIND_MOUSE) ? 0x00000212u : 0x00000413u;
+    *(u32 *)(a[1] + 4) = DIDC_ATTACHED;
+    *(u32 *)(a[1] + 8) = (ko->kind == DI_KIND_MOUSE)
+        ? (DI8DEVTYPE_MOUSE | (DI8DEVTYPEMOUSE_TRADITIONAL << 8))
+        : (DI8DEVTYPE_KEYBOARD | (DI8DEVTYPEKEYBOARD_PCENH << 8));
     return DI_OK;
 }
 
@@ -362,7 +424,7 @@ u64 di_get_device_state(u64 *a) /* (this, cbData, lpvData) */
         return DI_OK;
     }
 
-    if (ko->kind == DI_KIND_MOUSE && cb >= 16u) {
+    if (ko->kind == DI_KIND_MOUSE && cb >= DIMOUSESTATE_SIZE) {
         i64 rx = 0, ry = 0, rz = 0;
         wm_raw_mouse_totals(&rx, &ry, &rz);
         i32 dx = 0, dy = 0, dz = 0;
@@ -384,7 +446,7 @@ u64 di_get_device_state(u64 *a) /* (this, cbData, lpvData) */
         btn[1] = (ks[VK_RBUTTON] & 0x80u) ? 0x80u : 0u;
         btn[2] = (ks[VK_MBUTTON] & 0x80u) ? 0x80u : 0u;
         btn[3] = (ks[VK_XBUTTON1] & 0x80u) ? 0x80u : 0u;
-        if (cb >= 20u)                            /* DIMOUSESTATE2: eight buttons */
+        if (cb >= DIMOUSESTATE2_SIZE)             /* DIMOUSESTATE2: eight buttons */
             btn[4] = (ks[VK_XBUTTON2] & 0x80u) ? 0x80u : 0u;
         return DI_OK;
     }

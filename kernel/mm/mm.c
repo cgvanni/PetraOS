@@ -1,22 +1,19 @@
 /* mm.c -- physical page allocator and address spaces. */
 #include "kernel.h"
+#include "efi.h"
 
 #define ADDR_MASK 0x000FFFFFFFFFF000ull     /* physical address bits of an entry */
 #define ADDR_2M   0x000FFFFFFFE00000ull     /* physical address bits of a 2 MB page entry */
-#define PAGE_2M   0x200000ull
 #define PAGES_2M  512ull                    /* 4 KB pages in a 2 MB page (PTEs in a page table) */
 #define PAGE_1G   0x40000000ull
 #define PAGE_512G 0x8000000000ull
 #define MEM_LO    0x100000ull               /* RAM below 1 MB is never used */
-#define LOW_END   0x100000000ull            /* end of the identity map: kernel memory is below */
 #define LOW_PAGES (LOW_END / PAGE_SIZE)
 #define MMIO_VIRT 0xFFFFFE8000000000ull     /* PML4[509]: device registers (mmio_map) */
 #define USER_TBL  (PTE_P | PTE_W | PTE_U)   /* flags of intermediate user tables */
 #define MSR_EFER  0xC0000080
 #define MSR_PAT   0x277
-#define EFER_NXE  (1ull << 11)
 #define CR0_WP    (1ull << 16)
-#define CR4_PGE   (1ull << 7)
 #define CR4_SMAP  (1ull << 21)
 /* Committed user memory that has no page yet: an entry without PTE_P (the
    CPU ignores its other bits) that holds the page's protection (NP_KEEP)
@@ -505,7 +502,7 @@ void mm_init(void)
        can hold it (1 bit per page: 32 KB per GB of RAM). */
     for (u64 off = 0; off + sizeof(EfiMemDesc) <= g_boot.mmap_size; off += g_boot.mmap_desc_size) {
         const EfiMemDesc *d = (const EfiMemDesc *)(g_boot.mmap + off);
-        if (d->type == 7 && d->phys_start + d->num_pages * PAGE_SIZE > top)
+        if (d->type == EfiConventionalMemory && d->phys_start + d->num_pages * PAGE_SIZE > top)
             top = d->phys_start + d->num_pages * PAGE_SIZE;
     }
     g_npages = (top / PAGE_SIZE + 63) & ~63ull;
@@ -513,7 +510,7 @@ void mm_init(void)
     for (u64 off = 0; !at && off + sizeof(EfiMemDesc) <= g_boot.mmap_size; off += g_boot.mmap_desc_size) {
         const EfiMemDesc *d = (const EfiMemDesc *)(g_boot.mmap + off);
         u64 lo = d->phys_start < MEM_LO ? MEM_LO : d->phys_start, hi = d->phys_start + d->num_pages * PAGE_SIZE;
-        if (d->type == 7 && hi <= LOW_END && lo < hi && hi - lo >= need * PAGE_SIZE)
+        if (d->type == EfiConventionalMemory && hi <= LOW_END && lo < hi && hi - lo >= need * PAGE_SIZE)
             at = lo;
     }
     if (!at)
@@ -524,7 +521,7 @@ void mm_init(void)
     /* Free = EfiConventionalMemory from 1 MB up, minus the bitmap itself. */
     for (u64 off = 0; off + sizeof(EfiMemDesc) <= g_boot.mmap_size; off += g_boot.mmap_desc_size) {
         const EfiMemDesc *d = (const EfiMemDesc *)(g_boot.mmap + off);
-        if (d->type != 7)
+        if (d->type != EfiConventionalMemory)
             continue;
         u64 lo = (d->phys_start + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
         u64 hi = d->phys_start + d->num_pages * PAGE_SIZE;
@@ -633,9 +630,9 @@ void mm_init(void)
             pf[PF_SSSE3_INSTRUCTIONS_AVAILABLE]   = (u8)(((u32)r1[2] >> 9)  & 1u);
             pf[PF_SSE4_1_INSTRUCTIONS_AVAILABLE]  = (u8)(((u32)r1[2] >> 19) & 1u);
             pf[PF_SSE4_2_INSTRUCTIONS_AVAILABLE]  = (u8)(((u32)r1[2] >> 20) & 1u);
-            pf[PF_AVX_INSTRUCTIONS_AVAILABLE]     = ((xcr0 & 6ull) == 6ull) ? 1u : 0u;
-            pf[PF_AVX2_INSTRUCTIONS_AVAILABLE]    = (r0[0] >= 7 && (xcr0 & 6ull) == 6ull && (((u32)r7[1] >> 5) & 1u)) ? 1u : 0u;
-            pf[PF_AVX512F_INSTRUCTIONS_AVAILABLE] = (r0[0] >= 7 && (xcr0 & 0xE6ull) == 0xE6ull && (((u32)r7[1] >> 16) & 1u)) ? 1u : 0u;
+            pf[PF_AVX_INSTRUCTIONS_AVAILABLE]     = ((xcr0 & (XCR0_SSE | XCR0_AVX)) == (XCR0_SSE | XCR0_AVX)) ? 1u : 0u;
+            pf[PF_AVX2_INSTRUCTIONS_AVAILABLE]    = (r0[0] >= 7 && (xcr0 & (XCR0_SSE | XCR0_AVX)) == (XCR0_SSE | XCR0_AVX) && (((u32)r7[1] >> 5) & 1u)) ? 1u : 0u;
+            pf[PF_AVX512F_INSTRUCTIONS_AVAILABLE] = (r0[0] >= 7 && (xcr0 & (XCR0_SSE | XCR0_AVX | XCR0_AVX512)) == (XCR0_SSE | XCR0_AVX | XCR0_AVX512) && (((u32)r7[1] >> 16) & 1u)) ? 1u : 0u;
         }
         *(i64 *)(g_kuser_shared + 0x300) = 1000000ll;   /* QpcFrequency (1 MHz, matches QPF) */
         *(u32 *)(g_kuser_shared + 0x3C0) = 1u;          /* ActiveProcessorCount (updated on tick) */
@@ -698,7 +695,7 @@ static int table_empty(const u64 *t)
 
 static void *mmio_map_flags(u64 phys, u64 size, u64 cache_bits)
 {
-    const u64 mmio_end = MMIO_VIRT + (512ull << 30);    /* PML4[509]: 512 GB */
+    const u64 mmio_end = MMIO_VIRT + PAGE_512G;    /* PML4[509]: 512 GB */
     if (!size)
         return NULL;
     u64 p = phys & ~(PAGE_SIZE - 1);
@@ -761,7 +758,7 @@ void *mmio_map_wc(u64 phys, u64 size)
 
 void mmio_unmap(void *addr, u64 size)
 {
-    const u64 mmio_end = MMIO_VIRT + (512ull << 30);
+    const u64 mmio_end = MMIO_VIRT + PAGE_512G;
     if (!addr || !size)
         return;
     u64 a = (u64)addr;

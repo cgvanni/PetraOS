@@ -100,7 +100,7 @@ u64 Sleep(u64 *a)
 {
     u32 ms = (u32)a[0];
     if (!ms) { sched_yield(); return 0; }
-    if (ms == 0xFFFFFFFFu) {
+    if (ms == INFINITE) {
         for (;;) sched_block((void *)&g_ticks, ~0ull >> 1);
     }
     /* Anchor to time_us() rather than g_ticks so a delayed tick on CPU 0 can
@@ -174,7 +174,7 @@ u64 SetProcessDEPPolicy(u64 *a)
 
 u64 GetProcessDEPPolicy(u64 *a)
 {
-    u32 flags = 1, perm = 1;
+    u32 flags = PROCESS_DEP_ENABLE, perm = 1;
     if (a[1] && !uput(a[1], &flags, 4)) return fail(ERROR_NOACCESS);
     if (a[2] && !uput(a[2], &perm, 4))  return fail(ERROR_NOACCESS);
     return 1;
