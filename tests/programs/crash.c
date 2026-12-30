@@ -31,7 +31,11 @@ void entry(void)
     const char *cl = GetCommandLineA();
     char arg[16];
     next_arg(&cl, arg, sizeof arg);
-    if (next_arg(&cl, arg, sizeof arg) && lstrcmpA(arg, "fastfail") == 0) call_fail_fast();
+
+    if (next_arg(&cl, arg, sizeof arg) && lstrcmpA(arg, "fastfail") == 0) {
+        call_fail_fast();
+    }
+
     out("crash: writing through a NULL pointer...\r\n");
     SetUnhandledExceptionFilter(quiet);
     *p = 0x1234;

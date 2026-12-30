@@ -12,11 +12,15 @@ void *operator new(size_t n) { return malloc(n ? n : 1); }
 void operator delete(void *p) noexcept { free(p); }
 void operator delete(void *p, size_t) noexcept { free(p); }
 type_info::~type_info() noexcept {}
-struct __type_info_node { void *_MemPtr; struct __type_info_node *_Next; };
-__type_info_node __type_info_root_node = { nullptr, nullptr };
-namespace std {
+struct __type_info_node {
+    void *_MemPtr;
+    struct __type_info_node *_Next;
+};
+__type_info_node __type_info_root_node = {nullptr, nullptr};
+namespace std
+{
 int uncaught_exceptions() noexcept { return __uncaught_exceptions(); }
-}
+} // namespace std
 
 static int g_fail = 0;
 
@@ -101,7 +105,8 @@ static void test_rtti(void)
     check(ca == pa && ca->a == 11, "dynamic_cast cross-cast BaseB* -> BaseA*");
 
     /* dynamic_cast<void*> returns complete object */
-    check(dynamic_cast<void *>(pb) == static_cast<void *>(&dab), "dynamic_cast<void*> from secondary base");
+    check(dynamic_cast<void *>(pb) == static_cast<void *>(&dab),
+          "dynamic_cast<void*> from secondary base");
 
     /* Wrong pointer cast MUST return NULL (never raw non-null input) */
     BaseA plain_a;
@@ -136,9 +141,11 @@ static void test_rtti(void)
     check(ti_a == typeid(DerivedAB), "typeid(*pa) == typeid(DerivedAB)");
     check(ti_a != ti_plain, "typeid(DerivedAB) != typeid(BaseA)");
     check(ti_a.hash_code() == ti_b.hash_code(), "type_info::hash_code equal for same type");
-    check(ti_a.name() != nullptr && strstr(ti_a.name(), "DerivedAB") != nullptr, "type_info::name contains DerivedAB");
+    check(ti_a.name() != nullptr && strstr(ti_a.name(), "DerivedAB") != nullptr,
+          "type_info::name contains DerivedAB");
 
-    /* Failed reference dynamic_cast throws std::bad_cast (catchable as bad_cast and std::exception) */
+    /* Failed reference dynamic_cast throws std::bad_cast (catchable as bad_cast and std::exception)
+     */
     int caught_bc = 0;
     try {
         BaseA &ra = plain_a;
@@ -175,16 +182,19 @@ static void test_rtti(void)
 /* ----------------------------------------------------- Exception handling */
 
 static char g_unwind_log[64];
-static int  g_unwind_pos = 0;
-static int  g_exc_live = 0;
-static int  g_exc_dtors = 0;
+static int g_unwind_pos = 0;
+static int g_exc_live = 0;
+static int g_exc_dtors = 0;
 
 struct ScopeGuard {
     char tag;
     explicit ScopeGuard(char t) : tag(t) {}
-    ~ScopeGuard() {
-        if (g_unwind_pos < (int)sizeof(g_unwind_log) - 1)
+    ~ScopeGuard()
+    {
+        if (g_unwind_pos < (int)sizeof(g_unwind_log) - 1) {
             g_unwind_log[g_unwind_pos++] = tag;
+        }
+
         g_unwind_log[g_unwind_pos] = 0;
     }
 };
@@ -193,7 +203,11 @@ struct MyErrBase {
     int code;
     explicit MyErrBase(int c) : code(c) { g_exc_live++; }
     MyErrBase(const MyErrBase &o) : code(o.code) { g_exc_live++; }
-    virtual ~MyErrBase() { g_exc_live--; g_exc_dtors++; }
+    virtual ~MyErrBase()
+    {
+        g_exc_live--;
+        g_exc_dtors++;
+    }
     virtual int kind() const { return 1; }
 };
 
@@ -208,8 +222,14 @@ static void __declspec(noinline) throw_inner(int mode)
 {
     ScopeGuard g1('1');
     ScopeGuard g2('2');
-    if (mode == 1) throw MyErrDerived(42, 99);
-    if (mode == 2) throw 12345;
+
+    if (mode == 1) {
+        throw MyErrDerived(42, 99);
+    }
+
+    if (mode == 2) {
+        throw 12345;
+    }
 }
 
 static void __declspec(noinline) throw_middle(int mode)
@@ -236,7 +256,8 @@ static void test_exceptions(void)
         got_extra = d ? d->extra : -1;
     }
     check(strcmp(g_unwind_log, "2134") == 0, "multi-frame RAII unwind order 2134");
-    check(got_code == 42 && got_kind == 2 && got_extra == 99, "caught derived as base ref + dynamic_cast");
+    check(got_code == 42 && got_kind == 2 && got_extra == 99,
+          "caught derived as base ref + dynamic_cast");
     check(g_exc_live == 0 && g_exc_dtors >= 1, "thrown exception object destroyed exactly once");
 
     /* Rethrow (throw;) preserves exact object and destroys it once */
@@ -276,7 +297,7 @@ static void test_exceptions(void)
         ~UncaughtProbe() { *out = std::uncaught_exceptions(); }
     };
     try {
-        UncaughtProbe up{ &saw_uncaught };
+        UncaughtProbe up{&saw_uncaught};
         throw 77;
     } catch (int v) {
         check(v == 77, "caught int 77");
@@ -292,10 +313,12 @@ int main(void)
     check(sizeof(void *) == 4, "32-bit x86 binary");
     test_rtti();
     test_exceptions();
+
     if (g_fail == 0) {
         printf("WOW64CPP PASS\n");
         return 0;
     }
+
     printf("WOW64CPP FAIL (%d failures)\n", g_fail);
     return 1;
 }

@@ -3,11 +3,11 @@
 #include <windows.h>
 
 extern void petra_crt_startup_init(int app_type);
-extern int  *__cdecl __p___argc(void);
+extern int *__cdecl __p___argc(void);
 extern char ***__cdecl __p___argv(void);
 extern char ***__cdecl __p__environ(void);
 extern void __cdecl exit(int code);
-extern int  __cdecl main(int argc, char **argv, char **envp);
+extern int __cdecl main(int argc, char **argv, char **envp);
 
 void __cdecl petra_mainCRTStartup(void)
 {

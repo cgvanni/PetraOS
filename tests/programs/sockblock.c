@@ -49,22 +49,46 @@ int main(void)
     struct sockaddr_in a;
     int len = sizeof a;
     fd_set r;
-    if (WSAStartup(MAKEWORD(2, 2), &w)) die("WSAStartup");
+
+    if (WSAStartup(MAKEWORD(2, 2), &w)) {
+        die("WSAStartup");
+    }
+
     memset(&a, 0, sizeof a);
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+
     g_l2 = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (l == INVALID_SOCKET || g_l2 == INVALID_SOCKET) die("socket");
-    if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 4) || getsockname(l, (struct sockaddr *)&a, &len)) die("listen");
+    if (l == INVALID_SOCKET || g_l2 == INVALID_SOCKET) {
+        die("socket");
+    }
+
+    if (bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 4) ||
+        getsockname(l, (struct sockaddr *)&a, &len)) {
+        die("listen");
+    }
+
     g_c = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (connect(g_c, (struct sockaddr *)&a, sizeof a)) die("connect");
-    if ((s = accept(l, NULL, NULL)) == INVALID_SOCKET) die("accept");
+    if (connect(g_c, (struct sockaddr *)&a, sizeof a)) {
+        die("connect");
+    }
+
+    if ((s = accept(l, NULL, NULL)) == INVALID_SOCKET) {
+        die("accept");
+    }
+
     a.sin_port = 0;
-    if (bind(g_l2, (struct sockaddr *)&a, sizeof a) || listen(g_l2, 4)) die("listen 2");
+
+    if (bind(g_l2, (struct sockaddr *)&a, sizeof a) || listen(g_l2, 4)) {
+        die("listen 2");
+    }
+
     CloseHandle(CreateThread(NULL, 0, in_recv, NULL, 0, NULL));
     CloseHandle(CreateThread(NULL, 0, in_accept, NULL, 0, NULL));
-    while (g_started < 2) Sleep(10);
+    while (g_started < 2) {
+        Sleep(10);
+    }
     Sleep(200);
     printf("sockblock: 3 threads blocked in recv, accept and select\n");
     fflush(stdout);

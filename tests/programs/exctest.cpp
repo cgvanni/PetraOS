@@ -39,8 +39,14 @@ struct MyError : std::runtime_error {
 __declspec(noinline) static void cpp_level3(int mode)
 {
     Guard g('3');
-    if (mode == 1) throw MyError("boom", 77);
-    if (mode == 2) throw 12345;
+
+    if (mode == 1) {
+        throw MyError("boom", 77);
+    }
+
+    if (mode == 2) {
+        throw 12345;
+    }
 }
 
 __declspec(noinline) static void cpp_level2(int mode)
@@ -49,7 +55,10 @@ __declspec(noinline) static void cpp_level2(int mode)
     try {
         cpp_level3(mode);
     } catch (int v) {
-        if (v != 12345) die("rethrow int mismatch");
+        if (v != 12345) {
+            die("rethrow int mismatch");
+        }
+
         g_dtor_log.push_back('R');
         throw; /* rethrow */
     }
@@ -76,14 +85,28 @@ static void test_cpp_exceptions()
         die("expected MyError throw");
     } catch (const std::runtime_error &e) {
         caught = 1;
-        if (strcmp(e.what(), "boom") != 0) die("runtime_error what()");
+
+        if (strcmp(e.what(), "boom") != 0) {
+            die("runtime_error what()");
+        }
+
         const MyError *me = dynamic_cast<const MyError *>(&e);
-        if (!me || me->code != 77) die("dynamic_cast MyError");
+        if (!me || me->code != 77) {
+            die("dynamic_cast MyError");
+        }
     }
-    if (!caught) die("did not catch MyError");
-    if (g_dtor_log != "3210") die("RAII dtor order mismatch");
-    if (local_i != 0x1122334455667788LL || local_d < 124.4 || local_d > 124.5)
+
+    if (!caught) {
+        die("did not catch MyError");
+    }
+
+    if (g_dtor_log != "3210") {
+        die("RAII dtor order mismatch");
+    }
+
+    if (local_i != 0x1122334455667788LL || local_d < 124.4 || local_d > 124.5) {
         die("local regs/xmm clobbered across C++ catch");
+    }
 
     /* Rethrow */
     g_dtor_log.clear();
@@ -94,7 +117,10 @@ static void test_cpp_exceptions()
     } catch (int v) {
         caught = (v == 12345);
     }
-    if (!caught || g_dtor_log != "3R21") die("rethrow unwind mismatch");
+
+    if (!caught || g_dtor_log != "3R21") {
+        die("rethrow unwind mismatch");
+    }
 
     /* Nested throw inside catch */
     caught = 0;
@@ -107,7 +133,10 @@ static void test_cpp_exceptions()
     } catch (const std::logic_error &e) {
         caught = (strcmp(e.what(), "outer") == 0);
     }
-    if (!caught) die("nested throw inside catch");
+
+    if (!caught) {
+        die("nested throw inside catch");
+    }
 
     printf("exctest: C++ exceptions/RAII/rethrow ok\n");
 }
@@ -130,10 +159,14 @@ __declspec(noinline) static void seh_raise_inner(void)
 
 static DWORD seh_filter(EXCEPTION_POINTERS *ep, DWORD expect_code)
 {
-    if (ep->ExceptionRecord->ExceptionCode != expect_code)
+    if (ep->ExceptionRecord->ExceptionCode != expect_code) {
         return EXCEPTION_CONTINUE_SEARCH;
-    if (ep->ExceptionRecord->NumberParameters >= 1)
+    }
+
+    if (ep->ExceptionRecord->NumberParameters >= 1) {
         g_exc_param = ep->ExceptionRecord->ExceptionInformation[0];
+    }
+
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
@@ -151,8 +184,11 @@ static void test_seh(void)
     } __except (seh_filter(GetExceptionInformation(), 0xE0001234u)) {
         handled = 1;
     }
-    if (!handled || g_finally_count != 11 || g_exc_param != 0xCAFEBABE)
+
+    if (!handled || g_finally_count != 11 || g_exc_param != 0xCAFEBABE) {
         die("SEH RaiseException/__finally");
+    }
+
     printf("exctest: SEH __try/__except/__finally ok\n");
 }
 
@@ -175,33 +211,28 @@ static void test_longjmp(void)
     g_lj_finally = 0;
     volatile int step = 0;
     double keep = 9.25;
+
     int r = setjmp(g_jb);
     if (r == 0) {
         step = 1;
         do_longjmp_inner();
         die("longjmp returned");
     }
-    if (r != 42 || step != 1 || g_lj_finally != 1 || keep != 9.25)
+
+    if (r != 42 || step != 1 || g_lj_finally != 1 || keep != 9.25) {
         die("setjmp/longjmp state or __finally");
+    }
+
     printf("exctest: setjmp/longjmp ok\n");
 }
 
 /* ---------------- 4. Hardware CPU faults ---------------- */
 
-__declspec(noinline) static int trigger_av_read(volatile int *p)
-{
-    return *p;
-}
+__declspec(noinline) static int trigger_av_read(volatile int *p) { return *p; }
 
-__declspec(noinline) static void trigger_av_write(volatile int *p)
-{
-    *p = 0x1234;
-}
+__declspec(noinline) static void trigger_av_write(volatile int *p) { *p = 0x1234; }
 
-__declspec(noinline) static int trigger_div0(volatile int a, volatile int b)
-{
-    return a / b;
-}
+__declspec(noinline) static int trigger_div0(volatile int a, volatile int b) { return a / b; }
 
 static void test_hw_faults(void)
 {
@@ -216,24 +247,30 @@ static void test_hw_faults(void)
         } __finally {
             fin = 1;
         }
-    } __except (code = GetExceptionCode(),
-                code == STATUS_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (code = GetExceptionCode(), code == STATUS_ACCESS_VIOLATION
+                                               ? EXCEPTION_EXECUTE_HANDLER
+                                               : EXCEPTION_CONTINUE_SEARCH) {
         /* recovered */
     }
-    if (code != STATUS_ACCESS_VIOLATION || !fin)
+
+    if (code != STATUS_ACCESS_VIOLATION || !fin) {
         die("AV read handler");
+    }
 
     /* Access violation (write NULL) */
     code = 0;
     __try {
         trigger_av_write((volatile int *)0x10);
         die("AV write did not fault");
-    } __except (code = GetExceptionCode(),
-                code == STATUS_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (code = GetExceptionCode(), code == STATUS_ACCESS_VIOLATION
+                                               ? EXCEPTION_EXECUTE_HANDLER
+                                               : EXCEPTION_CONTINUE_SEARCH) {
         /* recovered */
     }
-    if (code != STATUS_ACCESS_VIOLATION)
+
+    if (code != STATUS_ACCESS_VIOLATION) {
         die("AV write handler");
+    }
 
     /* Integer divide by zero */
     code = 0;
@@ -241,12 +278,15 @@ static void test_hw_faults(void)
         volatile int q = trigger_div0(100, 0);
         (void)q;
         die("div0 did not fault");
-    } __except (code = GetExceptionCode(),
-                code == STATUS_INTEGER_DIVIDE_BY_ZERO ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (code = GetExceptionCode(), code == STATUS_INTEGER_DIVIDE_BY_ZERO
+                                               ? EXCEPTION_EXECUTE_HANDLER
+                                               : EXCEPTION_CONTINUE_SEARCH) {
         /* recovered */
     }
-    if (code != STATUS_INTEGER_DIVIDE_BY_ZERO)
+
+    if (code != STATUS_INTEGER_DIVIDE_BY_ZERO) {
         die("div0 handler");
+    }
 
     printf("exctest: hardware faults (AV read/write, div0) ok\n");
 }
@@ -260,7 +300,10 @@ static void test_post_fault_cpp(void)
     } catch (const std::runtime_error &e) {
         post_ok = (strcmp(e.what(), "after-fault") == 0);
     }
-    if (!post_ok) die("C++ throw after HW fault");
+
+    if (!post_ok) {
+        die("C++ throw after HW fault");
+    }
 }
 
 int main(void)

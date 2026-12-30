@@ -7,7 +7,7 @@
 #include <intrin.h>
 #include <immintrin.h>
 
-#pragma warning(disable: 4273)
+#pragma warning(disable : 4273)
 
 /* On Haswell/Broadwell/Zen+, 32-byte aligned AVX2 stores match or beat ERMS
  * up to L2 size (~256 KB) and avoid rep movsb slowdown on unaligned/WC buffers. */
@@ -47,8 +47,9 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
         return d;
     }
 
-    if (d == s)
+    if (d == s) {
         return d;
+    }
 
     /* Non-overlapping (99.99% of calls): zero callee-saved XMM spills, 32-byte aligned stores. */
     if (d + n <= s || d >= s + n) {
@@ -56,6 +57,7 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
             __movsb(d, s, n);
             return d;
         }
+
         __m256i head = _mm256_loadu_si256((const __m256i *)s);
         size_t adv = 32u - ((uintptr_t)d & 31u);
         unsigned char *dp = d + adv;
@@ -76,6 +78,7 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
             dp += 128;
             rem -= 128;
         }
+
         if (rem >= 64) {
             __m256i v0 = _mm256_loadu_si256((const __m256i *)(sp + 0));
             __m256i v1 = _mm256_loadu_si256((const __m256i *)(sp + 32));
@@ -85,14 +88,17 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
             dp += 64;
             rem -= 64;
         }
+
         if (rem >= 32) {
             _mm256_store_si256((__m256i *)dp, _mm256_loadu_si256((const __m256i *)sp));
             rem -= 32;
         }
+
         if (rem > 0) {
             _mm256_storeu_si256((__m256i *)(d + n - 32),
                                 _mm256_loadu_si256((const __m256i *)(s + n - 32)));
         }
+
         return d;
     }
 
@@ -124,9 +130,11 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
             dp += 32;
             rem -= 32;
         }
+
         if (rem > 0) {
             _mm256_storeu_si256((__m256i *)dp, _mm256_loadu_si256((const __m256i *)sp));
         }
+
         _mm256_storeu_si256((__m256i *)(d + n - 128), t0);
         _mm256_storeu_si256((__m256i *)(d + n - 96), t1);
         _mm256_storeu_si256((__m256i *)(d + n - 64), t2);
@@ -159,22 +167,26 @@ void *__cdecl vcrt_memmove_large_avx2(unsigned char *d, const unsigned char *s, 
             _mm256_storeu_si256((__m256i *)dp, _mm256_loadu_si256((const __m256i *)sp));
             rem -= 32;
         }
+
         if (rem > 0) {
             sp -= 32;
             dp -= 32;
             _mm256_storeu_si256((__m256i *)dp, _mm256_loadu_si256((const __m256i *)sp));
         }
+
         _mm256_storeu_si256((__m256i *)(d + 0), h0);
         _mm256_storeu_si256((__m256i *)(d + 32), h1);
         _mm256_storeu_si256((__m256i *)(d + 64), h2);
         _mm256_storeu_si256((__m256i *)(d + 96), h3);
     }
+
     return d;
 }
 
 void *__cdecl vcrt_memset_large_avx2(unsigned char *d, int c, size_t n)
 {
     __m256i v = _mm256_set1_epi8((char)c);
+
     if (n <= 128) {
         _mm256_storeu_si256((__m256i *)(d + 0), v);
         _mm256_storeu_si256((__m256i *)(d + 32), v);
@@ -182,6 +194,7 @@ void *__cdecl vcrt_memset_large_avx2(unsigned char *d, int c, size_t n)
         _mm256_storeu_si256((__m256i *)(d + n - 32), v);
         return d;
     }
+
     if (n <= 256) {
         _mm256_storeu_si256((__m256i *)(d + 0), v);
         _mm256_storeu_si256((__m256i *)(d + 32), v);
@@ -193,6 +206,7 @@ void *__cdecl vcrt_memset_large_avx2(unsigned char *d, int c, size_t n)
         _mm256_storeu_si256((__m256i *)(d + n - 32), v);
         return d;
     }
+
     if (n >= AVX2_ERMS_THRESHOLD) {
         __stosb(d, (unsigned char)c, n);
         return d;
@@ -210,18 +224,22 @@ void *__cdecl vcrt_memset_large_avx2(unsigned char *d, int c, size_t n)
         dp += 128;
         rem -= 128;
     }
+
     if (rem >= 64) {
         _mm256_store_si256((__m256i *)(dp + 0), v);
         _mm256_store_si256((__m256i *)(dp + 32), v);
         dp += 64;
         rem -= 64;
     }
+
     if (rem >= 32) {
         _mm256_store_si256((__m256i *)dp, v);
         rem -= 32;
     }
+
     if (rem > 0) {
         _mm256_storeu_si256((__m256i *)(d + n - 32), v);
     }
+
     return d;
 }

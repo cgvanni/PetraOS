@@ -2,9 +2,9 @@
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <stdarg.h>   /* compiler header only: va_list/va_start are intrinsics on x64 */
+#include <stdarg.h> /* compiler header only: va_list/va_start are intrinsics on x64 */
 
-#ifndef MINI_HAVE_CRT                       /* defined by programs linked with the C runtime (browser.c) */
+#ifndef MINI_HAVE_CRT /* defined by programs linked with the C runtime (browser.c) */
 /* The compiler may emit calls to memset/memcpy (struct init, loop idioms), and
    there is no C runtime to provide them. A plain byte loop here could itself be
    turned into a memset/memcpy call (endless recursion), so the bodies are the
@@ -18,7 +18,7 @@ void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);
 void *memmove(void *d, const void *s, size_t n);
 #pragma function(memset, memcpy, memmove)
-#ifndef MINI_PART                           /* defined by all files but one of a program with several files */
+#ifndef MINI_PART /* defined by all files but one of a program with several files */
 void *memset(void *d, int c, size_t n)
 {
     __stosb((unsigned char *)d, (unsigned char)c, n);
@@ -34,11 +34,13 @@ void *memcpy(void *d, const void *s, size_t n)
 void *memmove(void *d, const void *s, size_t n)
 {
     unsigned char *p = (unsigned char *)d;
+
     const unsigned char *q = (const unsigned char *)s;
     if (p <= q || p >= q + n) {
         __movsb(p, q, n);
         return d;
     }
+
     while (n >= 8) {
         n -= 8;
         *(unsigned __int64 UNALIGNED *)(p + n) = *(const unsigned __int64 UNALIGNED *)(q + n);
@@ -55,7 +57,9 @@ void *memmove(void *d, const void *s, size_t n)
 static __inline int mlen(const char *s)
 {
     int n = 0;
-    while (s[n]) n++;
+    while (s[n]) {
+        n++;
+    }
     return n;
 }
 
@@ -66,10 +70,7 @@ static __inline void outn(const char *s, DWORD n)
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, n, &w, NULL);
 }
 
-static __inline void out(const char *s)
-{
-    outn(s, (DWORD)mlen(s));
-}
+static __inline void out(const char *s) { outn(s, (DWORD)mlen(s)); }
 
 /* printf-alike through user32!wvsprintfA (max 1024 chars of output). */
 static __inline void outf(const char *fmt, ...)
@@ -80,7 +81,10 @@ static __inline void outf(const char *fmt, ...)
     va_start(ap, fmt);
     n = wvsprintfA(buf, fmt, ap);
     va_end(ap);
-    if (n > 0) outn(buf, (DWORD)n);
+
+    if (n > 0) {
+        outn(buf, (DWORD)n);
+    }
 }
 
 /* Split the next argument off *pp using the MS C runtime quoting rules
@@ -92,22 +96,51 @@ static __inline int next_arg(const char **pp, char *dst, int cap)
 {
     const char *p = *pp;
     int n = 0, inq = 0;
-#define PUT(c) do { if (n < cap - 1) dst[n++] = (char)(c); } while (0)
-    while (*p == ' ' || *p == '\t') p++;
-    if (!*p) { *pp = p; dst[0] = 0; return 0; }
+#define PUT(c)                    \
+    do {                          \
+        if (n < cap - 1)          \
+            dst[n++] = (char)(c); \
+    } while (0)
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+
+    if (!*p) {
+        *pp = p;
+        dst[0] = 0;
+        return 0;
+    }
+
     while (*p && (inq || (*p != ' ' && *p != '\t'))) {
         if (*p == '\\') {
             int bs = 0;
-            while (*p == '\\') { bs++; p++; }
+            while (*p == '\\') {
+                bs++;
+                p++;
+            }
+
             if (*p == '"') {
-                for (; bs >= 2; bs -= 2) PUT('\\');
-                if (bs) { PUT('"'); p++; }
+                for (; bs >= 2; bs -= 2) {
+                    PUT('\\');
+                }
+
+                if (bs) {
+                    PUT('"');
+                    p++;
+                }
             } else {
-                while (bs--) PUT('\\');
+                while (bs--) {
+                    PUT('\\');
+                }
             }
         } else if (*p == '"') {
-            if (inq && p[1] == '"') { PUT('"'); p += 2; }
-            else { inq = !inq; p++; }
+            if (inq && p[1] == '"') {
+                PUT('"');
+                p += 2;
+            } else {
+                inq = !inq;
+                p++;
+            }
         } else {
             PUT(*p++);
         }

@@ -8,13 +8,7 @@
 #define UPD_CANCEL_FILE "C:\\Home\\.petra\\update.cancel"
 #define UPD_LOG_FILE    "C:\\Home\\petraos-update-log.txt"
 
-enum {
-    UPD_MODE_IDLE = 0,
-    UPD_MODE_CHECKING,
-    UPD_MODE_FOUND,
-    UPD_MODE_INSTALLING,
-    UPD_MODE_ERROR
-};
+enum { UPD_MODE_IDLE = 0, UPD_MODE_CHECKING, UPD_MODE_FOUND, UPD_MODE_INSTALLING, UPD_MODE_ERROR };
 
 enum {
     UPD_PHASE_MANIFEST = 0,
@@ -27,25 +21,25 @@ enum {
 #define UPD_MAX_NOTES 12
 
 static PetraUpdateInfoAbi g_upd_info;
-static int                g_upd_info_ok;
-static int                g_upd_mode = UPD_MODE_IDLE;
-static int                g_upd_phase = UPD_PHASE_MANIFEST;
-static U64                g_upd_done_bytes;
-static U64                g_upd_total_bytes;
-static volatile LONG      g_upd_busy;
-static int                g_upd_later;      /* user clicked "Later" on Ready banner -> stay on Ready with hint */
+static int g_upd_info_ok;
+static int g_upd_mode = UPD_MODE_IDLE;
+static int g_upd_phase = UPD_PHASE_MANIFEST;
+static U64 g_upd_done_bytes;
+static U64 g_upd_total_bytes;
+static volatile LONG g_upd_busy;
+static int g_upd_later; /* user clicked "Later" on Ready banner -> stay on Ready with hint */
 
-static char               g_upd_last_check[64];
-static char               g_upd_found_ver[32];
-static U64                g_upd_found_size;
-static char               g_upd_found_date[32];
-static char               g_upd_found_notes[UPD_MAX_NOTES][160];
-static int                g_upd_nnotes;
-static char               g_upd_err_msg[256];
-static char               g_upd_err_code[32];
+static char g_upd_last_check[64];
+static char g_upd_found_ver[32];
+static U64 g_upd_found_size;
+static char g_upd_found_date[32];
+static char g_upd_found_notes[UPD_MAX_NOTES][160];
+static int g_upd_nnotes;
+static char g_upd_err_msg[256];
+static char g_upd_err_code[32];
 
-static CRITICAL_SECTION   g_upd_cs;
-static int                g_upd_cs_init;
+static CRITICAL_SECTION g_upd_cs;
+static int g_upd_cs_init;
 
 static void upd_ensure_cs(void)
 {
@@ -58,6 +52,7 @@ static void upd_ensure_cs(void)
 static void upd_refresh_info(void)
 {
     upd_ensure_cs();
+
     if (g_fn_upd_info && g_fn_upd_info(&g_upd_info, (unsigned int)sizeof g_upd_info)) {
         g_upd_info_ok = 1;
     } else {
@@ -73,8 +68,10 @@ static void upd_refresh_info(void)
 static const char *upd_running_ver(void)
 {
     if (g_upd_info_ok && g_upd_info.installed && g_upd_info.running_slot < 2 &&
-        g_upd_info.slot[g_upd_info.running_slot].version[0])
+        g_upd_info.slot[g_upd_info.running_slot].version[0]) {
         return g_upd_info.slot[g_upd_info.running_slot].version;
+    }
+
     return g_petra_ver[0] ? g_petra_ver : "0.6.0";
 }
 
@@ -84,45 +81,61 @@ static void upd_format_now_checked(char *out, int cap)
     GetLocalTime(&st);
     int hr = st.wHour;
     const char *ap = hr >= 12 ? "PM" : "AM";
+
     int h12 = hr % 12;
-    if (h12 == 0) h12 = 12;
+    if (h12 == 0) {
+        h12 = 12;
+    }
+
     sfmt(out, cap, "Checked today at %d:%02d %s", h12, (int)st.wMinute, ap);
 }
 
 static void upd_format_date(const char *iso, char *out, int cap)
 {
-    static const char *const months[12] = {
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"
-    };
+    static const char *const months[12] = {"January",   "February", "March",    "April",
+                                           "May",       "June",     "July",     "August",
+                                           "September", "October",  "November", "December"};
+
     if (mlen(iso) >= 10 && iso[4] == '-' && iso[7] == '-') {
         int m = (iso[5] - '0') * 10 + (iso[6] - '0');
+
         int d = (iso[8] - '0') * 10 + (iso[9] - '0');
         if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
             sfmt(out, cap, "%s %d", months[m - 1], d);
             return;
         }
     }
+
     scpy(out, iso, cap);
 }
 
 static U64 upd_parse_u64(const char *s)
 {
     U64 v = 0;
-    while (*s == ' ') s++;
-    while (*s >= '0' && *s <= '9') { v = v * 10 + (U64)(*s - '0'); s++; }
+    while (*s == ' ') {
+        s++;
+    }
+    while (*s >= '0' && *s <= '9') {
+        v = v * 10 + (U64)(*s - '0');
+        s++;
+    }
     return v;
 }
 
 static int upd_pfx(const char *s, const char *p)
 {
-    while (*p) { if (*s++ != *p++) return 0; }
+    while (*p) {
+        if (*s++ != *p++) {
+            return 0;
+        }
+    }
     return 1;
 }
 
 static void upd_parse_line(const char *line, int is_install)
 {
     EnterCriticalSection(&g_upd_cs);
+
     if (!is_install) {
         if (upd_pfx(line, "UPTODATE")) {
             g_upd_mode = UPD_MODE_IDLE;
@@ -149,10 +162,13 @@ static void upd_parse_line(const char *line, int is_install)
         } else if (upd_pfx(line, "ERROR ")) {
             const char *p = line + 6;
             int k = 0;
-            while (*p && *p != ' ' && k + 1 < (int)sizeof g_upd_err_code)
+            while (*p && *p != ' ' && k + 1 < (int)sizeof g_upd_err_code) {
                 g_upd_err_code[k++] = *p++;
+            }
             g_upd_err_code[k] = 0;
-            while (*p == ' ') p++;
+            while (*p == ' ') {
+                p++;
+            }
             scpy(g_upd_err_msg, p, (int)sizeof g_upd_err_msg);
             g_upd_mode = UPD_MODE_ERROR;
         }
@@ -173,19 +189,29 @@ static void upd_parse_line(const char *line, int is_install)
         } else if (upd_pfx(line, "PROGRESS download ")) {
             const char *p = line + 18;
             U64 a = upd_parse_u64(p);
-            while (*p && *p != ' ') p++;
+            while (*p && *p != ' ') {
+                p++;
+            }
             U64 b = upd_parse_u64(p);
             g_upd_phase = UPD_PHASE_DOWNLOAD;
             g_upd_done_bytes = a;
-            if (b) g_upd_total_bytes = b;
+
+            if (b) {
+                g_upd_total_bytes = b;
+            }
         } else if (upd_pfx(line, "PROGRESS copy ")) {
             const char *p = line + 14;
             U64 a = upd_parse_u64(p);
-            while (*p && *p != ' ') p++;
+            while (*p && *p != ' ') {
+                p++;
+            }
             U64 b = upd_parse_u64(p);
             g_upd_phase = UPD_PHASE_COPY;
             g_upd_done_bytes = a;
-            if (b) g_upd_total_bytes = b;
+
+            if (b) {
+                g_upd_total_bytes = b;
+            }
         } else if (upd_pfx(line, "READY ")) {
             g_upd_phase = UPD_PHASE_DONE;
             g_upd_mode = UPD_MODE_IDLE;
@@ -195,14 +221,18 @@ static void upd_parse_line(const char *line, int is_install)
         } else if (upd_pfx(line, "ERROR ")) {
             const char *p = line + 6;
             int k = 0;
-            while (*p && *p != ' ' && k + 1 < (int)sizeof g_upd_err_code)
+            while (*p && *p != ' ' && k + 1 < (int)sizeof g_upd_err_code) {
                 g_upd_err_code[k++] = *p++;
+            }
             g_upd_err_code[k] = 0;
-            while (*p == ' ') p++;
+            while (*p == ' ') {
+                p++;
+            }
             scpy(g_upd_err_msg, p, (int)sizeof g_upd_err_msg);
             g_upd_mode = UPD_MODE_ERROR;
         }
     }
+
     LeaveCriticalSection(&g_upd_cs);
     PostMessageA(g_hwnd, WM_UPD, 0, 0);
 }
@@ -224,6 +254,7 @@ static DWORD WINAPI upd_worker_thread(LPVOID param)
         PostMessageA(g_hwnd, WM_UPD, 1, 0);
         return 0;
     }
+
     SetHandleInformation(hRd, HANDLE_FLAG_INHERIT, 0);
 
     char cmd[512];
@@ -239,7 +270,7 @@ static DWORD WINAPI upd_worker_thread(LPVOID param)
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = hWr;
-    si.hStdError  = hWr;
+    si.hStdError = hWr;
 
     BOOL ok = CreateProcessA("C:\\PetraOS\\system\\updater.exe", cmd, NULL, NULL, TRUE,
                              CREATE_NO_WINDOW, NULL, "C:\\", &si, &pi);
@@ -261,26 +292,38 @@ static DWORD WINAPI upd_worker_thread(LPVOID param)
     while (ReadFile(hRd, buf, sizeof buf, &got, NULL) && got > 0) {
         for (DWORD i = 0; i < got; i++) {
             char c = buf[i];
-            if (c == '\r') continue;
+            if (c == '\r') {
+                continue;
+            }
+
             if (c == '\n') {
                 line[lpos] = 0;
+
                 if (lpos > 0) {
                     if (upd_pfx(line, "UPTODATE") || upd_pfx(line, "FOUND_DONE") ||
-                        upd_pfx(line, "READY ") || upd_pfx(line, "CANCELED") || upd_pfx(line, "ERROR "))
+                        upd_pfx(line, "READY ") || upd_pfx(line, "CANCELED") ||
+                        upd_pfx(line, "ERROR ")) {
                         saw_terminal = 1;
+                    }
+
                     upd_parse_line(line, is_install);
                 }
+
                 lpos = 0;
             } else if (lpos + 1 < (int)sizeof line) {
                 line[lpos++] = c;
             }
         }
     }
+
     if (lpos > 0) {
         line[lpos] = 0;
-        if (upd_pfx(line, "UPTODATE") || upd_pfx(line, "FOUND_DONE") ||
-            upd_pfx(line, "READY ") || upd_pfx(line, "CANCELED") || upd_pfx(line, "ERROR "))
+
+        if (upd_pfx(line, "UPTODATE") || upd_pfx(line, "FOUND_DONE") || upd_pfx(line, "READY ") ||
+            upd_pfx(line, "CANCELED") || upd_pfx(line, "ERROR ")) {
             saw_terminal = 1;
+        }
+
         upd_parse_line(line, is_install);
     }
 
@@ -290,8 +333,10 @@ static DWORD WINAPI upd_worker_thread(LPVOID param)
     CloseHandle(hRd);
     DeleteFileA(UPD_CANCEL_FILE);
 
-    if (!saw_terminal)
-        upd_parse_line("ERROR io Updater stopped unexpectedly. Nothing on this PC changed.", is_install);
+    if (!saw_terminal) {
+        upd_parse_line("ERROR io Updater stopped unexpectedly. Nothing on this PC changed.",
+                       is_install);
+    }
 
     InterlockedExchange(&g_upd_busy, 0);
     PostMessageA(g_hwnd, WM_UPD, 1, 0);
@@ -301,10 +346,15 @@ static DWORD WINAPI upd_worker_thread(LPVOID param)
 static void upd_start_worker(int is_install)
 {
     upd_ensure_cs();
-    if (InterlockedCompareExchange(&g_upd_busy, 1, 0) != 0) return;
+
+    if (InterlockedCompareExchange(&g_upd_busy, 1, 0) != 0) {
+        return;
+    }
+
     EnterCriticalSection(&g_upd_cs);
     g_upd_err_msg[0] = 0;
     g_upd_err_code[0] = 0;
+
     if (is_install) {
         g_upd_mode = UPD_MODE_INSTALLING;
         g_upd_phase = UPD_PHASE_MANIFEST;
@@ -313,11 +363,13 @@ static void upd_start_worker(int is_install)
     } else {
         g_upd_mode = UPD_MODE_CHECKING;
     }
+
     LeaveCriticalSection(&g_upd_cs);
 
     HANDLE th = CreateThread(NULL, 0, upd_worker_thread, (LPVOID)(INT_PTR)is_install, 0, NULL);
-    if (th) CloseHandle(th);
-    else {
+    if (th) {
+        CloseHandle(th);
+    } else {
         InterlockedExchange(&g_upd_busy, 0);
         g_upd_mode = UPD_MODE_ERROR;
         scpy(g_upd_err_msg, "Could not create background thread.", (int)sizeof g_upd_err_msg);
@@ -327,18 +379,25 @@ static void upd_start_worker(int is_install)
 static void upd_request_cancel(void)
 {
     ensure_usr_cfg_dir();
-    HANDLE h = CreateFileA(UPD_CANCEL_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+
+    HANDLE h = CreateFileA(UPD_CANCEL_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+    }
 }
 
 static void upd_save_log(void)
 {
     CreateDirectoryA("C:\\Home", NULL);
-    HANDLE h = CreateFileA(UPD_LOG_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    HANDLE h = CreateFileA(UPD_LOG_FILE, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         set_status("Could not save update log to C:\\Home\\petraos-update-log.txt", C_RED);
         return;
     }
+
     char hdr[512];
     sfmt(hdr, (int)sizeof hdr,
          "PetraOS Update Diagnostic Log\r\n"
@@ -351,26 +410,34 @@ static void upd_save_log(void)
          g_upd_info.active_slot == 0 ? 'A' : 'B', (U64)g_upd_info.seq,
          g_upd_info.last_failed_slot == 0 ? 'A' : (g_upd_info.last_failed_slot == 1 ? 'B' : '-'),
          g_upd_info.last_failed_ver[0] ? g_upd_info.last_failed_ver : "-",
-         (unsigned)g_upd_info.last_failed_reason,
-         (unsigned)g_upd_info.slot[0].state, (unsigned)g_upd_info.slot[0].tries_left, g_upd_info.slot[0].version,
-         (unsigned)g_upd_info.slot[1].state, (unsigned)g_upd_info.slot[1].tries_left, g_upd_info.slot[1].version);
+         (unsigned)g_upd_info.last_failed_reason, (unsigned)g_upd_info.slot[0].state,
+         (unsigned)g_upd_info.slot[0].tries_left, g_upd_info.slot[0].version,
+         (unsigned)g_upd_info.slot[1].state, (unsigned)g_upd_info.slot[1].tries_left,
+         g_upd_info.slot[1].version);
     DWORD wr = 0;
     WriteFile(h, hdr, (DWORD)mlen(hdr), &wr, NULL);
+
     if (g_fn_upd_dmesg) {
         char *dbuf = (char *)HeapAlloc(GetProcessHeap(), 0, 32768);
         if (dbuf) {
             ULONGLONG n = g_fn_upd_dmesg(dbuf, 32768);
-            if (n > 0 && n <= 32768) WriteFile(h, dbuf, (DWORD)n, &wr, NULL);
+            if (n > 0 && n <= 32768) {
+                WriteFile(h, dbuf, (DWORD)n, &wr, NULL);
+            }
+
             HeapFree(GetProcessHeap(), 0, dbuf);
         }
     }
+
     CloseHandle(h);
     set_status("Saved update log to C:\\Home\\petraos-update-log.txt", C_GREEN);
 }
 
 static void on_upd_msg(int done)
 {
-    if (done) upd_refresh_info();
+    if (done) {
+        upd_refresh_info();
+    }
 }
 
 /* ----------------------------------------------------------- Updates UI drawing */
@@ -383,14 +450,17 @@ static void draw_dot(HDC dc, int cx, int cy, int r, COLORREF col)
 static void draw_check_mark(HDC dc, int x, int y, COLORREF c)
 {
     int i;
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < 4; i++) {
         fill_r(dc, x + i, y + 4 + i, x + i + 2, y + 6 + i, c);
-    for (i = 0; i < 6; i++)
+    }
+    for (i = 0; i < 6; i++) {
         fill_r(dc, x + 3 + i, y + 7 - i, x + 5 + i, y + 9 - i, c);
+    }
 }
 
 /* Draw word-wrapped text and return the bottom Y coordinate. */
-static int draw_wrapped(HDC dc, HFONT f, int x, int y, int max_w, int line_h, const char *s, COLORREF col)
+static int draw_wrapped(HDC dc, HFONT f, int x, int y, int max_w, int line_h, const char *s,
+                        COLORREF col)
 {
     SelectObject(dc, f);
     SetTextColor(dc, col);
@@ -398,30 +468,45 @@ static int draw_wrapped(HDC dc, HFONT f, int x, int y, int max_w, int line_h, co
         const char *p = s, *last_sp = NULL;
         int len = 0;
         while (*p && *p != '\n') {
-            if (*p == ' ') last_sp = p;
+            if (*p == ' ') {
+                last_sp = p;
+            }
+
             SIZE sz;
             GetTextExtentPoint32A(dc, s, (int)(p - s) + 1, &sz);
-            if (sz.cx > max_w && p > s) break;
+
+            if (sz.cx > max_w && p > s) {
+                break;
+            }
+
             p++;
         }
+
         if (*p && *p != '\n' && last_sp && last_sp > s) {
             len = (int)(last_sp - s);
             p = last_sp + 1;
         } else {
             len = (int)(p - s);
-            if (*p == '\n') p++;
+
+            if (*p == '\n') {
+                p++;
+            }
         }
+
         TextOutA(dc, x, y, s, len);
         y += line_h;
         s = p;
-        while (*s == ' ') s++;
+        while (*s == ' ') {
+            s++;
+        }
     }
     return y;
 }
 
 static int draw_on_this_drive(HDC dc, int x, int y, int w, int mode_kind, const char *replacing_ver)
 {
-    /* mode_kind: 0=normal(State A/F), 1=installing(State C), 2=ready(State D), 3=failed(State E), 4=usb(State G) */
+    /* mode_kind: 0=normal(State A/F), 1=installing(State C), 2=ready(State D), 3=failed(State E),
+     * 4=usb(State G) */
     y = heading(dc, x, y, "On this drive");
 
     const char *cur_ver = upd_running_ver();
@@ -444,9 +529,15 @@ static int draw_on_this_drive(HDC dc, int x, int y, int w, int mode_kind, const 
 
     if (mode_kind == 1) {
         show_row2 = 1;
-        if (sp && sp->version[0]) sfmt(r2_title, (int)sizeof r2_title, "PetraOS %s", sp->version);
-        else scpy(r2_title, "Spare system", (int)sizeof r2_title);
-        sfmt(r2_sub, (int)sizeof r2_sub, "Will be replaced by %s", replacing_ver && replacing_ver[0] ? replacing_ver : "the update");
+
+        if (sp && sp->version[0]) {
+            sfmt(r2_title, (int)sizeof r2_title, "PetraOS %s", sp->version);
+        } else {
+            scpy(r2_title, "Spare system", (int)sizeof r2_title);
+        }
+
+        sfmt(r2_sub, (int)sizeof r2_sub, "Will be replaced by %s",
+             replacing_ver && replacing_ver[0] ? replacing_ver : "the update");
     } else if (mode_kind == 2 && sp) {
         show_row2 = 1;
         sfmt(r2_title, (int)sizeof r2_title, "PetraOS %s", sp->version[0] ? sp->version : "update");
@@ -455,8 +546,9 @@ static int draw_on_this_drive(HDC dc, int x, int y, int w, int mode_kind, const 
         r2_btn_id = ID_UPD_CANCEL_STAGED;
     } else if (mode_kind == 3) {
         show_row2 = 1;
-        const char *fv = g_upd_info.last_failed_ver[0] ? g_upd_info.last_failed_ver :
-                         (sp && sp->version[0] ? sp->version : "update");
+        const char *fv = g_upd_info.last_failed_ver[0]
+                             ? g_upd_info.last_failed_ver
+                             : (sp && sp->version[0] ? sp->version : "update");
         sfmt(r2_title, (int)sizeof r2_title, "PetraOS %s", fv);
         scpy(r2_sub, "Failed to start. Won't be used unless you try it again", (int)sizeof r2_sub);
         scpy(r2_btn, "Remove", (int)sizeof r2_btn);
@@ -481,8 +573,10 @@ static int draw_on_this_drive(HDC dc, int x, int y, int w, int mode_kind, const 
         int tw = w - 36 - (bw ? bw + 16 : 0);
         text_fit(dc, g_font_bold, x + 18, y + rh + 12, tw, r2_title, C_TEXT);
         text_fit(dc, g_font_sm, x + 18, y + rh + 36, tw, r2_sub, C_SUBTEXT);
-        if (r2_btn[0])
+
+        if (r2_btn[0]) {
             button(dc, x + w - 16 - bw, y + rh + (rh - 30) / 2, r2_btn, 0, r2_btn_id, 0);
+        }
     }
 
     return y + total_h + 12;
@@ -507,7 +601,9 @@ static int page_updates(HDC dc, int x, int y, int w)
     scpy(fdate, g_upd_found_date, (int)sizeof fdate);
     scpy(emsg, g_upd_err_msg, (int)sizeof emsg);
     scpy(last_chk, g_upd_last_check, (int)sizeof last_chk);
-    for (int i = 0; i < nnotes; i++) scpy(notes[i], g_upd_found_notes[i], (int)sizeof notes[0]);
+    for (int i = 0; i < nnotes; i++) {
+        scpy(notes[i], g_upd_found_notes[i], (int)sizeof notes[0]);
+    }
     LeaveCriticalSection(&g_upd_cs);
 
     const char *cur_ver = upd_running_ver();
@@ -521,7 +617,8 @@ static int page_updates(HDC dc, int x, int y, int w)
         int tx = x + 40, tw = w - 58 - bw - 12;
         text_fit(dc, g_font_bold, tx, y + 16, tw, "PetraOS is running from a USB drive", C_TEXT);
         draw_wrapped(dc, g_font_sm, tx, y + 38, tw, 17,
-                     "Updates here are for installed copies. For a newer version, write the new image to the USB drive.",
+                     "Updates here are for installed copies. For a newer version, write the new "
+                     "image to the USB drive.",
                      C_SUBTEXT);
         button(dc, x + w - 16 - bw, y + (ch - 30) / 2, "Open petraos.org", 0, ID_UPD_OPEN_SITE, 0);
         y += ch + 14;
@@ -538,21 +635,29 @@ static int page_updates(HDC dc, int x, int y, int w)
         int tx = x + 40, tw = w - 58 - bw - 12;
         char hdr[96], sub[128], dl_r[48], cp_r[48];
         U64 done_mb = done_b >> 20, tot_mb = total_b ? (total_b >> 20) : (fsize >> 20);
-        if (tot_mb == 0 && total_b > 0) tot_mb = 1;
+
+        if (tot_mb == 0 && total_b > 0) {
+            tot_mb = 1;
+        }
+
         if (phase == UPD_PHASE_MANIFEST) {
             sfmt(hdr, (int)sizeof hdr, "Preparing PetraOS %s", fver[0] ? fver : "update");
             scpy(sub, "Checking release signature. You can keep using this PC.", (int)sizeof sub);
         } else if (phase == UPD_PHASE_DOWNLOAD) {
             sfmt(hdr, (int)sizeof hdr, "Downloading PetraOS %s", fver[0] ? fver : "update");
-            sfmt(sub, (int)sizeof sub, "%llu of %llu MB. You can keep using this PC.", done_mb, tot_mb);
+            sfmt(sub, (int)sizeof sub, "%llu of %llu MB. You can keep using this PC.", done_mb,
+                 tot_mb);
         } else if (phase == UPD_PHASE_VERIFY) {
             sfmt(hdr, (int)sizeof hdr, "Checking PetraOS %s", fver[0] ? fver : "update");
-            scpy(sub, "Verifying signature and checksum. Nothing on this PC changed yet.", (int)sizeof sub);
+            scpy(sub, "Verifying signature and checksum. Nothing on this PC changed yet.",
+                 (int)sizeof sub);
         } else {
             sfmt(hdr, (int)sizeof hdr, "Installing PetraOS %s", fver[0] ? fver : "update");
             int pct = total_b ? (int)(done_b * 100 / total_b) : 0;
-            sfmt(sub, (int)sizeof sub, "Copying to the spare system (%d%%). You can keep using this PC.", pct);
+            sfmt(sub, (int)sizeof sub,
+                 "Copying to the spare system (%d%%). You can keep using this PC.", pct);
         }
+
         text_fit(dc, g_font_bold, tx, y + 14, tw, hdr, C_TEXT);
         text_fit(dc, g_font_sm, tx, y + 38, tw, sub, C_SUBTEXT);
         button(dc, x + w - 16 - bw, y + 18, "Cancel", 0, ID_UPD_CANCEL_WORK, 0);
@@ -561,44 +666,71 @@ static int page_updates(HDC dc, int x, int y, int w)
         int px0 = x + 18, px1 = x + w - 18, py = y + ch - 18;
         round_fill(dc, px0, py, px1, py + 6, 3, C_SURFACE1);
         int pct = 5;
-        if (phase == UPD_PHASE_DOWNLOAD && total_b) pct = (int)(done_b * 55 / total_b);
-        else if (phase == UPD_PHASE_VERIFY) pct = 60;
-        else if (phase == UPD_PHASE_COPY && total_b) pct = 60 + (int)(done_b * 38 / total_b);
-        if (pct < 3) pct = 3;
-        if (pct > 100) pct = 100;
+
+        if (phase == UPD_PHASE_DOWNLOAD && total_b) {
+            pct = (int)(done_b * 55 / total_b);
+        } else if (phase == UPD_PHASE_VERIFY) {
+            pct = 60;
+        } else if (phase == UPD_PHASE_COPY && total_b) {
+            pct = 60 + (int)(done_b * 38 / total_b);
+        }
+
+        if (pct < 3) {
+            pct = 3;
+        }
+
+        if (pct > 100) {
+            pct = 100;
+        }
+
         int fw = (px1 - px0) * pct / 100;
         round_fill(dc, px0, py, px0 + fw, py + 6, 3, C_MAUVE);
         y += ch + 14;
 
         /* 4-step checklist card */
-        static const char *const k_steps[4] = {
-            "Download from GitHub",
-            "Check that PetraOS signed it",
-            "Copy it to the spare system",
-            "Restart to use it"
-        };
+        static const char *const k_steps[4] = {"Download from GitHub",
+                                               "Check that PetraOS signed it",
+                                               "Copy it to the spare system", "Restart to use it"};
         int srh = 44;
         round_r(dc, x, y, x + w, y + srh * 4, 9, C_MANTLE, C_SURFACE0);
         dl_r[0] = cp_r[0] = 0;
-        if (phase == UPD_PHASE_DOWNLOAD && tot_mb)
+
+        if (phase == UPD_PHASE_DOWNLOAD && tot_mb) {
             sfmt(dl_r, (int)sizeof dl_r, "%llu of %llu MB", done_mb, tot_mb);
-        if (phase == UPD_PHASE_COPY && total_b)
+        }
+
+        if (phase == UPD_PHASE_COPY && total_b) {
             sfmt(cp_r, (int)sizeof cp_r, "%d%%", (int)(done_b * 100 / total_b));
+        }
 
         for (int i = 0; i < 4; i++) {
             int ry = y + i * srh;
-            if (i > 0) fill_r(dc, x + 1, ry, x + w - 1, ry + 1, C_SURFACE0);
-            int st = 0; /* 0=pending, 1=active, 2=done */
-            if (i == 0) st = (phase <= UPD_PHASE_DOWNLOAD) ? 1 : 2;
-            else if (i == 1) st = (phase < UPD_PHASE_VERIFY) ? 0 : (phase == UPD_PHASE_VERIFY ? 1 : 2);
-            else if (i == 2) st = (phase < UPD_PHASE_COPY) ? 0 : (phase == UPD_PHASE_COPY ? 1 : 2);
-            else st = 0;
 
-            if (st == 1) draw_dot(dc, x + 22, ry + srh / 2, 4, C_MAUVE);
-            else if (st == 2) draw_check_mark(dc, x + 17, ry + srh / 2 - 5, C_GREEN);
+            if (i > 0) {
+                fill_r(dc, x + 1, ry, x + w - 1, ry + 1, C_SURFACE0);
+            }
+
+            int st = 0; /* 0=pending, 1=active, 2=done */
+
+            if (i == 0) {
+                st = (phase <= UPD_PHASE_DOWNLOAD) ? 1 : 2;
+            } else if (i == 1) {
+                st = (phase < UPD_PHASE_VERIFY) ? 0 : (phase == UPD_PHASE_VERIFY ? 1 : 2);
+            } else if (i == 2) {
+                st = (phase < UPD_PHASE_COPY) ? 0 : (phase == UPD_PHASE_COPY ? 1 : 2);
+            } else {
+                st = 0;
+            }
+
+            if (st == 1) {
+                draw_dot(dc, x + 22, ry + srh / 2, 4, C_MAUVE);
+            } else if (st == 2) {
+                draw_check_mark(dc, x + 17, ry + srh / 2 - 5, C_GREEN);
+            }
 
             text_fit(dc, st == 1 ? g_font_bold : g_font, x + 40, ry + (srh - g_char_h) / 2, w - 180,
                      k_steps[i], st == 1 ? C_TEXT : (st == 2 ? C_SUBTEXT : C_OVERLAY1));
+
             const char *rtxt = (i == 0) ? dl_r : ((i == 2) ? cp_r : "");
             if (rtxt[0]) {
                 SelectObject(dc, g_font_sm);
@@ -613,7 +745,10 @@ static int page_updates(HDC dc, int x, int y, int w)
     /* State D: Ready to restart (active_slot == spare_slot) */
     if (g_upd_info.active_slot == g_upd_info.spare_slot && g_upd_info.spare_slot < 2) {
         const char *st_ver = g_upd_info.slot[g_upd_info.spare_slot].version;
-        if (!st_ver[0]) st_ver = "update";
+        if (!st_ver[0]) {
+            st_ver = "update";
+        }
+
         int ch = 72;
         int bw1 = btn_w(dc, "Restart now", 1);
         int bw2 = btn_w(dc, "Later", 0);
@@ -633,8 +768,8 @@ static int page_updates(HDC dc, int x, int y, int w)
 
         y = draw_on_this_drive(dc, x, y, w, 2, NULL);
         char foot[160];
-        sfmt(foot, (int)sizeof foot, "If %s doesn't start properly, this PC goes back to %s by itself.",
-             st_ver, cur_ver);
+        sfmt(foot, (int)sizeof foot,
+             "If %s doesn't start properly, this PC goes back to %s by itself.", st_ver, cur_ver);
         text_fit(dc, g_font_sm, x, y + 4, w, foot, C_SUBTEXT);
         return y + 28;
     }
@@ -648,7 +783,8 @@ static int page_updates(HDC dc, int x, int y, int w)
         int tx = x + 40, tw = w - 58 - bw - 12;
         text_fit(dc, g_font_bold, tx, y + 14, tw, "The update wasn't installed", C_TEXT);
         draw_wrapped(dc, g_font_sm, tx, y + 36, tw, 17,
-                     emsg[0] ? emsg : "Something went wrong. Nothing on this PC changed.", C_SUBTEXT);
+                     emsg[0] ? emsg : "Something went wrong. Nothing on this PC changed.",
+                     C_SUBTEXT);
         button(dc, x + w - 16 - bw, y + (ch - 30) / 2, "Try again", 0, ID_UPD_CHECK, 0);
         y += ch + 14;
         y = draw_on_this_drive(dc, x, y, w, 0, NULL);
@@ -660,7 +796,8 @@ static int page_updates(HDC dc, int x, int y, int w)
         const char *fv = g_upd_info.last_failed_ver[0] ? g_upd_info.last_failed_ver : "update";
         char hdr[96], sub[128], try_lbl[64];
         sfmt(hdr, (int)sizeof hdr, "PetraOS %s didn't start", fv);
-        sfmt(sub, (int)sizeof sub, "This PC went back to %s. Your files and settings weren't changed.", cur_ver);
+        sfmt(sub, (int)sizeof sub,
+             "This PC went back to %s. Your files and settings weren't changed.", cur_ver);
         sfmt(try_lbl, (int)sizeof try_lbl, "Try %s again", fv);
 
         int ch = 84;
@@ -672,7 +809,8 @@ static int page_updates(HDC dc, int x, int y, int w)
         text_fit(dc, g_font_bold, tx, y + 14, tw, hdr, C_TEXT);
         draw_wrapped(dc, g_font_sm, tx, y + 36, tw, 17, sub, C_SUBTEXT);
         button(dc, x + w - 16 - bw1, y + (ch - 30) / 2, try_lbl, 0, ID_UPD_RETRY_FAILED, 0);
-        button(dc, x + w - 16 - bw1 - 8 - bw2, y + (ch - 30) / 2, "Save log", 0, ID_UPD_SAVE_LOG, 0);
+        button(dc, x + w - 16 - bw1 - 8 - bw2, y + (ch - 30) / 2, "Save log", 0, ID_UPD_SAVE_LOG,
+               0);
         y += ch + 14;
 
         y = draw_on_this_drive(dc, x, y, w, 3, NULL);
@@ -689,17 +827,23 @@ static int page_updates(HDC dc, int x, int y, int w)
         int tx = x + 40, tw = w - 58 - bw1 - bw2 - 24;
         char hdr[96], sub[128], pretty_date[40];
         sfmt(hdr, (int)sizeof hdr, "PetraOS %s is available", fver);
+
         U64 mb = (fsize + (1ull << 19)) >> 20;
-        if (mb == 0 && fsize > 0) mb = 1;
+        if (mb == 0 && fsize > 0) {
+            mb = 1;
+        }
+
         if (fdate[0]) {
             upd_format_date(fdate, pretty_date, (int)sizeof pretty_date);
             sfmt(sub, (int)sizeof sub, "%llu MB, released %s", mb, pretty_date);
         } else {
             sfmt(sub, (int)sizeof sub, "%llu MB", mb);
         }
+
         text_fit(dc, g_font_bold, tx, y + 14, tw, hdr, C_TEXT);
         text_fit(dc, g_font_sm, tx, y + 38, tw, sub, C_SUBTEXT);
-        button(dc, x + w - 16 - bw1, y + (ch - 30) / 2, "Download and install", 1, ID_UPD_INSTALL, 0);
+        button(dc, x + w - 16 - bw1, y + (ch - 30) / 2, "Download and install", 1, ID_UPD_INSTALL,
+               0);
         button(dc, x + w - 16 - bw1 - 8 - bw2, y + (ch - 30) / 2, "Skip", 0, ID_UPD_SKIP, 0);
         y += ch + 14;
 
@@ -715,17 +859,31 @@ static int page_updates(HDC dc, int x, int y, int w)
                 while (*s) {
                     const char *p = s, *last_sp = NULL;
                     while (*p && *p != '\n') {
-                        if (*p == ' ') last_sp = p;
+                        if (*p == ' ') {
+                            last_sp = p;
+                        }
+
                         SIZE sz;
                         GetTextExtentPoint32A(dc, s, (int)(p - s) + 1, &sz);
-                        if (sz.cx > w - 52 && p > s) break;
+
+                        if (sz.cx > w - 52 && p > s) {
+                            break;
+                        }
+
                         p++;
                     }
-                    if (*p && *p != '\n' && last_sp && last_sp > s) p = last_sp + 1;
-                    else if (*p == '\n') p++;
+
+                    if (*p && *p != '\n' && last_sp && last_sp > s) {
+                        p = last_sp + 1;
+                    } else if (*p == '\n') {
+                        p++;
+                    }
+
                     measure_y += 22;
                     s = p;
-                    while (*s == ' ') s++;
+                    while (*s == ' ') {
+                        s++;
+                    }
                 }
                 measure_y += 6;
             }
@@ -738,6 +896,7 @@ static int page_updates(HDC dc, int x, int y, int w)
             }
             y += box_h + 12;
         }
+
         return y;
     }
 
@@ -751,17 +910,25 @@ static int page_updates(HDC dc, int x, int y, int w)
         draw_dot(dc, x + 22, y + ch / 2, 5, checking ? C_MAUVE : C_GREEN);
         int tx = x + 40, tw = w - 58 - bw - 12;
         char sub[128];
+
         if (checking) {
             text_fit(dc, g_font_bold, tx, y + 14, tw, "Checking for updates...", C_TEXT);
-            text_fit(dc, g_font_sm, tx, y + 38, tw, "Asking GitHub for the latest version.", C_SUBTEXT);
+            text_fit(dc, g_font_sm, tx, y + 38, tw, "Asking GitHub for the latest version.",
+                     C_SUBTEXT);
             button(dc, x + w - 16 - bw, y + (ch - 30) / 2, blbl, 0, ID_UPD_CANCEL_WORK, 0);
         } else {
             text_fit(dc, g_font_bold, tx, y + 14, tw, "PetraOS is up to date", C_TEXT);
-            if (last_chk[0]) sfmt(sub, (int)sizeof sub, "Version %s. %s", cur_ver, last_chk);
-            else sfmt(sub, (int)sizeof sub, "Version %s.", cur_ver);
+
+            if (last_chk[0]) {
+                sfmt(sub, (int)sizeof sub, "Version %s. %s", cur_ver, last_chk);
+            } else {
+                sfmt(sub, (int)sizeof sub, "Version %s.", cur_ver);
+            }
+
             text_fit(dc, g_font_sm, tx, y + 38, tw, sub, C_SUBTEXT);
             button(dc, x + w - 16 - bw, y + (ch - 30) / 2, blbl, 0, ID_UPD_CHECK, 0);
         }
+
         y += ch + 14;
         y = draw_on_this_drive(dc, x, y, w, 0, NULL);
         return y;
@@ -771,21 +938,15 @@ static int page_updates(HDC dc, int x, int y, int w)
 static int upd_act(int id)
 {
     switch (id) {
-    case ID_UPD_CHECK:
-        upd_start_worker(0);
-        return 1;
-    case ID_UPD_INSTALL:
-        upd_start_worker(1);
-        return 1;
+    case ID_UPD_CHECK: upd_start_worker(0); return 1;
+    case ID_UPD_INSTALL: upd_start_worker(1); return 1;
     case ID_UPD_SKIP:
         upd_ensure_cs();
         EnterCriticalSection(&g_upd_cs);
         g_upd_mode = UPD_MODE_IDLE;
         LeaveCriticalSection(&g_upd_cs);
         return 1;
-    case ID_UPD_CANCEL_WORK:
-        upd_request_cancel();
-        return 1;
+    case ID_UPD_CANCEL_WORK: upd_request_cancel(); return 1;
     case ID_UPD_LATER:
         upd_ensure_cs();
         EnterCriticalSection(&g_upd_cs);
@@ -794,36 +955,40 @@ static int upd_act(int id)
         return 1;
     case ID_UPD_RESTART:
         if (g_fn_upd_set_state) {
-            if (g_fn_upd_set_state(PETRA_UPD_ACT_REBOOT) != PETRA_UPD_OK)
+            if (g_fn_upd_set_state(PETRA_UPD_ACT_REBOOT) != PETRA_UPD_OK) {
                 set_status("Could not restart automatically. Use Start -> Restart.", C_YELLOW);
+            }
         }
+
         return 1;
     case ID_UPD_CANCEL_STAGED:
         if (g_fn_upd_set_state && g_fn_upd_set_state(PETRA_UPD_ACT_CANCEL) == PETRA_UPD_OK) {
             g_upd_later = 0;
             upd_refresh_info();
         }
+
         return 1;
     case ID_UPD_GOBACK:
         if (g_fn_upd_set_state && g_fn_upd_set_state(PETRA_UPD_ACT_GO_BACK) == PETRA_UPD_OK) {
             g_upd_later = 0;
             upd_refresh_info();
         }
+
         return 1;
     case ID_UPD_RETRY_FAILED:
         if (g_fn_upd_set_state && g_fn_upd_set_state(PETRA_UPD_ACT_RETRY_FAILED) == PETRA_UPD_OK) {
             g_upd_later = 0;
             upd_refresh_info();
         }
+
         return 1;
     case ID_UPD_REMOVE_FAILED:
         if (g_fn_upd_set_state && g_fn_upd_set_state(PETRA_UPD_ACT_CLEAR_FAILED) == PETRA_UPD_OK) {
             upd_refresh_info();
         }
+
         return 1;
-    case ID_UPD_SAVE_LOG:
-        upd_save_log();
-        return 1;
+    case ID_UPD_SAVE_LOG: upd_save_log(); return 1;
     case ID_UPD_OPEN_SITE:
         launch_exe_path("C:\\PetraOS\\system\\browser.exe", "https://petraos.org", "Browser");
         return 1;

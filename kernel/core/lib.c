@@ -21,11 +21,13 @@ void *memset(void *dst, int c, usize n)
 void *memmove(void *dst, const void *src, usize n)
 {
     u8 *d = dst;
+
     const u8 *s = src;
-    if (d <= s || d >= s + n) {         /* forward copy is safe */
+    if (d <= s || d >= s + n) { /* forward copy is safe */
         __movsb(d, s, n);
         return dst;
     }
+
     /* dst overlaps the tail of src: copy from the end. From a distance of
        512 bytes on, in chunks no longer than the distance (each chunk's source
        bytes are still intact), one rep movsb per chunk. Below that, 8 bytes at
@@ -40,6 +42,7 @@ void *memmove(void *dst, const void *src, usize n)
         }
         return dst;
     }
+
     while (n >= 8) {
         n -= 8;
         *(u64 *)(d + n) = *(const u64 *)(s + n);
@@ -66,47 +69,54 @@ int memcmp(const void *a, const void *b, usize n)
             return x[i] - y[i];
         }
     }
-    for (; i < n; i++)
-        if (x[i] != y[i]) return x[i] - y[i];
+    for (; i < n; i++) {
+        if (x[i] != y[i]) {
+            return x[i] - y[i];
+        }
+    }
     return 0;
 }
 
 usize kstrlen(const char *s)
 {
     usize n = 0;
-    while (s[n]) n++;
+    while (s[n]) {
+        n++;
+    }
     return n;
 }
 
 int kstrcmp(const char *a, const char *b)
 {
-    while (*a && *a == *b) a++, b++;
+    while (*a && *a == *b) {
+        a++, b++;
+    }
     return (u8)*a - (u8)*b;
 }
 
-static int lower(int c)
-{
-    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
-}
+static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 
 int kstrnicmp(const char *a, const char *b, usize n)
 {
     for (; n; n--, a++, b++) {
         int d = lower((u8)*a) - lower((u8)*b);
-        if (d || !*a) return d;
+        if (d || !*a) {
+            return d;
+        }
     }
     return 0;
 }
 
-int kstricmp(const char *a, const char *b)
-{
-    return kstrnicmp(a, b, (usize)-1);
-}
+int kstricmp(const char *a, const char *b) { return kstrnicmp(a, b, (usize)-1); }
 
 usize kstrlcpy(char *dst, const char *src, usize cap)
 {
     usize n = 0;
-    if (!cap) return 0;
+
+    if (!cap) {
+        return 0;
+    }
+
     while (n + 1 < cap && src[n]) {
         dst[n] = src[n];
         n++;
@@ -124,12 +134,16 @@ typedef struct Out {
 
 static void put(Out *o, char c)
 {
-    if (o->len + 1 < o->cap) o->buf[o->len++] = c;
+    if (o->len + 1 < o->cap) {
+        o->buf[o->len++] = c;
+    }
 }
 
 static void pad(Out *o, char c, int n)
 {
-    while (n-- > 0) put(o, c);
+    while (n-- > 0) {
+        put(o, c);
+    }
 }
 
 /* Writes the digits of v ending just before end; returns the first digit. */
@@ -145,7 +159,7 @@ static char *utoa(char *end, u64 v, u32 base, int upper)
 
 int kvsnprintf(char *buf, usize cap, const char *fmt, va_list ap)
 {
-    Out o = { buf, cap, 0 };
+    Out o = {buf, cap, 0};
     char tmp[24];
     char *end = tmp + sizeof tmp;
 
@@ -155,26 +169,42 @@ int kvsnprintf(char *buf, usize cap, const char *fmt, va_list ap)
             put(&o, c);
             continue;
         }
+
         int left = 0, zero = 0, width = 0, wide = 0;
         for (;; fmt++) {
-            if (*fmt == '-') left = 1;
-            else if (*fmt == '0') zero = 1;
-            else break;
+            if (*fmt == '-') {
+                left = 1;
+            } else if (*fmt == '0') {
+                zero = 1;
+            } else {
+                break;
+            }
         }
-        for (; *fmt >= '0' && *fmt <= '9'; fmt++)
-            if (width < 100000) width = width * 10 + (*fmt - '0');   /* clamp absurd widths */
+        for (; *fmt >= '0' && *fmt <= '9'; fmt++) {
+            if (width < 100000) {
+                width = width * 10 + (*fmt - '0'); /* clamp absurd widths */
+            }
+        }
+
         if (*fmt == 'l') {
-            if (*++fmt == 'l') { fmt++; wide = 1; }     /* 'l' alone: long is 32-bit */
+            if (*++fmt == 'l') {
+                fmt++;
+                wide = 1;
+            } /* 'l' alone: long is 32-bit */
         } else if (fmt[0] == 'I' && fmt[1] == '6' && fmt[2] == '4') {
             fmt += 3;
             wide = 1;
         }
-        if (!*fmt) break;
+
+        if (!*fmt) {
+            break;
+        }
+
         c = *fmt++;
 
-        const char *s;          /* the converted text */
-        int len = 0;            /* its length (numbers: set after the switch) */
-        int zeros = 0;          /* leading zeros forced by %p */
+        const char *s; /* the converted text */
+        int len = 0;   /* its length (numbers: set after the switch) */
+        int zeros = 0; /* leading zeros forced by %p */
         int numeric = 0;
         char sign = 0;
         switch (c) {
@@ -185,17 +215,22 @@ int kvsnprintf(char *buf, usize cap, const char *fmt, va_list ap)
             break;
         case 's':
             s = va_arg(ap, const char *);
-            if (!s) s = "(null)";
+            if (!s) {
+                s = "(null)";
+            }
+
             len = (int)kstrlen(s);
             break;
         case 'd':
         case 'i': {
             i64 v = wide ? va_arg(ap, i64) : (i64)va_arg(ap, int);
             u64 u = (u64)v;
+
             if (v < 0) {
                 sign = '-';
                 u = 0 - u;
             }
+
             s = utoa(end, u, 10, 0);
             numeric = 1;
             break;
@@ -208,27 +243,52 @@ int kvsnprintf(char *buf, usize cap, const char *fmt, va_list ap)
             numeric = 1;
             break;
         }
-        case 'p':               /* like the MSVC CRT: 16 upper-case hex digits */
+        case 'p': /* like the MSVC CRT: 16 upper-case hex digits */
             s = utoa(end, (u64)va_arg(ap, void *), 16, 1);
             zeros = 16 - (int)(end - s);
             numeric = 1;
             break;
-        default:                /* "%%" and unknown conversions print literally */
-            if (c != '%') put(&o, '%');
+        default: /* "%%" and unknown conversions print literally */
+            if (c != '%') {
+                put(&o, '%');
+            }
+
             put(&o, c);
             continue;
         }
-        if (numeric) len = (int)(end - s);
+
+        if (numeric) {
+            len = (int)(end - s);
+        }
 
         int fill = width - len - zeros - (sign != 0);
-        if (!left && !(zero && numeric)) pad(&o, ' ', fill);
-        if (sign) put(&o, sign);
-        if (!left && zero && numeric) pad(&o, '0', fill);
+
+        if (!left && !(zero && numeric)) {
+            pad(&o, ' ', fill);
+        }
+
+        if (sign) {
+            put(&o, sign);
+        }
+
+        if (!left && zero && numeric) {
+            pad(&o, '0', fill);
+        }
+
         pad(&o, '0', zeros);
-        for (int i = 0; i < len; i++) put(&o, s[i]);
-        if (left) pad(&o, ' ', fill);
+        for (int i = 0; i < len; i++) {
+            put(&o, s[i]);
+        }
+
+        if (left) {
+            pad(&o, ' ', fill);
+        }
     }
-    if (cap) buf[o.len] = 0;
+
+    if (cap) {
+        buf[o.len] = 0;
+    }
+
     return (int)o.len;
 }
 

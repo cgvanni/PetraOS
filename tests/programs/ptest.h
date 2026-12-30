@@ -24,29 +24,76 @@ static int vfmt(char *d, int cap, const char *f, va_list ap)
     while (*f && n < cap - 1) {
         u64 v = 0;
         int base = 10, neg = 0, k = 0, frac = 0;
-        if (*f != '%') { d[n++] = *f++; continue; }
+
+        if (*f != '%') {
+            d[n++] = *f++;
+            continue;
+        }
+
         f++;
         switch (*f++) {
-        case 's': { const char *s = va_arg(ap, const char *);
-                    while (*s && n < cap - 1) d[n++] = *s++;
-                    continue; }
+        case 's': {
+            const char *s = va_arg(ap, const char *);
+            while (*s && n < cap - 1) {
+                d[n++] = *s++;
+            }
+            continue;
+        }
         case 'c': d[n++] = (char)va_arg(ap, int); continue;
-        case 'd': { int x = va_arg(ap, int); if (x < 0) { neg = 1; v = (u64)-(i64)x; } else v = (u64)x; break; }
-        case 'D': { i64 x = va_arg(ap, i64); if (x < 0) { neg = 1; v = (u64)-x; } else v = (u64)x; break; }
+        case 'd': {
+            int x = va_arg(ap, int);
+            if (x < 0) {
+                neg = 1;
+                v = (u64) - (i64)x;
+            } else {
+                v = (u64)x;
+            }
+
+            break;
+        }
+        case 'D': {
+            i64 x = va_arg(ap, i64);
+            if (x < 0) {
+                neg = 1;
+                v = (u64)-x;
+            } else {
+                v = (u64)x;
+            }
+
+            break;
+        }
         case 'u': v = va_arg(ap, unsigned); break;
-        case 'x': v = va_arg(ap, unsigned); base = 16; break;
+        case 'x':
+            v = va_arg(ap, unsigned);
+            base = 16;
+            break;
         case 'U': v = va_arg(ap, u64); break;
-        case 'X': v = va_arg(ap, u64); base = 16; break;
-        case 'F': v = va_arg(ap, u64); frac = 2; break;
-        default:  d[n++] = '%'; continue;
+        case 'X':
+            v = va_arg(ap, u64);
+            base = 16;
+            break;
+        case 'F':
+            v = va_arg(ap, u64);
+            frac = 2;
+            break;
+        default: d[n++] = '%'; continue;
         }
         do {
             t[k++] = "0123456789abcdef"[v % (unsigned)base];
             v /= (unsigned)base;
-            if (frac && k == frac) t[k++] = '.';
+
+            if (frac && k == frac) {
+                t[k++] = '.';
+            }
         } while (v || (frac && k <= frac + 1));
-        if (neg) t[k++] = '-';
-        while (k && n < cap - 1) d[n++] = t[--k];
+
+        if (neg) {
+            t[k++] = '-';
+        }
+
+        while (k && n < cap - 1) {
+            d[n++] = t[--k];
+        }
     }
     d[n] = 0;
     return n;
@@ -71,7 +118,8 @@ static void vline(const char *prefix, const char *f, va_list ap)
     b[n++] = '\r';
     b[n++] = '\n';
     outn(b, (DWORD)n);
-    if (prefix[0]) {                    /* a failure: also into the kernel log (dmesg) */
+
+    if (prefix[0]) { /* a failure: also into the kernel log (dmesg) */
         b[n] = 0;
         OutputDebugStringA(b);
     }
@@ -109,7 +157,9 @@ static int get_args(void)
     char skip[260];
     int n = 0;
     next_arg(&p, skip, sizeof(skip));
-    while (n < MAX_ARGS && next_arg(&p, g_argv[n], 260)) n++;
+    while (n < MAX_ARGS && next_arg(&p, g_argv[n], 260)) {
+        n++;
+    }
     return n;
 }
 
@@ -120,13 +170,31 @@ static int parse_num(const char *s, u64 scale, u64 *out)
     u64 v = 0, div = 1;
     int digits = 0, dot = 0;
     for (; *s; s++) {
-        if (*s == '.' && !dot) { dot = 1; continue; }
-        if (*s < '0' || *s > '9') return 0;
-        if (dot) { if (div >= scale) continue; div *= 10; }
+        if (*s == '.' && !dot) {
+            dot = 1;
+            continue;
+        }
+
+        if (*s < '0' || *s > '9') {
+            return 0;
+        }
+
+        if (dot) {
+            if (div >= scale) {
+                continue;
+            }
+
+            div *= 10;
+        }
+
         v = v * 10 + (u64)(*s - '0');
         digits++;
     }
-    if (!digits) return 0;
+
+    if (!digits) {
+        return 0;
+    }
+
     *out = v * (scale / div);
     return 1;
 }
@@ -142,12 +210,12 @@ static u64 now_us(void)
 
 /* CPUID / XGETBV feature detection. */
 typedef struct {
-    int sse2, avx, avx2, fma, avx512f;   /* present in the CPU (CPUID)      */
-    int osxsave;                         /* CPUID.1:ECX.OSXSAVE             */
-    u64 xcr0;                            /* XGETBV(0), 0 without OSXSAVE    */
-    int avx_ok;                          /* AVX usable: CPU + OS (XCR0 1,2) */
-    int avx2fma_ok;                      /* AVX2 and FMA usable as well     */
-    int avx512_ok;                       /* AVX-512F usable (XCR0 5,6,7)    */
+    int sse2, avx, avx2, fma, avx512f; /* present in the CPU (CPUID)      */
+    int osxsave;                       /* CPUID.1:ECX.OSXSAVE             */
+    u64 xcr0;                          /* XGETBV(0), 0 without OSXSAVE    */
+    int avx_ok;                        /* AVX usable: CPU + OS (XCR0 1,2) */
+    int avx2fma_ok;                    /* AVX2 and FMA usable as well     */
+    int avx512_ok;                     /* AVX-512F usable (XCR0 5,6,7)    */
 } CpuFeat;
 
 static void cpu_features(CpuFeat *c)
@@ -161,11 +229,13 @@ static void cpu_features(CpuFeat *c)
     c->osxsave = (r[2] >> 27) & 1;
     c->avx = (r[2] >> 28) & 1;
     c->avx2 = c->avx512f = 0;
+
     if (max >= 7) {
         __cpuidex(r, 7, 0);
         c->avx2 = (r[1] >> 5) & 1;
         c->avx512f = (r[1] >> 16) & 1;
     }
+
     c->xcr0 = c->osxsave ? _xgetbv(0) : 0;
     c->avx_ok = c->avx && c->osxsave && (c->xcr0 & 6) == 6;
     c->avx2fma_ok = c->avx_ok && c->avx2 && c->fma;

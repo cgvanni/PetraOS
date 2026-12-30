@@ -23,7 +23,8 @@ static void check(int cond, const char *name)
 static volatile LONG g_tp_ran = 0;
 static VOID CALLBACK tp_cb(PTP_CALLBACK_INSTANCE inst, PVOID ctx, PTP_WORK work)
 {
-    (void)inst; (void)work;
+    (void)inst;
+    (void)work;
     InterlockedAdd(&g_tp_ran, (LONG)(intptr_t)ctx);
 }
 
@@ -38,21 +39,27 @@ static LONG WINAPI test_uef(EXCEPTION_POINTERS *ep)
 static void test_ntdll_and_pe(void)
 {
     HMODULE hnt = GetModuleHandleA("ntdll.dll");
-    if (!hnt) hnt = LoadLibraryA("ntdll.dll");
+    if (!hnt) {
+        hnt = LoadLibraryA("ntdll.dll");
+    }
+
     check(hnt != NULL, "load ntdll.dll");
 
-    typedef LONG (WINAPI *RtlGetVersion_t)(OSVERSIONINFOW *);
+    typedef LONG(WINAPI * RtlGetVersion_t)(OSVERSIONINFOW *);
     RtlGetVersion_t pGetVer = (RtlGetVersion_t)GetProcAddress(hnt, "RtlGetVersion");
     check(pGetVer != NULL, "ntdll!RtlGetVersion");
+
     if (pGetVer) {
         OSVERSIONINFOW vi;
         memset(&vi, 0, sizeof vi);
         vi.dwOSVersionInfoSize = sizeof vi;
-        check(pGetVer(&vi) == 0 && vi.dwMajorVersion == 10 && vi.dwBuildNumber >= 19045, "RtlGetVersion values");
+        check(pGetVer(&vi) == 0 && vi.dwMajorVersion == 10 && vi.dwBuildNumber >= 19045,
+              "RtlGetVersion values");
     }
 
-    typedef ULONG (WINAPI *RtlNtStatusToDosError_t)(LONG);
-    RtlNtStatusToDosError_t pMap = (RtlNtStatusToDosError_t)GetProcAddress(hnt, "RtlNtStatusToDosError");
+    typedef ULONG(WINAPI * RtlNtStatusToDosError_t)(LONG);
+    RtlNtStatusToDosError_t pMap =
+        (RtlNtStatusToDosError_t)GetProcAddress(hnt, "RtlNtStatusToDosError");
     check(pMap != NULL && pMap(0) == 0 && pMap((LONG)0xC0000005) != 0, "RtlNtStatusToDosError");
 
     /* PE export forwarder chain: kernel32 -> ntdll -> vcruntime140.__C_specific_handler */
@@ -68,23 +75,25 @@ static void test_ntdll_and_pe(void)
     /* GetModuleHandleEx(FROM_ADDRESS) on built-in thunk */
     FARPROC pGetTick = GetProcAddress(hk32, "GetTickCount64");
     HMODULE hOwner = NULL;
-    check(pGetTick != NULL &&
-          GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)pGetTick, &hOwner) &&
-          hOwner == hk32, "GetModuleHandleEx FROM_ADDRESS builtin");
+    check(
+        pGetTick != NULL &&
+            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCSTR)pGetTick, &hOwner) &&
+            hOwner == hk32,
+        "GetModuleHandleEx FROM_ADDRESS builtin");
 
     /* GetModuleFileNameA on built-in & exe */
-    char path[MAX_PATH] = { 0 };
+    char path[MAX_PATH] = {0};
     DWORD n = GetModuleFileNameA(hk32, path, MAX_PATH);
     check(n > 10 && strstr(path, "kernel32.dll") != NULL, "GetModuleFileNameA builtin");
 
     /* GetProcAddress by ordinal on built-in DLL (ws2_32.dll #9 = htons) */
     HMODULE hws = LoadLibraryA("ws2_32.dll");
-    typedef unsigned short (WSAAPI *htons_t)(unsigned short);
+    typedef unsigned short(WSAAPI * htons_t)(unsigned short);
     htons_t pHtons = hws ? (htons_t)GetProcAddress(hws, MAKEINTRESOURCEA(9)) : NULL;
     check(pHtons != NULL && pHtons(0x1234) == 0x3412, "GetProcAddress ordinal ws2_32!#9");
 
     /* Dynamic JIT function table */
-    RUNTIME_FUNCTION rf = { 0x1000, 0x1100, 0x2000 };
+    RUNTIME_FUNCTION rf = {0x1000, 0x1100, 0x2000};
     check(RtlAddFunctionTable(&rf, 1, (DWORD64)GetModuleHandleA(NULL)), "RtlAddFunctionTable");
     check(RtlDeleteFunctionTable(&rf), "RtlDeleteFunctionTable");
 
@@ -101,37 +110,42 @@ static void test_msvcrt_and_env(void)
 {
     HMODULE hmsv = LoadLibraryA("msvcrt.dll");
     check(hmsv != NULL, "LoadLibraryA(msvcrt.dll)");
+
     if (hmsv) {
         check(GetProcAddress(hmsv, "__iob_func") != NULL, "msvcrt!__iob_func");
         check(GetProcAddress(hmsv, "__initenv") != NULL, "msvcrt!__initenv DATA");
         check(GetProcAddress(hmsv, "_XcptFilter") != NULL, "msvcrt!_XcptFilter");
         check(GetProcAddress(hmsv, "_stricoll") != NULL, "msvcrt!_stricoll");
-        typedef int (__cdecl *sprintf_s_t)(char *, size_t, const char *, ...);
+        typedef int(__cdecl * sprintf_s_t)(char *, size_t, const char *, ...);
         sprintf_s_t pSp = (sprintf_s_t)GetProcAddress(hmsv, "sprintf_s");
-        char buf[32] = { 0 };
-        check(pSp != NULL && pSp(buf, sizeof buf, "ok-%d", 42) == 5 && strcmp(buf, "ok-42") == 0, "msvcrt!sprintf_s");
+        char buf[32] = {0};
+        check(pSp != NULL && pSp(buf, sizeof buf, "ok-%d", 42) == 5 && strcmp(buf, "ok-42") == 0,
+              "msvcrt!sprintf_s");
     }
 
     /* Per-drive hidden CWD env var (=C:) required by _chdir/_wchdir */
     check(SetEnvironmentVariableA("=C:", "C:\\work"), "SetEnvironmentVariableA(=C:)");
-    char val[64] = { 0 };
+    char val[64] = {0};
     DWORD n = GetEnvironmentVariableA("=C:", val, sizeof val);
     check(n == 7 && strcmp(val, "C:\\work") == 0, "GetEnvironmentVariableA(=C:)");
     SetEnvironmentVariableA("=C:", NULL);
 
     /* CSPRNG: BCryptGenRandom, ProcessPrng, CryptGenRandom, SystemFunction036 */
-    unsigned char rnd[128] = { 0 }, rnd2[128] = { 0 };
+    unsigned char rnd[128] = {0}, rnd2[128] = {0};
     NTSTATUS st = BCryptGenRandom(NULL, rnd, sizeof rnd, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     NTSTATUS st2 = BCryptGenRandom(NULL, rnd2, sizeof rnd2, BCRYPT_USE_SYSTEM_PREFERRED_RNG);
     int nz = 0;
-    for (int i = 0; i < (int)sizeof rnd; i++) nz |= rnd[i];
-    check(st == 0 && st2 == 0 && nz != 0 && memcmp(rnd, rnd2, sizeof rnd) != 0, "BCryptGenRandom multi-block");
+    for (int i = 0; i < (int)sizeof rnd; i++) {
+        nz |= rnd[i];
+    }
+    check(st == 0 && st2 == 0 && nz != 0 && memcmp(rnd, rnd2, sizeof rnd) != 0,
+          "BCryptGenRandom multi-block");
 
     HMODULE hAdv = LoadLibraryA("advapi32.dll");
     if (hAdv) {
-        typedef BOOLEAN (WINAPI *PFN_RtlGenRandom)(PVOID, ULONG);
+        typedef BOOLEAN(WINAPI * PFN_RtlGenRandom)(PVOID, ULONG);
         PFN_RtlGenRandom pRtl = (PFN_RtlGenRandom)GetProcAddress(hAdv, "SystemFunction036");
-        unsigned char r3[32] = { 0 }, r4[32] = { 0 };
+        unsigned char r3[32] = {0}, r4[32] = {0};
         check(pRtl && pRtl(r3, sizeof r3) && pRtl(r4, sizeof r4) && memcmp(r3, r4, sizeof r3) != 0,
               "SystemFunction036 distinct");
     }
@@ -143,10 +157,12 @@ static void test_registry(void)
 {
     /* Pre-seeded HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion */
     HKEY hk = NULL;
-    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &hk);
+    LONG rc = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
+                            0, KEY_READ, &hk);
     check(rc == ERROR_SUCCESS && hk != NULL, "RegOpenKeyExW CurrentVersion");
+
     if (hk) {
-        wchar_t prod[64] = { 0 };
+        wchar_t prod[64] = {0};
         DWORD cb = sizeof prod, ty = 0;
         rc = RegQueryValueExW(hk, L"ProductName", NULL, &ty, (LPBYTE)prod, &cb);
         check(rc == ERROR_SUCCESS && ty == REG_SZ && prod[0] != 0, "RegQueryValueExW ProductName");
@@ -156,26 +172,37 @@ static void test_registry(void)
     /* Create / Set / Query / Delete round-trip */
     HKEY hk2 = NULL;
     DWORD disp = 0;
-    rc = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PetraCompatTest", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hk2, &disp);
+    rc = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PetraCompatTest", 0, NULL, 0,
+                         KEY_ALL_ACCESS, NULL, &hk2, &disp);
     check(rc == ERROR_SUCCESS && hk2 != NULL, "RegCreateKeyExW");
+
     if (hk2) {
         DWORD dval = 0x5150u;
         const wchar_t *sval = L"HelloReg";
-        check(RegSetValueExW(hk2, L"Num", 0, REG_DWORD, (const BYTE *)&dval, sizeof dval) == ERROR_SUCCESS, "RegSetValueExW DWORD");
-        check(RegSetValueExW(hk2, L"Str", 0, REG_SZ, (const BYTE *)sval, (DWORD)((wcslen(sval) + 1) * 2)) == ERROR_SUCCESS, "RegSetValueExW SZ");
+        check(RegSetValueExW(hk2, L"Num", 0, REG_DWORD, (const BYTE *)&dval, sizeof dval) ==
+                  ERROR_SUCCESS,
+              "RegSetValueExW DWORD");
+        check(RegSetValueExW(hk2, L"Str", 0, REG_SZ, (const BYTE *)sval,
+                             (DWORD)((wcslen(sval) + 1) * 2)) == ERROR_SUCCESS,
+              "RegSetValueExW SZ");
 
         DWORD out_d = 0, cb = sizeof out_d, ty = 0;
-        check(RegQueryValueExW(hk2, L"Num", NULL, &ty, (LPBYTE)&out_d, &cb) == ERROR_SUCCESS && out_d == 0x5150u, "RegQueryValueExW DWORD");
+        check(RegQueryValueExW(hk2, L"Num", NULL, &ty, (LPBYTE)&out_d, &cb) == ERROR_SUCCESS &&
+                  out_d == 0x5150u,
+              "RegQueryValueExW DWORD");
 
-        wchar_t out_s[32] = { 0 };
+        wchar_t out_s[32] = {0};
         cb = sizeof out_s;
-        check(RegGetValueW(hk2, NULL, L"Str", RRF_RT_REG_SZ, NULL, out_s, &cb) == ERROR_SUCCESS && wcscmp(out_s, L"HelloReg") == 0, "RegGetValueW SZ");
+        check(RegGetValueW(hk2, NULL, L"Str", RRF_RT_REG_SZ, NULL, out_s, &cb) == ERROR_SUCCESS &&
+                  wcscmp(out_s, L"HelloReg") == 0,
+              "RegGetValueW SZ");
 
         check(RegDeleteValueW(hk2, L"Num") == ERROR_SUCCESS, "RegDeleteValueW");
         check(RegDeleteValueW(hk2, L"Str") == ERROR_SUCCESS, "RegDeleteValueW 2");
         RegCloseKey(hk2);
         RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\PetraCompatTest");
     }
+
     printf("compattest: registry ok\n");
 }
 
@@ -184,19 +211,23 @@ static void test_valloc_tp_iocp(void)
     /* Lazy MEM_RESERVE -> MEM_COMMIT -> MEM_RELEASE */
     void *base = VirtualAlloc(NULL, 16 * 1024 * 1024, MEM_RESERVE, PAGE_NOACCESS);
     check(base != NULL, "VirtualAlloc MEM_RESERVE 16MB");
+
     if (base) {
         void *c = VirtualAlloc((char *)base + 4096 * 4, 8192, MEM_COMMIT, PAGE_READWRITE);
         check(c == (char *)base + 4096 * 4, "VirtualAlloc subrange MEM_COMMIT");
+
         if (c) {
             *(volatile uint32_t *)c = 0xCAFEBABEu;
             check(*(volatile uint32_t *)c == 0xCAFEBABEu, "VirtualAlloc read/write committed");
         }
+
         check(VirtualFree(base, 0, MEM_RELEASE), "VirtualFree MEM_RELEASE");
     }
 
     /* Threadpool work item */
     PTP_WORK w = CreateThreadpoolWork(tp_cb, (PVOID)(intptr_t)37, NULL);
     check(w != NULL, "CreateThreadpoolWork");
+
     if (w) {
         SubmitThreadpoolWork(w);
         WaitForThreadpoolWorkCallbacks(w, FALSE);
@@ -207,6 +238,7 @@ static void test_valloc_tp_iocp(void)
     /* IOCP post + get */
     HANDLE iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
     check(iocp != NULL, "CreateIoCompletionPort");
+
     if (iocp) {
         OVERLAPPED ov;
         memset(&ov, 0, sizeof ov);
@@ -214,19 +246,24 @@ static void test_valloc_tp_iocp(void)
         DWORD bytes = 0;
         ULONG_PTR key = 0;
         LPOVERLAPPED out_ov = NULL;
-        check(GetQueuedCompletionStatus(iocp, &bytes, &key, &out_ov, 1000) &&
-              bytes == 123 && key == 0xABCDu && out_ov == &ov, "GetQueuedCompletionStatus");
+        check(GetQueuedCompletionStatus(iocp, &bytes, &key, &out_ov, 1000) && bytes == 123 &&
+                  key == 0xABCDu && out_ov == &ov,
+              "GetQueuedCompletionStatus");
         CloseHandle(iocp);
     }
+
     printf("compattest: valloc/threadpool/iocp ok\n");
 }
 
 static void test_process_and_pipe(void)
 {
-    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE hRd = NULL, hWr = NULL;
     check(CreatePipe(&hRd, &hWr, &sa, 0), "CreatePipe");
-    if (!hRd || !hWr) return;
+
+    if (!hRd || !hWr) {
+        return;
+    }
 
     STARTUPINFOA si;
     PROCESS_INFORMATION pi;
@@ -239,23 +276,32 @@ static void test_process_and_pipe(void)
     si.hStdError = hWr;
 
     char cmd[] = "C:\\PetraOS\\system\\args.exe alpha beta_compat";
-    BOOL ok = CreateProcessA("C:\\PetraOS\\system\\args.exe", cmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    BOOL ok = CreateProcessA("C:\\PetraOS\\system\\args.exe", cmd, NULL, NULL, TRUE, 0, NULL, NULL,
+                             &si, &pi);
     CloseHandle(hWr);
     check(ok && pi.hProcess != NULL, "CreateProcessA with redirected pipe");
+
     if (ok) {
-        char buf[512] = { 0 };
+        char buf[512] = {0};
         DWORD total = 0, got = 0;
-        while (total + 1 < sizeof buf && ReadFile(hRd, buf + total, (DWORD)(sizeof buf - 1 - total), &got, NULL) && got > 0)
+        while (total + 1 < sizeof buf &&
+               ReadFile(hRd, buf + total, (DWORD)(sizeof buf - 1 - total), &got, NULL) && got > 0) {
             total += got;
+        }
         buf[total] = 0;
         DWORD wr = WaitForSingleObject(pi.hProcess, 5000);
         DWORD code = 99;
         check(wr == WAIT_OBJECT_0, "WaitForSingleObject(child hProcess)");
-        check(GetExitCodeProcess(pi.hProcess, &code) && code == 3, "GetExitCodeProcess == 3 (argc)");
+        check(GetExitCodeProcess(pi.hProcess, &code) && code == 3,
+              "GetExitCodeProcess == 3 (argc)");
         check(strstr(buf, "beta_compat") != NULL, "cross-process pipe captured stdout");
         CloseHandle(pi.hProcess);
-        if (pi.hThread) CloseHandle(pi.hThread);
+
+        if (pi.hThread) {
+            CloseHandle(pi.hThread);
+        }
     }
+
     CloseHandle(hRd);
     printf("compattest: createprocess/pipe ok\n");
 }
@@ -266,25 +312,32 @@ static void test_winsock2(void)
     check(WSAStartup(MAKEWORD(2, 2), &wd) == 0, "WSAStartup");
     SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, 0);
     check(s != INVALID_SOCKET, "WSASocketW");
+
     if (s != INVALID_SOCKET) {
         u_long netv = 0, hostv = 0;
         check(WSAHtonl(s, 0x01020304u, &netv) == 0 && netv == 0x04030201u, "WSAHtonl");
         check(WSANtohl(s, netv, &hostv) == 0 && hostv == 0x01020304u, "WSANtohl");
         closesocket(s);
     }
-    wchar_t hn[64] = { 0 };
+
+    wchar_t hn[64] = {0};
     check(GetHostNameW(hn, 64) == 0 && hn[0] != 0, "GetHostNameW");
     ADDRINFOW hints, *res = NULL;
     memset(&hints, 0, sizeof hints);
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
-    check(GetAddrInfoW(L"localhost", L"80", &hints, &res) == 0 && res != NULL, "GetAddrInfoW(localhost)");
+    check(GetAddrInfoW(L"localhost", L"80", &hints, &res) == 0 && res != NULL,
+          "GetAddrInfoW(localhost)");
+
     if (res) {
-        char host[64] = { 0 }, serv[16] = { 0 };
-        check(getnameinfo(res->ai_addr, (socklen_t)res->ai_addrlen, host, sizeof host, serv, sizeof serv, NI_NUMERICHOST | NI_NUMERICSERV) == 0 &&
-              strcmp(host, "127.0.0.1") == 0 && strcmp(serv, "80") == 0, "getnameinfo");
+        char host[64] = {0}, serv[16] = {0};
+        check(getnameinfo(res->ai_addr, (socklen_t)res->ai_addrlen, host, sizeof host, serv,
+                          sizeof serv, NI_NUMERICHOST | NI_NUMERICSERV) == 0 &&
+                  strcmp(host, "127.0.0.1") == 0 && strcmp(serv, "80") == 0,
+              "getnameinfo");
         FreeAddrInfoW(res);
     }
+
     WSACleanup();
     printf("compattest: winsock2 ok\n");
 }
@@ -304,6 +357,7 @@ static LRESULT CALLBACK compat_pos_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARA
         g_pos_size_w = LOWORD(lp);
         g_pos_size_h = HIWORD(lp);
     }
+
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -315,43 +369,59 @@ static void test_gui_clipboard_controls(void)
     const wchar_t *msg = L"PetraClip42";
     HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, (wcslen(msg) + 1) * sizeof(wchar_t));
     check(hg != NULL, "GlobalAlloc clipboard");
+
     if (hg) {
         void *p = GlobalLock(hg);
         memcpy(p, msg, (wcslen(msg) + 1) * sizeof(wchar_t));
         GlobalUnlock(hg);
         check(SetClipboardData(CF_UNICODETEXT, hg) != NULL, "SetClipboardData CF_UNICODETEXT");
     }
+
     check(IsClipboardFormatAvailable(CF_UNICODETEXT), "IsClipboardFormatAvailable UNICODE");
     check(IsClipboardFormatAvailable(CF_TEXT), "IsClipboardFormatAvailable TEXT");
     HANDLE ha = GetClipboardData(CF_TEXT);
     const char *as = ha ? (const char *)GlobalLock(ha) : NULL;
     check(as != NULL && strcmp(as, "PetraClip42") == 0, "GetClipboardData CF_TEXT converted");
-    if (ha) GlobalUnlock(ha);
+
+    if (ha) {
+        GlobalUnlock(ha);
+    }
+
     EmptyClipboard();
     CloseClipboard();
 
     /* GDI clipping region + SaveDC / RestoreDC + DrawTextW(DT_CALCRECT) */
     HDC hdc = CreateCompatibleDC(NULL);
     check(hdc != NULL, "CreateCompatibleDC");
+
     if (hdc) {
         HBITMAP hbmp = CreateCompatibleBitmap(hdc, 200, 200);
         HGDIOBJ old_bmp = hbmp ? SelectObject(hdc, hbmp) : NULL;
         int sv = SaveDC(hdc);
         HRGN rgn = CreateRectRgn(10, 20, 110, 120);
-        check(rgn != NULL && PtInRegion(rgn, 50, 50) && !PtInRegion(rgn, 5, 5), "CreateRectRgn/PtInRegion");
+        check(rgn != NULL && PtInRegion(rgn, 50, 50) && !PtInRegion(rgn, 5, 5),
+              "CreateRectRgn/PtInRegion");
         SelectClipRgn(hdc, rgn);
         IntersectClipRect(hdc, 20, 30, 80, 90);
-        RECT box = { 0 };
+        RECT box = {0};
         GetClipBox(hdc, &box);
-        check(box.left == 20 && box.top == 30 && box.right == 80 && box.bottom == 90, "IntersectClipRect/GetClipBox");
+        check(box.left == 20 && box.top == 30 && box.right == 80 && box.bottom == 90,
+              "IntersectClipRect/GetClipBox");
         RestoreDC(hdc, sv);
         DeleteObject(rgn);
 
-        RECT tr = { 0, 0, 200, 0 };
+        RECT tr = {0, 0, 200, 0};
         int h = DrawTextW(hdc, L"Hello PetraOS DrawTextW", -1, &tr, DT_CALCRECT | DT_SINGLELINE);
         check(h > 0 && tr.right > 0 && tr.bottom == h, "DrawTextW DT_CALCRECT");
-        if (old_bmp) SelectObject(hdc, old_bmp);
-        if (hbmp) DeleteObject(hbmp);
+
+        if (old_bmp) {
+            SelectObject(hdc, old_bmp);
+        }
+
+        if (hbmp) {
+            DeleteObject(hbmp);
+        }
+
         DeleteDC(hdc);
     }
 
@@ -362,25 +432,32 @@ static void test_gui_clipboard_controls(void)
     wc.hInstance = GetModuleHandleW(NULL);
     wc.lpszClassName = L"CompatTestHost";
     RegisterClassW(&wc);
-    HWND hw = CreateWindowExW(0, L"CompatTestHost", L"Host", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, wc.hInstance, NULL);
+    HWND hw = CreateWindowExW(0, L"CompatTestHost", L"Host", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200,
+                              NULL, NULL, wc.hInstance, NULL);
     check(hw != NULL, "CreateWindowExW host");
+
     if (hw) {
-        HWND hbtn = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 10, 80, 24, hw, (HMENU)101, wc.hInstance, NULL);
-        HWND hedt = CreateWindowExW(0, L"EDIT", L"Initial", WS_CHILD | WS_VISIBLE, 10, 44, 200, 24, hw, (HMENU)102, wc.hInstance, NULL);
+        HWND hbtn = CreateWindowExW(0, L"BUTTON", L"OK", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
+                                    10, 10, 80, 24, hw, (HMENU)101, wc.hInstance, NULL);
+        HWND hedt = CreateWindowExW(0, L"EDIT", L"Initial", WS_CHILD | WS_VISIBLE, 10, 44, 200, 24,
+                                    hw, (HMENU)102, wc.hInstance, NULL);
         check(hbtn != NULL && hedt != NULL, "CreateWindowExW WS_CHILD BUTTON/EDIT");
-        check(GetParent(hbtn) == hw && GetDlgItem(hw, 101) == hbtn && GetDlgItem(hw, 102) == hedt, "GetParent/GetDlgItem");
+        check(GetParent(hbtn) == hw && GetDlgItem(hw, 101) == hbtn && GetDlgItem(hw, 102) == hedt,
+              "GetParent/GetDlgItem");
         SetDlgItemTextW(hw, 102, L"UpdatedText");
-        wchar_t eb[64] = { 0 };
+        wchar_t eb[64] = {0};
         GetDlgItemTextW(hw, 102, eb, 64);
         check(wcscmp(eb, L"UpdatedText") == 0, "EDIT SetDlgItemTextW/GetDlgItemTextW");
         CheckDlgButton(hw, 101, BST_CHECKED);
-        check(IsDlgButtonChecked(hw, 101) == BST_CHECKED, "BUTTON CheckDlgButton/IsDlgButtonChecked");
+        check(IsDlgButtonChecked(hw, 101) == BST_CHECKED,
+              "BUTTON CheckDlgButton/IsDlgButtonChecked");
 
         /* Regression test: draining PeekMessage while a window is hidden or
            minimized must not suppress WM_PAINT once ShowWindow/SetWindowPos
            makes it visible (previously gp->any_dirty stayed 0). */
         MSG msg;
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {}
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        }
         ShowWindow(hw, SW_SHOWNA);
         int got_paint = 0;
         while (PeekMessageW(&msg, hw, 0, 0, PM_REMOVE)) {
@@ -394,8 +471,10 @@ static void test_gui_clipboard_controls(void)
 
         ShowWindow(hw, SW_HIDE);
         InvalidateRect(hw, NULL, TRUE);
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {}
-        SetWindowPos(hw, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        }
+        SetWindowPos(hw, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         got_paint = 0;
         while (PeekMessageW(&msg, hw, 0, 0, PM_REMOVE)) {
             if (msg.message == WM_PAINT) {
@@ -408,7 +487,8 @@ static void test_gui_clipboard_controls(void)
 
         ShowWindow(hw, SW_SHOWMINNOACTIVE);
         InvalidateRect(hw, NULL, TRUE);
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {}
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+        }
         ShowWindow(hw, SW_SHOWNA);
         got_paint = 0;
         while (PeekMessageW(&msg, hw, 0, 0, PM_REMOVE)) {
@@ -437,14 +517,14 @@ static void test_gui_clipboard_controls(void)
         memset(&wp, 0, sizeof wp);
         wp.length = sizeof wp;
         check(GetWindowPlacement(hw, &wp) && wp.showCmd == SW_SHOWMAXIMIZED &&
-              wp.rcNormalPosition.left == 80 && wp.rcNormalPosition.top == 60 &&
-              wp.rcNormalPosition.right == 400 && wp.rcNormalPosition.bottom == 260,
+                  wp.rcNormalPosition.left == 80 && wp.rcNormalPosition.top == 60 &&
+                  wp.rcNormalPosition.right == 400 && wp.rcNormalPosition.bottom == 260,
               "GetWindowPlacement preserves rcNormalPosition while maximized");
 
         g_pos_wpc = g_pos_size = 0;
         ShowWindow(hw, SW_RESTORE);
         check(!IsZoomed(hw) && (GetWindowLongPtrW(hw, GWL_STYLE) & WS_MAXIMIZE) == 0 &&
-              g_pos_wpc >= 1 && g_pos_size >= 1 && g_pos_size_wp == SIZE_RESTORED,
+                  g_pos_wpc >= 1 && g_pos_size >= 1 && g_pos_size_wp == SIZE_RESTORED,
               "ShowWindow(SW_RESTORE) unmaximizes and delivers WM_WINDOWPOSCHANGED + WM_SIZE");
 
         wp.showCmd = SW_SHOWMAXIMIZED;
@@ -454,21 +534,29 @@ static void test_gui_clipboard_controls(void)
         wp.rcNormalPosition.top = 70;
         wp.rcNormalPosition.right = 410;
         wp.rcNormalPosition.bottom = 270;
-        check(SetWindowPlacement(hw, &wp) && !IsZoomed(hw), "SetWindowPlacement(SW_SHOWNORMAL) clears maximized");
+        check(SetWindowPlacement(hw, &wp) && !IsZoomed(hw),
+              "SetWindowPlacement(SW_SHOWNORMAL) clears maximized");
 
         HDC wdc = GetDC(hw);
+
         HRGN srgn = CreateRectRgn(0, 0, 0, 0);
         if (wdc && srgn) {
-            POINT co = { 0, 0 };
+            POINT co = {0, 0};
             ClientToScreen(hw, &co);
-            RECT sbox = { 0 };
+            RECT sbox = {0};
             int rr = GetRandomRgn(wdc, srgn, SYSRGN);
             GetRgnBox(srgn, &sbox);
             check(rr == 1 && sbox.left == co.x && sbox.top == co.y,
                   "GetRandomRgn(SYSRGN) returns screen client rect without double offset");
         }
-        if (srgn) DeleteObject(srgn);
-        if (wdc) ReleaseDC(hw, wdc);
+
+        if (srgn) {
+            DeleteObject(srgn);
+        }
+
+        if (wdc) {
+            ReleaseDC(hw, wdc);
+        }
 
         /* UpdateLayeredWindow / UpdateLayeredWindowIndirect */
         HDC ldc = CreateCompatibleDC(NULL);
@@ -481,32 +569,37 @@ static void test_gui_clipboard_controls(void)
         lbmi.bmiHeader.biBitCount = 32;
         lbmi.bmiHeader.biCompression = BI_RGB;
         void *lbits = NULL;
+
         HBITMAP lbmp = CreateDIBSection(ldc, &lbmi, DIB_RGB_COLORS, &lbits, NULL, 0);
         if (ldc && lbmp && lbits) {
             HGDIOBJ lold = SelectObject(ldc, lbmp);
             uint32_t *px = (uint32_t *)lbits;
-            for (int i = 0; i < 64 * 32; i++) px[i] = 0x80402010u;
+            for (int i = 0; i < 64 * 32; i++) {
+                px[i] = 0x80402010u;
+            }
 
-            POINT dst_pt = { 120, 140 }, src_pt = { 0, 0 };
-            SIZE lsz = { 64, 32 };
-            BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+            POINT dst_pt = {120, 140}, src_pt = {0, 0};
+            SIZE lsz = {64, 32};
+            BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
             /* Must fail on a window without WS_EX_LAYERED. */
             check(!UpdateLayeredWindow(hw, NULL, &dst_pt, &lsz, ldc, &src_pt, 0, &bf, ULW_ALPHA),
                   "UpdateLayeredWindow rejects non-WS_EX_LAYERED window");
 
             HWND hlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-                                        L"CompatTestHost", L"Layered", WS_POPUP,
-                                        10, 10, 32, 16, hw, NULL, wc.hInstance, NULL);
+                                        L"CompatTestHost", L"Layered", WS_POPUP, 10, 10, 32, 16, hw,
+                                        NULL, wc.hInstance, NULL);
             check(hlay != NULL, "CreateWindowExW WS_EX_LAYERED popup");
+
             if (hlay) {
-                check(UpdateLayeredWindow(hlay, NULL, &dst_pt, &lsz, ldc, &src_pt, 0, &bf, ULW_ALPHA) != 0,
+                check(UpdateLayeredWindow(hlay, NULL, &dst_pt, &lsz, ldc, &src_pt, 0, &bf,
+                                          ULW_ALPHA) != 0,
                       "UpdateLayeredWindow succeeds on WS_EX_LAYERED window");
-                RECT lrc = { 0 };
+                RECT lrc = {0};
                 GetWindowRect(hlay, &lrc);
                 check(lrc.left == 120 && lrc.top == 140 && lrc.right == 184 && lrc.bottom == 172,
                       "UpdateLayeredWindow updates window position and size");
 
-                RECT drc = { 4, 4, 60, 28 };
+                RECT drc = {4, 4, 60, 28};
                 UPDATELAYEREDWINDOWINFO ulwi;
                 memset(&ulwi, 0, sizeof ulwi);
                 ulwi.cbSize = sizeof ulwi;
@@ -526,20 +619,28 @@ static void test_gui_clipboard_controls(void)
 
                 LONG_PTR ex = GetWindowLongPtrW(hlay, GWL_EXSTYLE);
                 check((ex & (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) ==
-                      (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
+                          (WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE),
                       "GetWindowLongPtrW(GWL_EXSTYLE) preserves layered/tool/noactivate");
                 SetWindowLongPtrW(hlay, GWL_EXSTYLE, ex & ~WS_EX_TOOLWINDOW);
                 check((GetWindowLongPtrW(hlay, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) == 0,
                       "SetWindowLongPtrW(GWL_EXSTYLE) clears WS_EX_TOOLWINDOW");
                 DestroyWindow(hlay);
             }
+
             SelectObject(ldc, lold);
         }
-        if (lbmp) DeleteObject(lbmp);
-        if (ldc) DeleteDC(ldc);
+
+        if (lbmp) {
+            DeleteObject(lbmp);
+        }
+
+        if (ldc) {
+            DeleteDC(ldc);
+        }
 
         DestroyWindow(hw);
     }
+
     printf("compattest: gui/clipboard/controls ok\n");
 }
 
@@ -547,74 +648,106 @@ static void test_round2_compat(void)
 {
     /* PathCchSkipRoot + PathCchCombineEx (Python 3.14) */
     HMODULE hk32 = GetModuleHandleA("kernel32.dll");
-    typedef HRESULT (WINAPI *PathCchSkipRoot_t)(PCWSTR, PCWSTR *);
-    typedef HRESULT (WINAPI *PathCchCombineEx_t)(PWSTR, size_t, PCWSTR, PCWSTR, ULONG);
+    typedef HRESULT(WINAPI * PathCchSkipRoot_t)(PCWSTR, PCWSTR *);
+    typedef HRESULT(WINAPI * PathCchCombineEx_t)(PWSTR, size_t, PCWSTR, PCWSTR, ULONG);
     PathCchSkipRoot_t pSkip = (PathCchSkipRoot_t)GetProcAddress(hk32, "PathCchSkipRoot");
     PathCchCombineEx_t pComb = (PathCchCombineEx_t)GetProcAddress(hk32, "PathCchCombineEx");
     const wchar_t *p0 = L"C:\\py\\Lib\\os.py", *end = NULL;
     check(pSkip != NULL && pSkip(p0, &end) == S_OK && end == p0 + 3, "PathCchSkipRoot");
-    wchar_t outp[128] = { 0 };
+    wchar_t outp[128] = {0};
     check(pComb != NULL && pComb(outp, 128, L"C:\\py\\Lib", L"..\\python.exe", 0) == S_OK &&
-          wcscmp(outp, L"C:\\py\\python.exe") == 0, "PathCchCombineEx");
+              wcscmp(outp, L"C:\\py\\python.exe") == 0,
+          "PathCchCombineEx");
 
     /* Processor group affinity (AssetRipper / Python 3.14) */
-    typedef BOOL (WINAPI *GetProcGrp_t)(HANDLE, PUSHORT, PUSHORT);
-    typedef DWORD (WINAPI *GetActCpu_t)(WORD);
+    typedef BOOL(WINAPI * GetProcGrp_t)(HANDLE, PUSHORT, PUSHORT);
+    typedef DWORD(WINAPI * GetActCpu_t)(WORD);
     GetProcGrp_t pGrp = (GetProcGrp_t)GetProcAddress(hk32, "GetProcessGroupAffinity");
     GetActCpu_t pAct = (GetActCpu_t)GetProcAddress(hk32, "GetActiveProcessorCount");
-    USHORT gcnt = 4, grps[4] = { 99, 99, 99, 99 };
-    check(pGrp != NULL && pGrp(GetCurrentProcess(), &gcnt, grps) && gcnt == 1 && grps[0] == 0, "GetProcessGroupAffinity");
+    USHORT gcnt = 4, grps[4] = {99, 99, 99, 99};
+    check(pGrp != NULL && pGrp(GetCurrentProcess(), &gcnt, grps) && gcnt == 1 && grps[0] == 0,
+          "GetProcessGroupAffinity");
     check(pAct != NULL && pAct(0) >= 1, "GetActiveProcessorCount");
 
     /* WinMM timeBeginPeriod / timeGetTime (MagicaVoxel) */
     HMODULE hwm = LoadLibraryA("winmm.dll");
-    typedef UINT (WINAPI *TimePeriod_t)(UINT);
-    typedef DWORD (WINAPI *TimeGet_t)(void);
+    typedef UINT(WINAPI * TimePeriod_t)(UINT);
+    typedef DWORD(WINAPI * TimeGet_t)(void);
     TimePeriod_t pBeg = hwm ? (TimePeriod_t)GetProcAddress(hwm, "timeBeginPeriod") : NULL;
     TimePeriod_t pEnd = hwm ? (TimePeriod_t)GetProcAddress(hwm, "timeEndPeriod") : NULL;
     TimeGet_t pGet = hwm ? (TimeGet_t)GetProcAddress(hwm, "timeGetTime") : NULL;
-    check(pBeg && pBeg(1) == 0 && pEnd && pEnd(1) == 0 && pGet && pGet() > 0, "winmm timeBeginPeriod/timeGetTime");
+    check(pBeg && pBeg(1) == 0 && pEnd && pEnd(1) == 0 && pGet && pGet() > 0,
+          "winmm timeBeginPeriod/timeGetTime");
 
     /* GetIconInfo returning valid 16x16 bitmaps (DB Browser for SQLite Qt5) */
     ICONINFO ii;
     memset(&ii, 0, sizeof ii);
     HICON hico = LoadIconA(NULL, IDI_APPLICATION);
-    check(hico != NULL && GetIconInfo(hico, &ii) && ii.fIcon == TRUE && ii.hbmMask != NULL && ii.hbmColor != NULL, "GetIconInfo");
-    if (ii.hbmMask) DeleteObject(ii.hbmMask);
-    if (ii.hbmColor) DeleteObject(ii.hbmColor);
+    check(hico != NULL && GetIconInfo(hico, &ii) && ii.fIcon == TRUE && ii.hbmMask != NULL &&
+              ii.hbmColor != NULL,
+          "GetIconInfo");
+
+    if (ii.hbmMask) {
+        DeleteObject(ii.hbmMask);
+    }
+
+    if (ii.hbmColor) {
+        DeleteObject(ii.hbmColor);
+    }
 
     /* FILE_FLAG_BACKUP_SEMANTICS directory handle (robocopy / Rust / Python) */
-    HANDLE hdir = CreateFileW(L"C:\\PetraOS\\system", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    HANDLE hdir = CreateFileW(L"C:\\PetraOS\\system", 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                              OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     check(hdir != INVALID_HANDLE_VALUE, "CreateFileW FILE_FLAG_BACKUP_SEMANTICS dir");
+
     if (hdir != INVALID_HANDLE_VALUE) {
         BY_HANDLE_FILE_INFORMATION bhfi;
         memset(&bhfi, 0, sizeof bhfi);
-        check(GetFileInformationByHandle(hdir, &bhfi) && (bhfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY), "dir handle FILE_ATTRIBUTE_DIRECTORY");
+        check(GetFileInformationByHandle(hdir, &bhfi) &&
+                  (bhfi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY),
+              "dir handle FILE_ATTRIBUTE_DIRECTORY");
         CloseHandle(hdir);
     }
 
     /* ntdll RtlDosPathNameToRelativeNtPathName_U + RtlCreateUnicodeString (robocopy / cl) */
     HMODULE hnt = GetModuleHandleA("ntdll.dll");
-    typedef struct { USHORT Length, MaximumLength; PWSTR Buffer; } USTR;
-    typedef BOOLEAN (WINAPI *RtlCreateUS_t)(USTR *, PCWSTR);
-    typedef VOID (WINAPI *RtlFreeUS_t)(USTR *);
-    typedef BOOLEAN (WINAPI *RtlDosToNt_t)(PCWSTR, USTR *, PWSTR *, PVOID);
+    typedef struct {
+        USHORT Length, MaximumLength;
+        PWSTR Buffer;
+    } USTR;
+    typedef BOOLEAN(WINAPI * RtlCreateUS_t)(USTR *, PCWSTR);
+    typedef VOID(WINAPI * RtlFreeUS_t)(USTR *);
+    typedef BOOLEAN(WINAPI * RtlDosToNt_t)(PCWSTR, USTR *, PWSTR *, PVOID);
     RtlCreateUS_t pCus = (RtlCreateUS_t)GetProcAddress(hnt, "RtlCreateUnicodeString");
     RtlFreeUS_t pFus = (RtlFreeUS_t)GetProcAddress(hnt, "RtlFreeUnicodeString");
     RtlDosToNt_t pD2N = (RtlDosToNt_t)GetProcAddress(hnt, "RtlDosPathNameToRelativeNtPathName_U");
-    USTR us = { 0, 0, NULL };
-    check(pCus && pFus && pCus(&us, L"Petra") && us.Length == 10 && wcscmp(us.Buffer, L"Petra") == 0, "RtlCreateUnicodeString");
-    if (pFus && us.Buffer) pFus(&us);
-    USTR ntus = { 0, 0, NULL };
+    USTR us = {0, 0, NULL};
+    check(pCus && pFus && pCus(&us, L"Petra") && us.Length == 10 &&
+              wcscmp(us.Buffer, L"Petra") == 0,
+          "RtlCreateUnicodeString");
+
+    if (pFus && us.Buffer) {
+        pFus(&us);
+    }
+
+    USTR ntus = {0, 0, NULL};
     PWSTR fpart = NULL;
     check(pD2N && pD2N(L"C:\\PetraOS\\system\\readme.txt", &ntus, &fpart, NULL) && ntus.Buffer &&
-          wcsncmp(ntus.Buffer, L"\\??\\C:\\", 7) == 0 && fpart && wcscmp(fpart, L"readme.txt") == 0, "RtlDosPathNameToRelativeNtPathName_U");
-    if (pFus && ntus.Buffer) pFus(&ntus);
+              wcsncmp(ntus.Buffer, L"\\??\\C:\\", 7) == 0 && fpart &&
+              wcscmp(fpart, L"readme.txt") == 0,
+          "RtlDosPathNameToRelativeNtPathName_U");
+
+    if (pFus && ntus.Buffer) {
+        pFus(&ntus);
+    }
 
     printf("compattest: round2/pathcch/icon/dir/ntdll ok\n");
 }
 
-static DWORD WINAPI wait_for_event(LPVOID event) { return WaitForSingleObject((HANDLE)event, 10000); }
+static DWORD WINAPI wait_for_event(LPVOID event)
+{
+    return WaitForSingleObject((HANDLE)event, 10000);
+}
 
 /* Functions without an implementation must not report success. Each check holds on Windows too,
    except those marked PetraOS. */
@@ -624,16 +757,18 @@ static void test_reported_failures(void)
     memset(ks, 0, sizeof ks);
     ks[VK_CAPITAL] = 1;
     ks['Q'] = 0x80;
-    check(SetKeyboardState(ks) && GetKeyboardState(back) && back[VK_CAPITAL] == 1 && (back['Q'] & 0x80) &&
-          (GetKeyState('Q') & 0x8000), "SetKeyboardState");
+    check(SetKeyboardState(ks) && GetKeyboardState(back) && back[VK_CAPITAL] == 1 &&
+              (back['Q'] & 0x80) && (GetKeyState('Q') & 0x8000),
+          "SetKeyboardState");
     ks[VK_CAPITAL] = 0;
     ks['Q'] = 0;
     check(SetKeyboardState(ks) && !(GetKeyState('Q') & 0x8000), "SetKeyboardState (released)");
 
     HMODULE adv = LoadLibraryA("advapi32.dll");
-    typedef BOOL (WINAPI *OpenTok_t)(HANDLE, DWORD, PHANDLE);
-    typedef BOOL (WINAPI *Adjust_t)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES, PDWORD);
-    typedef BOOL (WINAPI *CredDel_t)(LPCWSTR, DWORD, DWORD);
+    typedef BOOL(WINAPI * OpenTok_t)(HANDLE, DWORD, PHANDLE);
+    typedef BOOL(WINAPI * Adjust_t)(HANDLE, BOOL, PTOKEN_PRIVILEGES, DWORD, PTOKEN_PRIVILEGES,
+                                    PDWORD);
+    typedef BOOL(WINAPI * CredDel_t)(LPCWSTR, DWORD, DWORD);
     OpenTok_t open_token = (OpenTok_t)GetProcAddress(adv, "OpenProcessToken");
     Adjust_t adjust = (Adjust_t)GetProcAddress(adv, "AdjustTokenPrivileges");
     CredDel_t cred_delete = (CredDel_t)GetProcAddress(adv, "CredDeleteW");
@@ -641,68 +776,120 @@ static void test_reported_failures(void)
     TOKEN_PRIVILEGES tp;
     memset(&tp, 0, sizeof tp);
     tp.PrivilegeCount = 1;
-    tp.Privileges[0].Luid.LowPart = 2;          /* SeCreateTokenPrivilege: no user has it */
+    tp.Privileges[0].Luid.LowPart = 2; /* SeCreateTokenPrivilege: no user has it */
     tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    if (open_token) open_token(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &tok);   /* fails on PetraOS */
-    check(adjust && adjust(tok, FALSE, &tp, 0, NULL, NULL) && GetLastError() == ERROR_NOT_ALL_ASSIGNED, "AdjustTokenPrivileges");
-    if (tok) CloseHandle(tok);
-    SetLastError(0);
-    check(cred_delete && !cred_delete(L"PetraOS-compattest-none", 1, 0) && GetLastError() == ERROR_NOT_FOUND, "CredDeleteW");
 
-    wchar_t exe[MAX_PATH] = { 0 };
+    if (open_token) {
+        open_token(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY,
+                   &tok); /* fails on PetraOS */
+    }
+
+    check(adjust && adjust(tok, FALSE, &tp, 0, NULL, NULL) &&
+              GetLastError() == ERROR_NOT_ALL_ASSIGNED,
+          "AdjustTokenPrivileges");
+
+    if (tok) {
+        CloseHandle(tok);
+    }
+
+    SetLastError(0);
+    check(cred_delete && !cred_delete(L"PetraOS-compattest-none", 1, 0) &&
+              GetLastError() == ERROR_NOT_FOUND,
+          "CredDeleteW");
+
+    wchar_t exe[MAX_PATH] = {0};
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     HANDLE self = CreateFileW(exe, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     SetLastError(0);
-    check(self != INVALID_HANDLE_VALUE && !CancelIoEx(self, NULL) && GetLastError() == ERROR_NOT_FOUND, "CancelIoEx without a request");
-    if (self != INVALID_HANDLE_VALUE) CloseHandle(self);
+    check(self != INVALID_HANDLE_VALUE && !CancelIoEx(self, NULL) &&
+              GetLastError() == ERROR_NOT_FOUND,
+          "CancelIoEx without a request");
+
+    if (self != INVALID_HANDLE_VALUE) {
+        CloseHandle(self);
+    }
 
     HDC dc = CreateCompatibleDC(NULL);
     check(dc && GetPixelFormat(dc) == 0, "GetPixelFormat without a format");
     check(dc && !StrokePath(dc) && !FillPath(dc), "StrokePath without a path");
-    if (dc) DeleteDC(dc);
+
+    if (dc) {
+        DeleteDC(dc);
+    }
 
     /* PetraOS */
     HANDLE stop = CreateEventA(NULL, TRUE, FALSE, NULL);
     HANDLE waiter = CreateThread(NULL, 0, wait_for_event, stop, 0, NULL);
     SetLastError(0);
-    check(waiter && !TerminateThread(waiter, 0) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED, "TerminateThread");
+    check(waiter && !TerminateThread(waiter, 0) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "TerminateThread");
     SetEvent(stop);
-    if (waiter) { WaitForSingleObject(waiter, 5000); CloseHandle(waiter); }
+
+    if (waiter) {
+        WaitForSingleObject(waiter, 5000);
+        CloseHandle(waiter);
+    }
+
     CloseHandle(stop);
     printf("compattest: reported failures ok\n");
 }
 
-/* Helpers of shlwapi, kernel32 (PathCch), user32 and usp10 that run in ring 3 (user/ntdll/ntdll_path.c). */
+/* Helpers of shlwapi, kernel32 (PathCch), user32 and usp10 that run in ring 3
+ * (user/ntdll/ntdll_path.c). */
 static void test_ring3_helpers(void)
 {
-    HMODULE sh = LoadLibraryA("shlwapi.dll"), k32 = GetModuleHandleA("kernelbase.dll"), usp = LoadLibraryA("usp10.dll");
-    if (!k32) k32 = GetModuleHandleA("kernel32.dll");
-    BOOL (WINAPI *is_rel)(LPCWSTR) = (BOOL (WINAPI *)(LPCWSTR))GetProcAddress(sh, "PathIsRelativeW");
-    LPWSTR (WINAPI *comb)(LPWSTR, LPCWSTR, LPCWSTR) = (LPWSTR (WINAPI *)(LPWSTR, LPCWSTR, LPCWSTR))GetProcAddress(sh, "PathCombineW");
-    LPSTR (WINAPI *ext)(LPCSTR) = (LPSTR (WINAPI *)(LPCSTR))GetProcAddress(sh, "PathFindExtensionA");
-    BOOL (WINAPI *trim)(LPSTR, LPCSTR) = (BOOL (WINAPI *)(LPSTR, LPCSTR))GetProcAddress(sh, "StrTrimA");
-    LPSTR (WINAPI *stri)(LPCSTR, LPCSTR) = (LPSTR (WINAPI *)(LPCSTR, LPCSTR))GetProcAddress(sh, "StrStrIA");
-    int (WINAPI *logical)(LPCWSTR, LPCWSTR) = (int (WINAPI *)(LPCWSTR, LPCWSTR))GetProcAddress(sh, "StrCmpLogicalW");
-    HRESULT (WINAPI *cch)(PWSTR, size_t, PCWSTR, PCWSTR) = (HRESULT (WINAPI *)(PWSTR, size_t, PCWSTR, PCWSTR))GetProcAddress(k32, "PathCchCombine");
-    HRESULT (WINAPI *spec)(PWSTR, size_t) = (HRESULT (WINAPI *)(PWSTR, size_t))GetProcAddress(k32, "PathCchRemoveFileSpec");
+    HMODULE sh = LoadLibraryA("shlwapi.dll"), k32 = GetModuleHandleA("kernelbase.dll"),
+            usp = LoadLibraryA("usp10.dll");
+
+    if (!k32) {
+        k32 = GetModuleHandleA("kernel32.dll");
+    }
+
+    BOOL(WINAPI * is_rel)(LPCWSTR) = (BOOL(WINAPI *)(LPCWSTR))GetProcAddress(sh, "PathIsRelativeW");
+    LPWSTR(WINAPI * comb)(LPWSTR, LPCWSTR, LPCWSTR) =
+        (LPWSTR(WINAPI *)(LPWSTR, LPCWSTR, LPCWSTR))GetProcAddress(sh, "PathCombineW");
+    LPSTR(WINAPI * ext)(LPCSTR) = (LPSTR(WINAPI *)(LPCSTR))GetProcAddress(sh, "PathFindExtensionA");
+    BOOL(WINAPI * trim)(LPSTR, LPCSTR) =
+        (BOOL(WINAPI *)(LPSTR, LPCSTR))GetProcAddress(sh, "StrTrimA");
+    LPSTR(WINAPI * stri)(LPCSTR, LPCSTR) =
+        (LPSTR(WINAPI *)(LPCSTR, LPCSTR))GetProcAddress(sh, "StrStrIA");
+    int(WINAPI * logical)(LPCWSTR, LPCWSTR) =
+        (int(WINAPI *)(LPCWSTR, LPCWSTR))GetProcAddress(sh, "StrCmpLogicalW");
+    HRESULT(WINAPI * cch)(PWSTR, size_t, PCWSTR, PCWSTR) =
+        (HRESULT(WINAPI *)(PWSTR, size_t, PCWSTR, PCWSTR))GetProcAddress(k32, "PathCchCombine");
+    HRESULT(WINAPI * spec)(PWSTR, size_t) =
+        (HRESULT(WINAPI *)(PWSTR, size_t))GetProcAddress(k32, "PathCchRemoveFileSpec");
     wchar_t w[MAX_PATH];
     char t[32] = "  \tname.tar.gz ";
 
-    check(is_rel && !is_rel(L"C:\\Windows\\System32") && !is_rel(L"\\\\server\\share") && is_rel(L"folder\\file.txt"), "PathIsRelativeW");
-    check(comb && comb(w, L"C:\\a\\b", L"..\\c.txt") == w && wcscmp(w, L"C:\\a\\c.txt") == 0, "PathCombineW");
-    check(comb && comb(w, L"C:\\\u0416", L"\u4E2D.txt") && wcscmp(w, L"C:\\\u0416\\\u4E2D.txt") == 0, "PathCombineW (not Latin)");
+    check(is_rel && !is_rel(L"C:\\Windows\\System32") && !is_rel(L"\\\\server\\share") &&
+              is_rel(L"folder\\file.txt"),
+          "PathIsRelativeW");
+    check(comb && comb(w, L"C:\\a\\b", L"..\\c.txt") == w && wcscmp(w, L"C:\\a\\c.txt") == 0,
+          "PathCombineW");
+    check(comb && comb(w, L"C:\\\u0416", L"\u4E2D.txt") &&
+              wcscmp(w, L"C:\\\u0416\\\u4E2D.txt") == 0,
+          "PathCombineW (not Latin)");
     check(trim && trim(t, " \t") && strcmp(t, "name.tar.gz") == 0, "StrTrimA");
-    check(ext && strcmp(ext(t), ".gz") == 0 && stri && stri(t, "TAR") == t + 5, "PathFindExtensionA, StrStrIA");
-    check(logical && logical(L"file2", L"File10") < 0 && logical(L"a", L"A") == 0, "StrCmpLogicalW");
-    check(cch && cch(w, MAX_PATH, L"C:\\dir\\.", L"x\\..\\y") == S_OK && wcscmp(w, L"C:\\dir\\y") == 0 &&
-          cch(w, 4, L"C:\\dir", L"y") == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), "PathCchCombine");
-    check(spec && spec(wcscpy_s(w, L"C:\\dir\\y") ? NULL : w, MAX_PATH) == S_OK && wcscmp(w, L"C:\\dir") == 0, "PathCchRemoveFileSpec");
+    check(ext && strcmp(ext(t), ".gz") == 0 && stri && stri(t, "TAR") == t + 5,
+          "PathFindExtensionA, StrStrIA");
+    check(logical && logical(L"file2", L"File10") < 0 && logical(L"a", L"A") == 0,
+          "StrCmpLogicalW");
+    check(cch && cch(w, MAX_PATH, L"C:\\dir\\.", L"x\\..\\y") == S_OK &&
+              wcscmp(w, L"C:\\dir\\y") == 0 &&
+              cch(w, 4, L"C:\\dir", L"y") == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER),
+          "PathCchCombine");
+    check(spec && spec(wcscpy_s(w, L"C:\\dir\\y") ? NULL : w, MAX_PATH) == S_OK &&
+              wcscmp(w, L"C:\\dir") == 0,
+          "PathCchRemoveFileSpec");
 
-    RECT a = { 0, 0, 10, 10 }, b = { 5, -5, 20, 4 }, r;
-    POINT in = { 9, 9 }, out = { 10, 9 };
-    check(IntersectRect(&r, &a, &b) && r.left == 5 && r.top == 0 && r.right == 10 && r.bottom == 4 &&
-          PtInRect(&a, in) && !PtInRect(&a, out), "IntersectRect, PtInRect");
-    check(usp && GetProcAddress(usp, "ScriptShape") && GetProcAddress(usp, "ScriptFreeCache"), "usp10.dll");
+    RECT a = {0, 0, 10, 10}, b = {5, -5, 20, 4}, r;
+    POINT in = {9, 9}, out = {10, 9};
+    check(IntersectRect(&r, &a, &b) && r.left == 5 && r.top == 0 && r.right == 10 &&
+              r.bottom == 4 && PtInRect(&a, in) && !PtInRect(&a, out),
+          "IntersectRect, PtInRect");
+    check(usp && GetProcAddress(usp, "ScriptShape") && GetProcAddress(usp, "ScriptFreeCache"),
+          "usp10.dll");
     printf("compattest: ring 3 helpers ok\n");
 }
 
@@ -713,10 +900,9 @@ static void test_palemoon_compat(void)
     MEMORY_BASIC_INFORMATION mbi;
     memset(&mbi, 0, sizeof mbi);
     SIZE_T vqr = VirtualQuery((const void *)&stack_var, &mbi, sizeof mbi);
-    check(vqr >= sizeof(MEMORY_BASIC_INFORMATION) &&
-          mbi.State == MEM_COMMIT &&
-          (uintptr_t)mbi.AllocationBase <= (uintptr_t)&stack_var &&
-          (uintptr_t)mbi.BaseAddress + mbi.RegionSize > (uintptr_t)&stack_var,
+    check(vqr >= sizeof(MEMORY_BASIC_INFORMATION) && mbi.State == MEM_COMMIT &&
+              (uintptr_t)mbi.AllocationBase <= (uintptr_t)&stack_var &&
+              (uintptr_t)mbi.BaseAddress + mbi.RegionSize > (uintptr_t)&stack_var,
           "VirtualQuery stack AllocationBase");
 
     /* GetSystemTimeAdjustment, SetProcessDEPPolicy, GetProcessDEPPolicy, LCIDToLocaleName */
@@ -725,63 +911,81 @@ static void test_palemoon_compat(void)
     check(GetSystemTimeAdjustment(&ta, &ti, &td) && ti > 0, "GetSystemTimeAdjustment");
 
     HMODULE hk32 = GetModuleHandleA("kernel32.dll");
-    typedef BOOL (WINAPI *SetDEP_t)(DWORD);
-    typedef BOOL (WINAPI *GetDEP_t)(HANDLE, LPDWORD, PBOOL);
-    typedef int  (WINAPI *Lcid2Loc_t)(LCID, LPWSTR, int, DWORD);
+    typedef BOOL(WINAPI * SetDEP_t)(DWORD);
+    typedef BOOL(WINAPI * GetDEP_t)(HANDLE, LPDWORD, PBOOL);
+    typedef int(WINAPI * Lcid2Loc_t)(LCID, LPWSTR, int, DWORD);
     SetDEP_t pSetDEP = (SetDEP_t)GetProcAddress(hk32, "SetProcessDEPPolicy");
     GetDEP_t pGetDEP = (GetDEP_t)GetProcAddress(hk32, "GetProcessDEPPolicy");
     Lcid2Loc_t pLcid = (Lcid2Loc_t)GetProcAddress(hk32, "LCIDToLocaleName");
     SetLastError(0);
-    check(pSetDEP != NULL && !pSetDEP(0) && GetLastError() == ERROR_NOT_SUPPORTED, "SetProcessDEPPolicy x64");
+    check(pSetDEP != NULL && !pSetDEP(0) && GetLastError() == ERROR_NOT_SUPPORTED,
+          "SetProcessDEPPolicy x64");
     DWORD dep_flags = 0;
     BOOL dep_perm = FALSE;
-    check(pGetDEP != NULL && pGetDEP(GetCurrentProcess(), &dep_flags, &dep_perm) && dep_perm, "GetProcessDEPPolicy");
-    wchar_t loc[32] = { 0 };
-    check(pLcid != NULL && pLcid(0x0409, loc, 32, 0) > 0 && wcscmp(loc, L"en-US") == 0, "LCIDToLocaleName");
+    check(pGetDEP != NULL && pGetDEP(GetCurrentProcess(), &dep_flags, &dep_perm) && dep_perm,
+          "GetProcessDEPPolicy");
+    wchar_t loc[32] = {0};
+    check(pLcid != NULL && pLcid(0x0409, loc, 32, 0) > 0 && wcscmp(loc, L"en-US") == 0,
+          "LCIDToLocaleName");
 
     /* PathGetDriveNumberW (shlwapi.dll) */
     HMODULE hshlw = LoadLibraryA("shlwapi.dll");
-    typedef int (WINAPI *PathDriveW_t)(LPCWSTR);
+    typedef int(WINAPI * PathDriveW_t)(LPCWSTR);
     PathDriveW_t pDrv = hshlw ? (PathDriveW_t)GetProcAddress(hshlw, "PathGetDriveNumberW") : NULL;
-    check(pDrv != NULL && pDrv(L"C:\\test\\file.txt") == 2 && pDrv(L"relative\\path") == -1, "PathGetDriveNumberW");
+    check(pDrv != NULL && pDrv(L"C:\\test\\file.txt") == 2 && pDrv(L"relative\\path") == -1,
+          "PathGetDriveNumberW");
 
     /* CreateDirectoryW on an existing folder of C:\PetraOS\system reports ERROR_ALREADY_EXISTS. */
     WIN32_FIND_DATAW fd;
     wchar_t xdir[MAX_PATH + 32] = L"C:\\PetraOS\\system\\";
     const size_t xdir_pfx = 18;
+
     HANDLE hfind = FindFirstFileW(L"C:\\PetraOS\\system\\*", &fd);
     if (hfind != INVALID_HANDLE_VALUE) {
         do {
-            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.')
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') {
                 memcpy(xdir + xdir_pfx, fd.cFileName, sizeof fd.cFileName);
+            }
         } while (!xdir[xdir_pfx] && FindNextFileW(hfind, &fd));
         FindClose(hfind);
     }
+
     SetLastError(0);
-    if (xdir[xdir_pfx])
-        check(!CreateDirectoryW(xdir, NULL) && GetLastError() == ERROR_ALREADY_EXISTS, "CreateDirectoryW on an existing system folder");
-    else
+
+    if (xdir[xdir_pfx]) {
+        check(!CreateDirectoryW(xdir, NULL) && GetLastError() == ERROR_ALREADY_EXISTS,
+              "CreateDirectoryW on an existing system folder");
+    } else {
         printf("compattest: no folder in C:\\PetraOS\\system, CreateDirectoryW not checked\n");
+    }
 
     /* wsock32.dll ordinals #10 (inet_addr) and #12 (ioctlsocket) vs ws2_32.dll */
     HMODULE hwsock = LoadLibraryA("wsock32.dll");
+
     HMODULE hws2 = GetModuleHandleA("ws2_32.dll");
-    if (!hws2) hws2 = LoadLibraryA("ws2_32.dll");
-    typedef unsigned long (WSAAPI *InetAddr_t)(const char *);
-    typedef int (WSAAPI *IoctlSock_t)(SOCKET, long, u_long *);
+    if (!hws2) {
+        hws2 = LoadLibraryA("ws2_32.dll");
+    }
+
+    typedef unsigned long(WSAAPI * InetAddr_t)(const char *);
+    typedef int(WSAAPI * IoctlSock_t)(SOCKET, long, u_long *);
     InetAddr_t wsock_inet_addr = hwsock ? (InetAddr_t)GetProcAddress(hwsock, (LPCSTR)10) : NULL;
     IoctlSock_t wsock_ioctl = hwsock ? (IoctlSock_t)GetProcAddress(hwsock, (LPCSTR)12) : NULL;
     IoctlSock_t ws2_ioctl = hws2 ? (IoctlSock_t)GetProcAddress(hws2, (LPCSTR)10) : NULL;
     InetAddr_t ws2_inet_addr = hws2 ? (InetAddr_t)GetProcAddress(hws2, (LPCSTR)11) : NULL;
-    check(wsock_inet_addr && wsock_inet_addr("127.0.0.1") == htonl(0x7F000001u), "wsock32 #10 inet_addr");
-    check(ws2_inet_addr && ws2_inet_addr("127.0.0.1") == htonl(0x7F000001u), "ws2_32 #11 inet_addr");
+    check(wsock_inet_addr && wsock_inet_addr("127.0.0.1") == htonl(0x7F000001u),
+          "wsock32 #10 inet_addr");
+    check(ws2_inet_addr && ws2_inet_addr("127.0.0.1") == htonl(0x7F000001u),
+          "ws2_32 #11 inet_addr");
     /* test_winsock2 has ended with WSACleanup. */
     SOCKET sk = socket(AF_INET, SOCK_STREAM, 0);
-    check(sk == INVALID_SOCKET && WSAGetLastError() == WSANOTINITIALISED, "socket after WSACleanup");
+    check(sk == INVALID_SOCKET && WSAGetLastError() == WSANOTINITIALISED,
+          "socket after WSACleanup");
     WSADATA wd;
     check(WSAStartup(MAKEWORD(2, 2), &wd) == 0, "WSAStartup again");
     sk = socket(AF_INET, SOCK_STREAM, 0);
     check(sk != INVALID_SOCKET, "wsock32 test socket");
+
     if (sk != INVALID_SOCKET) {
         u_long nb = 1;
         check(wsock_ioctl && wsock_ioctl(sk, FIONBIO, &nb) == 0, "wsock32 #12 ioctlsocket");
@@ -789,19 +993,29 @@ static void test_palemoon_compat(void)
         check(ws2_ioctl && ws2_ioctl(sk, FIONBIO, &nb) == 0, "ws2_32 #10 ioctlsocket");
         closesocket(sk);
     }
+
     WSACleanup();
 
     /* User32 rect helpers */
     RECT r1, r2;
-    check(SetRect(&r1, 10, 20, 50, 60) && SetRect(&r2, 10, 20, 50, 60) && EqualRect(&r1, &r2), "SetRect/EqualRect");
-    check(InflateRect(&r1, 5, 10) && r1.left == 5 && r1.top == 10 && r1.right == 55 && r1.bottom == 70, "InflateRect");
-    check(SetRectEmpty(&r1) && r1.left == 0 && r1.right == 0 && r1.top == 0 && r1.bottom == 0, "SetRectEmpty");
+    check(SetRect(&r1, 10, 20, 50, 60) && SetRect(&r2, 10, 20, 50, 60) && EqualRect(&r1, &r2),
+          "SetRect/EqualRect");
+    check(InflateRect(&r1, 5, 10) && r1.left == 5 && r1.top == 10 && r1.right == 55 &&
+              r1.bottom == 70,
+          "InflateRect");
+    check(SetRectEmpty(&r1) && r1.left == 0 && r1.right == 0 && r1.top == 0 && r1.bottom == 0,
+          "SetRectEmpty");
 
     /* GDI32: GetDeviceCaps, 8-bpp DIBSection + GetObject DIBSECTION + ETO_PDY + GetGlyphOutlineW */
     HDC hdc = CreateCompatibleDC(NULL);
-    check(hdc != NULL && GetDeviceCaps(hdc, TECHNOLOGY) == DT_RASDISPLAY, "GetDeviceCaps TECHNOLOGY");
+    check(hdc != NULL && GetDeviceCaps(hdc, TECHNOLOGY) == DT_RASDISPLAY,
+          "GetDeviceCaps TECHNOLOGY");
+
     if (hdc) {
-        struct { BITMAPINFOHEADER h; RGBQUAD pal[256]; } bmi8;
+        struct {
+            BITMAPINFOHEADER h;
+            RGBQUAD pal[256];
+        } bmi8;
         memset(&bmi8, 0, sizeof bmi8);
         bmi8.h.biSize = sizeof(BITMAPINFOHEADER);
         bmi8.h.biWidth = 37;
@@ -810,33 +1024,46 @@ static void test_palemoon_compat(void)
         bmi8.h.biBitCount = 8;
         bmi8.h.biCompression = BI_RGB;
         void *bits8 = NULL;
-        HBITMAP hbm8 = CreateDIBSection(hdc, (const BITMAPINFO *)&bmi8, DIB_RGB_COLORS, &bits8, NULL, 0);
+        HBITMAP hbm8 =
+            CreateDIBSection(hdc, (const BITMAPINFO *)&bmi8, DIB_RGB_COLORS, &bits8, NULL, 0);
         check(hbm8 != NULL && bits8 != NULL, "CreateDIBSection 8-bpp");
+
         if (hbm8 && bits8) {
             DIBSECTION ds;
             memset(&ds, 0, sizeof ds);
             int gr = GetObjectA(hbm8, sizeof ds, &ds);
             check(gr == (int)sizeof(DIBSECTION) && ds.dsBm.bmBitsPixel == 8 &&
-                  ds.dsBm.bmWidthBytes == 40 && ds.dsBmih.biBitCount == 8, "GetObjectA 8-bpp DIBSECTION");
+                      ds.dsBm.bmWidthBytes == 40 && ds.dsBmih.biBitCount == 8,
+                  "GetObjectA 8-bpp DIBSECTION");
             HGDIOBJ old = SelectObject(hdc, hbm8);
             memset(bits8, 0, 40 * 24);
             SetTextColor(hdc, RGB(255, 255, 255));
             SetBkMode(hdc, TRANSPARENT);
-            const wchar_t txt[2] = { L'A', L'B' };
-            const INT pdy[4] = { 16, 0, 16, 0 };
-            check(ExtTextOutW(hdc, 2, 2, ETO_PDY, NULL, txt, 2, pdy) != 0, "ExtTextOutW ETO_PDY 8-bpp");
+            const wchar_t txt[2] = {L'A', L'B'};
+            const INT pdy[4] = {16, 0, 16, 0};
+            check(ExtTextOutW(hdc, 2, 2, ETO_PDY, NULL, txt, 2, pdy) != 0,
+                  "ExtTextOutW ETO_PDY 8-bpp");
             const unsigned char *b = (const unsigned char *)bits8;
             int left_nz = 0, right_nz = 0;
             for (int y = 0; y < 24; y++) {
-                for (int x = 0; x < 16; x++) if (b[y * 40 + x]) left_nz++;
-                for (int x = 16; x < 36; x++) if (b[y * 40 + x]) right_nz++;
+                for (int x = 0; x < 16; x++) {
+                    if (b[y * 40 + x]) {
+                        left_nz++;
+                    }
+                }
+                for (int x = 16; x < 36; x++) {
+                    if (b[y * 40 + x]) {
+                        right_nz++;
+                    }
+                }
             }
             check(left_nz > 0 && right_nz > 0, "ETO_PDY advances second glyph in 8-bpp DIB");
 
             GLYPHMETRICS gm;
-            MAT2 mat = { {0, 1}, {0, 0}, {0, 0}, {0, 1} };
+            MAT2 mat = {{0, 1}, {0, 0}, {0, 0}, {0, 1}};
             memset(&gm, 0, sizeof gm);
-            DWORD gor = GetGlyphOutlineW(hdc, 'A', GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, NULL, &mat);
+            DWORD gor =
+                GetGlyphOutlineW(hdc, 'A', GGO_METRICS | GGO_GLYPH_INDEX, &gm, 0, NULL, &mat);
             check(gor != GDI_ERROR && gm.gmCellIncX > 0, "GetGlyphOutlineW GGO_GLYPH_INDEX");
             SelectObject(hdc, old);
             DeleteObject(hbm8);
@@ -844,8 +1071,9 @@ static void test_palemoon_compat(void)
 
         /* msimg32.dll AlphaBlend + GradientFill */
         HMODULE hmsi = LoadLibraryA("msimg32.dll");
-        typedef BOOL (WINAPI *AlphaBlend_t)(HDC, int, int, int, int, HDC, int, int, int, int, BLENDFUNCTION);
-        typedef BOOL (WINAPI *GradFill_t)(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
+        typedef BOOL(WINAPI * AlphaBlend_t)(HDC, int, int, int, int, HDC, int, int, int, int,
+                                            BLENDFUNCTION);
+        typedef BOOL(WINAPI * GradFill_t)(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
         AlphaBlend_t pAB = hmsi ? (AlphaBlend_t)GetProcAddress(hmsi, "AlphaBlend") : NULL;
         GradFill_t pGF = hmsi ? (GradFill_t)GetProcAddress(hmsi, "GradientFill") : NULL;
         BITMAPINFO bmi32;
@@ -858,30 +1086,43 @@ static void test_palemoon_compat(void)
         void *dbits = NULL, *sbits = NULL;
         HBITMAP hdbm = CreateDIBSection(hdc, &bmi32, DIB_RGB_COLORS, &dbits, NULL, 0);
         HBITMAP hsbm = CreateDIBSection(hdc, &bmi32, DIB_RGB_COLORS, &sbits, NULL, 0);
+
         HDC sdc = CreateCompatibleDC(NULL);
         if (hdbm && hsbm && sdc && dbits && sbits && pAB && pGF) {
             HGDIOBJ od = SelectObject(hdc, hdbm);
             HGDIOBJ os = SelectObject(sdc, hsbm);
-            TRIVERTEX tv[2] = {
-                { 0, 0, 0x0000, 0x0000, 0x0000, 0xFF00 },
-                { 8, 8, 0xFF00, 0x0000, 0x0000, 0xFF00 }
-            };
-            GRADIENT_RECT gr = { 0, 1 };
+            TRIVERTEX tv[2] = {{0, 0, 0x0000, 0x0000, 0x0000, 0xFF00},
+                               {8, 8, 0xFF00, 0x0000, 0x0000, 0xFF00}};
+            GRADIENT_RECT gr = {0, 1};
             check(pGF(hdc, tv, 2, &gr, 1, GRADIENT_FILL_RECT_H) &&
-                  (((uint32_t *)dbits)[7] & 0x00FF0000u) > (((uint32_t *)dbits)[0] & 0x00FF0000u),
+                      (((uint32_t *)dbits)[7] & 0x00FF0000u) >
+                          (((uint32_t *)dbits)[0] & 0x00FF0000u),
                   "msimg32 GradientFill");
-            for (int i = 0; i < 64; i++) ((uint32_t *)sbits)[i] = 0xFF00FF00u;
-            BLENDFUNCTION bf = { AC_SRC_OVER, 0, 128, 0 };
+            for (int i = 0; i < 64; i++) {
+                ((uint32_t *)sbits)[i] = 0xFF00FF00u;
+            }
+            BLENDFUNCTION bf = {AC_SRC_OVER, 0, 128, 0};
             check(pAB(hdc, 0, 0, 8, 8, sdc, 0, 0, 8, 8, bf) &&
-                  (((uint32_t *)dbits)[0] & 0x0000FF00u) > 0, "msimg32 AlphaBlend");
+                      (((uint32_t *)dbits)[0] & 0x0000FF00u) > 0,
+                  "msimg32 AlphaBlend");
             SelectObject(hdc, od);
             SelectObject(sdc, os);
         } else {
             check(0, "msimg32 setup");
         }
-        if (sdc) DeleteDC(sdc);
-        if (hdbm) DeleteObject(hdbm);
-        if (hsbm) DeleteObject(hsbm);
+
+        if (sdc) {
+            DeleteDC(sdc);
+        }
+
+        if (hdbm) {
+            DeleteObject(hdbm);
+        }
+
+        if (hsbm) {
+            DeleteObject(hsbm);
+        }
+
         DeleteDC(hdc);
     }
 
@@ -889,7 +1130,8 @@ static void test_palemoon_compat(void)
     CONTEXT ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.ContextFlags = CONTEXT_CONTROL;
-    check(GetThreadContext(GetCurrentThread(), &ctx) && ctx.Rip != 0 && ctx.Rsp != 0, "GetThreadContext");
+    check(GetThreadContext(GetCurrentThread(), &ctx) && ctx.Rip != 0 && ctx.Rsp != 0,
+          "GetThreadContext");
 
     printf("compattest: palemoon/wsock32/dib8/pdy/msimg32 ok\n");
 }
@@ -900,8 +1142,8 @@ static void test_aseprite_compat(void)
     ATOM a1 = GlobalAddAtomA("PetraAsepriteAtom");
     ATOM a2 = GlobalAddAtomW(L"petraasepriteatom");
     check(a1 >= 0xC000 && a1 == a2, "GlobalAddAtomA/W case-insensitive match");
-    char abuf[64] = { 0 };
-    WCHAR wbuf[64] = { 0 };
+    char abuf[64] = {0};
+    WCHAR wbuf[64] = {0};
     check(GlobalGetAtomNameA(a1, abuf, 64) == 17 && strcmp(abuf, "PetraAsepriteAtom") == 0,
           "GlobalGetAtomNameA");
     check(GlobalGetAtomNameW(a1, wbuf, 64) == 17 && wcscmp(wbuf, L"PetraAsepriteAtom") == 0,
@@ -910,46 +1152,62 @@ static void test_aseprite_compat(void)
     check(GlobalGetAtomNameA(a1, abuf, 64) == 0, "GlobalGetAtomNameA after delete");
 
     /* QueryFullProcessImageNameW */
-    WCHAR img[MAX_PATH] = { 0 };
+    WCHAR img[MAX_PATH] = {0};
     DWORD imglen = MAX_PATH;
     check(QueryFullProcessImageNameW(GetCurrentProcess(), 0, img, &imglen) && imglen > 0,
           "QueryFullProcessImageNameW");
 
     /* RegDeleteTreeW (recursive delete) */
     HKEY hk = NULL, hksub = NULL;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PetraTestTree", 0, NULL, 0,
-                        KEY_ALL_ACCESS, NULL, &hk, NULL) == ERROR_SUCCESS &&
-        RegCreateKeyExW(hk, L"Child\\Grandchild", 0, NULL, 0,
-                        KEY_ALL_ACCESS, NULL, &hksub, NULL) == ERROR_SUCCESS) {
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\PetraTestTree", 0, NULL, 0, KEY_ALL_ACCESS,
+                        NULL, &hk, NULL) == ERROR_SUCCESS &&
+        RegCreateKeyExW(hk, L"Child\\Grandchild", 0, NULL, 0, KEY_ALL_ACCESS, NULL, &hksub, NULL) ==
+            ERROR_SUCCESS) {
         DWORD v = 77;
         RegSetValueExW(hksub, L"Val", 0, REG_DWORD, (const BYTE *)&v, sizeof v);
         RegCloseKey(hksub);
-        typedef LSTATUS (WINAPI *RegDeleteTreeW_t)(HKEY, LPCWSTR);
+        typedef LSTATUS(WINAPI * RegDeleteTreeW_t)(HKEY, LPCWSTR);
+
         HMODULE hadv = GetModuleHandleA("advapi32.dll");
-        if (!hadv) hadv = LoadLibraryA("advapi32.dll");
-        RegDeleteTreeW_t pDelTree = hadv ? (RegDeleteTreeW_t)GetProcAddress(hadv, "RegDeleteTreeW") : NULL;
+        if (!hadv) {
+            hadv = LoadLibraryA("advapi32.dll");
+        }
+
+        RegDeleteTreeW_t pDelTree =
+            hadv ? (RegDeleteTreeW_t)GetProcAddress(hadv, "RegDeleteTreeW") : NULL;
         check(pDelTree && pDelTree(HKEY_CURRENT_USER, L"Software\\PetraTestTree") == ERROR_SUCCESS,
               "RegDeleteTreeW recursive");
         RegCloseKey(hk);
         HKEY hcheck = NULL;
-        check(RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PetraTestTree\\Child", 0, KEY_READ, &hcheck) != ERROR_SUCCESS,
+        check(RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\PetraTestTree\\Child", 0, KEY_READ,
+                            &hcheck) != ERROR_SUCCESS,
               "RegDeleteTreeW removed descendants");
-        if (hcheck) RegCloseKey(hcheck);
+
+        if (hcheck) {
+            RegCloseKey(hcheck);
+        }
     } else {
         check(0, "RegDeleteTreeW setup");
-        if (hksub) RegCloseKey(hksub);
-        if (hk) RegCloseKey(hk);
+
+        if (hksub) {
+            RegCloseKey(hksub);
+        }
+
+        if (hk) {
+            RegCloseKey(hk);
+        }
     }
 
     /* DDE lParam helpers + GetClassInfoExW */
     HMODULE hu32 = GetModuleHandleA("user32.dll");
-    typedef LPARAM (WINAPI *PackDDE_t)(UINT, UINT_PTR, UINT_PTR);
-    typedef BOOL (WINAPI *UnpackDDE_t)(UINT, LPARAM, PUINT_PTR, PUINT_PTR);
-    typedef LPARAM (WINAPI *ReuseDDE_t)(LPARAM, UINT, UINT, UINT_PTR, UINT_PTR);
-    typedef BOOL (WINAPI *FreeDDE_t)(UINT, LPARAM);
+    typedef LPARAM(WINAPI * PackDDE_t)(UINT, UINT_PTR, UINT_PTR);
+    typedef BOOL(WINAPI * UnpackDDE_t)(UINT, LPARAM, PUINT_PTR, PUINT_PTR);
+    typedef LPARAM(WINAPI * ReuseDDE_t)(LPARAM, UINT, UINT, UINT_PTR, UINT_PTR);
+    typedef BOOL(WINAPI * FreeDDE_t)(UINT, LPARAM);
     PackDDE_t pPack = hu32 ? (PackDDE_t)GetProcAddress(hu32, "PackDDElParam") : NULL;
     UnpackDDE_t pUnpack = hu32 ? (UnpackDDE_t)GetProcAddress(hu32, "UnpackDDElParam") : NULL;
     ReuseDDE_t pReuse = hu32 ? (ReuseDDE_t)GetProcAddress(hu32, "ReuseDDElParam") : NULL;
+
     FreeDDE_t pFree = hu32 ? (FreeDDE_t)GetProcAddress(hu32, "FreeDDElParam") : NULL;
     if (pPack && pUnpack && pReuse && pFree) {
         LPARAM lp = pPack(0x03E4 /* WM_DDE_ACK */, 0x1111, 0x2222);
@@ -976,17 +1234,19 @@ static void test_aseprite_compat(void)
     memset(&qce, 0, sizeof qce);
     qce.cbSize = sizeof qce;
     check(GetClassInfoExW(GetModuleHandleW(NULL), L"PetraAsepriteClass", &qce) &&
-          qce.lpfnWndProc == compat_pos_wndproc, "GetClassInfoExW");
+              qce.lpfnWndProc == compat_pos_wndproc,
+          "GetClassInfoExW");
 
-    /* CreateWindowExW synchronous WM_SIZE + no stale queued WM_SIZE after ShowWindow(SW_MAXIMIZE) */
+    /* CreateWindowExW synchronous WM_SIZE + no stale queued WM_SIZE after ShowWindow(SW_MAXIMIZE)
+     */
     g_pos_wpc = g_pos_size = 0;
     g_pos_size_wp = 0;
     g_pos_size_w = g_pos_size_h = 0;
-    HWND hw = CreateWindowExW(0, L"PetraAsepriteClass", L"SyncSize",
-                              WS_OVERLAPPEDWINDOW, 40, 40, 640, 320,
-                              NULL, NULL, GetModuleHandleW(NULL), NULL);
+    HWND hw = CreateWindowExW(0, L"PetraAsepriteClass", L"SyncSize", WS_OVERLAPPEDWINDOW, 40, 40,
+                              640, 320, NULL, NULL, GetModuleHandleW(NULL), NULL);
     check(hw != NULL && g_pos_size >= 1 && g_pos_size_wp == SIZE_RESTORED,
           "CreateWindowExW delivers synchronous WM_SIZE");
+
     if (hw) {
         g_pos_size = 0;
         ShowWindow(hw, SW_SHOWMAXIMIZED);
@@ -1006,11 +1266,15 @@ static void test_aseprite_compat(void)
     /* WSASetEvent */
     WSAEVENT ev = WSACreateEvent();
     check(ev != WSA_INVALID_EVENT && WSASetEvent(ev) == TRUE, "WSASetEvent");
-    if (ev != WSA_INVALID_EVENT) WSACloseEvent(ev);
+
+    if (ev != WSA_INVALID_EVENT) {
+        WSACloseEvent(ev);
+    }
 
     /* comctl32!_TrackMouseEvent */
     HMODULE hcc = LoadLibraryA("comctl32.dll");
-    typedef BOOL (WINAPI *TME_t)(LPTRACKMOUSEEVENT);
+    typedef BOOL(WINAPI * TME_t)(LPTRACKMOUSEEVENT);
+
     TME_t pTME = hcc ? (TME_t)GetProcAddress(hcc, "_TrackMouseEvent") : NULL;
     if (pTME) {
         TRACKMOUSEEVENT tme;
@@ -1025,92 +1289,140 @@ static void test_aseprite_compat(void)
     /* SHGetDesktopFolder + IShellFolder + IEnumIDList + SHGetPathFromIDListW + StrRetToBufW */
     HMODULE hsh = LoadLibraryA("shell32.dll");
     HMODULE hsl = LoadLibraryA("shlwapi.dll");
-    typedef HRESULT (WINAPI *SHGetDesktopFolder_t)(void **);
-    typedef HRESULT (WINAPI *SHGetSpecialFolderLocation_t)(HWND, int, void **);
-    typedef BOOL (WINAPI *SHGetPathFromIDListW_t)(const void *, LPWSTR);
-    typedef HRESULT (WINAPI *StrRetToBufW_t)(void *, const void *, LPWSTR, UINT);
-    SHGetDesktopFolder_t pDesktop = hsh ? (SHGetDesktopFolder_t)GetProcAddress(hsh, "SHGetDesktopFolder") : NULL;
-    SHGetSpecialFolderLocation_t pSpecLoc = hsh ? (SHGetSpecialFolderLocation_t)GetProcAddress(hsh, "SHGetSpecialFolderLocation") : NULL;
-    SHGetPathFromIDListW_t pGetPath = hsh ? (SHGetPathFromIDListW_t)GetProcAddress(hsh, "SHGetPathFromIDListW") : NULL;
+    typedef HRESULT(WINAPI * SHGetDesktopFolder_t)(void **);
+    typedef HRESULT(WINAPI * SHGetSpecialFolderLocation_t)(HWND, int, void **);
+    typedef BOOL(WINAPI * SHGetPathFromIDListW_t)(const void *, LPWSTR);
+    typedef HRESULT(WINAPI * StrRetToBufW_t)(void *, const void *, LPWSTR, UINT);
+    SHGetDesktopFolder_t pDesktop =
+        hsh ? (SHGetDesktopFolder_t)GetProcAddress(hsh, "SHGetDesktopFolder") : NULL;
+    SHGetSpecialFolderLocation_t pSpecLoc =
+        hsh ? (SHGetSpecialFolderLocation_t)GetProcAddress(hsh, "SHGetSpecialFolderLocation")
+            : NULL;
+    SHGetPathFromIDListW_t pGetPath =
+        hsh ? (SHGetPathFromIDListW_t)GetProcAddress(hsh, "SHGetPathFromIDListW") : NULL;
     StrRetToBufW_t pStrRet = hsl ? (StrRetToBufW_t)GetProcAddress(hsl, "StrRetToBufW") : NULL;
     HMODULE hole = LoadLibraryA("ole32.dll");
-    typedef void (WINAPI *CoTaskMemFree_t)(LPVOID);
+    typedef void(WINAPI * CoTaskMemFree_t)(LPVOID);
     CoTaskMemFree_t pCoFree = hole ? (CoTaskMemFree_t)GetProcAddress(hole, "CoTaskMemFree") : NULL;
+
     void *desk_pidl = NULL;
     if (pSpecLoc && pSpecLoc(NULL, 0 /* CSIDL_DESKTOP */, &desk_pidl) == 0 && desk_pidl) {
-        check(*(const WORD *)desk_pidl == 0, "SHGetSpecialFolderLocation(CSIDL_DESKTOP) empty PIDL");
+        check(*(const WORD *)desk_pidl == 0,
+              "SHGetSpecialFolderLocation(CSIDL_DESKTOP) empty PIDL");
     } else {
         check(0, "SHGetSpecialFolderLocation(CSIDL_DESKTOP)");
     }
+
     void *psf = NULL;
     if (pDesktop && pGetPath && pStrRet && pDesktop(&psf) == 0 && psf) {
-        typedef HRESULT (WINAPI *ParseDisp_t)(void *, HWND, void *, LPWSTR, ULONG *, void **, ULONG *);
-        typedef HRESULT (WINAPI *EnumObj_t)(void *, HWND, DWORD, void **);
-        typedef HRESULT (WINAPI *GetDisp_t)(void *, const void *, DWORD, void *);
-        typedef HRESULT (WINAPI *CmpIds_t)(void *, LPARAM, const void *, const void *);
-        typedef HRESULT (WINAPI *EnumNext_t)(void *, ULONG, void **, ULONG *);
-        typedef ULONG (WINAPI *Rel_t)(void *);
+        typedef HRESULT(WINAPI * ParseDisp_t)(void *, HWND, void *, LPWSTR, ULONG *, void **,
+                                              ULONG *);
+        typedef HRESULT(WINAPI * EnumObj_t)(void *, HWND, DWORD, void **);
+        typedef HRESULT(WINAPI * GetDisp_t)(void *, const void *, DWORD, void *);
+        typedef HRESULT(WINAPI * CmpIds_t)(void *, LPARAM, const void *, const void *);
+        typedef HRESULT(WINAPI * EnumNext_t)(void *, ULONG, void **, ULONG *);
+        typedef ULONG(WINAPI * Rel_t)(void *);
         void **vt = *(void ***)psf;
         ParseDisp_t pParse = (ParseDisp_t)vt[3];
         EnumObj_t pEnum = (EnumObj_t)vt[4];
         CmpIds_t pCmp = (CmpIds_t)vt[7];
         GetDisp_t pDisp = (GetDisp_t)vt[11];
         Rel_t pRel = (Rel_t)vt[2];
+
         if (desk_pidl) {
-            struct { UINT uType; union { LPWSTR pOleStr; UINT uOffset; char cStr[260]; }; } dsr;
+            struct {
+                UINT uType;
+                union {
+                    LPWSTR pOleStr;
+                    UINT uOffset;
+                    char cStr[260];
+                };
+            } dsr;
             memset(&dsr, 0, sizeof dsr);
-            WCHAR dbuf[MAX_PATH] = { 0 };
+            WCHAR dbuf[MAX_PATH] = {0};
             check(pDisp(psf, desk_pidl, 0x8000 /* SHGDN_FORPARSING */, &dsr) == 0 &&
-                  pStrRet(&dsr, desk_pidl, dbuf, MAX_PATH) == 0 && dbuf[0] == L':',
+                      pStrRet(&dsr, desk_pidl, dbuf, MAX_PATH) == 0 && dbuf[0] == L':',
                   "IShellFolder::GetDisplayNameOf(Desktop, SHGDN_FORPARSING) returns CLSID");
-            if (pCoFree) pCoFree(desk_pidl);
+
+            if (pCoFree) {
+                pCoFree(desk_pidl);
+            }
         }
+
         void *pidl = NULL;
         WCHAR pstr[] = L"C:\\";
         HRESULT hr = pParse(psf, NULL, NULL, pstr, NULL, &pidl, NULL);
         check(hr == 0 && pidl != NULL, "IShellFolder::ParseDisplayName");
+
         if (pidl) {
-            WCHAR outp[MAX_PATH] = { 0 };
+            WCHAR outp[MAX_PATH] = {0};
             check(pGetPath(pidl, outp) && wcscmp(outp, L"C:\\") == 0, "SHGetPathFromIDListW");
             check(pCmp(psf, 0, pidl, pidl) == 0, "IShellFolder::CompareIDs");
-            struct { UINT uType; union { LPWSTR pOleStr; UINT uOffset; char cStr[260]; }; } sr;
+            struct {
+                UINT uType;
+                union {
+                    LPWSTR pOleStr;
+                    UINT uOffset;
+                    char cStr[260];
+                };
+            } sr;
             memset(&sr, 0, sizeof sr);
-            WCHAR dbuf[MAX_PATH] = { 0 };
+            WCHAR dbuf[MAX_PATH] = {0};
             check(pDisp(psf, pidl, 0x8000 /* SHGDN_FORPARSING */, &sr) == 0 &&
-                  pStrRet(&sr, pidl, dbuf, MAX_PATH) == 0 && wcscmp(dbuf, L"C:\\") == 0,
+                      pStrRet(&sr, pidl, dbuf, MAX_PATH) == 0 && wcscmp(dbuf, L"C:\\") == 0,
                   "IShellFolder::GetDisplayNameOf + StrRetToBufW");
-            if (pCoFree) pCoFree(pidl);
+
+            if (pCoFree) {
+                pCoFree(pidl);
+            }
         }
+
         /* Multi-segment PIDL + SHGDN_INFOLDER */
         void *mpidl = NULL;
         WCHAR mstr[] = L"C:\\SubDir\\File.txt";
+
         if (pParse(psf, NULL, NULL, mstr, NULL, &mpidl, NULL) == 0 && mpidl) {
-            WCHAR outp[MAX_PATH] = { 0 };
+            WCHAR outp[MAX_PATH] = {0};
             check(pGetPath(mpidl, outp) && wcscmp(outp, L"C:\\SubDir\\File.txt") == 0,
                   "multi-segment PIDL roundtrip");
-            struct { UINT uType; union { LPWSTR pOleStr; UINT uOffset; char cStr[260]; }; } sr;
+            struct {
+                UINT uType;
+                union {
+                    LPWSTR pOleStr;
+                    UINT uOffset;
+                    char cStr[260];
+                };
+            } sr;
             memset(&sr, 0, sizeof sr);
-            WCHAR lbuf[MAX_PATH] = { 0 };
+            WCHAR lbuf[MAX_PATH] = {0};
             check(pDisp(psf, mpidl, 0x8001 /* SHGDN_FORPARSING | SHGDN_INFOLDER */, &sr) == 0 &&
-                  pStrRet(&sr, mpidl, lbuf, MAX_PATH) == 0 && wcscmp(lbuf, L"File.txt") == 0,
+                      pStrRet(&sr, mpidl, lbuf, MAX_PATH) == 0 && wcscmp(lbuf, L"File.txt") == 0,
                   "IShellFolder::GetDisplayNameOf SHGDN_INFOLDER");
-            if (pCoFree) pCoFree(mpidl);
+
+            if (pCoFree) {
+                pCoFree(mpidl);
+            }
         } else {
             check(0, "multi-segment ParseDisplayName");
         }
+
         /* IEnumIDList enumeration of Desktop drives */
         void *penum = NULL;
-        if (pEnum(psf, NULL, 0x60 /* SHCONTF_FOLDERS | SHCONTF_NONFOLDERS */, &penum) == 0 && penum) {
+        if (pEnum(psf, NULL, 0x60 /* SHCONTF_FOLDERS | SHCONTF_NONFOLDERS */, &penum) == 0 &&
+            penum) {
             void **evt = *(void ***)penum;
             EnumNext_t pNext = (EnumNext_t)evt[3];
             Rel_t pERel = (Rel_t)evt[2];
-            void *items[16] = { 0 };
+            void *items[16] = {0};
             ULONG fetched = 0;
             int count = 0;
             while (pNext(penum, 16, items, &fetched) == 0 && fetched > 0) {
                 for (ULONG j = 0; j < fetched; j++) {
                     count++;
-                    if (pCoFree) pCoFree(items[j]);
+
+                    if (pCoFree) {
+                        pCoFree(items[j]);
+                    }
                 }
             }
             check(count >= 1, "IShellFolder::EnumObjects batch Next enumerates mounted drives");
@@ -1118,6 +1430,7 @@ static void test_aseprite_compat(void)
         } else {
             check(0, "IShellFolder::EnumObjects");
         }
+
         pRel(psf);
     } else {
         check(0, "SHGetDesktopFolder");
@@ -1131,82 +1444,107 @@ static void test_home_folders(void)
     int has_c = (GetDriveTypeA("C:\\") == DRIVE_FIXED);
     const wchar_t *exp_profile = has_c ? L"C:\\Home" : L"C:\\";
     const wchar_t *exp_desktop = has_c ? L"C:\\Home\\Desktop" : L"C:\\";
-    const wchar_t *exp_docs    = has_c ? L"C:\\Home\\Documents" : L"C:\\";
-    const wchar_t *exp_dl      = has_c ? L"C:\\Home\\Downloads" : L"C:\\";
-    const wchar_t *exp_roam    = has_c ? L"C:\\Home\\AppData\\Roaming" : L"C:\\";
-    const wchar_t *exp_local   = has_c ? L"C:\\Home\\AppData\\Local" : L"C:\\";
-    const wchar_t *exp_temp    = has_c ? L"C:\\Temp\\" : L"C:\\";
+    const wchar_t *exp_docs = has_c ? L"C:\\Home\\Documents" : L"C:\\";
+    const wchar_t *exp_dl = has_c ? L"C:\\Home\\Downloads" : L"C:\\";
+    const wchar_t *exp_roam = has_c ? L"C:\\Home\\AppData\\Roaming" : L"C:\\";
+    const wchar_t *exp_local = has_c ? L"C:\\Home\\AppData\\Local" : L"C:\\";
+    const wchar_t *exp_temp = has_c ? L"C:\\Temp\\" : L"C:\\";
 
-    WCHAR buf[MAX_PATH] = { 0 };
-    check(GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH) > 0 && wcscmp(buf, exp_profile) == 0,
+    WCHAR buf[MAX_PATH] = {0};
+    check(GetEnvironmentVariableW(L"USERPROFILE", buf, MAX_PATH) > 0 &&
+              wcscmp(buf, exp_profile) == 0,
           "env USERPROFILE");
     check(GetEnvironmentVariableW(L"APPDATA", buf, MAX_PATH) > 0 && wcscmp(buf, exp_roam) == 0,
           "env APPDATA");
-    check(GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH) > 0 && wcscmp(buf, exp_local) == 0,
+    check(GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH) > 0 &&
+              wcscmp(buf, exp_local) == 0,
           "env LOCALAPPDATA");
 
     /* GetTempPathW + GetTempPath2W + env override */
     check(GetTempPathW(MAX_PATH, buf) > 0 && wcscmp(buf, exp_temp) == 0, "GetTempPathW");
     HMODULE hk32 = GetModuleHandleA("kernel32.dll");
-    typedef DWORD (WINAPI *GetTempPath2W_t)(DWORD, LPWSTR);
+    typedef DWORD(WINAPI * GetTempPath2W_t)(DWORD, LPWSTR);
     GetTempPath2W_t pTmp2 = hk32 ? (GetTempPath2W_t)GetProcAddress(hk32, "GetTempPath2W") : NULL;
     check(pTmp2 && pTmp2(MAX_PATH, buf) > 0 && wcscmp(buf, exp_temp) == 0, "GetTempPath2W");
+
     if (has_c) {
         DWORD attr = GetFileAttributesW(L"C:\\Temp");
-        check(attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY), "C:\\Temp created lazily");
+        check(attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY),
+              "C:\\Temp created lazily");
     }
 
     /* GetUserProfileDirectoryW */
     HMODULE huenv = LoadLibraryA("userenv.dll");
-    typedef BOOL (WINAPI *GetUserProfileDirectoryW_t)(HANDLE, LPWSTR, LPDWORD);
-    GetUserProfileDirectoryW_t pProf = huenv ? (GetUserProfileDirectoryW_t)GetProcAddress(huenv, "GetUserProfileDirectoryW") : NULL;
+    typedef BOOL(WINAPI * GetUserProfileDirectoryW_t)(HANDLE, LPWSTR, LPDWORD);
+    GetUserProfileDirectoryW_t pProf =
+        huenv ? (GetUserProfileDirectoryW_t)GetProcAddress(huenv, "GetUserProfileDirectoryW")
+              : NULL;
     DWORD psz = MAX_PATH;
-    check(pProf && pProf(NULL, buf, &psz) && wcscmp(buf, exp_profile) == 0, "GetUserProfileDirectoryW");
+    check(pProf && pProf(NULL, buf, &psz) && wcscmp(buf, exp_profile) == 0,
+          "GetUserProfileDirectoryW");
 
     /* SHGetFolderPathW / SHGetSpecialFolderPathW / SHGetKnownFolderPath */
     HMODULE hsh = LoadLibraryA("shell32.dll");
     HMODULE hole = LoadLibraryA("ole32.dll");
-    typedef HRESULT (WINAPI *SHGetFolderPathW_t)(HWND, int, HANDLE, DWORD, LPWSTR);
-    typedef BOOL (WINAPI *SHGetSpecialFolderPathW_t)(HWND, LPWSTR, int, BOOL);
-    typedef HRESULT (WINAPI *SHGetKnownFolderPath_t)(const GUID *, DWORD, HANDLE, PWSTR *);
-    typedef void (WINAPI *CoTaskMemFree_t)(LPVOID);
-    SHGetFolderPathW_t pFP = hsh ? (SHGetFolderPathW_t)GetProcAddress(hsh, "SHGetFolderPathW") : NULL;
-    SHGetSpecialFolderPathW_t pSFP = hsh ? (SHGetSpecialFolderPathW_t)GetProcAddress(hsh, "SHGetSpecialFolderPathW") : NULL;
-    SHGetKnownFolderPath_t pKFP = hsh ? (SHGetKnownFolderPath_t)GetProcAddress(hsh, "SHGetKnownFolderPath") : NULL;
+    typedef HRESULT(WINAPI * SHGetFolderPathW_t)(HWND, int, HANDLE, DWORD, LPWSTR);
+    typedef BOOL(WINAPI * SHGetSpecialFolderPathW_t)(HWND, LPWSTR, int, BOOL);
+    typedef HRESULT(WINAPI * SHGetKnownFolderPath_t)(const GUID *, DWORD, HANDLE, PWSTR *);
+    typedef void(WINAPI * CoTaskMemFree_t)(LPVOID);
+    SHGetFolderPathW_t pFP =
+        hsh ? (SHGetFolderPathW_t)GetProcAddress(hsh, "SHGetFolderPathW") : NULL;
+    SHGetSpecialFolderPathW_t pSFP =
+        hsh ? (SHGetSpecialFolderPathW_t)GetProcAddress(hsh, "SHGetSpecialFolderPathW") : NULL;
+    SHGetKnownFolderPath_t pKFP =
+        hsh ? (SHGetKnownFolderPath_t)GetProcAddress(hsh, "SHGetKnownFolderPath") : NULL;
     CoTaskMemFree_t pCoFree = hole ? (CoTaskMemFree_t)GetProcAddress(hole, "CoTaskMemFree") : NULL;
 
-    check(pFP && pFP(NULL, 0x10 /* CSIDL_DESKTOPDIRECTORY */, NULL, 0, buf) == 0 && wcscmp(buf, exp_desktop) == 0,
+    check(pFP && pFP(NULL, 0x10 /* CSIDL_DESKTOPDIRECTORY */, NULL, 0, buf) == 0 &&
+              wcscmp(buf, exp_desktop) == 0,
           "SHGetFolderPathW(CSIDL_DESKTOPDIRECTORY)");
-    check(pFP && pFP(NULL, 0x05 /* CSIDL_PERSONAL */, NULL, 0, buf) == 0 && wcscmp(buf, exp_docs) == 0,
+    check(pFP && pFP(NULL, 0x05 /* CSIDL_PERSONAL */, NULL, 0, buf) == 0 &&
+              wcscmp(buf, exp_docs) == 0,
           "SHGetFolderPathW(CSIDL_PERSONAL)");
-    check(pFP && pFP(NULL, 0x1A /* CSIDL_APPDATA */, NULL, 0, buf) == 0 && wcscmp(buf, exp_roam) == 0,
+    check(pFP && pFP(NULL, 0x1A /* CSIDL_APPDATA */, NULL, 0, buf) == 0 &&
+              wcscmp(buf, exp_roam) == 0,
           "SHGetFolderPathW(CSIDL_APPDATA)");
-    check(pFP && pFP(NULL, 0x1C /* CSIDL_LOCAL_APPDATA */, NULL, 0, buf) == 0 && wcscmp(buf, exp_local) == 0,
+    check(pFP && pFP(NULL, 0x1C /* CSIDL_LOCAL_APPDATA */, NULL, 0, buf) == 0 &&
+              wcscmp(buf, exp_local) == 0,
           "SHGetFolderPathW(CSIDL_LOCAL_APPDATA)");
     check(pSFP && pSFP(NULL, buf, 0x28 /* CSIDL_PROFILE */, FALSE) && wcscmp(buf, exp_profile) == 0,
           "SHGetSpecialFolderPathW(CSIDL_PROFILE)");
 
-    static const GUID fid_downloads = { 0x374DE290u, 0x123Fu, 0x4565u, { 0x91,0x64,0x39,0xC4,0x92,0x5E,0x46,0x7B } };
-    static const GUID fid_roaming   = { 0x3EB685DBu, 0x65F9u, 0x4CF6u, { 0xA0,0x3A,0xE3,0xEF,0x65,0x72,0x9F,0x3D } };
+    static const GUID fid_downloads = {
+        0x374DE290u, 0x123Fu, 0x4565u, {0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B}};
+    static const GUID fid_roaming = {
+        0x3EB685DBu, 0x65F9u, 0x4CF6u, {0xA0, 0x3A, 0xE3, 0xEF, 0x65, 0x72, 0x9F, 0x3D}};
+
     PWSTR kpath = NULL;
     if (pKFP && pKFP(&fid_downloads, 0, NULL, &kpath) == 0 && kpath) {
         check(wcscmp(kpath, exp_dl) == 0, "SHGetKnownFolderPath(FOLDERID_Downloads)");
-        if (pCoFree) pCoFree(kpath);
+
+        if (pCoFree) {
+            pCoFree(kpath);
+        }
     } else {
         check(0, "SHGetKnownFolderPath(FOLDERID_Downloads)");
     }
+
     kpath = NULL;
     if (pKFP && pKFP(&fid_roaming, 0, NULL, &kpath) == 0 && kpath) {
         check(wcscmp(kpath, exp_roam) == 0, "SHGetKnownFolderPath(FOLDERID_RoamingAppData)");
-        if (pCoFree) pCoFree(kpath);
+
+        if (pCoFree) {
+            pCoFree(kpath);
+        }
     } else {
         check(0, "SHGetKnownFolderPath(FOLDERID_RoamingAppData)");
     }
+
     if (has_c) {
         DWORD ad = GetFileAttributesW(L"C:\\Home\\Downloads");
         DWORD ar = GetFileAttributesW(L"C:\\Home\\AppData\\Roaming");
         check(ad != INVALID_FILE_ATTRIBUTES && (ad & FILE_ATTRIBUTE_DIRECTORY) &&
-              ar != INVALID_FILE_ATTRIBUTES && (ar & FILE_ATTRIBUTE_DIRECTORY),
+                  ar != INVALID_FILE_ATTRIBUTES && (ar & FILE_ATTRIBUTE_DIRECTORY),
               "C:\\Home known folders created lazily on C:");
     }
 
@@ -1222,78 +1560,111 @@ static void test_filedlg_and_sockets(void)
     int opened = 0;
     for (int i = 0; i < 300; i++) {
         socks[i] = socket(AF_INET, SOCK_STREAM, 0);
-        if (socks[i] == INVALID_SOCKET) break;
+        if (socks[i] == INVALID_SOCKET) {
+            break;
+        }
+
         opened++;
     }
     check(opened == 300, "open 300 concurrent sockets (MAX_SOCKETS >= 1024)");
-    for (int i = 0; i < opened; i++) closesocket(socks[i]);
+    for (int i = 0; i < opened; i++) {
+        closesocket(socks[i]);
+    }
     WSACleanup();
 
-    /* SHCreateItemFromParsingName + IShellItem + CoCreateInstance(CLSID_FileSaveDialog/OpenDialog) */
+    /* SHCreateItemFromParsingName + IShellItem + CoCreateInstance(CLSID_FileSaveDialog/OpenDialog)
+     */
     HMODULE hsh = LoadLibraryA("shell32.dll");
     HMODULE hole = LoadLibraryA("ole32.dll");
-    typedef HRESULT (WINAPI *SHCreateItem_t)(PCWSTR, void *, const GUID *, void **);
-    typedef HRESULT (WINAPI *CoCreate_t)(const GUID *, void *, DWORD, const GUID *, void **);
-    typedef void (WINAPI *CoFree_t)(LPVOID);
-    SHCreateItem_t pCreateItem = hsh ? (SHCreateItem_t)GetProcAddress(hsh, "SHCreateItemFromParsingName") : NULL;
+    typedef HRESULT(WINAPI * SHCreateItem_t)(PCWSTR, void *, const GUID *, void **);
+    typedef HRESULT(WINAPI * CoCreate_t)(const GUID *, void *, DWORD, const GUID *, void **);
+    typedef void(WINAPI * CoFree_t)(LPVOID);
+    SHCreateItem_t pCreateItem =
+        hsh ? (SHCreateItem_t)GetProcAddress(hsh, "SHCreateItemFromParsingName") : NULL;
     CoCreate_t pCoCreate = hole ? (CoCreate_t)GetProcAddress(hole, "CoCreateInstance") : NULL;
     CoFree_t pCoFree = hole ? (CoFree_t)GetProcAddress(hole, "CoTaskMemFree") : NULL;
 
-    static const GUID iid_si = { 0x43826D1Eu, 0xE718u, 0x42EEu, { 0xBC,0x55,0xA1,0xE2,0x61,0xC3,0x7B,0xFE } };
-    static const GUID clsid_save = { 0xC0B4E2F3u, 0xBA21u, 0x4773u, { 0x8D,0xBA,0x33,0x5E,0xC9,0x46,0xEB,0x8B } };
-    static const GUID clsid_open = { 0xDC1C5A9Cu, 0xE88Au, 0x4DDEu, { 0xA5,0xA1,0x60,0xF8,0x2A,0x20,0xAE,0xF7 } };
-    static const GUID iid_fd = { 0x42F85136u, 0xDB7Eu, 0x439Cu, { 0x85,0xF1,0xE4,0x07,0x5D,0x13,0x5F,0xC8 } };
-    static const GUID iid_bad = { 0x11111111u, 0x2222u, 0x3333u, { 0x44,0x55,0x66,0x77,0x88,0x99,0xAA,0xBB } };
+    static const GUID iid_si = {
+        0x43826D1Eu, 0xE718u, 0x42EEu, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+    static const GUID clsid_save = {
+        0xC0B4E2F3u, 0xBA21u, 0x4773u, {0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B}};
+    static const GUID clsid_open = {
+        0xDC1C5A9Cu, 0xE88Au, 0x4DDEu, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
+    static const GUID iid_fd = {
+        0x42F85136u, 0xDB7Eu, 0x439Cu, {0x85, 0xF1, 0xE4, 0x07, 0x5D, 0x13, 0x5F, 0xC8}};
+    static const GUID iid_bad = {
+        0x11111111u, 0x2222u, 0x3333u, {0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB}};
 
     void *psi = NULL;
     if (pCreateItem && pCreateItem(L"C:\\Home\\Downloads", NULL, &iid_si, &psi) == 0 && psi) {
-        typedef HRESULT (WINAPI *GetDisp_t)(void *, DWORD, PWSTR *);
-        typedef HRESULT (WINAPI *Cmp_t)(void *, void *, DWORD, int *);
-        typedef ULONG (WINAPI *Rel_t)(void *);
+        typedef HRESULT(WINAPI * GetDisp_t)(void *, DWORD, PWSTR *);
+        typedef HRESULT(WINAPI * Cmp_t)(void *, void *, DWORD, int *);
+        typedef ULONG(WINAPI * Rel_t)(void *);
         void **vt = *(void ***)psi;
         PWSTR pfull = NULL, pleaf = NULL;
-        check(((GetDisp_t)vt[5])(psi, 0x80058000u /* SIGDN_FILESYSPATH */, &pfull) == 0 &&
-              pfull && wcscmp(pfull, L"C:\\Home\\Downloads") == 0, "IShellItem::GetDisplayName(FILESYSPATH)");
-        check(((GetDisp_t)vt[5])(psi, 0 /* SIGDN_NORMALDISPLAY */, &pleaf) == 0 &&
-              pleaf && wcscmp(pleaf, L"Downloads") == 0, "IShellItem::GetDisplayName(NORMALDISPLAY)");
+        check(((GetDisp_t)vt[5])(psi, 0x80058000u /* SIGDN_FILESYSPATH */, &pfull) == 0 && pfull &&
+                  wcscmp(pfull, L"C:\\Home\\Downloads") == 0,
+              "IShellItem::GetDisplayName(FILESYSPATH)");
+        check(((GetDisp_t)vt[5])(psi, 0 /* SIGDN_NORMALDISPLAY */, &pleaf) == 0 && pleaf &&
+                  wcscmp(pleaf, L"Downloads") == 0,
+              "IShellItem::GetDisplayName(NORMALDISPLAY)");
         int ord = 99;
         check(((Cmp_t)vt[7])(psi, psi, 0, &ord) == 0 && ord == 0, "IShellItem::Compare");
-        if (pfull && pCoFree) pCoFree(pfull);
-        if (pleaf && pCoFree) pCoFree(pleaf);
+
+        if (pfull && pCoFree) {
+            pCoFree(pfull);
+        }
+
+        if (pleaf && pCoFree) {
+            pCoFree(pleaf);
+        }
 
         void *pfd = NULL;
         if (pCoCreate && pCoCreate(&clsid_save, NULL, 1, &iid_fd, &pfd) == 0 && pfd) {
-            typedef HRESULT (WINAPI *QI_t)(void *, const GUID *, void **);
-            typedef HRESULT (WINAPI *SetStr_t)(void *, PCWSTR);
-            typedef HRESULT (WINAPI *GetStr_t)(void *, PWSTR *);
-            typedef HRESULT (WINAPI *SetOpt_t)(void *, DWORD);
-            typedef HRESULT (WINAPI *GetOpt_t)(void *, DWORD *);
-            typedef HRESULT (WINAPI *SetItem_t)(void *, void *);
-            typedef HRESULT (WINAPI *GetItem_t)(void *, void **);
+            typedef HRESULT(WINAPI * QI_t)(void *, const GUID *, void **);
+            typedef HRESULT(WINAPI * SetStr_t)(void *, PCWSTR);
+            typedef HRESULT(WINAPI * GetStr_t)(void *, PWSTR *);
+            typedef HRESULT(WINAPI * SetOpt_t)(void *, DWORD);
+            typedef HRESULT(WINAPI * GetOpt_t)(void *, DWORD *);
+            typedef HRESULT(WINAPI * SetItem_t)(void *, void *);
+            typedef HRESULT(WINAPI * GetItem_t)(void *, void **);
             void **fvt = *(void ***)pfd;
             void *qout = NULL;
-            check(((QI_t)fvt[0])(pfd, &iid_fd, &qout) == 0 && qout == pfd, "IFileSaveDialog::QI(IFileDialog)");
-            check(((QI_t)fvt[0])(pfd, &iid_bad, &qout) != 0 && qout == NULL, "IFileSaveDialog::QI(unknown) E_NOINTERFACE");
+            check(((QI_t)fvt[0])(pfd, &iid_fd, &qout) == 0 && qout == pfd,
+                  "IFileSaveDialog::QI(IFileDialog)");
+            check(((QI_t)fvt[0])(pfd, &iid_bad, &qout) != 0 && qout == NULL,
+                  "IFileSaveDialog::QI(unknown) E_NOINTERFACE");
             check(((SetOpt_t)fvt[9])(pfd, 0x20u) == 0, "IFileDialog::SetOptions");
             DWORD opts = 0;
             check(((GetOpt_t)fvt[10])(pfd, &opts) == 0 && opts == 0x20u, "IFileDialog::GetOptions");
             check(((SetItem_t)fvt[12])(pfd, psi) == 0, "IFileDialog::SetFolder");
+
             void *gf = NULL;
             if (((GetItem_t)fvt[13])(pfd, &gf) == 0 && gf) {
                 void **gvt = *(void ***)gf;
                 PWSTR gpath = NULL;
-                check(((GetDisp_t)gvt[5])(gf, 0x80058000u, &gpath) == 0 &&
-                      gpath && wcscmp(gpath, L"C:\\Home\\Downloads") == 0, "IFileDialog::GetFolder roundtrip");
-                if (gpath && pCoFree) pCoFree(gpath);
+                check(((GetDisp_t)gvt[5])(gf, 0x80058000u, &gpath) == 0 && gpath &&
+                          wcscmp(gpath, L"C:\\Home\\Downloads") == 0,
+                      "IFileDialog::GetFolder roundtrip");
+
+                if (gpath && pCoFree) {
+                    pCoFree(gpath);
+                }
+
                 ((Rel_t)gvt[2])(gf);
             } else {
                 check(0, "IFileDialog::GetFolder");
             }
+
             check(((SetStr_t)fvt[15])(pfd, L"test.zip") == 0, "IFileDialog::SetFileName");
             PWSTR fn = NULL;
             check(((GetStr_t)fvt[16])(pfd, &fn) == 0 && fn && wcscmp(fn, L"test.zip") == 0,
                   "IFileDialog::GetFileName roundtrip");
-            if (fn && pCoFree) pCoFree(fn);
+
+            if (fn && pCoFree) {
+                pCoFree(fn);
+            }
+
             check(((SetStr_t)fvt[17])(pfd, L"Save Test") == 0, "IFileDialog::SetTitle");
             check(((SetStr_t)fvt[22])(pfd, L"zip") == 0, "IFileDialog::SetDefaultExtension");
             ((Rel_t)fvt[2])(pfd);
@@ -1309,6 +1680,7 @@ static void test_filedlg_and_sockets(void)
         } else {
             check(0, "CoCreateInstance(CLSID_FileOpenDialog)");
         }
+
         ((Rel_t)vt[2])(psi);
     } else {
         check(0, "SHCreateItemFromParsingName");
@@ -1324,10 +1696,16 @@ static HANDLE g_regwait_done_ev = NULL;
 static VOID CALLBACK compat_regwait_cb(PVOID param, BOOLEAN timed_out)
 {
     if ((uintptr_t)param == 0x12345678ull) {
-        if (timed_out) InterlockedIncrement(&g_regwait_timedout);
-        else           InterlockedIncrement(&g_regwait_fired);
+        if (timed_out) {
+            InterlockedIncrement(&g_regwait_timedout);
+        } else {
+            InterlockedIncrement(&g_regwait_fired);
+        }
     }
-    if (g_regwait_done_ev) SetEvent(g_regwait_done_ev);
+
+    if (g_regwait_done_ev) {
+        SetEvent(g_regwait_done_ev);
+    }
 }
 
 static LPVOID g_fiber_main = NULL;
@@ -1335,8 +1713,10 @@ static int g_fiber_ran = 0;
 
 static VOID WINAPI compat_fiber_proc(LPVOID param)
 {
-    if ((uintptr_t)param == 0xCAFEBABEull && GetFiberData() == param)
+    if ((uintptr_t)param == 0xCAFEBABEull && GetFiberData() == param) {
         g_fiber_ran = 1;
+    }
+
     SwitchToFiber(g_fiber_main);
 }
 
@@ -1345,27 +1725,28 @@ static void test_brave_compat(void)
     /* 1. Overlapped Named Pipe + IOCP + ConnectNamedPipe + GetOverlappedResult + CancelIoEx */
     HANDLE iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
     check(iocp != NULL, "brave: CreateIoCompletionPort");
-    HANDLE hSrv = CreateNamedPipeW(L"\\\\.\\pipe\\petra_brave_test",
-                                   PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                                   PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                                   1, 4096, 4096, 0, NULL);
+    HANDLE hSrv = CreateNamedPipeW(
+        L"\\\\.\\pipe\\petra_brave_test", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
     check(hSrv != INVALID_HANDLE_VALUE, "brave: CreateNamedPipeW overlapped");
+
     if (iocp && hSrv != INVALID_HANDLE_VALUE) {
         HANDLE r = CreateIoCompletionPort(hSrv, iocp, 0xABCDull, 0);
         check(r == iocp, "brave: associate pipe with IOCP");
         OVERLAPPED ovc;
         memset(&ovc, 0, sizeof ovc);
         BOOL cr = ConnectNamedPipe(hSrv, &ovc);
-        check(!cr && GetLastError() == ERROR_IO_PENDING, "brave: ConnectNamedPipe ERROR_IO_PENDING");
-        HANDLE hCli = CreateFileW(L"\\\\.\\pipe\\petra_brave_test",
-                                  GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        check(!cr && GetLastError() == ERROR_IO_PENDING,
+              "brave: ConnectNamedPipe ERROR_IO_PENDING");
+        HANDLE hCli = CreateFileW(L"\\\\.\\pipe\\petra_brave_test", GENERIC_READ | GENERIC_WRITE, 0,
+                                  NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         check(hCli != INVALID_HANDLE_VALUE, "brave: CreateFileW client named pipe");
         DWORD nb = 0;
         ULONG_PTR key = 0;
         LPOVERLAPPED pov = NULL;
-        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) &&
-              key == 0xABCDull && pov == &ovc, "brave: IOCP ConnectNamedPipe completion");
+        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) && key == 0xABCDull &&
+                  pov == &ovc,
+              "brave: IOCP ConnectNamedPipe completion");
 
         OVERLAPPED ovr;
         memset(&ovr, 0, sizeof ovr);
@@ -1375,11 +1756,14 @@ static void test_brave_compat(void)
         BOOL rr = ReadFile(hSrv, rbuf, sizeof rbuf, &rd_imm, &ovr);
         check(!rr && GetLastError() == ERROR_IO_PENDING, "brave: overlapped pipe ReadFile pending");
         DWORD wr_n = 0;
-        check(WriteFile(hCli, "hello-mojo", 10, &wr_n, NULL) && wr_n == 10, "brave: pipe WriteFile");
-        nb = 0; key = 0; pov = NULL;
-        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) &&
-              nb == 10 && key == 0xABCDull && pov == &ovr &&
-              memcmp(rbuf, "hello-mojo", 10) == 0, "brave: IOCP pipe ReadFile completion");
+        check(WriteFile(hCli, "hello-mojo", 10, &wr_n, NULL) && wr_n == 10,
+              "brave: pipe WriteFile");
+        nb = 0;
+        key = 0;
+        pov = NULL;
+        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) && nb == 10 &&
+                  key == 0xABCDull && pov == &ovr && memcmp(rbuf, "hello-mojo", 10) == 0,
+              "brave: IOCP pipe ReadFile completion");
         DWORD gor_n = 0;
         check(GetOverlappedResult(hSrv, &ovr, &gor_n, FALSE) && gor_n == 10,
               "brave: GetOverlappedResult after IOCP read");
@@ -1390,15 +1774,27 @@ static void test_brave_compat(void)
         rr = ReadFile(hSrv, rbuf, sizeof rbuf, &rd_imm, &ovx);
         check(!rr && GetLastError() == ERROR_IO_PENDING, "brave: second pending pipe read");
         check(CancelIoEx(hSrv, &ovx) != 0, "brave: CancelIoEx on pipe");
-        nb = 99; key = 0; pov = NULL;
-        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) &&
-              nb == 0 && pov == &ovx, "brave: IOCP receives cancelled read");
+        nb = 99;
+        key = 0;
+        pov = NULL;
+        check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 2000) && nb == 0 && pov == &ovx,
+              "brave: IOCP receives cancelled read");
         check(!GetOverlappedResult(hSrv, &ovx, &gor_n, FALSE) &&
-              GetLastError() == ERROR_OPERATION_ABORTED, "brave: GetOverlappedResult ERROR_OPERATION_ABORTED");
-        if (hCli != INVALID_HANDLE_VALUE) CloseHandle(hCli);
+                  GetLastError() == ERROR_OPERATION_ABORTED,
+              "brave: GetOverlappedResult ERROR_OPERATION_ABORTED");
+
+        if (hCli != INVALID_HANDLE_VALUE) {
+            CloseHandle(hCli);
+        }
     }
-    if (hSrv != INVALID_HANDLE_VALUE) CloseHandle(hSrv);
-    if (iocp) CloseHandle(iocp);
+
+    if (hSrv != INVALID_HANDLE_VALUE) {
+        CloseHandle(hSrv);
+    }
+
+    if (iocp) {
+        CloseHandle(iocp);
+    }
 
     /* 2. RegisterWaitForSingleObject / UnregisterWaitEx */
     g_regwait_fired = 0;
@@ -1408,7 +1804,8 @@ static void test_brave_compat(void)
     HANDLE hWait = NULL;
     check(RegisterWaitForSingleObject(&hWait, hSig, compat_regwait_cb,
                                       (PVOID)(uintptr_t)0x12345678ull, INFINITE,
-                                      WT_EXECUTEONLYONCE) && hWait != NULL,
+                                      WT_EXECUTEONLYONCE) &&
+              hWait != NULL,
           "brave: RegisterWaitForSingleObject signal");
     SetEvent(hSig);
     check(WaitForSingleObject(g_regwait_done_ev, 2000) == WAIT_OBJECT_0 && g_regwait_fired == 1,
@@ -1418,8 +1815,8 @@ static void test_brave_compat(void)
     ResetEvent(hSig);
     hWait = NULL;
     check(RegisterWaitForSingleObject(&hWait, hSig, compat_regwait_cb,
-                                      (PVOID)(uintptr_t)0x12345678ull, 40,
-                                      WT_EXECUTEONLYONCE) && hWait != NULL,
+                                      (PVOID)(uintptr_t)0x12345678ull, 40, WT_EXECUTEONLYONCE) &&
+              hWait != NULL,
           "brave: RegisterWaitForSingleObject timeout");
     check(WaitForSingleObject(g_regwait_done_ev, 2000) == WAIT_OBJECT_0 && g_regwait_timedout == 1,
           "brave: RegisterWaitForSingleObject timeout callback fired");
@@ -1430,44 +1827,70 @@ static void test_brave_compat(void)
 
     /* 3. DuplicateHandle(GetCurrentThread()) returns unique real handles */
     HANDLE th1 = NULL, th2 = NULL;
-    check(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
-                          &th1, 0, FALSE, DUPLICATE_SAME_ACCESS) &&
-          DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(),
-                          &th2, 0, FALSE, DUPLICATE_SAME_ACCESS) &&
-          th1 != GetCurrentThread() && th2 != GetCurrentThread() && th1 != th2 &&
-          GetThreadId(th1) == GetCurrentThreadId() && GetThreadId(th2) == GetCurrentThreadId(),
+    check(DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &th1, 0,
+                          FALSE, DUPLICATE_SAME_ACCESS) &&
+              DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &th2, 0,
+                              FALSE, DUPLICATE_SAME_ACCESS) &&
+              th1 != GetCurrentThread() && th2 != GetCurrentThread() && th1 != th2 &&
+              GetThreadId(th1) == GetCurrentThreadId() && GetThreadId(th2) == GetCurrentThreadId(),
           "brave: DuplicateHandle(GetCurrentThread()) unique real handles");
-    if (th1) CloseHandle(th1);
-    if (th2) CloseHandle(th2);
 
-    /* 4. Shared memory multi-view, read-only DuplicateHandle, NtQuerySection, CreateDIBSection(hSection) */
+    if (th1) {
+        CloseHandle(th1);
+    }
+
+    if (th2) {
+        CloseHandle(th2);
+    }
+
+    /* 4. Shared memory multi-view, read-only DuplicateHandle, NtQuerySection,
+     * CreateDIBSection(hSection) */
     HANDLE hMap = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 8192, NULL);
     check(hMap != NULL, "brave: CreateFileMappingW anonymous");
+
     if (hMap) {
         volatile DWORD *v1 = (volatile DWORD *)MapViewOfFile(hMap, FILE_MAP_WRITE, 0, 0, 8192);
         volatile DWORD *v2 = (volatile DWORD *)MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 8192);
         check(v1 && v2 && v1 != v2, "brave: two MapViewOfFile views");
+
         if (v1 && v2) {
             v1[0] = 0x55AA1234u;
             check(v2[0] == 0x55AA1234u, "brave: shared memory coherent across views");
         }
+
         HANDLE hRo = NULL;
-        check(DuplicateHandle(GetCurrentProcess(), hMap, GetCurrentProcess(),
-                              &hRo, FILE_MAP_READ, FALSE, 0) && hRo != NULL,
+        check(DuplicateHandle(GetCurrentProcess(), hMap, GetCurrentProcess(), &hRo, FILE_MAP_READ,
+                              FALSE, 0) &&
+                  hRo != NULL,
               "brave: DuplicateHandle section read-only");
+
         if (hRo) {
             void *bad_w = MapViewOfFile(hRo, FILE_MAP_WRITE, 0, 0, 4096);
             check(bad_w == NULL, "brave: read-only duplicated section rejects FILE_MAP_WRITE");
-            if (bad_w) UnmapViewOfFile(bad_w);
+
+            if (bad_w) {
+                UnmapViewOfFile(bad_w);
+            }
+
             const DWORD *vro = (const DWORD *)MapViewOfFile(hRo, FILE_MAP_READ, 0, 0, 4096);
-            check(vro && vro[0] == 0x55AA1234u, "brave: read-only duplicated section maps FILE_MAP_READ");
-            if (vro) UnmapViewOfFile(vro);
+            check(vro && vro[0] == 0x55AA1234u,
+                  "brave: read-only duplicated section maps FILE_MAP_READ");
+
+            if (vro) {
+                UnmapViewOfFile(vro);
+            }
+
             CloseHandle(hRo);
         }
+
         HMODULE hnt = GetModuleHandleA("ntdll.dll");
-        typedef LONG (NTAPI *NtQuerySection_t)(HANDLE, ULONG, PVOID, SIZE_T, PSIZE_T);
+        typedef LONG(NTAPI * NtQuerySection_t)(HANDLE, ULONG, PVOID, SIZE_T, PSIZE_T);
         NtQuerySection_t pQS = hnt ? (NtQuerySection_t)GetProcAddress(hnt, "NtQuerySection") : NULL;
-        struct { PVOID base; ULONG attr; LARGE_INTEGER sz; } sbi;
+        struct {
+            PVOID base;
+            ULONG attr;
+            LARGE_INTEGER sz;
+        } sbi;
         memset(&sbi, 0, sizeof sbi);
         SIZE_T retl = 0;
         check(pQS && pQS(hMap, 0, &sbi, sizeof sbi, &retl) == 0 && sbi.sz.QuadPart >= 8192,
@@ -1483,13 +1906,24 @@ static void test_brave_compat(void)
         HBITMAP hDib = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &dib_bits, hMap, 0);
         check(hDib != NULL && dib_bits != NULL && GetObjectType(hDib) == OBJ_BITMAP,
               "brave: CreateDIBSection backed by hSection");
+
         if (hDib && dib_bits && v1) {
             *(DWORD *)dib_bits = 0xDEADBEEFu;
             check(v1[0] == 0xDEADBEEFu, "brave: DIB section shares backing pages");
         }
-        if (hDib) DeleteObject(hDib);
-        if (v1) UnmapViewOfFile((void *)v1);
-        if (v2) UnmapViewOfFile((void *)v2);
+
+        if (hDib) {
+            DeleteObject(hDib);
+        }
+
+        if (v1) {
+            UnmapViewOfFile((void *)v1);
+        }
+
+        if (v2) {
+            UnmapViewOfFile((void *)v2);
+        }
+
         CloseHandle(hMap);
     }
 
@@ -1497,6 +1931,7 @@ static void test_brave_compat(void)
     HANDLE hTok = NULL;
     check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &hTok) && hTok != NULL,
           "brave: OpenProcessToken");
+
     if (hTok) {
         BYTE tbuf[256];
         DWORD tlen = 0;
@@ -1504,34 +1939,55 @@ static void test_brave_compat(void)
               "brave: GetTokenInformation(TokenUser)");
         CloseHandle(hTok);
     }
+
     HMODULE hadv = LoadLibraryA("advapi32.dll");
-    typedef BOOL (WINAPI *ConvSid_t)(LPCWSTR, PSID *);
+    typedef BOOL(WINAPI * ConvSid_t)(LPCWSTR, PSID *);
     ConvSid_t pConvSid = hadv ? (ConvSid_t)GetProcAddress(hadv, "ConvertStringSidToSidW") : NULL;
     PSID wdsid = NULL;
-    check(pConvSid && pConvSid(L"WD", &wdsid) && wdsid != NULL, "brave: ConvertStringSidToSidW(WD)");
-    if (wdsid) LocalFree(wdsid);
+    check(pConvSid && pConvSid(L"WD", &wdsid) && wdsid != NULL,
+          "brave: ConvertStringSidToSidW(WD)");
+
+    if (wdsid) {
+        LocalFree(wdsid);
+    }
+
     SID_IDENTIFIER_AUTHORITY nt_auth = SECURITY_NT_AUTHORITY;
     PSID asid = NULL;
-    check(AllocateAndInitializeSid(&nt_auth, 1, SECURITY_LOCAL_SYSTEM_RID, 0,0,0,0,0,0,0, &asid) && asid,
+    check(AllocateAndInitializeSid(&nt_auth, 1, SECURITY_LOCAL_SYSTEM_RID, 0, 0, 0, 0, 0, 0, 0,
+                                   &asid) &&
+              asid,
           "brave: AllocateAndInitializeSid");
-    if (asid) FreeSid(asid);
+
+    if (asid) {
+        FreeSid(asid);
+    }
 
     HMODULE hcr = LoadLibraryA("crypt32.dll");
-    typedef struct { DWORD cbData; BYTE *pbData; } CBlob;
-    typedef BOOL (WINAPI *Prot_t)(CBlob *, LPCWSTR, CBlob *, PVOID, PVOID, DWORD, CBlob *);
-    typedef BOOL (WINAPI *Unprot_t)(CBlob *, LPWSTR *, CBlob *, PVOID, PVOID, DWORD, CBlob *);
+    typedef struct {
+        DWORD cbData;
+        BYTE *pbData;
+    } CBlob;
+    typedef BOOL(WINAPI * Prot_t)(CBlob *, LPCWSTR, CBlob *, PVOID, PVOID, DWORD, CBlob *);
+    typedef BOOL(WINAPI * Unprot_t)(CBlob *, LPWSTR *, CBlob *, PVOID, PVOID, DWORD, CBlob *);
     Prot_t pProt = hcr ? (Prot_t)GetProcAddress(hcr, "CryptProtectData") : NULL;
+
     Unprot_t pUnprot = hcr ? (Unprot_t)GetProcAddress(hcr, "CryptUnprotectData") : NULL;
     if (pProt && pUnprot) {
         BYTE plain[] = "brave-secret-key";
-        CBlob in = { sizeof plain, plain }, enc = { 0, NULL }, dec = { 0, NULL };
+        CBlob in = {sizeof plain, plain}, enc = {0, NULL}, dec = {0, NULL};
         check(pProt(&in, NULL, NULL, NULL, NULL, 0, &enc) && enc.pbData && enc.cbData > 0,
               "brave: CryptProtectData");
         check(pUnprot(&enc, NULL, NULL, NULL, NULL, 0, &dec) && dec.pbData &&
-              dec.cbData == sizeof plain && memcmp(dec.pbData, plain, sizeof plain) == 0,
+                  dec.cbData == sizeof plain && memcmp(dec.pbData, plain, sizeof plain) == 0,
               "brave: CryptUnprotectData roundtrip");
-        if (enc.pbData) LocalFree(enc.pbData);
-        if (dec.pbData) LocalFree(dec.pbData);
+
+        if (enc.pbData) {
+            LocalFree(enc.pbData);
+        }
+
+        if (dec.pbData) {
+            LocalFree(dec.pbData);
+        }
     } else {
         check(0, "brave: DPAPI exports");
     }
@@ -1540,34 +1996,54 @@ static void test_brave_compat(void)
     g_fiber_ran = 0;
     g_fiber_main = ConvertThreadToFiber((LPVOID)(uintptr_t)0x1111ull);
     check(g_fiber_main != NULL && IsThreadAFiber(), "brave: ConvertThreadToFiber");
+
     if (g_fiber_main) {
         LPVOID wf = CreateFiber(65536, compat_fiber_proc, (LPVOID)(uintptr_t)0xCAFEBABEull);
         check(wf != NULL, "brave: CreateFiber");
+
         if (wf) {
             SwitchToFiber(wf);
             check(g_fiber_ran == 1, "brave: SwitchToFiber + GetFiberData roundtrip");
             DeleteFiber(wf);
         }
+
         check(ConvertFiberToThread() != 0 && !IsThreadAFiber(), "brave: ConvertFiberToThread");
     }
 
-    /* 7. Desktop HWND, WindowFromDC(GetDC(NULL)), GetObjectType, 70-char RegisterClassW, SetParent */
+    /* 7. Desktop HWND, WindowFromDC(GetDC(NULL)), GetObjectType, 70-char RegisterClassW, SetParent
+     */
     HWND hDesk = GetDesktopWindow();
     HDC hNullDc = GetDC(NULL);
     check(hDesk != NULL && hNullDc != NULL && WindowFromDC(hNullDc) == hDesk &&
-          GetObjectType(hNullDc) == OBJ_DC, "brave: GetDesktopWindow + WindowFromDC(GetDC(NULL))");
+              GetObjectType(hNullDc) == OBJ_DC,
+          "brave: GetDesktopWindow + WindowFromDC(GetDC(NULL))");
     HDC hMem = CreateCompatibleDC(hNullDc);
     HPEN hPen = CreatePen(PS_SOLID, 1, RGB(255, 0, 0));
     HBRUSH hBr = CreateSolidBrush(RGB(0, 255, 0));
     HRGN hRgn = CreateRectRgn(0, 0, 10, 10);
     check(GetObjectType(hMem) == OBJ_MEMDC && GetObjectType(hPen) == OBJ_PEN &&
-          GetObjectType(hBr) == OBJ_BRUSH && GetObjectType(hRgn) == OBJ_REGION,
+              GetObjectType(hBr) == OBJ_BRUSH && GetObjectType(hRgn) == OBJ_REGION,
           "brave: GetObjectType on GDI handles");
-    if (hRgn) DeleteObject(hRgn);
-    if (hBr) DeleteObject(hBr);
-    if (hPen) DeleteObject(hPen);
-    if (hMem) DeleteDC(hMem);
-    if (hNullDc) ReleaseDC(NULL, hNullDc);
+
+    if (hRgn) {
+        DeleteObject(hRgn);
+    }
+
+    if (hBr) {
+        DeleteObject(hBr);
+    }
+
+    if (hPen) {
+        DeleteObject(hPen);
+    }
+
+    if (hMem) {
+        DeleteDC(hMem);
+    }
+
+    if (hNullDc) {
+        ReleaseDC(NULL, hNullDc);
+    }
 
     const WCHAR *long_cls = L"ANGLE DisplayVkWin32 0x0000123456789ABC Intermediate Window Class";
     WNDCLASSW lwc;
@@ -1576,50 +2052,68 @@ static void test_brave_compat(void)
     lwc.hInstance = GetModuleHandleW(NULL);
     lwc.lpszClassName = long_cls;
     check(RegisterClassW(&lwc) != 0, "brave: RegisterClassW > 64 chars");
-    HWND hp = CreateWindowExW(0, long_cls, L"Parent", WS_OVERLAPPEDWINDOW, 10, 10, 300, 200,
-                              NULL, NULL, GetModuleHandleW(NULL), NULL);
-    HWND hc = CreateWindowExW(0, long_cls, L"Child", WS_POPUP, 0, 0, 120, 80,
-                              NULL, NULL, GetModuleHandleW(NULL), NULL);
+    HWND hp = CreateWindowExW(0, long_cls, L"Parent", WS_OVERLAPPEDWINDOW, 10, 10, 300, 200, NULL,
+                              NULL, GetModuleHandleW(NULL), NULL);
+
+    HWND hc = CreateWindowExW(0, long_cls, L"Child", WS_POPUP, 0, 0, 120, 80, NULL, NULL,
+                              GetModuleHandleW(NULL), NULL);
     if (hp && hc) {
         SetParent(hc, hp);
-        RECT crc = { 0, 0, 0, 0 };
-        check(GetClientRect(hc, &crc) && (crc.right - crc.left) == 120 && (crc.bottom - crc.top) == 80,
+        RECT crc = {0, 0, 0, 0};
+        check(GetClientRect(hc, &crc) && (crc.right - crc.left) == 120 &&
+                  (crc.bottom - crc.top) == 80,
               "brave: SetParent preserves child client rect");
     } else {
         check(0, "brave: long class CreateWindowExW");
     }
-    if (hc) DestroyWindow(hc);
-    if (hp) DestroyWindow(hp);
-    check(UnregisterClassW(long_cls, GetModuleHandleW(NULL)) != 0, "brave: UnregisterClassW > 64 chars");
+
+    if (hc) {
+        DestroyWindow(hc);
+    }
+
+    if (hp) {
+        DestroyWindow(hp);
+    }
+
+    check(UnregisterClassW(long_cls, GetModuleHandleW(NULL)) != 0,
+          "brave: UnregisterClassW > 64 chars");
 
     /* 8. DirectWrite (dwrite.dll) */
     HMODULE hdw = LoadLibraryA("dwrite.dll");
-    typedef HRESULT (WINAPI *DWCreate_t)(int, const GUID *, void **);
+    typedef HRESULT(WINAPI * DWCreate_t)(int, const GUID *, void **);
     DWCreate_t pDW = hdw ? (DWCreate_t)GetProcAddress(hdw, "DWriteCreateFactory") : NULL;
-    static const GUID iid_dwf = { 0xb859ee5au, 0xd838u, 0x4b5bu, { 0xa2,0xe8,0x1a,0xdc,0x7d,0x93,0xdb,0x48 } };
+    static const GUID iid_dwf = {
+        0xb859ee5au, 0xd838u, 0x4b5bu, {0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48}};
+
     void *pfac = NULL;
     if (pDW && pDW(0, &iid_dwf, &pfac) == 0 && pfac) {
-        typedef HRESULT (WINAPI *GetSysCol_t)(void *, void **, BOOL);
-        typedef UINT32  (WINAPI *GetCnt_t)(void *);
-        typedef HRESULT (WINAPI *GetFam_t)(void *, UINT32, void **);
-        typedef HRESULT (WINAPI *GetFont_t)(void *, UINT32, void **);
-        typedef HRESULT (WINAPI *CreateFace_t)(void *, void **);
-        typedef HRESULT (WINAPI *TryTbl_t)(void *, UINT32, const void **, UINT32 *, void **, BOOL *);
-        typedef void    (WINAPI *RelTbl_t)(void *, void *);
-        typedef ULONG   (WINAPI *Rel_t)(void *);
+        typedef HRESULT(WINAPI * GetSysCol_t)(void *, void **, BOOL);
+        typedef UINT32(WINAPI * GetCnt_t)(void *);
+        typedef HRESULT(WINAPI * GetFam_t)(void *, UINT32, void **);
+        typedef HRESULT(WINAPI * GetFont_t)(void *, UINT32, void **);
+        typedef HRESULT(WINAPI * CreateFace_t)(void *, void **);
+        typedef HRESULT(WINAPI * TryTbl_t)(void *, UINT32, const void **, UINT32 *, void **,
+                                           BOOL *);
+        typedef void(WINAPI * RelTbl_t)(void *, void *);
+        typedef ULONG(WINAPI * Rel_t)(void *);
         void *pcol = NULL;
         void **fvt = *(void ***)pfac;
-        check(((GetSysCol_t)fvt[3])(pfac, &pcol, FALSE) == 0 && pcol != NULL, "brave: DWrite GetSystemFontCollection");
+        check(((GetSysCol_t)fvt[3])(pfac, &pcol, FALSE) == 0 && pcol != NULL,
+              "brave: DWrite GetSystemFontCollection");
+
         if (pcol) {
             void **cvt = *(void ***)pcol;
             UINT32 nfam = ((GetCnt_t)cvt[3])(pcol);
             check(nfam >= 1, "brave: DWrite system font family count >= 1");
+
             void *pfam = NULL;
             if (nfam >= 1 && ((GetFam_t)cvt[4])(pcol, 0, &pfam) == 0 && pfam) {
                 void **fmvt = *(void ***)pfam;
+
                 void *pfnt = NULL;
                 if (((GetFont_t)fmvt[5])(pfam, 0, &pfnt) == 0 && pfnt) {
                     void **fnvt = *(void ***)pfnt;
+
                     void *pface = NULL;
                     if (((CreateFace_t)fnvt[13])(pfnt, &pface) == 0 && pface) {
                         void **fcvt = *(void ***)pface;
@@ -1627,22 +2121,33 @@ static void test_brave_compat(void)
                         UINT32 tsz = 0;
                         void *tctx = NULL;
                         BOOL exists = FALSE;
-                        /* 'head' tag in little-endian OpenType format: 'd','a','e','h' -> 0x64616568 */
-                        check(((TryTbl_t)fcvt[12])(pface, 0x64616568u, &tdata, &tsz, &tctx, &exists) == 0 &&
-                              exists && tdata && tsz >= 54, "brave: DWrite TryGetFontTable(head)");
-                        if (exists && tctx) ((RelTbl_t)fcvt[13])(pface, tctx);
+                        /* 'head' tag in little-endian OpenType format: 'd','a','e','h' ->
+                         * 0x64616568 */
+                        check(((TryTbl_t)fcvt[12])(pface, 0x64616568u, &tdata, &tsz, &tctx,
+                                                   &exists) == 0 &&
+                                  exists && tdata && tsz >= 54,
+                              "brave: DWrite TryGetFontTable(head)");
+
+                        if (exists && tctx) {
+                            ((RelTbl_t)fcvt[13])(pface, tctx);
+                        }
+
                         ((Rel_t)fcvt[2])(pface);
                     } else {
                         check(0, "brave: DWrite CreateFontFace");
                     }
+
                     ((Rel_t)fnvt[2])(pfnt);
                 } else {
                     check(0, "brave: DWrite GetFont(0)");
                 }
+
                 ((Rel_t)fmvt[2])(pfam);
             }
+
             ((Rel_t)cvt[2])(pcol);
         }
+
         ((Rel_t)fvt[2])(pfac);
     } else {
         check(0, "brave: DWriteCreateFactory");
@@ -1656,13 +2161,16 @@ static volatile LONG g_pool_wait_hits;
 static VOID CALLBACK compat_pool_wait_cb(PVOID param, BOOLEAN timed_out)
 {
     (void)param;
-    if (!timed_out)
+
+    if (!timed_out) {
         InterlockedIncrement(&g_pool_wait_hits);
+    }
 }
 
 static void test_brave_stability_apis(void)
 {
-    /* 1. Layered windows: SetLayeredWindowAttributes (LWA_ALPHA, LWA_COLORKEY) + UpdateLayeredWindow alpha */
+    /* 1. Layered windows: SetLayeredWindowAttributes (LWA_ALPHA, LWA_COLORKEY) +
+     * UpdateLayeredWindow alpha */
     WNDCLASSW lwc;
     memset(&lwc, 0, sizeof lwc);
     lwc.lpfnWndProc = DefWindowProcW;
@@ -1672,29 +2180,45 @@ static void test_brave_stability_apis(void)
     HWND hlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, L"PetraLayeredTestCls", L"",
                                 WS_POPUP, 10, 10, 64, 64, NULL, NULL, GetModuleHandleW(NULL), NULL);
     check(hlay != NULL, "brave-stab: WS_EX_LAYERED CreateWindowExW");
+
     if (hlay) {
-        check(SetLayeredWindowAttributes(hlay, 0, 180, LWA_ALPHA) != 0, "brave-stab: SetLayeredWindowAttributes LWA_ALPHA");
+        check(SetLayeredWindowAttributes(hlay, 0, 180, LWA_ALPHA) != 0,
+              "brave-stab: SetLayeredWindowAttributes LWA_ALPHA");
         check(SetLayeredWindowAttributes(hlay, RGB(1, 2, 3), 255, LWA_COLORKEY | LWA_ALPHA) != 0,
               "brave-stab: SetLayeredWindowAttributes LWA_COLORKEY");
-        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 200, 0 };
+        BLENDFUNCTION bf = {AC_SRC_OVER, 0, 200, 0};
         check(UpdateLayeredWindow(hlay, NULL, NULL, NULL, NULL, NULL, 0, &bf, ULW_ALPHA) != 0,
               "brave-stab: UpdateLayeredWindow alpha-only");
         DestroyWindow(hlay);
     }
+
     UnregisterClassW(L"PetraLayeredTestCls", GetModuleHandleW(NULL));
 
     /* 2. WinHTTP proxy config & platform checks */
     HMODULE hwh = LoadLibraryA("winhttp.dll");
-    typedef BOOL (WINAPI *WHCheck_t)(void);
-    typedef struct { BOOL fAutoDetect; LPWSTR lpszAutoConfigUrl; LPWSTR lpszProxy; LPWSTR lpszProxyBypass; } WH_IE_PROXY;
-    typedef struct { DWORD dwAccessType; LPWSTR lpszProxy; LPWSTR lpszProxyBypass; } WH_PROXY;
-    typedef BOOL (WINAPI *WHGetIE_t)(WH_IE_PROXY *);
-    typedef BOOL (WINAPI *WHGetDef_t)(WH_PROXY *);
+    typedef BOOL(WINAPI * WHCheck_t)(void);
+    typedef struct {
+        BOOL fAutoDetect;
+        LPWSTR lpszAutoConfigUrl;
+        LPWSTR lpszProxy;
+        LPWSTR lpszProxyBypass;
+    } WH_IE_PROXY;
+    typedef struct {
+        DWORD dwAccessType;
+        LPWSTR lpszProxy;
+        LPWSTR lpszProxyBypass;
+    } WH_PROXY;
+    typedef BOOL(WINAPI * WHGetIE_t)(WH_IE_PROXY *);
+    typedef BOOL(WINAPI * WHGetDef_t)(WH_PROXY *);
     WHCheck_t pChk = hwh ? (WHCheck_t)GetProcAddress(hwh, "WinHttpCheckPlatform") : NULL;
-    WHGetIE_t pIE = hwh ? (WHGetIE_t)GetProcAddress(hwh, "WinHttpGetIEProxyConfigForCurrentUser") : NULL;
-    WHGetDef_t pDef = hwh ? (WHGetDef_t)GetProcAddress(hwh, "WinHttpGetDefaultProxyConfiguration") : NULL;
-    WH_IE_PROXY iep; memset(&iep, 0xCC, sizeof iep);
-    WH_PROXY dp; memset(&dp, 0xCC, sizeof dp);
+    WHGetIE_t pIE =
+        hwh ? (WHGetIE_t)GetProcAddress(hwh, "WinHttpGetIEProxyConfigForCurrentUser") : NULL;
+    WHGetDef_t pDef =
+        hwh ? (WHGetDef_t)GetProcAddress(hwh, "WinHttpGetDefaultProxyConfiguration") : NULL;
+    WH_IE_PROXY iep;
+    memset(&iep, 0xCC, sizeof iep);
+    WH_PROXY dp;
+    memset(&dp, 0xCC, sizeof dp);
     check(pChk && pChk() != 0, "brave-stab: WinHttpCheckPlatform");
     check(pIE && pIE(&iep) != 0 && iep.fAutoDetect == FALSE && iep.lpszProxy == NULL,
           "brave-stab: WinHttpGetIEProxyConfigForCurrentUser");
@@ -1703,34 +2227,48 @@ static void test_brave_stability_apis(void)
 
     /* 3. iphlpapi GetNetworkParams */
     HMODULE hiph = LoadLibraryA("iphlpapi.dll");
-    typedef DWORD (WINAPI *GetNetParams_t)(void *, ULONG *);
+    typedef DWORD(WINAPI * GetNetParams_t)(void *, ULONG *);
     GetNetParams_t pGnp = hiph ? (GetNetParams_t)GetProcAddress(hiph, "GetNetworkParams") : NULL;
     ULONG nplen = 0;
     DWORD gnr = pGnp ? pGnp(NULL, &nplen) : 0;
-    check(pGnp && gnr == ERROR_BUFFER_OVERFLOW && nplen >= 500, "brave-stab: GetNetworkParams size query");
+    check(pGnp && gnr == ERROR_BUFFER_OVERFLOW && nplen >= 500,
+          "brave-stab: GetNetworkParams size query");
+
     if (nplen > 0 && nplen <= 4096) {
         BYTE *npbuf = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, nplen);
         check(npbuf && pGnp(npbuf, &nplen) == ERROR_SUCCESS, "brave-stab: GetNetworkParams fill");
-        if (npbuf) HeapFree(GetProcessHeap(), 0, npbuf);
+
+        if (npbuf) {
+            HeapFree(GetProcessHeap(), 0, npbuf);
+        }
     }
 
     /* 4. Seeded Tcpip registry key + async RegNotifyChangeKeyValue */
     HKEY htcp = NULL;
-    LONG rr = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters",
-                            0, KEY_READ, &htcp);
+    LONG rr =
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters",
+                      0, KEY_READ, &htcp);
     check(rr == ERROR_SUCCESS && htcp != NULL, "brave-stab: RegOpenKeyExW Tcpip\\Parameters");
+
     if (htcp) {
         HANDLE hev = CreateEventW(NULL, TRUE, FALSE, NULL);
-        check(hev != NULL && RegNotifyChangeKeyValue(htcp, TRUE, REG_NOTIFY_CHANGE_LAST_SET, hev, TRUE) == ERROR_SUCCESS,
+        check(hev != NULL && RegNotifyChangeKeyValue(htcp, TRUE, REG_NOTIFY_CHANGE_LAST_SET, hev,
+                                                     TRUE) == ERROR_SUCCESS,
               "brave-stab: RegNotifyChangeKeyValue async");
-        if (hev) CloseHandle(hev);
+
+        if (hev) {
+            CloseHandle(hev);
+        }
+
         RegCloseKey(htcp);
     }
 
     /* 5. FindFirstChangeNotificationW / Next / Close */
-    HANDLE hcn = FindFirstChangeNotificationW(L"C:\\PetraOS\\system", FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+    HANDLE hcn =
+        FindFirstChangeNotificationW(L"C:\\PetraOS\\system", FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
     check(hcn != INVALID_HANDLE_VALUE && FindNextChangeNotification(hcn) != 0 &&
-          FindCloseChangeNotification(hcn) != 0, "brave-stab: FindFirstChangeNotificationW roundtrip");
+              FindCloseChangeNotification(hcn) != 0,
+          "brave-stab: FindFirstChangeNotificationW roundtrip");
 
     /* 6. Pooled RegisterWaitForSingleObject stress (20 concurrent waits + clean unregister) */
     enum { NPOOL = 20 };
@@ -1739,38 +2277,55 @@ static void test_brave_stability_apis(void)
     int all_reg = 1;
     for (int i = 0; i < NPOOL; i++) {
         evs[i] = CreateEventW(NULL, TRUE, FALSE, NULL);
+
         waits[i] = NULL;
-        if (!evs[i] || !RegisterWaitForSingleObject(&waits[i], evs[i], compat_pool_wait_cb,
-                                                    (PVOID)(uintptr_t)i, INFINITE, WT_EXECUTEONLYONCE))
+        if (!evs[i] ||
+            !RegisterWaitForSingleObject(&waits[i], evs[i], compat_pool_wait_cb,
+                                         (PVOID)(uintptr_t)i, INFINITE, WT_EXECUTEONLYONCE)) {
             all_reg = 0;
+        }
     }
     check(all_reg, "brave-stab: pooled RegisterWaitForSingleObject x20");
-    for (int i = 0; i < NPOOL; i++)
-        if (evs[i]) SetEvent(evs[i]);
-    for (int spin = 0; spin < 200 && g_pool_wait_hits < NPOOL; spin++)
+    for (int i = 0; i < NPOOL; i++) {
+        if (evs[i]) {
+            SetEvent(evs[i]);
+        }
+    }
+    for (int spin = 0; spin < 200 && g_pool_wait_hits < NPOOL; spin++) {
         Sleep(10);
+    }
     check(g_pool_wait_hits == NPOOL, "brave-stab: pooled wait callbacks all fired");
     int all_unreg = 1;
     for (int i = 0; i < NPOOL; i++) {
-        if (waits[i] && !UnregisterWaitEx(waits[i], INVALID_HANDLE_VALUE))
+        if (waits[i] && !UnregisterWaitEx(waits[i], INVALID_HANDLE_VALUE)) {
             all_unreg = 0;
-        if (evs[i]) CloseHandle(evs[i]);
+        }
+
+        if (evs[i]) {
+            CloseHandle(evs[i]);
+        }
     }
     check(all_unreg, "brave-stab: pooled UnregisterWaitEx x20");
 
     /* 7. iphlpapi GetAdaptersAddresses + ConvertInterfaceIndexToLuid/LuidToIndex */
-    typedef ULONG (WINAPI *GetAdaptersAddresses_t)(ULONG, ULONG, PVOID, PVOID, PULONG);
-    typedef DWORD (WINAPI *IdxToLuid_t)(ULONG, UINT64 *);
-    typedef DWORD (WINAPI *LuidToIdx_t)(const UINT64 *, ULONG *);
-    GetAdaptersAddresses_t pGaa = hiph ? (GetAdaptersAddresses_t)GetProcAddress(hiph, "GetAdaptersAddresses") : NULL;
-    IdxToLuid_t pI2L = hiph ? (IdxToLuid_t)GetProcAddress(hiph, "ConvertInterfaceIndexToLuid") : NULL;
-    LuidToIdx_t pL2I = hiph ? (LuidToIdx_t)GetProcAddress(hiph, "ConvertInterfaceLuidToIndex") : NULL;
+    typedef ULONG(WINAPI * GetAdaptersAddresses_t)(ULONG, ULONG, PVOID, PVOID, PULONG);
+    typedef DWORD(WINAPI * IdxToLuid_t)(ULONG, UINT64 *);
+    typedef DWORD(WINAPI * LuidToIdx_t)(const UINT64 *, ULONG *);
+    GetAdaptersAddresses_t pGaa =
+        hiph ? (GetAdaptersAddresses_t)GetProcAddress(hiph, "GetAdaptersAddresses") : NULL;
+    IdxToLuid_t pI2L =
+        hiph ? (IdxToLuid_t)GetProcAddress(hiph, "ConvertInterfaceIndexToLuid") : NULL;
+    LuidToIdx_t pL2I =
+        hiph ? (LuidToIdx_t)GetProcAddress(hiph, "ConvertInterfaceLuidToIndex") : NULL;
     check(pGaa != NULL && pI2L != NULL && pL2I != NULL, "brave-stab: iphlpapi adapter exports");
+
     if (pGaa && pI2L && pL2I) {
         ULONG gsz = 0;
         ULONG gr6 = pGaa(23 /* AF_INET6 */, 0, NULL, NULL, &gsz);
-        check(gr6 == 232 /* ERROR_NO_DATA */, "brave-stab: GetAdaptersAddresses AF_INET6 -> ERROR_NO_DATA");
+        check(gr6 == 232 /* ERROR_NO_DATA */,
+              "brave-stab: GetAdaptersAddresses AF_INET6 -> ERROR_NO_DATA");
         gsz = 0;
+
         ULONG gr4 = pGaa(2 /* AF_INET */, 0x80 /* INCLUDE_GATEWAYS */, NULL, NULL, &gsz);
         check(gr4 == 111 /* ERROR_BUFFER_OVERFLOW */ || gr4 == 232 /* ERROR_NO_DATA */,
               "brave-stab: GetAdaptersAddresses AF_INET probe");
@@ -1778,10 +2333,14 @@ static void test_brave_stability_apis(void)
             BYTE *ab = (BYTE *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, gsz);
             ULONG gr_ok = ab ? pGaa(2, 0x80, NULL, ab, &gsz) : 1;
             check(gr_ok == 0 && *(ULONG *)(ab + 0) == 448 && *(ULONG *)(ab + 4) == 1 &&
-                  *(ULONG *)(ab + 104) == 1 && *(UINT64 *)(ab + 24) != 0,
+                      *(ULONG *)(ab + 104) == 1 && *(UINT64 *)(ab + 24) != 0,
                   "brave-stab: GetAdaptersAddresses AF_INET fill");
-            if (ab) HeapFree(GetProcessHeap(), 0, ab);
+
+            if (ab) {
+                HeapFree(GetProcessHeap(), 0, ab);
+            }
         }
+
         UINT64 luid = 0;
         ULONG idx_out = 0;
         check(pI2L(1, &luid) == 0 && luid != 0 && pL2I(&luid, &idx_out) == 0 && idx_out == 1,
@@ -1800,31 +2359,45 @@ static LRESULT CALLBACK compat_custom_frame_proc(HWND hw, UINT msg, WPARAM wp, L
 {
     if (msg == WM_NCCALCSIZE && wp) {
         g_cf_nccalc_hits++;
-        if (g_cf_custom) return 0;
+
+        if (g_cf_custom) {
+            return 0;
+        }
     }
+
     if (msg == WM_NCHITTEST && g_cf_custom) {
         RECT wr;
+
         if (GetWindowRect(hw, &wr)) {
             int sy = (int)(short)HIWORD(lp);
-            if (sy >= wr.top && sy < wr.top + 32) return HTCAPTION;
+            if (sy >= wr.top && sy < wr.top + 32) {
+                return HTCAPTION;
+            }
         }
+
         return HTCLIENT;
     }
+
     return DefWindowProcW(hw, msg, wp, lp);
 }
 
 static void test_custom_frame_and_input(void)
 {
     /* 1. MapVirtualKey* PS/2 Set-1 scancodes (fixes Bevy/winit Ctrl -> W bug) */
-    check(MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC) == 0x1D, "input: VK_CONTROL -> scancode 0x1D");
+    check(MapVirtualKeyW(VK_CONTROL, MAPVK_VK_TO_VSC) == 0x1D,
+          "input: VK_CONTROL -> scancode 0x1D");
     check(MapVirtualKeyW('W', MAPVK_VK_TO_VSC) == 0x11, "input: 'W' -> scancode 0x11");
     check(MapVirtualKeyW('A', MAPVK_VK_TO_VSC) == 0x1E &&
-          MapVirtualKeyW('S', MAPVK_VK_TO_VSC) == 0x1F &&
-          MapVirtualKeyW('D', MAPVK_VK_TO_VSC) == 0x20, "input: ASD -> scancodes 0x1E/1F/20");
+              MapVirtualKeyW('S', MAPVK_VK_TO_VSC) == 0x1F &&
+              MapVirtualKeyW('D', MAPVK_VK_TO_VSC) == 0x20,
+          "input: ASD -> scancodes 0x1E/1F/20");
     check(MapVirtualKeyA(0x11, MAPVK_VSC_TO_VK) == 'W', "input: scancode 0x11 -> 'W'");
-    check(MapVirtualKeyW(0x1D, MAPVK_VSC_TO_VK) == VK_CONTROL, "input: scancode 0x1D -> VK_CONTROL");
-    check(MapVirtualKeyExW(0x1D, MAPVK_VSC_TO_VK_EX, NULL) == VK_LCONTROL, "input: 0x1D -> VK_LCONTROL");
-    check(MapVirtualKeyExW(0xE01D, MAPVK_VSC_TO_VK_EX, NULL) == VK_RCONTROL, "input: 0xE01D -> VK_RCONTROL");
+    check(MapVirtualKeyW(0x1D, MAPVK_VSC_TO_VK) == VK_CONTROL,
+          "input: scancode 0x1D -> VK_CONTROL");
+    check(MapVirtualKeyExW(0x1D, MAPVK_VSC_TO_VK_EX, NULL) == VK_LCONTROL,
+          "input: 0x1D -> VK_LCONTROL");
+    check(MapVirtualKeyExW(0xE01D, MAPVK_VSC_TO_VK_EX, NULL) == VK_RCONTROL,
+          "input: 0xE01D -> VK_RCONTROL");
     check(MapVirtualKeyExA(VK_UP, MAPVK_VK_TO_VSC_EX, NULL) == 0xE048, "input: VK_UP -> 0xE048");
     check(MapVirtualKeyW('W', MAPVK_VK_TO_CHAR) == 'W', "input: 'W' -> char 'W'");
 
@@ -1832,6 +2405,7 @@ static void test_custom_frame_and_input(void)
     UINT ndev = 0;
     UINT rlist0 = GetRawInputDeviceList(NULL, &ndev, sizeof(RAWINPUTDEVICELIST));
     check(rlist0 == 0 && ndev >= 2, "input: GetRawInputDeviceList count >= 2");
+
     if (ndev >= 2 && ndev <= 16) {
         RAWINPUTDEVICELIST devs[16];
         UINT got = GetRawInputDeviceList(devs, &ndev, sizeof(RAWINPUTDEVICELIST));
@@ -1839,10 +2413,11 @@ static void test_custom_frame_and_input(void)
               "input: GetRawInputDeviceList mouse + keyboard");
         UINT nlen = 0;
         UINT rn0 = GetRawInputDeviceInfoW(devs[0].hDevice, RIDI_DEVICENAME, NULL, &nlen);
-        WCHAR dname[128] = { 0 };
+        WCHAR dname[128] = {0};
         UINT ncap = 128;
         UINT rn1 = (rn0 == 0 && nlen > 0 && nlen < 128)
-            ? GetRawInputDeviceInfoW(devs[0].hDevice, RIDI_DEVICENAME, dname, &ncap) : (UINT)-1;
+                       ? GetRawInputDeviceInfoW(devs[0].hDevice, RIDI_DEVICENAME, dname, &ncap)
+                       : (UINT)-1;
         check(rn1 != (UINT)-1 && dname[0] != 0, "input: GetRawInputDeviceInfoW RIDI_DEVICENAME");
         RID_DEVICE_INFO rdi;
         ZeroMemory(&rdi, sizeof(rdi));
@@ -1855,15 +2430,21 @@ static void test_custom_frame_and_input(void)
 
     HWND hmsg = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
     check(hmsg != NULL, "input: HWND_MESSAGE raw target window");
+
     if (hmsg) {
         RAWINPUTDEVICE rids[2];
-        rids[0].usUsagePage = 1; rids[0].usUsage = 2;
-        rids[0].dwFlags = RIDEV_INPUTSINK; rids[0].hwndTarget = hmsg;
-        rids[1].usUsagePage = 1; rids[1].usUsage = 6;
-        rids[1].dwFlags = RIDEV_INPUTSINK; rids[1].hwndTarget = hmsg;
+        rids[0].usUsagePage = 1;
+        rids[0].usUsage = 2;
+        rids[0].dwFlags = RIDEV_INPUTSINK;
+        rids[0].hwndTarget = hmsg;
+        rids[1].usUsagePage = 1;
+        rids[1].usUsage = 6;
+        rids[1].dwFlags = RIDEV_INPUTSINK;
+        rids[1].hwndTarget = hmsg;
         check(RegisterRawInputDevices(rids, 2, sizeof(RAWINPUTDEVICE)) != 0,
               "input: RegisterRawInputDevices mouse+kbd HWND_MESSAGE");
-        rids[0].dwFlags = RIDEV_REMOVE; rids[0].hwndTarget = NULL;
+        rids[0].dwFlags = RIDEV_REMOVE;
+        rids[0].hwndTarget = NULL;
         RegisterRawInputDevices(&rids[0], 1, sizeof(RAWINPUTDEVICE));
         DestroyWindow(hmsg);
     }
@@ -1877,15 +2458,17 @@ static void test_custom_frame_and_input(void)
 
     g_cf_custom = 1;
     g_cf_nccalc_hits = 0;
-    HWND hc = CreateWindowExW(0, L"CompatCustomFrameCls", L"CustomChrome",
-                              WS_OVERLAPPEDWINDOW, 80, 80, 400, 300, NULL, NULL, NULL, NULL);
+    HWND hc = CreateWindowExW(0, L"CompatCustomFrameCls", L"CustomChrome", WS_OVERLAPPEDWINDOW, 80,
+                              80, 400, 300, NULL, NULL, NULL, NULL);
     check(hc != NULL, "cframe: create custom-frame window");
+
     if (hc) {
         RECT wr, cr;
         GetWindowRect(hc, &wr);
         GetClientRect(hc, &cr);
         check(g_cf_nccalc_hits >= 1, "cframe: WM_NCCALCSIZE probed on create");
-        check((wr.right - wr.left) == 400 && (wr.bottom - wr.top) == 300, "cframe: outer size 400x300");
+        check((wr.right - wr.left) == 400 && (wr.bottom - wr.top) == 300,
+              "cframe: outer size 400x300");
         check((cr.right - cr.left) == 400 && (cr.bottom - cr.top) == 300,
               "cframe: custom WM_NCCALCSIZE removes OS title bar");
         LRESULT ht = SendMessageW(hc, WM_NCHITTEST, 0, MAKELPARAM(wr.left + 40, wr.top + 10));
@@ -1897,12 +2480,14 @@ static void test_custom_frame_and_input(void)
 
         /* Toggle back to standard frame via SWP_FRAMECHANGED and verify OS titlebar returns. */
         g_cf_custom = 0;
-        SetWindowPos(hc, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        SetWindowPos(hc, NULL, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         GetClientRect(hc, &cr);
         check((cr.bottom - cr.top) < 280 && (cr.right - cr.left) < 400,
               "cframe: SWP_FRAMECHANGED back to standard frame restores title bar");
         DestroyWindow(hc);
     }
+
     printf("compattest: custom frame & input ok\n");
 }
 
@@ -1911,7 +2496,8 @@ static void test_vscode_conpty_and_watch(void)
     /* 1. Default Windows env vars needed by VS Code / Node.js / node-pty */
     char envv[256];
     DWORD en = GetEnvironmentVariableA("COMSPEC", envv, sizeof envv);
-    check(en > 0 && _stricmp(envv, "C:\\PetraOS\\system\\cmd.exe") == 0, "vsc: COMSPEC=C:\\PetraOS\\system\\cmd.exe");
+    check(en > 0 && _stricmp(envv, "C:\\PetraOS\\system\\cmd.exe") == 0,
+          "vsc: COMSPEC=C:\\PetraOS\\system\\cmd.exe");
     en = GetEnvironmentVariableA("WINDIR", envv, sizeof envv);
     check(en > 0, "vsc: WINDIR set");
 
@@ -1919,11 +2505,12 @@ static void test_vscode_conpty_and_watch(void)
     CreateDirectoryA("C:\\Temp", NULL);
     CreateDirectoryA("C:\\Temp\\vsc_watch", NULL);
     DeleteFileA("C:\\Temp\\vsc_watch\\hello.txt");
-    HANDLE hdir = CreateFileW(L"C:\\Temp\\vsc_watch", FILE_LIST_DIRECTORY,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              NULL, OPEN_EXISTING,
-                              FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    HANDLE hdir =
+        CreateFileW(L"C:\\Temp\\vsc_watch", FILE_LIST_DIRECTORY,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
     check(hdir != INVALID_HANDLE_VALUE, "vsc: open watch dir");
+
     if (hdir != INVALID_HANDLE_VALUE) {
         HANDLE iocp = CreateIoCompletionPort(hdir, NULL, 0x55AA, 1);
         check(iocp != NULL, "vsc: bind dir to IOCP");
@@ -1931,24 +2518,29 @@ static void test_vscode_conpty_and_watch(void)
         memset(nbuf, 0, sizeof nbuf);
         OVERLAPPED ov;
         memset(&ov, 0, sizeof ov);
-        BOOL ok = ReadDirectoryChangesW(hdir, nbuf, sizeof nbuf, TRUE,
-                                        FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE,
-                                        NULL, &ov, NULL);
+        BOOL ok = ReadDirectoryChangesW(
+            hdir, nbuf, sizeof nbuf, TRUE,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE, NULL, &ov, NULL);
         check(ok != 0, "vsc: ReadDirectoryChangesW armed");
+
         if (ok && iocp) {
-            HANDLE hf = CreateFileA("C:\\Temp\\vsc_watch\\hello.txt", GENERIC_WRITE, 0,
-                                    NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            HANDLE hf = CreateFileA("C:\\Temp\\vsc_watch\\hello.txt", GENERIC_WRITE, 0, NULL,
+                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
             check(hf != INVALID_HANDLE_VALUE, "vsc: create watched file");
+
             if (hf != INVALID_HANDLE_VALUE) {
                 DWORD wr = 0;
                 WriteFile(hf, "hi", 2, &wr, NULL);
                 CloseHandle(hf);
             }
+
             DWORD bytes = 0;
             ULONG_PTR key = 0;
             LPOVERLAPPED pov = NULL;
             BOOL gq = GetQueuedCompletionStatus(iocp, &bytes, &key, &pov, 2000);
-            check(gq && key == 0x55AA && pov == &ov && bytes >= 12, "vsc: IOCP received dir watch event");
+            check(gq && key == 0x55AA && pov == &ov && bytes >= 12,
+                  "vsc: IOCP received dir watch event");
+
             if (gq && bytes >= 12) {
                 FILE_NOTIFY_INFORMATION *fni = (FILE_NOTIFY_INFORMATION *)nbuf;
                 check(fni->Action == FILE_ACTION_ADDED, "vsc: FILE_ACTION_ADDED");
@@ -1956,39 +2548,50 @@ static void test_vscode_conpty_and_watch(void)
                       "vsc: watched filename matches hello.txt");
             }
         }
+
         CloseHandle(hdir);
-        if (iocp) CloseHandle(iocp);
+
+        if (iocp) {
+            CloseHandle(iocp);
+        }
     }
+
     DeleteFileA("C:\\Temp\\vsc_watch\\hello.txt");
     RemoveDirectoryA("C:\\Temp\\vsc_watch");
 
-    /* 3. ConPTY + PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE + X:\cmd.exe (via C:\Windows\System32\cmd.exe) */
-    typedef HRESULT (WINAPI *PFN_CreatePCon)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
-    typedef HRESULT (WINAPI *PFN_ResizePCon)(HPCON, COORD);
-    typedef void    (WINAPI *PFN_ClosePCon)(HPCON);
+    /* 3. ConPTY + PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE + X:\cmd.exe (via
+     * C:\Windows\System32\cmd.exe) */
+    typedef HRESULT(WINAPI * PFN_CreatePCon)(COORD, HANDLE, HANDLE, DWORD, HPCON *);
+    typedef HRESULT(WINAPI * PFN_ResizePCon)(HPCON, COORD);
+    typedef void(WINAPI * PFN_ClosePCon)(HPCON);
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
     PFN_CreatePCon pCreate = (PFN_CreatePCon)GetProcAddress(k32, "CreatePseudoConsole");
     PFN_ResizePCon pResize = (PFN_ResizePCon)GetProcAddress(k32, "ResizePseudoConsole");
-    PFN_ClosePCon  pClose  = (PFN_ClosePCon)GetProcAddress(k32, "ClosePseudoConsole");
+    PFN_ClosePCon pClose = (PFN_ClosePCon)GetProcAddress(k32, "ClosePseudoConsole");
     check(pCreate && pResize && pClose, "vsc: ConPTY exports present");
+
     if (pCreate && pResize && pClose) {
         HANDLE inR = NULL, inW = NULL, outR = NULL, outW = NULL;
-        check(CreatePipe(&inR, &inW, NULL, 0) && CreatePipe(&outR, &outW, NULL, 0), "vsc: ConPTY pipes");
+        check(CreatePipe(&inR, &inW, NULL, 0) && CreatePipe(&outR, &outW, NULL, 0),
+              "vsc: ConPTY pipes");
         HPCON hpc = NULL;
-        COORD sz = { 80, 25 };
+        COORD sz = {80, 25};
         HRESULT hr = pCreate(sz, inR, outW, 0, &hpc);
         check(SUCCEEDED(hr) && hpc != NULL, "vsc: CreatePseudoConsole S_OK");
         /* node-pty closes child-side pipe ends immediately after CreatePseudoConsole! */
         CloseHandle(inR);
         CloseHandle(outW);
+
         if (SUCCEEDED(hr) && hpc) {
-            COORD sz2 = { 120, 40 };
+            COORD sz2 = {120, 40};
             check(SUCCEEDED(pResize(hpc, sz2)), "vsc: ResizePseudoConsole S_OK");
             SIZE_T al_sz = 0;
             InitializeProcThreadAttributeList(NULL, 1, 0, &al_sz);
-            LPPROC_THREAD_ATTRIBUTE_LIST al = (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, al_sz);
+            LPPROC_THREAD_ATTRIBUTE_LIST al =
+                (LPPROC_THREAD_ATTRIBUTE_LIST)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, al_sz);
             check(al && InitializeProcThreadAttributeList(al, 1, 0, &al_sz), "vsc: init attr list");
-            check(al && UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof(HPCON), NULL, NULL),
+            check(al && UpdateProcThreadAttribute(al, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc,
+                                                  sizeof(HPCON), NULL, NULL),
                   "vsc: set PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE");
             STARTUPINFOEXW siex;
             memset(&siex, 0, sizeof siex);
@@ -1998,9 +2601,10 @@ static void test_vscode_conpty_and_watch(void)
             memset(&pi, 0, sizeof pi);
             wchar_t cmdline[128];
             wcscpy_s(cmdline, 128, L"C:\\Windows\\System32\\cmd.exe /c echo CONPTY_OK");
-            BOOL sp = CreateProcessW(NULL, cmdline, NULL, NULL, FALSE,
-                                     EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &siex.StartupInfo, &pi);
+            BOOL sp = CreateProcessW(NULL, cmdline, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT,
+                                     NULL, NULL, &siex.StartupInfo, &pi);
             check(sp != 0, "vsc: CreateProcessW with ConPTY + cmd.exe redirect");
+
             if (sp) {
                 WaitForSingleObject(pi.hProcess, 5000);
                 DWORD ec = 999;
@@ -2009,21 +2613,28 @@ static void test_vscode_conpty_and_watch(void)
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
             }
+
             pClose(hpc);
             char obuf[256];
             memset(obuf, 0, sizeof obuf);
             DWORD tot = 0, rd = 0;
-            while (tot + 1 < sizeof obuf && ReadFile(outR, obuf + tot, (DWORD)(sizeof obuf - 1 - tot), &rd, NULL) && rd > 0)
+            while (tot + 1 < sizeof obuf &&
+                   ReadFile(outR, obuf + tot, (DWORD)(sizeof obuf - 1 - tot), &rd, NULL) &&
+                   rd > 0) {
                 tot += rd;
+            }
             check(strstr(obuf, "CONPTY_OK") != NULL, "vsc: ConPTY output contains CONPTY_OK");
+
             if (al) {
                 DeleteProcThreadAttributeList(al);
                 HeapFree(GetProcessHeap(), 0, al);
             }
         }
+
         CloseHandle(inW);
         CloseHandle(outR);
     }
+
     printf("compattest: vscode conpty & dir watch ok\n");
 }
 
@@ -2041,17 +2652,24 @@ static void test_audit_regressions(void)
                                FILE_ATTRIBUTE_NORMAL, NULL);
         check(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED,
               "sec: ring-3 blocked from writing protected path");
-        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+
+        if (h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+        }
     }
 
-    /* SEC-1 / DISP-1 / CAPGPU-4: untrusted process denied PetraDisplaySetMode and PetraCaptureStart */
+    /* SEC-1 / DISP-1 / CAPGPU-4: untrusted process denied PetraDisplaySetMode and PetraCaptureStart
+     */
     HMODULE k32 = GetModuleHandleA("kernel32.dll");
-    typedef ULONGLONG (WINAPI *PFN_DispSet)(unsigned int, unsigned int, unsigned int);
-    typedef BOOL (WINAPI *PFN_CapStart)(DWORD, void *);
+    typedef ULONGLONG(WINAPI * PFN_DispSet)(unsigned int, unsigned int, unsigned int);
+    typedef BOOL(WINAPI * PFN_CapStart)(DWORD, void *);
     PFN_DispSet pDispSet = (PFN_DispSet)GetProcAddress(k32, "PetraDisplaySetMode");
     PFN_CapStart pCapStart = (PFN_CapStart)GetProcAddress(k32, "PetraCaptureStart");
-    if (pDispSet)
+
+    if (pDispSet) {
         check(pDispSet(800, 600, 60) == 0, "sec: untrusted process denied PetraDisplaySetMode");
+    }
+
     if (pCapStart) {
         BYTE cap_info[64] = {};
         check(pCapStart(0, cap_info) == FALSE, "sec: untrusted process denied PetraCaptureStart");
@@ -2065,43 +2683,50 @@ static void test_audit_regressions(void)
                              FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS,
                              FILE_ATTRIBUTE_NORMAL, NULL);
     check(hf1 != INVALID_HANDLE_VALUE, "fs6: create shared-pos test file");
+
     if (hf1 != INVALID_HANDLE_VALUE) {
         DWORD wr = 0;
         WriteFile(hf1, "ABCDEFGH", 8, &wr, NULL);
         SetFilePointer(hf1, 0, NULL, FILE_BEGIN);
         HANDLE hf2 = NULL;
-        BOOL dup_ok = DuplicateHandle(GetCurrentProcess(), hf1, GetCurrentProcess(), &hf2,
-                                      0, FALSE, DUPLICATE_SAME_ACCESS);
+        BOOL dup_ok = DuplicateHandle(GetCurrentProcess(), hf1, GetCurrentProcess(), &hf2, 0, FALSE,
+                                      DUPLICATE_SAME_ACCESS);
         check(dup_ok && hf2 != NULL, "fs6: DuplicateHandle succeeded");
+
         if (dup_ok && hf2) {
             char b1[5] = {}, b2[5] = {};
             DWORD r1 = 0, r2 = 0;
             ReadFile(hf1, b1, 4, &r1, NULL);
             ReadFile(hf2, b2, 4, &r2, NULL);
-            check(r1 == 4 && memcmp(b1, "ABCD", 4) == 0 &&
-                  r2 == 4 && memcmp(b2, "EFGH", 4) == 0,
+            check(r1 == 4 && memcmp(b1, "ABCD", 4) == 0 && r2 == 4 && memcmp(b2, "EFGH", 4) == 0,
                   "fs6: duplicated handles share file offset");
             CloseHandle(hf2);
         }
+
         CloseHandle(hf1);
         DeleteFileA("C:\\Temp\\spos_test.txt");
     }
 
     /* FS-1: named pipe dup + DisconnectNamedPipe + close does not leak/cross-wire next pipe */
-    HANDLE hnp = CreateNamedPipeA("\\\\.\\pipe\\petra_fs1_test",
-                                  PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT,
-                                  1, 4096, 4096, 0, NULL);
+    HANDLE hnp = CreateNamedPipeA("\\\\.\\pipe\\petra_fs1_test", PIPE_ACCESS_DUPLEX,
+                                  PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
     check(hnp != INVALID_HANDLE_VALUE, "fs1: CreateNamedPipeA succeeded");
+
     if (hnp != INVALID_HANDLE_VALUE) {
         HANDLE hnp_dup = NULL;
-        DuplicateHandle(GetCurrentProcess(), hnp, GetCurrentProcess(), &hnp_dup,
-                        0, FALSE, DUPLICATE_SAME_ACCESS);
+        DuplicateHandle(GetCurrentProcess(), hnp, GetCurrentProcess(), &hnp_dup, 0, FALSE,
+                        DUPLICATE_SAME_ACCESS);
         DisconnectNamedPipe(hnp);
-        if (hnp_dup) CloseHandle(hnp_dup);
+
+        if (hnp_dup) {
+            CloseHandle(hnp_dup);
+        }
+
         HANDLE pr = NULL, pw = NULL;
         check(CreatePipe(&pr, &pw, NULL, 0) != 0, "fs1: CreatePipe after disconnect+close");
-        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_fs1_test", GENERIC_READ | GENERIC_WRITE,
-                                  0, NULL, OPEN_EXISTING, 0, NULL);
+
+        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_fs1_test", GENERIC_READ | GENERIC_WRITE, 0,
+                                  NULL, OPEN_EXISTING, 0, NULL);
         if (hcli != INVALID_HANDLE_VALUE) {
             DWORD wr = 0;
             WriteFile(hcli, "X", 1, &wr, NULL);
@@ -2110,16 +2735,27 @@ static void test_audit_regressions(void)
             check(avail == 0, "fs1: anonymous pipe not cross-wired to named pipe client");
             CloseHandle(hcli);
         }
-        if (pr) CloseHandle(pr);
-        if (pw) CloseHandle(pw);
+
+        if (pr) {
+            CloseHandle(pr);
+        }
+
+        if (pw) {
+            CloseHandle(pw);
+        }
+
         CloseHandle(hnp);
     }
 
     /* CON-5 / CON-7 / CON-12: cmd.exe quote stripping, undefined %VAR%, set "VAR=val", ^ escape */
     auto run_cmd_capture = [](const char *cmdline, char *out, size_t cap) -> DWORD {
-        SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
+        SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+
         HANDLE pr = NULL, pw = NULL;
-        if (!CreatePipe(&pr, &pw, &sa, 0)) return 999;
+        if (!CreatePipe(&pr, &pw, &sa, 0)) {
+            return 999;
+        }
+
         SetHandleInformation(pr, HANDLE_FLAG_INHERIT, 0);
         STARTUPINFOA si;
         PROCESS_INFORMATION pi;
@@ -2132,20 +2768,24 @@ static void test_audit_regressions(void)
         si.hStdError = pw;
         char mut[512];
         snprintf(mut, sizeof mut, "%s", cmdline);
-        BOOL ok = CreateProcessA("C:\\PetraOS\\system\\cmd.exe", mut, NULL, NULL, TRUE,
-                                 0, NULL, NULL, &si, &pi);
+        BOOL ok = CreateProcessA("C:\\PetraOS\\system\\cmd.exe", mut, NULL, NULL, TRUE, 0, NULL,
+                                 NULL, &si, &pi);
         CloseHandle(pw);
         DWORD ec = 999;
         size_t tot = 0;
+
         if (ok) {
             DWORD rd = 0;
-            while (tot + 1 < cap && ReadFile(pr, out + tot, (DWORD)(cap - 1 - tot), &rd, NULL) && rd > 0)
+            while (tot + 1 < cap && ReadFile(pr, out + tot, (DWORD)(cap - 1 - tot), &rd, NULL) &&
+                   rd > 0) {
                 tot += rd;
+            }
             WaitForSingleObject(pi.hProcess, 5000);
             GetExitCodeProcess(pi.hProcess, &ec);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
         }
+
         out[tot] = 0;
         CloseHandle(pr);
         return ec;
@@ -2155,7 +2795,8 @@ static void test_audit_regressions(void)
     check(ec1 == 0 && strstr(cout, "\"quoted_ok\"") != NULL, "con5: cmd /c strips outer quotes");
     DWORD ec2 = run_cmd_capture("cmd.exe /c echo 10% and 20%", cout, sizeof cout);
     check(ec2 == 0 && strstr(cout, "10% and 20%") != NULL, "con7: cmd preserves undefined %...%");
-    DWORD ec3 = run_cmd_capture("cmd.exe /c set \"PETRA_Q=val123\" && echo %PETRA_Q%", cout, sizeof cout);
+    DWORD ec3 =
+        run_cmd_capture("cmd.exe /c set \"PETRA_Q=val123\" && echo %PETRA_Q%", cout, sizeof cout);
     check(ec3 == 0 && strstr(cout, "val123") != NULL, "con12: cmd set \"VAR=val\" strips quotes");
     DWORD ec4 = run_cmd_capture("cmd.exe /c echo a ^& b", cout, sizeof cout);
     check(ec4 == 0 && strstr(cout, "a & b") != NULL, "con12: cmd caret escapes &");
@@ -2165,46 +2806,64 @@ static void test_audit_regressions(void)
     size_t sz = 1024 * 1024;
     BYTE *hb = (BYTE *)HeapAlloc(hp, 0, sz);
     check(hb != NULL, "rt5: HeapAlloc 1MB");
+
     if (hb) {
-        for (size_t i = 0; i < 4096; i++) hb[i] = (BYTE)(i ^ 0x5A);
+        for (size_t i = 0; i < 4096; i++) {
+            hb[i] = (BYTE)(i ^ 0x5A);
+        }
         for (int step = 0; step < 6; step++) {
             sz = (sz * 6) / 10;
+
             hb = (BYTE *)HeapReAlloc(hp, 0, hb, sz);
-            if (!hb) break;
+            if (!hb) {
+                break;
+            }
         }
+
         bool ok_data = (hb != NULL);
         if (ok_data) {
-            for (size_t i = 0; i < 4096; i++)
-                if (hb[i] != (BYTE)(i ^ 0x5A)) { ok_data = false; break; }
+            for (size_t i = 0; i < 4096; i++) {
+                if (hb[i] != (BYTE)(i ^ 0x5A)) {
+                    ok_data = false;
+                    break;
+                }
+            }
         }
+
         check(ok_data, "rt5: repeated gradual HeapReAlloc shrink preserves data");
-        if (hb) HeapFree(hp, 0, hb);
+
+        if (hb) {
+            HeapFree(hp, 0, hb);
+        }
     }
 
     /* SEC-2 / FS-7: read-only handle + SetFileInformationByHandle(FileDispositionInfo)
-       must NOT delete a protected or read-only file, and FileDispositionInfo{FALSE} must cancel delete. */
+       must NOT delete a protected or read-only file, and FileDispositionInfo{FALSE} must cancel
+       delete. */
     {
         HANDLE hro = CreateFileA("C:\\PetraOS\\system\\readme.txt", GENERIC_READ,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                                  FILE_ATTRIBUTE_NORMAL, NULL);
         if (hro != INVALID_HANDLE_VALUE) {
-            FILE_DISPOSITION_INFO fdi = { TRUE };
+            FILE_DISPOSITION_INFO fdi = {TRUE};
             BOOL ok_del = SetFileInformationByHandle(hro, FileDispositionInfo, &fdi, sizeof fdi);
             check(!ok_del && GetLastError() == ERROR_ACCESS_DENIED,
                   "fs7: FileDispositionInfo blocked on read-only/protected file");
             CloseHandle(hro);
         }
+
         HANDLE hd = CreateFileA("C:\\Temp\\fs7_cancel.txt", GENERIC_READ | GENERIC_WRITE | DELETE,
                                 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hd != INVALID_HANDLE_VALUE) {
-            FILE_DISPOSITION_INFO fdi1 = { TRUE }, fdi0 = { FALSE };
+            FILE_DISPOSITION_INFO fdi1 = {TRUE}, fdi0 = {FALSE};
             check(SetFileInformationByHandle(hd, FileDispositionInfo, &fdi1, sizeof fdi1) != 0,
                   "fs7: set delete-on-close");
             check(SetFileInformationByHandle(hd, FileDispositionInfo, &fdi0, sizeof fdi0) != 0,
                   "fs7: clear delete-on-close");
             CloseHandle(hd);
             DWORD attr = GetFileAttributesA("C:\\Temp\\fs7_cancel.txt");
-            check(attr != INVALID_FILE_ATTRIBUTES, "fs7: file survives after cancelling delete-on-close");
+            check(attr != INVALID_FILE_ATTRIBUTES,
+                  "fs7: file survives after cancelling delete-on-close");
             DeleteFileA("C:\\Temp\\fs7_cancel.txt");
         }
     }
@@ -2217,27 +2876,58 @@ static int run_child_hwnd_mode(const char *hex_hwnd)
     unsigned long long hv = 0;
     for (const char *p = hex_hwnd; *p; p++) {
         hv <<= 4;
-        if (*p >= '0' && *p <= '9') hv |= (unsigned long long)(*p - '0');
-        else if (*p >= 'a' && *p <= 'f') hv |= (unsigned long long)(*p - 'a' + 10);
-        else if (*p >= 'A' && *p <= 'F') hv |= (unsigned long long)(*p - 'A' + 10);
+
+        if (*p >= '0' && *p <= '9') {
+            hv |= (unsigned long long)(*p - '0');
+        } else if (*p >= 'a' && *p <= 'f') {
+            hv |= (unsigned long long)(*p - 'a' + 10);
+        } else if (*p >= 'A' && *p <= 'F') {
+            hv |= (unsigned long long)(*p - 'A' + 10);
+        }
     }
     HWND hw = (HWND)(uintptr_t)hv;
-    HANDLE hp = CreateFileA("\\\\.\\pipe\\petra_reg_hwnd_sync", GENERIC_READ | GENERIC_WRITE,
-                            0, NULL, OPEN_EXISTING, 0, NULL);
-    if (!hw || hp == INVALID_HANDLE_VALUE) return 10;
 
-    RECT rc = { 0 };
-    if (!GetClientRect(hw, &rc) || (rc.right - rc.left) <= 0) { CloseHandle(hp); return 11; }
+    HANDLE hp = CreateFileA("\\\\.\\pipe\\petra_reg_hwnd_sync", GENERIC_READ | GENERIC_WRITE, 0,
+                            NULL, OPEN_EXISTING, 0, NULL);
+    if (!hw || hp == INVALID_HANDLE_VALUE) {
+        return 10;
+    }
+
+    RECT rc = {0};
+    if (!GetClientRect(hw, &rc) || (rc.right - rc.left) <= 0) {
+        CloseHandle(hp);
+        return 11;
+    }
+
     HDC hdc = GetDC(hw);
-    if (!hdc) { CloseHandle(hp); return 12; }
-    if (WindowFromDC(hdc) != hw) { ReleaseDC(hw, hdc); CloseHandle(hp); return 13; }
+    if (!hdc) {
+        CloseHandle(hp);
+        return 12;
+    }
+
+    if (WindowFromDC(hdc) != hw) {
+        ReleaseDC(hw, hdc);
+        CloseHandle(hp);
+        return 13;
+    }
 
     DWORD n = 0;
-    char ch = 'R';
-    if (!WriteFile(hp, &ch, 1, &n, NULL) || n != 1) { ReleaseDC(hw, hdc); CloseHandle(hp); return 14; }
-    if (!ReadFile(hp, &ch, 1, &n, NULL) || n != 1 || ch != 'D') { ReleaseDC(hw, hdc); CloseHandle(hp); return 15; }
 
-    /* Parent destroyed hw and recycled its slot into a new window: dc_win() serial check must reject it. */
+    char ch = 'R';
+    if (!WriteFile(hp, &ch, 1, &n, NULL) || n != 1) {
+        ReleaseDC(hw, hdc);
+        CloseHandle(hp);
+        return 14;
+    }
+
+    if (!ReadFile(hp, &ch, 1, &n, NULL) || n != 1 || ch != 'D') {
+        ReleaseDC(hw, hdc);
+        CloseHandle(hp);
+        return 15;
+    }
+
+    /* Parent destroyed hw and recycled its slot into a new window: dc_win() serial check must
+     * reject it. */
     HWND after = WindowFromDC(hdc);
     ReleaseDC(hw, hdc);
     CloseHandle(hp);
@@ -2246,7 +2936,8 @@ static int run_child_hwnd_mode(const char *hex_hwnd)
 
 static void test_pipe_net_gui_regressions(void)
 {
-    /* 1. Bidirectional >64 KB overlapped pipe writes (2 concurrent writes each way from 1 thread). */
+    /* 1. Bidirectional >64 KB overlapped pipe writes (2 concurrent writes each way from 1 thread).
+     */
     {
         const DWORD CHUNK = 80000;
         HANDLE iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
@@ -2255,10 +2946,10 @@ static void test_pipe_net_gui_regressions(void)
                                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                        PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
         check(hsrv != INVALID_HANDLE_VALUE, "reg: create bidi pipe");
-        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_bidi",
-                                  GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_bidi", GENERIC_READ | GENERIC_WRITE, 0,
+                                  NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         check(hcli != INVALID_HANDLE_VALUE, "reg: open bidi pipe");
+
         if (iocp && hsrv != INVALID_HANDLE_VALUE && hcli != INVALID_HANDLE_VALUE) {
             check(CreateIoCompletionPort(hsrv, iocp, 1, 0) == iocp, "reg: bind srv iocp");
             check(CreateIoCompletionPort(hcli, iocp, 2, 0) == iocp, "reg: bind cli iocp");
@@ -2295,36 +2986,64 @@ static void test_pipe_net_gui_regressions(void)
             for (int iter = 0; iter < 64 && (got_c < CHUNK * 2 || got_s < CHUNK * 2); iter++) {
                 if (got_c < CHUNK * 2) {
                     DWORD want = (CHUNK * 2 - got_c > 16384) ? 16384 : (CHUNK * 2 - got_c);
+
                     DWORD n = 0;
-                    if (ReadFile(hcli, rd_c + got_c, want, &n, NULL)) got_c += n;
+                    if (ReadFile(hcli, rd_c + got_c, want, &n, NULL)) {
+                        got_c += n;
+                    }
                 }
+
                 if (got_s < CHUNK * 2) {
                     DWORD want = (CHUNK * 2 - got_s > 16384) ? 16384 : (CHUNK * 2 - got_s);
+
                     DWORD n = 0;
-                    if (ReadFile(hsrv, rd_s + got_s, want, &n, NULL)) got_s += n;
+                    if (ReadFile(hsrv, rd_s + got_s, want, &n, NULL)) {
+                        got_s += n;
+                    }
                 }
             }
-            check(got_c == CHUNK * 2 && memcmp(rd_c, sb1, CHUNK) == 0 && memcmp(rd_c + CHUNK, sb2, CHUNK) == 0,
+            check(got_c == CHUNK * 2 && memcmp(rd_c, sb1, CHUNK) == 0 &&
+                      memcmp(rd_c + CHUNK, sb2, CHUNK) == 0,
                   "reg: srv->cli 160KB FIFO byte order");
-            check(got_s == CHUNK * 2 && memcmp(rd_s, cb1, CHUNK) == 0 && memcmp(rd_s + CHUNK, cb2, CHUNK) == 0,
+            check(got_s == CHUNK * 2 && memcmp(rd_s, cb1, CHUNK) == 0 &&
+                      memcmp(rd_s + CHUNK, cb2, CHUNK) == 0,
                   "reg: cli->srv 160KB FIFO byte order");
 
             int iocp_ok = 0;
             for (int k = 0; k < 4; k++) {
-                DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
-                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 1000) && nb == CHUNK) iocp_ok++;
+                DWORD nb = 0;
+                ULONG_PTR key = 0;
+
+                OVERLAPPED *pov = NULL;
+                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 1000) && nb == CHUNK) {
+                    iocp_ok++;
+                }
             }
             check(iocp_ok == 4, "reg: 4 overlapped pipe writes completed via IOCP");
 
-            CloseHandle(ovs1.hEvent); CloseHandle(ovs2.hEvent);
-            CloseHandle(ovc1.hEvent); CloseHandle(ovc2.hEvent);
-            HeapFree(GetProcessHeap(), 0, sb1); HeapFree(GetProcessHeap(), 0, sb2);
-            HeapFree(GetProcessHeap(), 0, cb1); HeapFree(GetProcessHeap(), 0, cb2);
-            HeapFree(GetProcessHeap(), 0, rd_s); HeapFree(GetProcessHeap(), 0, rd_c);
+            CloseHandle(ovs1.hEvent);
+            CloseHandle(ovs2.hEvent);
+            CloseHandle(ovc1.hEvent);
+            CloseHandle(ovc2.hEvent);
+            HeapFree(GetProcessHeap(), 0, sb1);
+            HeapFree(GetProcessHeap(), 0, sb2);
+            HeapFree(GetProcessHeap(), 0, cb1);
+            HeapFree(GetProcessHeap(), 0, cb2);
+            HeapFree(GetProcessHeap(), 0, rd_s);
+            HeapFree(GetProcessHeap(), 0, rd_c);
         }
-        if (hcli != INVALID_HANDLE_VALUE) CloseHandle(hcli);
-        if (hsrv != INVALID_HANDLE_VALUE) CloseHandle(hsrv);
-        if (iocp) CloseHandle(iocp);
+
+        if (hcli != INVALID_HANDLE_VALUE) {
+            CloseHandle(hcli);
+        }
+
+        if (hsrv != INVALID_HANDLE_VALUE) {
+            CloseHandle(hsrv);
+        }
+
+        if (iocp) {
+            CloseHandle(iocp);
+        }
     }
 
     /* 2. CancelIoEx, DisconnectNamedPipe, and CloseHandle complete pending writes cleanly. */
@@ -2335,55 +3054,86 @@ static void test_pipe_net_gui_regressions(void)
         HANDLE hsrv = CreateNamedPipeA("\\\\.\\pipe\\petra_pendwr_disc",
                                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                        PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
-        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_disc",
-                                  GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                                  OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+
+        HANDLE hcli = CreateFileA("\\\\.\\pipe\\petra_pendwr_disc", GENERIC_READ | GENERIC_WRITE, 0,
+                                  NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         if (buf && iocp && hsrv != INVALID_HANDLE_VALUE && hcli != INVALID_HANDLE_VALUE) {
             CreateIoCompletionPort(hsrv, iocp, 11, 0);
             OVERLAPPED ov1 = {}, ov2 = {};
             ov1.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
             ov2.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov1) && GetLastError() == ERROR_IO_PENDING, "reg: disc wr1 pend");
-            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov2) && GetLastError() == ERROR_IO_PENDING, "reg: disc wr2 pend");
+            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov1) && GetLastError() == ERROR_IO_PENDING,
+                  "reg: disc wr1 pend");
+            check(!WriteFile(hsrv, buf, CHUNK, NULL, &ov2) && GetLastError() == ERROR_IO_PENDING,
+                  "reg: disc wr2 pend");
             check(CancelIoEx(hsrv, &ov2) != 0, "reg: CancelIoEx on 2nd pending write");
-            check(WaitForSingleObject(ov2.hEvent, 500) == WAIT_OBJECT_0, "reg: CancelIoEx signaled ov2");
+            check(WaitForSingleObject(ov2.hEvent, 500) == WAIT_OBJECT_0,
+                  "reg: CancelIoEx signaled ov2");
             DisconnectNamedPipe(hsrv);
-            check(WaitForSingleObject(ov1.hEvent, 500) == WAIT_OBJECT_0, "reg: DisconnectNamedPipe completed ov1");
+            check(WaitForSingleObject(ov1.hEvent, 500) == WAIT_OBJECT_0,
+                  "reg: DisconnectNamedPipe completed ov1");
             int got_pkts = 0;
             for (int k = 0; k < 2; k++) {
-                DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
-                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 500)) got_pkts++;
+                DWORD nb = 0;
+                ULONG_PTR key = 0;
+
+                OVERLAPPED *pov = NULL;
+                if (GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 500)) {
+                    got_pkts++;
+                }
             }
             check(got_pkts == 2, "reg: cancel+disconnect posted 2 IOCP completions");
             CloseHandle(ov1.hEvent);
             CloseHandle(ov2.hEvent);
         }
-        if (hcli != INVALID_HANDLE_VALUE) CloseHandle(hcli);
-        if (hsrv != INVALID_HANDLE_VALUE) CloseHandle(hsrv);
+
+        if (hcli != INVALID_HANDLE_VALUE) {
+            CloseHandle(hcli);
+        }
+
+        if (hsrv != INVALID_HANDLE_VALUE) {
+            CloseHandle(hsrv);
+        }
 
         HANDLE hsrv2 = CreateNamedPipeA("\\\\.\\pipe\\petra_pendwr_close",
                                         PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                         PIPE_TYPE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, NULL);
-        HANDLE hcli2 = CreateFileA("\\\\.\\pipe\\petra_pendwr_close",
-                                   GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                                   OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+
+        HANDLE hcli2 = CreateFileA("\\\\.\\pipe\\petra_pendwr_close", GENERIC_READ | GENERIC_WRITE,
+                                   0, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
         if (buf && iocp && hsrv2 != INVALID_HANDLE_VALUE && hcli2 != INVALID_HANDLE_VALUE) {
             CreateIoCompletionPort(hcli2, iocp, 22, 0);
             OVERLAPPED ovc = {};
             ovc.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
-            check(!WriteFile(hcli2, buf, CHUNK, NULL, &ovc) && GetLastError() == ERROR_IO_PENDING, "reg: close wr pend");
+            check(!WriteFile(hcli2, buf, CHUNK, NULL, &ovc) && GetLastError() == ERROR_IO_PENDING,
+                  "reg: close wr pend");
             CloseHandle(hcli2);
             hcli2 = INVALID_HANDLE_VALUE;
-            check(WaitForSingleObject(ovc.hEvent, 500) == WAIT_OBJECT_0, "reg: CloseHandle completed pending write");
-            DWORD nb = 0; ULONG_PTR key = 0; OVERLAPPED *pov = NULL;
+            check(WaitForSingleObject(ovc.hEvent, 500) == WAIT_OBJECT_0,
+                  "reg: CloseHandle completed pending write");
+            DWORD nb = 0;
+            ULONG_PTR key = 0;
+            OVERLAPPED *pov = NULL;
             check(GetQueuedCompletionStatus(iocp, &nb, &key, &pov, 500) && pov == &ovc,
                   "reg: CloseHandle posted IOCP for pending write");
             CloseHandle(ovc.hEvent);
         }
-        if (hcli2 != INVALID_HANDLE_VALUE) CloseHandle(hcli2);
-        if (hsrv2 != INVALID_HANDLE_VALUE) CloseHandle(hsrv2);
-        if (iocp) CloseHandle(iocp);
-        if (buf) HeapFree(GetProcessHeap(), 0, buf);
+
+        if (hcli2 != INVALID_HANDLE_VALUE) {
+            CloseHandle(hcli2);
+        }
+
+        if (hsrv2 != INVALID_HANDLE_VALUE) {
+            CloseHandle(hsrv2);
+        }
+
+        if (iocp) {
+            CloseHandle(iocp);
+        }
+
+        if (buf) {
+            HeapFree(GetProcessHeap(), 0, buf);
+        }
     }
 
     /* 3. IOCP per-process limit > 16 (bumped to 32). */
@@ -2392,36 +3142,54 @@ static void test_pipe_net_gui_regressions(void)
         int ok_cnt = 0;
         for (int i = 0; i < 24; i++) {
             ports[i] = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 1);
-            if (ports[i]) ok_cnt++;
+            if (ports[i]) {
+                ok_cnt++;
+            }
         }
         check(ok_cnt == 24, "reg: 24 simultaneous IOCPs per process");
-        for (int i = 0; i < 24; i++) if (ports[i]) CloseHandle(ports[i]);
+        for (int i = 0; i < 24; i++) {
+            if (ports[i]) {
+                CloseHandle(ports[i]);
+            }
+        }
     }
 
-    /* 4. Winsock WSARecvMsg / WSASendMsg (QUIC/HTTP3): round-trip, MSG_TRUNC (sync + ov), GSO reject, TCP reject. */
+    /* 4. Winsock WSARecvMsg / WSASendMsg (QUIC/HTTP3): round-trip, MSG_TRUNC (sync + ov), GSO
+     * reject, TCP reject. */
     {
         WSADATA wd;
         WSAStartup(MAKEWORD(2, 2), &wd);
-        typedef int (WSAAPI *PFN_WSARecvMsg)(SOCKET, LPWSAMSG, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
-        typedef int (WSAAPI *PFN_WSASendMsg)(SOCKET, LPWSAMSG, DWORD, LPDWORD, LPWSAOVERLAPPED, LPWSAOVERLAPPED_COMPLETION_ROUTINE);
-        static const GUID g_recvmsg = { 0xf689d7c8, 0x6f1f, 0x436b, { 0x8a,0x53,0xe5,0x4f,0xe3,0x51,0xc3,0x22 } };
-        static const GUID g_sendmsg = { 0xa441e712, 0x754f, 0x43ca, { 0x84,0xa7,0x0d,0xee,0x44,0xcf,0x60,0x6d } };
+        typedef int(WSAAPI * PFN_WSARecvMsg)(SOCKET, LPWSAMSG, LPDWORD, LPWSAOVERLAPPED,
+                                             LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+        typedef int(WSAAPI * PFN_WSASendMsg)(SOCKET, LPWSAMSG, DWORD, LPDWORD, LPWSAOVERLAPPED,
+                                             LPWSAOVERLAPPED_COMPLETION_ROUTINE);
+        static const GUID g_recvmsg = {
+            0xf689d7c8, 0x6f1f, 0x436b, {0x8a, 0x53, 0xe5, 0x4f, 0xe3, 0x51, 0xc3, 0x22}};
+        static const GUID g_sendmsg = {
+            0xa441e712, 0x754f, 0x43ca, {0x84, 0xa7, 0x0d, 0xee, 0x44, 0xcf, 0x60, 0x6d}};
         SOCKET su1 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         SOCKET su2 = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         SOCKET stcp = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         PFN_WSARecvMsg pRecvMsg = NULL;
         PFN_WSASendMsg pSendMsg = NULL;
         DWORD br = 0;
-        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_recvmsg, sizeof g_recvmsg,
-                       &pRecvMsg, sizeof pRecvMsg, &br, NULL, NULL) == 0 && pRecvMsg != NULL,
+        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_recvmsg,
+                       sizeof g_recvmsg, &pRecvMsg, sizeof pRecvMsg, &br, NULL, NULL) == 0 &&
+                  pRecvMsg != NULL,
               "reg: WSAIoctl WSAID_WSARECVMSG");
-        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_sendmsg, sizeof g_sendmsg,
-                       &pSendMsg, sizeof pSendMsg, &br, NULL, NULL) == 0 && pSendMsg != NULL,
+        check(WSAIoctl(su1, SIO_GET_EXTENSION_FUNCTION_POINTER, (void *)&g_sendmsg,
+                       sizeof g_sendmsg, &pSendMsg, sizeof pSendMsg, &br, NULL, NULL) == 0 &&
+                  pSendMsg != NULL,
               "reg: WSAIoctl WSAID_WSASENDMSG");
+
         if (pRecvMsg && pSendMsg && su1 != INVALID_SOCKET && su2 != INVALID_SOCKET) {
             struct sockaddr_in a1 = {}, a2 = {};
-            a1.sin_family = AF_INET; a1.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a1.sin_port = 0;
-            a2.sin_family = AF_INET; a2.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a2.sin_port = 0;
+            a1.sin_family = AF_INET;
+            a1.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a1.sin_port = 0;
+            a2.sin_family = AF_INET;
+            a2.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            a2.sin_port = 0;
             bind(su1, (struct sockaddr *)&a1, sizeof a1);
             bind(su2, (struct sockaddr *)&a2, sizeof a2);
             int l1 = sizeof a1, l2 = sizeof a2;
@@ -2430,35 +3198,45 @@ static void test_pipe_net_gui_regressions(void)
 
             /* Normal round-trip */
             char tx[64];
-            for (int i = 0; i < 64; i++) tx[i] = (char)('A' + (i % 26));
-            WSABUF sbuf = { 12, tx };
+            for (int i = 0; i < 64; i++) {
+                tx[i] = (char)('A' + (i % 26));
+            }
+            WSABUF sbuf = {12, tx};
             WSAMSG smsg = {};
-            smsg.name = (LPSOCKADDR)&a2; smsg.namelen = sizeof a2;
-            smsg.lpBuffers = &sbuf; smsg.dwBufferCount = 1;
+            smsg.name = (LPSOCKADDR)&a2;
+            smsg.namelen = sizeof a2;
+            smsg.lpBuffers = &sbuf;
+            smsg.dwBufferCount = 1;
             DWORD sent = 0;
-            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 12, "reg: WSASendMsg loopback");
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 12,
+                  "reg: WSASendMsg loopback");
 
             char rx[64] = {}, ctrl[64] = {};
             struct sockaddr_in from = {};
-            WSABUF rbuf = { sizeof rx, rx };
+            WSABUF rbuf = {sizeof rx, rx};
             WSAMSG rmsg = {};
-            rmsg.name = (LPSOCKADDR)&from; rmsg.namelen = sizeof from;
-            rmsg.lpBuffers = &rbuf; rmsg.dwBufferCount = 1;
-            rmsg.Control.buf = ctrl; rmsg.Control.len = sizeof ctrl;
+            rmsg.name = (LPSOCKADDR)&from;
+            rmsg.namelen = sizeof from;
+            rmsg.lpBuffers = &rbuf;
+            rmsg.dwBufferCount = 1;
+            rmsg.Control.buf = ctrl;
+            rmsg.Control.len = sizeof ctrl;
             DWORD recvd = 0;
             check(pRecvMsg(su2, &rmsg, &recvd, NULL, NULL) == 0 && recvd == 12 &&
-                  memcmp(rx, tx, 12) == 0 && from.sin_port == a1.sin_port && rmsg.Control.len == 0,
+                      memcmp(rx, tx, 12) == 0 && from.sin_port == a1.sin_port &&
+                      rmsg.Control.len == 0,
                   "reg: WSARecvMsg loopback + Control.len==0");
 
             /* Sync truncation -> WSAEMSGSIZE + MSG_TRUNC (0x0100) */
             sbuf.len = 64;
-            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 64, "reg: WSASendMsg 64B");
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == 0 && sent == 64,
+                  "reg: WSASendMsg 64B");
             rbuf.len = 16;
             rmsg.dwFlags = 0;
             rmsg.Control.len = sizeof ctrl;
             int tr = pRecvMsg(su2, &rmsg, &recvd, NULL, NULL);
             check(tr == SOCKET_ERROR && WSAGetLastError() == WSAEMSGSIZE &&
-                  (rmsg.dwFlags & 0x0100u) != 0 && (rmsg.dwFlags & 0x8000u) == 0,
+                      (rmsg.dwFlags & 0x0100u) != 0 && (rmsg.dwFlags & 0x8000u) == 0,
                   "reg: WSARecvMsg sync MSG_TRUNC");
 
             /* Overlapped truncation -> WSA_IO_PENDING then rmsg.dwFlags updated with MSG_TRUNC */
@@ -2468,92 +3246,137 @@ static void test_pipe_net_gui_regressions(void)
             rmsg.dwFlags = 0;
             rmsg.Control.len = sizeof ctrl;
             int or1 = pRecvMsg(su2, &rmsg, NULL, &wov, NULL);
-            check(or1 == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING, "reg: WSARecvMsg overlapped pending");
+            check(or1 == SOCKET_ERROR && WSAGetLastError() == WSA_IO_PENDING,
+                  "reg: WSARecvMsg overlapped pending");
             pSendMsg(su1, &smsg, 0, &sent, NULL, NULL);
             DWORD ov_bytes = 0, ov_flags = 0;
             BOOL gor = WSAGetOverlappedResult(su2, &wov, &ov_bytes, TRUE, &ov_flags);
-            check(!gor && WSAGetLastError() == WSAEMSGSIZE &&
-                  (ov_flags & 0x0100u) != 0 && (rmsg.dwFlags & 0x0100u) != 0,
+            check(!gor && WSAGetLastError() == WSAEMSGSIZE && (ov_flags & 0x0100u) != 0 &&
+                      (rmsg.dwFlags & 0x0100u) != 0,
                   "reg: WSARecvMsg overlapped MSG_TRUNC + dwFlags update");
             CloseHandle(wov.hEvent);
 
             /* WSASendMsg rejects UDP_SEND_MSG_SIZE (GSO) */
-            struct { SIZE_T len; INT level; INT type; DWORD seg_sz; } gso_cmsg = { 20, IPPROTO_UDP, 2, 1200 };
+            struct {
+                SIZE_T len;
+                INT level;
+                INT type;
+                DWORD seg_sz;
+            } gso_cmsg = {20, IPPROTO_UDP, 2, 1200};
             smsg.Control.buf = (char *)&gso_cmsg;
             smsg.Control.len = sizeof gso_cmsg;
-            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == SOCKET_ERROR && WSAGetLastError() == WSAEINVAL,
+            check(pSendMsg(su1, &smsg, 0, &sent, NULL, NULL) == SOCKET_ERROR &&
+                      WSAGetLastError() == WSAEINVAL,
                   "reg: WSASendMsg rejects UDP_SEND_MSG_SIZE");
-            smsg.Control.buf = NULL; smsg.Control.len = 0;
+            smsg.Control.buf = NULL;
+            smsg.Control.len = 0;
 
             /* TCP socket rejected with WSAEOPNOTSUPP */
             if (stcp != INVALID_SOCKET) {
                 check(pSendMsg(stcp, &smsg, 0, &sent, NULL, NULL) == SOCKET_ERROR &&
-                      WSAGetLastError() == WSAEOPNOTSUPP, "reg: WSASendMsg rejects TCP");
+                          WSAGetLastError() == WSAEOPNOTSUPP,
+                      "reg: WSASendMsg rejects TCP");
                 rmsg.Control.len = sizeof ctrl;
                 check(pRecvMsg(stcp, &rmsg, &recvd, NULL, NULL) == SOCKET_ERROR &&
-                      WSAGetLastError() == WSAEOPNOTSUPP && rmsg.Control.len == sizeof ctrl,
+                          WSAGetLastError() == WSAEOPNOTSUPP && rmsg.Control.len == sizeof ctrl,
                       "reg: WSARecvMsg rejects TCP before mutating Control.len");
             }
         }
-        if (stcp != INVALID_SOCKET) closesocket(stcp);
-        if (su2 != INVALID_SOCKET) closesocket(su2);
-        if (su1 != INVALID_SOCKET) closesocket(su1);
+
+        if (stcp != INVALID_SOCKET) {
+            closesocket(stcp);
+        }
+
+        if (su2 != INVALID_SOCKET) {
+            closesocket(su2);
+        }
+
+        if (su1 != INVALID_SOCKET) {
+            closesocket(su1);
+        }
+
         WSACleanup();
     }
 
-    /* 5. Direct-child GetDC (win_same_family), recycled HWND dc_win serial guard, and ShmObj owner transfer. */
+    /* 5. Direct-child GetDC (win_same_family), recycled HWND dc_win serial guard, and ShmObj owner
+     * transfer. */
     {
         WNDCLASSA wc = {};
         wc.lpfnWndProc = DefWindowProcA;
         wc.hInstance = GetModuleHandleA(NULL);
         wc.lpszClassName = "CompatRegHost";
         RegisterClassA(&wc);
-        HWND hwA = CreateWindowExA(0, "CompatRegHost", "HostA", WS_OVERLAPPEDWINDOW,
-                                   10, 10, 240, 160, NULL, NULL, wc.hInstance, NULL);
+        HWND hwA = CreateWindowExA(0, "CompatRegHost", "HostA", WS_OVERLAPPEDWINDOW, 10, 10, 240,
+                                   160, NULL, NULL, wc.hInstance, NULL);
         HANDLE hsync = CreateNamedPipeA("\\\\.\\pipe\\petra_reg_hwnd_sync", PIPE_ACCESS_DUPLEX,
                                         PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
         check(hwA != NULL && hsync != INVALID_HANDLE_VALUE, "reg: create host window + sync pipe");
+
         if (hwA && hsync != INVALID_HANDLE_VALUE) {
             char self_path[MAX_PATH] = {};
             GetModuleFileNameA(NULL, self_path, MAX_PATH);
             char cmd[512];
-            snprintf(cmd, sizeof cmd, "\"%s\" --child-hwnd %llx", self_path, (unsigned long long)(uintptr_t)hwA);
-            STARTUPINFOA si = {}; si.cb = sizeof si;
+            snprintf(cmd, sizeof cmd, "\"%s\" --child-hwnd %llx", self_path,
+                     (unsigned long long)(uintptr_t)hwA);
+            STARTUPINFOA si = {};
+            si.cb = sizeof si;
             PROCESS_INFORMATION pi = {};
             BOOL ok = CreateProcessA(self_path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
             check(ok != 0, "reg: spawn --child-hwnd");
+
             if (ok) {
-                /* Exercise ShmObj owner_pid transfer on DuplicateHandle(DUPLICATE_CLOSE_SOURCE) -> child -> remote close. */
-                HANDLE hm = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL);
+                /* Exercise ShmObj owner_pid transfer on DuplicateHandle(DUPLICATE_CLOSE_SOURCE) ->
+                 * child -> remote close. */
+                HANDLE hm =
+                    CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, NULL);
                 HANDLE hrem = NULL;
+
                 if (hm) {
-                    BOOL dok = DuplicateHandle(GetCurrentProcess(), hm, pi.hProcess, &hrem,
-                                               0, FALSE, DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
+                    BOOL dok =
+                        DuplicateHandle(GetCurrentProcess(), hm, pi.hProcess, &hrem, 0, FALSE,
+                                        DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE);
                     check(dok && hrem != NULL, "reg: ShmObj transfer DUPLICATE_CLOSE_SOURCE");
-                    if (dok && hrem)
-                        DuplicateHandle(pi.hProcess, hrem, NULL, NULL, 0, FALSE, DUPLICATE_CLOSE_SOURCE);
+
+                    if (dok && hrem) {
+                        DuplicateHandle(pi.hProcess, hrem, NULL, NULL, 0, FALSE,
+                                        DUPLICATE_CLOSE_SOURCE);
+                    }
                 }
+
                 ConnectNamedPipe(hsync, NULL);
-                char ch = 0; DWORD n = 0;
-                check(ReadFile(hsync, &ch, 1, &n, NULL) && n == 1 && ch == 'R', "reg: child acquired parent DC");
+                char ch = 0;
+                DWORD n = 0;
+                check(ReadFile(hsync, &ch, 1, &n, NULL) && n == 1 && ch == 'R',
+                      "reg: child acquired parent DC");
                 DestroyWindow(hwA);
-                HWND hwB = CreateWindowExA(0, "CompatRegHost", "HostB", WS_OVERLAPPEDWINDOW,
-                                           20, 20, 240, 160, NULL, NULL, wc.hInstance, NULL);
+                HWND hwB = CreateWindowExA(0, "CompatRegHost", "HostB", WS_OVERLAPPEDWINDOW, 20, 20,
+                                           240, 160, NULL, NULL, wc.hInstance, NULL);
                 ch = 'D';
                 WriteFile(hsync, &ch, 1, &n, NULL);
                 check(WaitForSingleObject(pi.hProcess, 5000) == WAIT_OBJECT_0, "reg: child exited");
                 DWORD ec = 999;
                 GetExitCodeProcess(pi.hProcess, &ec);
-                if (ec != 0) printf("compattest: --child-hwnd exit code=%lu\n", (unsigned long)ec);
+
+                if (ec != 0) {
+                    printf("compattest: --child-hwnd exit code=%lu\n", (unsigned long)ec);
+                }
+
                 check(ec == 0, "reg: child direct GetDC + dc_win recycled-slot serial guard");
-                if (hwB) DestroyWindow(hwB);
+
+                if (hwB) {
+                    DestroyWindow(hwB);
+                }
+
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
             } else {
                 DestroyWindow(hwA);
             }
         }
-        if (hsync != INVALID_HANDLE_VALUE) CloseHandle(hsync);
+
+        if (hsync != INVALID_HANDLE_VALUE) {
+            CloseHandle(hsync);
+        }
     }
 
     /* 6. GetClipboardData() returns GlobalSize-compatible HGLOBAL with exact byte size,
@@ -2563,6 +3386,7 @@ static void test_pipe_net_gui_regressions(void)
             EmptyClipboard();
             const wchar_t wmsg[] = L"PetraOS clipboard test";
             SIZE_T wbytes = sizeof(wmsg);
+
             HGLOBAL hset = GlobalAlloc(GMEM_MOVEABLE, wbytes);
             if (hset) {
                 void *p = GlobalLock(hset);
@@ -2570,20 +3394,30 @@ static void test_pipe_net_gui_regressions(void)
                     memcpy(p, wmsg, wbytes);
                     GlobalUnlock(hset);
                 }
+
                 SetClipboardData(CF_UNICODETEXT, hset);
             }
+
             HANDLE hget_w = GetClipboardData(CF_UNICODETEXT);
             SIZE_T sz_w = hget_w ? GlobalSize(hget_w) : 0;
-            check(hget_w != NULL && sz_w == wbytes, "reg: GlobalSize(GetClipboardData(CF_UNICODETEXT)) exact");
+            check(hget_w != NULL && sz_w == wbytes,
+                  "reg: GlobalSize(GetClipboardData(CF_UNICODETEXT)) exact");
+
             /* Clipboard handle is OS-owned (BLK_PINNED): GlobalFree must reject it
                and leave the process heap/slab intact. */
             if (hget_w) {
                 HGLOBAL gf = GlobalFree((HGLOBAL)hget_w);
-                check(gf == (HGLOBAL)hget_w, "reg: GlobalFree(GetClipboardData) rejected (BLK_PINNED)");
+                check(gf == (HGLOBAL)hget_w,
+                      "reg: GlobalFree(GetClipboardData) rejected (BLK_PINNED)");
                 void *big = HeapAlloc(GetProcessHeap(), 0, 65536);
-                check(big != NULL && big != hget_w, "reg: 64 KB HeapAlloc after rejected GlobalFree(clipboard)");
-                if (big) HeapFree(GetProcessHeap(), 0, big);
+                check(big != NULL && big != hget_w,
+                      "reg: 64 KB HeapAlloc after rejected GlobalFree(clipboard)");
+
+                if (big) {
+                    HeapFree(GetProcessHeap(), 0, big);
+                }
             }
+
             HANDLE hget_a = GetClipboardData(CF_TEXT);
             SIZE_T sz_a = hget_a ? GlobalSize(hget_a) : 0;
             check(hget_a != NULL && sz_a == strlen("PetraOS clipboard test") + 1,
@@ -2591,10 +3425,13 @@ static void test_pipe_net_gui_regressions(void)
             EmptyClipboard();
             CloseClipboard();
         }
+
         void *vp = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         check(vp != NULL, "reg: VirtualAlloc for GlobalSize guard check");
+
         if (vp) {
-            check(GlobalSize((HGLOBAL)vp) == 0, "reg: GlobalSize(VirtualAlloc ptr) returns 0 without fault");
+            check(GlobalSize((HGLOBAL)vp) == 0,
+                  "reg: GlobalSize(VirtualAlloc ptr) returns 0 without fault");
             check(HeapSize(GetProcessHeap(), 0, vp) == (SIZE_T)-1,
                   "reg: HeapSize(VirtualAlloc ptr) returns -1 without fault");
             VirtualFree(vp, 0, MEM_RELEASE);
@@ -2610,39 +3447,60 @@ static void test_pipe_net_gui_regressions(void)
         HANDLE cli[NP_N];
         int all_ok = 1;
         for (int round = 0; round < 2 && all_ok; round++) {
-            for (int i = 0; i < NP_N; i++) { srv[i] = INVALID_HANDLE_VALUE; cli[i] = INVALID_HANDLE_VALUE; }
+            for (int i = 0; i < NP_N; i++) {
+                srv[i] = INVALID_HANDLE_VALUE;
+                cli[i] = INVALID_HANDLE_VALUE;
+            }
             for (int i = 0; i < NP_N; i++) {
                 char pname[64];
                 snprintf(pname, sizeof pname, "\\\\.\\pipe\\compat_np_%d_%d", round, i);
+
                 srv[i] = CreateNamedPipeA(pname, PIPE_ACCESS_DUPLEX,
                                           PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
                                           PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, NULL);
-                if (srv[i] == INVALID_HANDLE_VALUE) { all_ok = 0; break; }
-                cli[i] = CreateFileA(pname, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
-                if (cli[i] == INVALID_HANDLE_VALUE) { all_ok = 0; break; }
+                if (srv[i] == INVALID_HANDLE_VALUE) {
+                    all_ok = 0;
+                    break;
+                }
+
+                cli[i] = CreateFileA(pname, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0,
+                                     NULL);
+                if (cli[i] == INVALID_HANDLE_VALUE) {
+                    all_ok = 0;
+                    break;
+                }
             }
+
             if (all_ok) {
-                const char ping[4] = { 'P', 'I', 'N', 'G' };
-                char pong[4] = { 0 };
+                const char ping[4] = {'P', 'I', 'N', 'G'};
+                char pong[4] = {0};
+
                 DWORD nw = 0, nr = 0;
                 if (!WriteFile(cli[NP_N - 1], ping, 4, &nw, NULL) || nw != 4 ||
                     !ReadFile(srv[NP_N - 1], pong, 4, &nr, NULL) || nr != 4 ||
-                    memcmp(ping, pong, 4) != 0)
+                    memcmp(ping, pong, 4) != 0) {
                     all_ok = 0;
+                }
             }
+
             for (int i = 0; i < NP_N; i++) {
-                if (cli[i] != INVALID_HANDLE_VALUE) CloseHandle(cli[i]);
-                if (srv[i] != INVALID_HANDLE_VALUE) CloseHandle(srv[i]);
+                if (cli[i] != INVALID_HANDLE_VALUE) {
+                    CloseHandle(cli[i]);
+                }
+
+                if (srv[i] != INVALID_HANDLE_VALUE) {
+                    CloseHandle(srv[i]);
+                }
             }
         }
         check(all_ok, "reg: 80 concurrent named pipes x2 rounds (>64 cap, no slot leak)");
 
         /* Overlapped ConnectNamedPipe cancelled cleanly on CloseHandle */
         HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
-        HANDLE np_ov = CreateNamedPipeA("\\\\.\\pipe\\compat_np_cancel",
-                                        PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
-                                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                                        1, 4096, 4096, 0, NULL);
+
+        HANDLE np_ov = CreateNamedPipeA(
+            "\\\\.\\pipe\\compat_np_cancel", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, NULL);
         if (ev && np_ov != INVALID_HANDLE_VALUE) {
             OVERLAPPED ov;
             memset(&ov, 0, sizeof ov);
@@ -2654,11 +3512,13 @@ static void test_pipe_net_gui_regressions(void)
             DWORD wr = WaitForSingleObject(ev, 500);
             check(wr == WAIT_OBJECT_0 && (ULONG)ov.Internal == 0xC0000120UL,
                   "reg: CloseHandle completes pending ConnectNamedPipe with STATUS_CANCELLED");
-            /* PackDDElParam handle range (H_DDE0 = 0xE0000) must not collide with H_PIPE0 (0xD0000) */
+            /* PackDDElParam handle range (H_DDE0 = 0xE0000) must not collide with H_PIPE0 (0xD0000)
+             */
             HMODULE hu32 = GetModuleHandleA("user32.dll");
-            typedef LPARAM (WINAPI *FnPackDDE)(UINT, UINT_PTR, UINT_PTR);
-            typedef BOOL   (WINAPI *FnFreeDDE)(UINT, LPARAM);
+            typedef LPARAM(WINAPI * FnPackDDE)(UINT, UINT_PTR, UINT_PTR);
+            typedef BOOL(WINAPI * FnFreeDDE)(UINT, LPARAM);
             FnPackDDE fn_pack = hu32 ? (FnPackDDE)GetProcAddress(hu32, "PackDDElParam") : NULL;
+
             FnFreeDDE fn_free = hu32 ? (FnFreeDDE)GetProcAddress(hu32, "FreeDDElParam") : NULL;
             if (fn_pack && fn_free) {
                 LPARAM lp = fn_pack(0x03E4u /* WM_DDE_ACK */, 1, 2);
@@ -2667,7 +3527,10 @@ static void test_pipe_net_gui_regressions(void)
                 fn_free(0x03E4u, lp);
             }
         }
-        if (ev) CloseHandle(ev);
+
+        if (ev) {
+            CloseHandle(ev);
+        }
 
         /* OpenProcess >64 handles + forged H_PROC0+pid handle rejected by ReadProcessMemory */
         const int PROC_N = 72;
@@ -2677,10 +3540,16 @@ static void test_pipe_net_gui_regressions(void)
         int ph_ok = 1;
         for (int i = 0; i < PROC_N; i++) {
             ph[i] = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, my_pid);
-            if (!ph[i]) { ph_ok = 0; break; }
+            if (!ph[i]) {
+                ph_ok = 0;
+                break;
+            }
         }
-        for (int i = 0; i < PROC_N; i++)
-            if (ph[i]) CloseHandle(ph[i]);
+        for (int i = 0; i < PROC_N; i++) {
+            if (ph[i]) {
+                CloseHandle(ph[i]);
+            }
+        }
         check(ph_ok, "reg: 72 concurrent OpenProcess handles (>64 cap)");
 
         DWORD probe_var = 0x12345678u, probe_out = 0;
@@ -2690,23 +3559,27 @@ static void test_pipe_net_gui_regressions(void)
         check(!rpm_ok, "reg: forged H_PROC0+pid handle rejected by ReadProcessMemory");
 
         HMODULE hmsc = LoadLibraryA("mscoree.dll");
-        typedef HRESULT (WINAPI *FnClrCreate)(const void *, const void *, void **);
+        typedef HRESULT(WINAPI * FnClrCreate)(const void *, const void *, void **);
         FnClrCreate fn_clr = hmsc ? (FnClrCreate)GetProcAddress(hmsc, "CLRCreateInstance") : NULL;
         void *iface = (void *)(uintptr_t)0x12345678u;
         HRESULT hr1 = fn_clr ? fn_clr(NULL, NULL, &iface) : S_OK;
         HRESULT hr2 = fn_clr ? fn_clr(NULL, NULL, NULL) : S_OK;
-        check(fn_clr != NULL && hr1 == (HRESULT)0x80004001L && iface == NULL && hr2 == (HRESULT)0x80004003L,
-              "reg: mscoree.dll!CLRCreateInstance returns E_NOTIMPL/E_POINTER and zeroes *ppInterface");
+        check(fn_clr != NULL && hr1 == (HRESULT)0x80004001L && iface == NULL &&
+                  hr2 == (HRESULT)0x80004003L,
+              "reg: mscoree.dll!CLRCreateInstance returns E_NOTIMPL/E_POINTER and zeroes "
+              "*ppInterface");
 
         /* NTFS (W:) default-off & privilege checks: ordinary ring-3 apps cannot trigger
            the mount prompt, disable W:, or mutate privacy.cfg / ntfs.cfg. */
         HMODULE hk32_ntfs = GetModuleHandleA("kernel32.dll");
-        typedef ULONGLONG (WINAPI *FnNtfs0)(void);
+        typedef ULONGLONG(WINAPI * FnNtfs0)(void);
         FnNtfs0 fn_nst = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsStatus") : NULL;
-        FnNtfs0 fn_npm = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsPromptMount") : NULL;
+        FnNtfs0 fn_npm =
+            hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsPromptMount") : NULL;
         FnNtfs0 fn_ndi = hk32_ntfs ? (FnNtfs0)GetProcAddress(hk32_ntfs, "PetraNtfsDisable") : NULL;
         check(fn_nst != NULL && fn_npm != NULL && fn_ndi != NULL,
               "reg: PetraNtfs* exports present in kernel32.dll");
+
         if (fn_nst && fn_npm && fn_ndi) {
             ULONGLONG nst = fn_nst();
             check((nst & 1ull) == 0ull || (nst & 4ull) != 0ull,
@@ -2719,12 +3592,19 @@ static void test_pipe_net_gui_regressions(void)
                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
             check(hpriv == INVALID_HANDLE_VALUE,
                   "reg: C:\\PetraOS\\config\\privacy.cfg write denied to ordinary ring-3 process");
-            if (hpriv != INVALID_HANDLE_VALUE) CloseHandle(hpriv);
+
+            if (hpriv != INVALID_HANDLE_VALUE) {
+                CloseHandle(hpriv);
+            }
+
             HANDLE hntfs = CreateFileA("C:\\PetraOS\\config\\ntfs.cfg", GENERIC_WRITE, 0, NULL,
                                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
             check(hntfs == INVALID_HANDLE_VALUE,
                   "reg: C:\\PetraOS\\config\\ntfs.cfg write denied to ordinary ring-3 process");
-            if (hntfs != INVALID_HANDLE_VALUE) CloseHandle(hntfs);
+
+            if (hntfs != INVALID_HANDLE_VALUE) {
+                CloseHandle(hntfs);
+            }
         }
     }
 
@@ -2753,15 +3633,18 @@ static void test_stub_logging(void)
 
 int main(int argc, char **argv)
 {
-    if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0)
+    if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0) {
         return run_child_hwnd_mode(argv[2]);
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--fill-dmesg") == 0) {
         char pad[256];
         memset(pad, 'd', sizeof(pad) - 2);
         pad[sizeof(pad) - 2] = '\n';
         pad[sizeof(pad) - 1] = '\0';
-        for (int i = 0; i < 140; i++)
+        for (int i = 0; i < 140; i++) {
             OutputDebugStringA(pad);
+        }
         return 0;
     }
 
@@ -2793,6 +3676,7 @@ int main(int argc, char **argv)
         printf("compattest: FAILED (%d checks)\n", g_fail);
         return 1;
     }
+
     printf("compattest: PASS\n");
     return 0;
 }

@@ -7,3 +7,7 @@ AllowShortFunctionsOnASingleLine: All
 AllowShortIfStatementsOnASingleLine: Never
 AllowShortLoopsOnASingleLine: false
 SortIncludes: Never
+InsertBraces: true
+AlignConsecutiveMacros: AcrossComments
+AllowShortCaseLabelsOnASingleLine: true
+AlignEscapedNewlines: Left

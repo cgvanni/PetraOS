@@ -14,36 +14,40 @@
 #include <stdint.h>
 
 typedef enum TlsVerifyStatus {
-    TLS_VERIFIED = 0,         /* CA chain, hostname, dates, and handshake signature verified */
-    TLS_UNVERIFIED_NO_CA = 1, /* Handshake signature, hostname, and dates verified; no CA bundle loaded */
-    TLS_VERIFY_FAILED = 2     /* Hostname mismatch, expired cert, bad signature, or untrusted CA */
+    TLS_VERIFIED = 0, /* CA chain, hostname, dates, and handshake signature verified */
+    TLS_UNVERIFIED_NO_CA =
+        1, /* Handshake signature, hostname, and dates verified; no CA bundle loaded */
+    TLS_VERIFY_FAILED = 2 /* Hostname mismatch, expired cert, bad signature, or untrusted CA */
 } TlsVerifyStatus;
 
-#define TLS_OPT_INSECURE  0x01u /* Proceed even if CA/hostname/date verification fails */
-#define TLS_OPT_NO_TLS12  0x02u /* Require TLS 1.3 only (disable TLS 1.2 fallback) */
-#define TLS_OPT_NO_CA     0x04u /* Skip default C:\certs.pem / X:\certs.pem auto-load (still checks host/dates/chain) */
+#define TLS_OPT_INSECURE 0x01u /* Proceed even if CA/hostname/date verification fails */
+#define TLS_OPT_NO_TLS12 0x02u /* Require TLS 1.3 only (disable TLS 1.2 fallback) */
+#define TLS_OPT_NO_CA \
+    0x04u /* Skip default C:\certs.pem / X:\certs.pem auto-load (still checks host/dates/chain) */
 
-#define TLS_VER_1_2       0x0303
-#define TLS_VER_1_3       0x0304
+#define TLS_VER_1_2 0x0303
+#define TLS_VER_1_3 0x0304
 
 typedef struct TlsConfig {
-    unsigned    flags;
-    int         timeout_ms;              /* Per-operation socket timeout (0 => 15000 ms) */
-    const char *ca_path;                 /* Optional PEM CA bundle path; NULL tries C:\certs.pem then X:\certs.pem */
-    const char *alpn;                    /* Optional ALPN protocol (e.g. "http/1.1") */
-    int       (*is_canceled)(void *ctx); /* Optional cooperative cancellation callback (nonzero => cancel) */
-    void       *cancel_ctx;
+    unsigned flags;
+    int timeout_ms; /* Per-operation socket timeout (0 => 15000 ms) */
+    const char
+        *ca_path;     /* Optional PEM CA bundle path; NULL tries C:\certs.pem then X:\certs.pem */
+    const char *alpn; /* Optional ALPN protocol (e.g. "http/1.1") */
+    int (*is_canceled)(
+        void *ctx); /* Optional cooperative cancellation callback (nonzero => cancel) */
+    void *cancel_ctx;
 } TlsConfig;
 
 typedef struct TlsInfo {
-    uint16_t        version;             /* 0x0304 = TLS 1.3, 0x0303 = TLS 1.2 */
-    uint16_t        cipher_suite;        /* Negotiated cipher suite ID */
-    char            cipher_name[64];
-    char            cert_subject[128];
-    char            cert_issuer[128];
-    char            cert_san[256];
+    uint16_t version;      /* 0x0304 = TLS 1.3, 0x0303 = TLS 1.2 */
+    uint16_t cipher_suite; /* Negotiated cipher suite ID */
+    char cipher_name[64];
+    char cert_subject[128];
+    char cert_issuer[128];
+    char cert_san[256];
     TlsVerifyStatus verify_status;
-    char            verify_detail[160];
+    char verify_detail[160];
 } TlsInfo;
 
 typedef struct TlsConn TlsConn;
@@ -52,8 +56,8 @@ typedef struct TlsConn TlsConn;
  * Returns an allocated TlsConn on success, or NULL on failure with an
  * explanation written into err[err_cap]. Does not close sock on failure or in
  * tls_close(); the caller retains ownership of sock. */
-TlsConn *tls_connect(SOCKET sock, const char *host, const TlsConfig *cfg,
-                     TlsInfo *info_out, char *err, size_t err_cap);
+TlsConn *tls_connect(SOCKET sock, const char *host, const TlsConfig *cfg, TlsInfo *info_out,
+                     char *err, size_t err_cap);
 
 /* Read up to len decrypted bytes.
  * Returns >0 bytes read, 0 on clean EOF / close_notify, or -1 on error/cancel. */

@@ -3,15 +3,15 @@
 
 int _fltused = 1;
 
-#define W 72
-#define H 24
+#define W     72
+#define H     24
 #define MAXIT 200
 
 void entry(void)
 {
     /* escape-time buckets: it <= limit[k] -> shade[k]; never escaped -> '@' */
     static const char shade[] = " .:-=+*#%";
-    static const int limit[] = { 1, 2, 3, 5, 8, 12, 20, 40, MAXIT - 1 };
+    static const int limit[] = {1, 2, 3, 5, 8, 12, 20, 40, MAXIT - 1};
     char line[W + 2];
     DWORD total = 0;
     int row, col;
@@ -29,7 +29,9 @@ void entry(void)
                 it++;
             }
             total += (DWORD)it;
-            while (k < 8 && it > limit[k]) k++;
+            while (k < 8 && it > limit[k]) {
+                k++;
+            }
             line[col] = (it == MAXIT) ? '@' : shade[k];
         }
         line[W] = '\r';

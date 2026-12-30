@@ -1,4 +1,5 @@
-/* unimpl.c - imports kernel32!GetTapeStatus, which PetraOS does not implement: killed only when it is called. */
+/* unimpl.c - imports kernel32!GetTapeStatus, which PetraOS does not implement: killed only when it
+ * is called. */
 #include "mini.h"
 
 void entry(void)

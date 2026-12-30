@@ -10,7 +10,7 @@
 #pragma once
 #include "kernel.h"
 
-#define WOF_REPARSE_TAG  0x80000017u
+#define WOF_REPARSE_TAG   0x80000017u
 #define WOF_ALG_XPRESS4K  0u
 #define WOF_ALG_LZX       1u
 #define WOF_ALG_XPRESS8K  2u

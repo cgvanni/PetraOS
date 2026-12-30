@@ -8,14 +8,12 @@
 
 #include <stdint.h>
 
-#pragma warning(disable: 4100)
+#pragma warning(disable : 4100)
 
 /* Pure 32-bit unsigned 64/64 division and remainder (no 64-bit div/shift ops). */
-static void __cdecl udivmod64_parts(
-    uint32_t n_lo, uint32_t n_hi,
-    uint32_t d_lo, uint32_t d_hi,
-    uint32_t *q_lo_out, uint32_t *q_hi_out,
-    uint32_t *r_lo_out, uint32_t *r_hi_out)
+static void __cdecl udivmod64_parts(uint32_t n_lo, uint32_t n_hi, uint32_t d_lo, uint32_t d_hi,
+                                    uint32_t *q_lo_out, uint32_t *q_hi_out, uint32_t *r_lo_out,
+                                    uint32_t *r_hi_out)
 {
     if (d_hi == 0 && d_lo == 0) {
         /* Trigger hardware #DE just like native div by zero */
@@ -41,10 +39,12 @@ static void __cdecl udivmod64_parts(
             uint32_t borrow = (r_lo < d_lo) ? 1u : 0u;
             r_lo -= d_lo;
             r_hi -= d_hi + borrow;
-            if (i >= 32)
+
+            if (i >= 32) {
                 q_hi |= (1u << (i - 32));
-            else
+            } else {
                 q_lo |= (1u << i);
+            }
         }
     }
 
@@ -62,21 +62,30 @@ static void __cdecl neg64(uint32_t *lo, uint32_t *hi)
     *hi = h;
 }
 
-static void __cdecl sdivmod64_parts(
-    uint32_t n_lo, uint32_t n_hi,
-    uint32_t d_lo, uint32_t d_hi,
-    uint32_t *q_lo_out, uint32_t *q_hi_out,
-    uint32_t *r_lo_out, uint32_t *r_hi_out)
+static void __cdecl sdivmod64_parts(uint32_t n_lo, uint32_t n_hi, uint32_t d_lo, uint32_t d_hi,
+                                    uint32_t *q_lo_out, uint32_t *q_hi_out, uint32_t *r_lo_out,
+                                    uint32_t *r_hi_out)
 {
     int n_neg = (n_hi & 0x80000000u) != 0;
     int d_neg = (d_hi & 0x80000000u) != 0;
-    if (n_neg) neg64(&n_lo, &n_hi);
-    if (d_neg) neg64(&d_lo, &d_hi);
+
+    if (n_neg) {
+        neg64(&n_lo, &n_hi);
+    }
+
+    if (d_neg) {
+        neg64(&d_lo, &d_hi);
+    }
 
     udivmod64_parts(n_lo, n_hi, d_lo, d_hi, q_lo_out, q_hi_out, r_lo_out, r_hi_out);
 
-    if (n_neg ^ d_neg) neg64(q_lo_out, q_hi_out);
-    if (n_neg)         neg64(r_lo_out, r_hi_out);
+    if (n_neg ^ d_neg) {
+        neg64(q_lo_out, q_hi_out);
+    }
+
+    if (n_neg) {
+        neg64(r_lo_out, r_hi_out);
+    }
 }
 
 /* 64-bit multiply: callee pops 16 bytes (MSVC x86 _allmul ABI). */

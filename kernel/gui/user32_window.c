@@ -3,29 +3,29 @@
 #include "gui32_int.h"
 #include "gpudev.h"
 
-#define ERROR_CANNOT_FIND_WND_CLASS  1407
-#define ERROR_CLASS_ALREADY_EXISTS   1410
+#define ERROR_CANNOT_FIND_WND_CLASS 1407
+#define ERROR_CLASS_ALREADY_EXISTS  1410
 
-#define WM_CREATE      0x001
-#define WM_DESTROY     0x002
-#define WM_ACTIVATE    0x006
-#define WM_SETFOCUS    0x007
-#define WM_KILLFOCUS   0x008
-#define WM_NCDESTROY   0x082
-#define WM_MOUSEWHEEL    0x20A
-#define WM_MOUSELEAVE    0x2A3
-#define WS_THICKFRAME  0x00040000u
-#define CW_USEDEFAULT  ((i32)0x80000000)
-#define BUILTIN_PROC(k)   (BUILTIN_PROC_BASE + (u64)(k))
+#define WM_CREATE       0x001
+#define WM_DESTROY      0x002
+#define WM_ACTIVATE     0x006
+#define WM_SETFOCUS     0x007
+#define WM_KILLFOCUS    0x008
+#define WM_NCDESTROY    0x082
+#define WM_MOUSEWHEEL   0x20A
+#define WM_MOUSELEAVE   0x2A3
+#define WS_THICKFRAME   0x00040000u
+#define CW_USEDEFAULT   ((i32)0x80000000)
+#define BUILTIN_PROC(k) (BUILTIN_PROC_BASE + (u64)(k))
 
 #define EDIT_PAGES 4
 
 #define LIST_PAGES 4
-#define GP_PAGES ((sizeof(GuiProc) + PAGE_SIZE - 1) / PAGE_SIZE)
+#define GP_PAGES   ((sizeof(GuiProc) + PAGE_SIZE - 1) / PAGE_SIZE)
 
 Win g_wins[MAX_GUI_WIN];
 u32 g_serial;
-i32 s_xmap[MAX_BITMAP];              /* StretchBlt / dib_draw precomputed source X map */
+i32 s_xmap[MAX_BITMAP]; /* StretchBlt / dib_draw precomputed source X map */
 
 /* ------------------------------------------------------------ helpers */
 
@@ -33,13 +33,17 @@ GuiProc *gp_get(void)
 {
     if (!g_proc->gui_state) {
         GuiProc *gp = pages_alloc(GP_PAGES, 1);
-        if (gp) gp->owner = g_proc;
+        if (gp) {
+            gp->owner = g_proc;
+        }
+
         g_proc->gui_state = gp;
     }
+
     return g_proc->gui_state;
 }
 
-#define post(gp, hwnd, msg, wp, lp)             post_tid(gp, 0, hwnd, msg, wp, lp, 0, Q_BACK)
+#define post(gp, hwnd, msg, wp, lp) post_tid(gp, 0, hwnd, msg, wp, lp, 0, Q_BACK)
 
 /* ------------------------------------------------------------ windows */
 
@@ -48,7 +52,10 @@ Win *win_root(const Win *w)
 {
     const Win *cur = w;
     for (int depth = 0; cur && depth < 16; depth++) {
-        if (!cur->is_child) return (cur->used && cur->wm) ? (Win *)cur : NULL;
+        if (!cur->is_child) {
+            return (cur->used && cur->wm) ? (Win *)cur : NULL;
+        }
+
         cur = win_get(cur->parent);
     }
     return NULL;
@@ -56,12 +63,20 @@ Win *win_root(const Win *w)
 
 int win_is_descendant(const Win *child, const Win *anc)
 {
-    if (!child || !anc) return 0;
+    if (!child || !anc) {
+        return 0;
+    }
+
     const Win *cur = child;
     for (int depth = 0; cur && depth < 16; depth++) {
-        if (!cur->is_child) return 0;
+        if (!cur->is_child) {
+            return 0;
+        }
+
         cur = win_get(cur->parent);
-        if (cur == anc) return 1;
+        if (cur == anc) {
+            return 1;
+        }
     }
     return 0;
 }
@@ -70,8 +85,14 @@ int win_visible_tree(const Win *w)
 {
     const Win *cur = w;
     for (int depth = 0; cur && depth < 16; depth++) {
-        if (!cur->is_child) return cur->used && cur->wm && cur->wm->visible && !cur->wm->minimized;
-        if (!cur->visible) return 0;
+        if (!cur->is_child) {
+            return cur->used && cur->wm && cur->wm->visible && !cur->wm->minimized;
+        }
+
+        if (!cur->visible) {
+            return 0;
+        }
+
         cur = win_get(cur->parent);
     }
     return 0;
@@ -85,10 +106,18 @@ Win *win_in_root(const Win *w, i32 *ox_out, i32 *oy_out, Rect *clip_out)
     const Win *cur = w;
     while (cur && n < 16) {
         chain[n++] = cur;
-        if (!cur->is_child) break;
+
+        if (!cur->is_child) {
+            break;
+        }
+
         cur = win_get(cur->parent);
     }
-    if (!n || chain[n - 1]->is_child || !chain[n - 1]->used || !chain[n - 1]->wm) return NULL;
+
+    if (!n || chain[n - 1]->is_child || !chain[n - 1]->used || !chain[n - 1]->wm) {
+        return NULL;
+    }
+
     Win *root = (Win *)chain[n - 1];
     Rect r = win_client(root);
     i32 ox = 0, oy = 0;
@@ -96,12 +125,23 @@ Win *win_in_root(const Win *w, i32 *ox_out, i32 *oy_out, Rect *clip_out)
         const Win *c = chain[i];
         ox += c->child_rc.x0;
         oy += c->child_rc.y0;
-        Rect cr = rect(ox, oy, ox + (c->child_rc.x1 - c->child_rc.x0), oy + (c->child_rc.y1 - c->child_rc.y0));
+        Rect cr = rect(ox, oy, ox + (c->child_rc.x1 - c->child_rc.x0),
+                       oy + (c->child_rc.y1 - c->child_rc.y0));
         r = rect_and(r, cr);
     }
-    if (ox_out) *ox_out = ox;
-    if (oy_out) *oy_out = oy;
-    if (clip_out) *clip_out = r;
+
+    if (ox_out) {
+        *ox_out = ox;
+    }
+
+    if (oy_out) {
+        *oy_out = oy;
+    }
+
+    if (clip_out) {
+        *clip_out = r;
+    }
+
     return root;
 }
 
@@ -110,21 +150,39 @@ int gui32_proc_focused(void) { return g_proc && focus_hwnd(1) != 0; }
 int gui32_hwnd_target(u64 hwnd, Window **out_wm, i32 *out_ox, i32 *out_oy, Rect *out_clip)
 {
     Win *w = win_get(hwnd);
-    if (!w || !w->used || !win_same_family(g_proc, w->owner))
+    if (!w || !w->used || !win_same_family(g_proc, w->owner)) {
         return 0;
+    }
+
     Win *root = win_in_root(w, out_ox, out_oy, out_clip);
-    if (!root || !root->wm || !win_same_family(g_proc, root->owner))
+    if (!root || !root->wm || !win_same_family(g_proc, root->owner)) {
         return 0;
-    if (out_wm) *out_wm = root->wm;
+    }
+
+    if (out_wm) {
+        *out_wm = root->wm;
+    }
+
     return 1;
 }
 
 void win_screen_origin(const Win *w, i32 *ox_out, i32 *oy_out)
 {
-    if (!w) { *ox_out = 0; *oy_out = 0; return; }
+    if (!w) {
+        *ox_out = 0;
+        *oy_out = 0;
+        return;
+    }
+
     i32 ox = 0, oy = 0;
+
     Win *root = win_in_root(w, &ox, &oy, NULL);
-    if (!root || !root->wm) { *ox_out = 0; *oy_out = 0; return; }
+    if (!root || !root->wm) {
+        *ox_out = 0;
+        *oy_out = 0;
+        return;
+    }
+
     Rect c = wm_client_rect(root->wm);
     *ox_out = c.x0 + ox;
     *oy_out = c.y0 + oy;
@@ -135,51 +193,97 @@ Win *win_child_at(Win *parent, i32 x, i32 y, i32 *cx_out, i32 *cy_out)
 {
     Win *cur = parent;
     i32 cx = x, cy = y;
+
     GuiProc *gp = parent->owner ? parent->owner->gui_state : NULL;
     if (!gp || !gp->child_cnt) {
-        if (cx_out) *cx_out = cx;
-        if (cy_out) *cy_out = cy;
+        if (cx_out) {
+            *cx_out = cx;
+        }
+
+        if (cy_out) {
+            *cy_out = cy;
+        }
+
         return cur;
     }
+
     for (int depth = 0; depth < 16; depth++) {
         u64 ph = hwnd_of(cur);
         Win *hit = NULL;
         /* Search backwards so higher-z (later-created) children win on overlap. */
         for (int i = MAX_GUI_WIN - 1; i >= 0; i--) {
             Win *c = &g_wins[i];
-            if (!c->used || !c->is_child || c->owner != cur->owner || c->parent != ph || !c->visible) continue;
+            if (!c->used || !c->is_child || c->owner != cur->owner || c->parent != ph ||
+                !c->visible) {
+                continue;
+            }
+
             if (rect_has(c->child_rc, cx, cy)) {
                 /* Groupbox is transparent to clicks inside its interior. */
-                if (c->builtin_ctrl == CTRL_BUTTON && (c->style & 0xFu) == 7u) continue;
+                if (c->builtin_ctrl == CTRL_BUTTON && (c->style & 0xFu) == 7u) {
+                    continue;
+                }
+
                 hit = c;
                 break;
             }
         }
-        if (!hit) break;
-        if (hit->disabled) break;
+
+        if (!hit) {
+            break;
+        }
+
+        if (hit->disabled) {
+            break;
+        }
+
         cx -= hit->child_rc.x0;
         cy -= hit->child_rc.y0;
         cur = hit;
     }
-    if (cx_out) *cx_out = cx;
-    if (cy_out) *cy_out = cy;
+
+    if (cx_out) {
+        *cx_out = cx;
+    }
+
+    if (cy_out) {
+        *cy_out = cy;
+    }
+
     return cur;
 }
 
 static void invalidate_children(Win *parent, Rect pr, int erase, int depth)
 {
-    if (depth >= 16) return;
+    if (depth >= 16) {
+        return;
+    }
+
     GuiProc *gp = parent->owner ? parent->owner->gui_state : NULL;
-    if (!gp || !gp->child_cnt) return;
+    if (!gp || !gp->child_cnt) {
+        return;
+    }
+
     u64 ph = hwnd_of(parent);
     for (int i = 0; i < MAX_GUI_WIN; i++) {
         Win *c = &g_wins[i];
-        if (!c->used || !c->is_child || c->owner != parent->owner || c->parent != ph || !c->visible) continue;
+        if (!c->used || !c->is_child || c->owner != parent->owner || c->parent != ph ||
+            !c->visible) {
+            continue;
+        }
+
         Rect ov = rect_and(pr, c->child_rc);
-        if (rect_empty(ov)) continue;
+        if (rect_empty(ov)) {
+            continue;
+        }
+
         Rect lr = rect_move(ov, -c->child_rc.x0, -c->child_rc.y0);
         c->invalid = rect_or(c->invalid, rect_and(lr, win_client(c)));
-        if (erase) c->erase = 1;
+
+        if (erase) {
+            c->erase = 1;
+        }
+
         invalidate_children(c, lr, erase, depth + 1);
     }
 }
@@ -188,10 +292,20 @@ void invalidate(Win *w, Rect r, int erase)
 {
     Rect cr = rect_and(r, win_client(w));
     w->invalid = rect_or(w->invalid, cr);
-    if (erase) w->erase = 1;
-    if (!rect_empty(cr)) invalidate_children(w, cr, erase, 0);
+
+    if (erase) {
+        w->erase = 1;
+    }
+
+    if (!rect_empty(cr)) {
+        invalidate_children(w, cr, erase, 0);
+    }
+
     if (w->owner && w->owner->gui_state) {
-        if (!rect_empty(w->invalid)) ((GuiProc *)w->owner->gui_state)->any_dirty = 1;
+        if (!rect_empty(w->invalid)) {
+            ((GuiProc *)w->owner->gui_state)->any_dirty = 1;
+        }
+
         gp_wake(w->owner->gui_state);
     }
 }
@@ -201,7 +315,10 @@ void invalidate(Win *w, Rect r, int erase)
 void win_event(Window *wm, const WmEvent *e)
 {
     Win *w = wm->user;
-    if (!w || !w->used || w->wm != wm) return;
+    if (!w || !w->used || w->wm != wm) {
+        return;
+    }
+
     GuiProc *gp = w->owner->gui_state;
     u64 h = hwnd_of(w);
     u64 mk = (e->buttons & (MK_LBUTTON | MK_RBUTTON)) | (e->buttons & 4) << 2 |
@@ -212,6 +329,7 @@ void win_event(Window *wm, const WmEvent *e)
     case WE_MOUSE_UP: {
         Win *tgt = w;
         i32 tx = e->x, ty = e->y;
+
         Win *cap = (gp && gp->capture_hwnd) ? win_get(gp->capture_hwnd) : NULL;
         if (cap && cap->used && cap->owner == w->owner) {
             i32 wx = 0, wy = 0, cx = 0, cy = 0;
@@ -223,14 +341,16 @@ void win_event(Window *wm, const WmEvent *e)
         } else {
             tgt = win_child_at(w, e->x, e->y, &tx, &ty);
         }
+
         u64 th = hwnd_of(tgt), tpos = make_lp(tx, ty);
         int hw_fl = Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL);
+
         if (e->type == WE_MOUSE_MOVE) {
             post_ex(gp, th, WM_MOUSEMOVE, mk, tpos, 0, Q_MERGE);
         } else if (e->type == WE_MOUSE_DOWN) {
             int want_dbl = (tgt->cls_style & CS_DBLCLKS) ||
-                           (!tgt->is_child && tgt == w && (!gp || !gp->capture_hwnd) &&
-                            tgt->wm && (tgt->wm->flags & WF_CUSTOM_FRAME));
+                           (!tgt->is_child && tgt == w && (!gp || !gp->capture_hwnd) && tgt->wm &&
+                            (tgt->wm->flags & WF_CUSTOM_FRAME));
             if (e->button == 0 && want_dbl && tgt->last_lclick_tick &&
                 (g_ticks - tgt->last_lclick_tick) * 1000 / HZ <= 500 &&
                 (tx - tgt->last_lclick_x) >= -4 && (tx - tgt->last_lclick_x) <= 4 &&
@@ -243,88 +363,120 @@ void win_event(Window *wm, const WmEvent *e)
                     tgt->last_lclick_x = tx;
                     tgt->last_lclick_y = ty;
                 }
-                post_ex(gp, th, e->button == 1 ? WM_RBUTTONDOWN : e->button == 2 ? WM_MBUTTONDOWN : WM_LBUTTONDOWN, mk, tpos,
-                        0, hw_fl);
+
+                post_ex(gp, th,
+                        e->button == 1   ? WM_RBUTTONDOWN
+                        : e->button == 2 ? WM_MBUTTONDOWN
+                                         : WM_LBUTTONDOWN,
+                        mk, tpos, 0, hw_fl);
             }
         } else {
-            post_ex(gp, th, (e->button == 1 ? WM_RBUTTONDOWN : e->button == 2 ? WM_MBUTTONDOWN : WM_LBUTTONDOWN) + 1, mk,
-                    tpos, 0, hw_fl);
+            post_ex(gp, th,
+                    (e->button == 1   ? WM_RBUTTONDOWN
+                     : e->button == 2 ? WM_MBUTTONDOWN
+                                      : WM_LBUTTONDOWN) +
+                        1,
+                    mk, tpos, 0, hw_fl);
         }
+
         break;
     }
-    case WE_MOUSE_LEAVE:
-        post(gp, h, WM_MOUSELEAVE, 0, 0);
-        break;
-    case WE_MOUSE_WHEEL: {                  /* the one mouse message with screen coordinates */
+    case WE_MOUSE_LEAVE: post(gp, h, WM_MOUSELEAVE, 0, 0); break;
+    case WE_MOUSE_WHEEL: { /* the one mouse message with screen coordinates */
         Rect c = wm_client_rect(wm);
         i32 tx = 0, ty = 0;
         Win *tgt = win_child_at(w, e->x, e->y, &tx, &ty);
-        post(gp, hwnd_of(tgt), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * WHEEL_DELTA) << 16, make_lp(c.x0 + e->x, c.y0 + e->y));
+        post(gp, hwnd_of(tgt), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * WHEEL_DELTA) << 16,
+             make_lp(c.x0 + e->x, c.y0 + e->y));
         break;
     }
     case WE_KEY: {
-        u32 sys = (e->mods & (MOD_ALT | MOD_CTRL)) == MOD_ALT ? 4 : 0;     /* WM_SYSKEYDOWN/UP */
+        u32 sys = (e->mods & (MOD_ALT | MOD_CTRL)) == MOD_ALT ? 4 : 0; /* WM_SYSKEYDOWN/UP */
         u64 kh = h;
+
         if (gp && gp->focus_hwnd) {
             Win *fw = win_get(gp->focus_hwnd);
-            if (fw && fw->used && !fw->disabled && fw->owner == w->owner && win_is_descendant(fw, w))
+            if (fw && fw->used && !fw->disabled && fw->owner == w->owner &&
+                win_is_descendant(fw, w)) {
                 kh = gp->focus_hwnd;
+            }
         }
+
         u32 sc = win_vk_to_scancode(e->vk);
-        u64 klp = 1ull | ((u64)(sc & 0xFFu) << 16)
-                | (((sc & 0xFF00u) == 0xE000u) ? ((u64)KF_EXTENDED << 16) : 0ull)
-                | (sys ? ((u64)KF_ALTDOWN << 16) : 0ull)
-                | (e->down ? 0ull : ((u64)(KF_UP | KF_REPEAT) << 16));
+        u64 klp = 1ull | ((u64)(sc & 0xFFu) << 16) |
+                  (((sc & 0xFF00u) == 0xE000u) ? ((u64)KF_EXTENDED << 16) : 0ull) |
+                  (sys ? ((u64)KF_ALTDOWN << 16) : 0ull) |
+                  (e->down ? 0ull : ((u64)(KF_UP | KF_REPEAT) << 16));
         u8 ch = e->down ? e->ch : 0;
-        if (e->down && e->vk == 0x0D && !(e->mods & (MOD_ALT | MOD_WIN)))
+
+        if (e->down && e->vk == 0x0D && !(e->mods & (MOD_ALT | MOD_WIN))) {
             ch = (e->mods & MOD_CTRL) ? '\n' : '\r';
-        post_ex(gp, kh, (e->down ? WM_KEYDOWN : WM_KEYUP) + sys, e->vk,
-                klp, ch, Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL));
+        }
+
+        post_ex(gp, kh, (e->down ? WM_KEYDOWN : WM_KEYUP) + sys, e->vk, klp, ch,
+                Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL));
         break;
     }
     case WE_FOCUS:
         post(gp, h, WM_ACTIVATE, e->down, 0);
+
         if (gp && e->down) {
-            gp->any_dirty = 1;              /* restoring a minimized window may expose pending invalidation */
+            gp->any_dirty = 1; /* restoring a minimized window may expose pending invalidation */
             ks_activate(gp, w->tid);
+
             Win *fw = gp->focus_hwnd ? win_get(gp->focus_hwnd) : NULL;
-            if (!fw || !fw->used || (fw != w && !win_is_descendant(fw, w)))
+            if (!fw || !fw->used || (fw != w && !win_is_descendant(fw, w))) {
                 gp->focus_hwnd = h;
+            }
+
             post(gp, gp->focus_hwnd, WM_SETFOCUS, 0, 0);
         } else {
             u64 kf = (gp && gp->focus_hwnd) ? gp->focus_hwnd : h;
             post(gp, kf, WM_KILLFOCUS, 0, 0);
         }
+
         break;
     case WE_MOVE:
         w->pos_dirty |= 1u;
+
         if (gp) {
             gp->any_pos_dirty = 1;
             gp_wake(gp);
         }
+
         break;
-    case WE_RESIZE:                         /* the surface is new: everything must be painted again */
+    case WE_RESIZE: /* the surface is new: everything must be painted again */
         w->invalid = rect(0, 0, e->x, e->y);
         w->erase = 1;
         invalidate_children(w, w->invalid, 1, 0);
         w->pos_dirty |= (u8)(2u | (e->buttons ? 1u : 0u));
+
         if (gp) {
             gp->any_dirty = 1;
             gp->any_pos_dirty = 1;
             gp_wake(gp);
         }
+
         break;
-    case WE_CLOSE: {                        /* asked again before it answered, or not listening */
-        int hung = 0;                       /* at all: it hangs, and the user wants it gone */
-        for (u32 i = 0; gp && i < gp->qn; i++)
-            if (q_at(gp, i)->hwnd == h && q_at(gp, i)->msg == WM_CLOSE) hung = 1;
-        if (hung || !post(gp, h, WM_CLOSE, 0, 0)) proc_kill(w->owner, 1);
+    case WE_CLOSE: {  /* asked again before it answered, or not listening */
+        int hung = 0; /* at all: it hangs, and the user wants it gone */
+        for (u32 i = 0; gp && i < gp->qn; i++) {
+            if (q_at(gp, i)->hwnd == h && q_at(gp, i)->msg == WM_CLOSE) {
+                hung = 1;
+            }
+        }
+
+        if (hung || !post(gp, h, WM_CLOSE, 0, 0)) {
+            proc_kill(w->owner, 1);
+        }
+
         break;
     }
     case WE_RAW_MOUSE:
         if (gp && gp->raw_mouse_en && (e->x || e->y || e->buttons)) {
             u64 target = h;
             u32 tid = w->tid;
+
             if (gp->raw_mouse_hwnd) {
                 Win *rw = win_get(gp->raw_mouse_hwnd);
                 if (rw && rw->used && rw->owner == w->owner) {
@@ -332,6 +484,7 @@ void win_event(Window *wm, const WmEvent *e)
                     tid = rw->tid;
                 }
             }
+
             if (!e->buttons && gp->raw_unread_seq) {
                 RawEv *re = &gp->raw[gp->raw_unread_seq % MAX_RAW];
                 if (re->seq == gp->raw_unread_seq && !re->btn_flags) {
@@ -340,6 +493,7 @@ void win_event(Window *wm, const WmEvent *e)
                     break;
                 }
             }
+
             u32 seq = ++gp->raw_seq;
             RawEv *re = &gp->raw[seq % MAX_RAW];
             re->seq = seq;
@@ -350,20 +504,18 @@ void win_event(Window *wm, const WmEvent *e)
             gp->raw_unread_seq = e->buttons ? 0 : seq;
             post_tid(gp, tid, target, WM_INPUT, RIM_INPUT, 0x70000ull + (u64)seq, 0, Q_BACK);
         }
+
         break;
-    case WE_DESTROY:
-        w->wm = NULL;
-        break;
+    case WE_DESTROY: w->wm = NULL; break;
     case WE_CAPTURE_LOST:
         if (gp && gp->capture_hwnd) {
             u64 old = gp->capture_hwnd;
             gp->capture_hwnd = 0;
             post(gp, old, WM_CAPTURECHANGED, 0, 0);
         }
+
         break;
-    case WE_CANCEL_MODE:
-        post(gp, h, WM_CANCELMODE, 0, 0);
-        break;
+    case WE_CANCEL_MODE: post(gp, h, WM_CANCELMODE, 0, 0); break;
     }
 }
 
@@ -373,80 +525,156 @@ static void win_free(Win *w)
 {
     GuiProc *gp = w->owner ? w->owner->gui_state : NULL;
     u64 h = hwnd_of(w);
+
     if (w->ctrl_pages) {
         pages_free(w->ctrl_pages, w->ctrl_npages);
         w->ctrl_pages = NULL;
         w->ctrl_npages = 0;
     }
+
     text_log_free(&w->text_log);
-    if (w->wm) wm_destroy(w->wm);           /* win_event(WE_DESTROY) clears w->wm */
+
+    if (w->wm) {
+        wm_destroy(w->wm); /* win_event(WE_DESTROY) clears w->wm */
+    }
+
     w->wm = NULL;
-    if (w->is_child && gp && gp->child_cnt) gp->child_cnt--;
+
+    if (w->is_child && gp && gp->child_cnt) {
+        gp->child_cnt--;
+    }
+
     w->used = 0;
-    if (s_clip_owner_hwnd == h) s_clip_owner_hwnd = 0;
-    if (!gp) return;
-    if (gp->focus_hwnd == h) gp->focus_hwnd = 0;
-    if (gp->raw_mouse_hwnd == h) gp->raw_mouse_hwnd = 0;
+
+    if (s_clip_owner_hwnd == h) {
+        s_clip_owner_hwnd = 0;
+    }
+
+    if (!gp) {
+        return;
+    }
+
+    if (gp->focus_hwnd == h) {
+        gp->focus_hwnd = 0;
+    }
+
+    if (gp->raw_mouse_hwnd == h) {
+        gp->raw_mouse_hwnd = 0;
+    }
+
     if (gp->capture_hwnd == h) {
         gp->capture_hwnd = 0;
         wm_clear_app_capture(w->owner);
     }
+
     q_drop(gp, h);
-    for (int i = 0; i < MAX_TIMER; i++)
+    for (int i = 0; i < MAX_TIMER; i++) {
         if (gp->timers[i].used && gp->timers[i].hwnd == h) {
             gp->timers[i].used = 0;
-            if (gp->timer_cnt) gp->timer_cnt--;
+
+            if (gp->timer_cnt) {
+                gp->timer_cnt--;
+            }
         }
-    for (int i = 0; i < MAX_DC; i++)
-        if (gp->dcs[i].kind == DC_WINDOW && gp->dcs[i].win == w) gp->dcs[i].kind = DC_FREE;
+    }
+    for (int i = 0; i < MAX_DC; i++) {
+        if (gp->dcs[i].kind == DC_WINDOW && gp->dcs[i].win == w) {
+            gp->dcs[i].kind = DC_FREE;
+        }
+    }
 }
 
 void win_destroy(Win *w)
 {
     u64 h = hwnd_of(w);
     u32 serial = w->serial;
-    if (w->destroying) return;              /* DestroyWindow from inside WM_DESTROY */
+
+    if (w->destroying) {
+        return; /* DestroyWindow from inside WM_DESTROY */
+    }
+
     w->destroying = 1;
-    if (w->wm) wm_show(w->wm, 0);
+
+    if (w->wm) {
+        wm_show(w->wm, 0);
+    }
+
     if (w->is_child && w->visible) {
         Win *par = win_get(w->parent);
         w->visible = 0;
-        if (par && par->used) invalidate(par, w->child_rc, 1);
+
+        if (par && par->used) {
+            invalidate(par, w->child_rc, 1);
+        }
     }
+
     /* Destroy children first. */
     for (int i = 0; i < MAX_GUI_WIN; i++) {
-        if (g_wins[i].used && g_wins[i].is_child && g_wins[i].owner == w->owner && g_wins[i].parent == h)
+        if (g_wins[i].used && g_wins[i].is_child && g_wins[i].owner == w->owner &&
+            g_wins[i].parent == h) {
             win_destroy(&g_wins[i]);
+        }
     }
-    if (w->used && w->serial == serial) win_call_proc(w, WM_DESTROY, 0, 0, 1);
-    if (w->used && w->serial == serial) win_call_proc(w, WM_NCDESTROY, 0, 0, 1);
-    if (w->used && w->serial == serial) win_free(w);
+
+    if (w->used && w->serial == serial) {
+        win_call_proc(w, WM_DESTROY, 0, 0, 1);
+    }
+
+    if (w->used && w->serial == serial) {
+        win_call_proc(w, WM_NCDESTROY, 0, 0, 1);
+    }
+
+    if (w->used && w->serial == serial) {
+        win_free(w);
+    }
 }
 
 void gui_proc_exit(struct Process *p)
 {
     GuiProc *gp = p->gui_state;
-    if (s_clip_open_pid == p->pid) s_clip_open_pid = 0;
-    for (int i = 0; i < MAX_GUI_WIN; i++)
-        if (g_wins[i].used && g_wins[i].owner == p) win_free(&g_wins[i]);
+
+    if (s_clip_open_pid == p->pid) {
+        s_clip_open_pid = 0;
+    }
+
+    for (int i = 0; i < MAX_GUI_WIN; i++) {
+        if (g_wins[i].used && g_wins[i].owner == p) {
+            win_free(&g_wins[i]);
+        }
+    }
     wm_clear_app_capture(p);
-    desktop_proc_exit(p);                   /* clean up any modal dialog slots owned by p */
-    wm_destroy_owned(p);                    /* remaining windows owned by p */
-    if (!gp) return;
-    if (gp->cur_cnt < 0) wm_set_cursor_visible(1);
-    if (gp->has_clip) wm_set_clip(NULL);
+    desktop_proc_exit(p); /* clean up any modal dialog slots owned by p */
+    wm_destroy_owned(p);  /* remaining windows owned by p */
+
+    if (!gp) {
+        return;
+    }
+
+    if (gp->cur_cnt < 0) {
+        wm_set_cursor_visible(1);
+    }
+
+    if (gp->has_clip) {
+        wm_set_clip(NULL);
+    }
+
     for (int i = 0; i < MAX_OBJ; i++) {
         if (gp->objs[i].type == GOBJ_BITMAP) {
             if (gp->objs[i].dib_pin > 0) {
                 vm_unpin(gp->objs[i].dib_pin);
                 gp->objs[i].dib_pin = 0;
             }
-            if (!gp->objs[i].dib_uva) gfx_free(&gp->objs[i].surf);
+
+            if (!gp->objs[i].dib_uva) {
+                gfx_free(&gp->objs[i].surf);
+            }
         } else if (gp->objs[i].type == GOBJ_RGN) {
             rgn_free_buf(&gp->objs[i]);
         }
     }
-    for (int i = 0; i < MAX_BMP_LOG; i++) text_log_free(&gp->bmp_log[i].log);
+    for (int i = 0; i < MAX_BMP_LOG; i++) {
+        text_log_free(&gp->bmp_log[i].log);
+    }
     p->gui_state = NULL;
     pages_free(gp, GP_PAGES);
 }
@@ -457,10 +685,10 @@ static Class s_builtin_cls[CTRL_DIALOG];
 Class *builtin_class_find(const char *name, u64 atom)
 {
     static int init;
+
     if (!init) {
-        static const char *const names[CTRL_DIALOG] = {
-            "STATIC", "BUTTON", "EDIT", "LISTBOX", "SCROLLBAR", "#32770"
-        };
+        static const char *const names[CTRL_DIALOG] = {"STATIC",  "BUTTON",    "EDIT",
+                                                       "LISTBOX", "SCROLLBAR", "#32770"};
         for (int i = 0; i < CTRL_DIALOG; i++) {
             Class *c = &s_builtin_cls[i];
             c->used = 1;
@@ -468,30 +696,52 @@ Class *builtin_class_find(const char *name, u64 atom)
             c->style = (i + 1 == CTRL_LISTBOX) ? CS_DBLCLKS : 0;
             c->wndproc = BUILTIN_PROC(i + 1);
             c->has_bg = 1;
-            c->bg = (i + 1 == CTRL_EDIT || i + 1 == CTRL_LISTBOX) ? 0xFFFFFF : g_syscolor[COLOR_BTNFACE];
+            c->bg = (i + 1 == CTRL_EDIT || i + 1 == CTRL_LISTBOX) ? 0xFFFFFF
+                                                                  : g_syscolor[COLOR_BTNFACE];
             c->hcursor = H_CURSOR;
             kstrlcpy(c->name, names[i], sizeof c->name);
         }
         init = 1;
     }
-    if (atom == WC_DIALOG) return &s_builtin_cls[CTRL_DIALOG - 1];
-    if (!name) return NULL;
-    for (int i = 0; i < CTRL_DIALOG; i++)
-        if (!kstricmp(s_builtin_cls[i].name, name)) return &s_builtin_cls[i];
+
+    if (atom == WC_DIALOG) {
+        return &s_builtin_cls[CTRL_DIALOG - 1];
+    }
+
+    if (!name) {
+        return NULL;
+    }
+
+    for (int i = 0; i < CTRL_DIALOG; i++) {
+        if (!kstricmp(s_builtin_cls[i].name, name)) {
+            return &s_builtin_cls[i];
+        }
+    }
     return NULL;
 }
 
-Class *class_find(GuiProc *gp, u64 p, int wide)      /* p: name or atom */
+Class *class_find(GuiProc *gp, u64 p, int wide) /* p: name or atom */
 {
     char name[256];
+
     if (p < 0x10000) {
         u64 i = p - ATOM_BASE;
-        if (gp && p >= ATOM_BASE && i < MAX_CLASS && gp->classes[i].used) return &gp->classes[i];
+        if (gp && p >= ATOM_BASE && i < MAX_CLASS && gp->classes[i].used) {
+            return &gp->classes[i];
+        }
+
         return builtin_class_find(NULL, p);
     }
-    if (w32_ucopy(p, wide, name, sizeof name) < 0) return NULL;
-    for (int i = 0; gp && i < MAX_CLASS; i++)
-        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) return &gp->classes[i];
+
+    if (w32_ucopy(p, wide, name, sizeof name) < 0) {
+        return NULL;
+    }
+
+    for (int i = 0; gp && i < MAX_CLASS; i++) {
+        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) {
+            return &gp->classes[i];
+        }
+    }
     return builtin_class_find(name, 0);
 }
 
@@ -503,16 +753,33 @@ static u64 register_class(u64 p, u64 size, int wide)
     GuiProc *gp = gp_get();
     u64 f[10];
     char name[256];
-    if (!gp) return fail(ERROR_NOT_ENOUGH_MEMORY);
-    if (!uok(p, size, 0)) return fail(ERROR_NOACCESS);
+
+    if (!gp) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    if (!uok(p, size, 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     memset(f, 0, sizeof f);
     memcpy(f, (const void *)p, size > sizeof f ? sizeof f : size);
-    if (f[8] < 0x10000 || w32_ucopy(f[8], wide, name, sizeof name) < 0) return fail(ERROR_INVALID_PARAMETER);
-    for (int i = 0; i < MAX_CLASS; i++)
-        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) return fail(ERROR_CLASS_ALREADY_EXISTS);
+
+    if (f[8] < 0x10000 || w32_ucopy(f[8], wide, name, sizeof name) < 0) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    for (int i = 0; i < MAX_CLASS; i++) {
+        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) {
+            return fail(ERROR_CLASS_ALREADY_EXISTS);
+        }
+    }
     for (int i = 0; i < MAX_CLASS; i++) {
         Class *c = &gp->classes[i];
-        if (c->used) continue;
+        if (c->used) {
+            continue;
+        }
+
         memset(c, 0, sizeof *c);
         c->used = 1;
         limit_used(g_proc, LIM_CLASSES, (u32)i + 1, MAX_CLASS);
@@ -549,7 +816,8 @@ void ctrl_init_state(Win *w, const char *init_text)
             w->ctrl_npages = EDIT_PAGES;
             EditState *es = (EditState *)w->ctrl_pages;
             es->multiline = (w->style & ES_MULTILINE) != 0;
-            es->readonly  = (w->style & ES_READONLY) != 0;
+            es->readonly = (w->style & ES_READONLY) != 0;
+
             if (init_text && init_text[0]) {
                 es->len = (u32)kstrlcpy(es->buf, init_text, EDIT_CAP + 1);
                 es->caret = es->sel_start = es->sel_end = es->len;
@@ -567,23 +835,45 @@ void ctrl_init_state(Win *w, const char *init_text)
 
 static u32 win_wm_flags(const Win *w)
 {
-    if (w->msg_only) return WF_NOFOCUS | WF_NOLIST;
+    if (w->msg_only) {
+        return WF_NOFOCUS | WF_NOLIST;
+    }
+
     int decor = decorated(w->style);
     u32 f = 0;
-    if (decor) f |= WF_DECOR | ((w->style & WS_THICKFRAME) ? WF_RESIZE : 0);
-    if ((w->exstyle & WS_EX_TOPMOST) || (!decor && (w->exstyle & WS_EX_TOOLWINDOW))) f |= WF_TOPMOST;
-    if (w->exstyle & WS_EX_NOACTIVATE) f |= WF_NOFOCUS;
-    if (!(w->exstyle & WS_EX_APPWINDOW) && ((w->exstyle & WS_EX_TOOLWINDOW) || w->parent != 0))
+
+    if (decor) {
+        f |= WF_DECOR | ((w->style & WS_THICKFRAME) ? WF_RESIZE : 0);
+    }
+
+    if ((w->exstyle & WS_EX_TOPMOST) || (!decor && (w->exstyle & WS_EX_TOOLWINDOW))) {
+        f |= WF_TOPMOST;
+    }
+
+    if (w->exstyle & WS_EX_NOACTIVATE) {
+        f |= WF_NOFOCUS;
+    }
+
+    if (!(w->exstyle & WS_EX_APPWINDOW) && ((w->exstyle & WS_EX_TOOLWINDOW) || w->parent != 0)) {
         f |= WF_NOLIST;
+    }
+
     return f;
 }
 
 static void win_send_pos_changed(Win *w, int move, int size)
 {
-    if (!w || !w->used || w->is_child || !w->wm || (!move && !size)) return;
-    if (w->owner != g_proc || IS_BUILTIN_PROC(w->wndproc)) return;
+    if (!w || !w->used || w->is_child || !w->wm || (!move && !size)) {
+        return;
+    }
+
+    if (w->owner != g_proc || IS_BUILTIN_PROC(w->wndproc)) {
+        return;
+    }
+
     Window *m = w->wm;
     u64 old_rsp = g_thread->user_rsp, wp = (old_rsp - 128 - 48) & ~15ull;
+
     if (IS_WOW64) {
         if (uok(wp, sizeof(WinWindowPos32), 1)) {
             WinWindowPos32 *d = (WinWindowPos32 *)wp;
@@ -615,44 +905,68 @@ static void win_send_pos_changed(Win *w, int move, int size)
 
 int gp_has_pos_dirty(GuiProc *gp, u32 tid)
 {
-    if (!gp || !gp->any_pos_dirty) return 0;
+    if (!gp || !gp->any_pos_dirty) {
+        return 0;
+    }
+
     for (int i = 0; i < MAX_GUI_WIN; i++) {
         const Win *w = &g_wins[i];
-        if (w->used && !w->is_child && w->wm && w->owner == g_proc && w->tid == tid && w->pos_dirty)
+        if (w->used && !w->is_child && w->wm && w->owner == g_proc && w->tid == tid &&
+            w->pos_dirty) {
             return 1;
+        }
     }
     return 0;
 }
 
 int gp_flush_pos(GuiProc *gp)
 {
-    if (!gp || !gp->any_pos_dirty) return 0;
+    if (!gp || !gp->any_pos_dirty) {
+        return 0;
+    }
+
     u32 tid = g_thread->tid;
     int dispatched = 0, any_other = 0;
     for (int i = 0; i < MAX_GUI_WIN; i++) {
         Win *w = &g_wins[i];
-        if (!w->used || w->is_child || !w->wm || w->owner != g_proc || !w->pos_dirty) continue;
+        if (!w->used || w->is_child || !w->wm || w->owner != g_proc || !w->pos_dirty) {
+            continue;
+        }
+
         if (w->tid != tid) {
             any_other = 1;
             continue;
         }
+
         u8 d = w->pos_dirty;
         w->pos_dirty = 0;
         win_send_pos_changed(w, (d & 1u) != 0, (d & 2u) != 0);
         dispatched = 1;
     }
+
     if (!any_other) {
         int left = 0;
-        for (int i = 0; i < MAX_GUI_WIN; i++)
-            if (g_wins[i].used && g_wins[i].owner == g_proc && g_wins[i].pos_dirty) { left = 1; break; }
-        if (!left) gp->any_pos_dirty = 0;
+        for (int i = 0; i < MAX_GUI_WIN; i++) {
+            if (g_wins[i].used && g_wins[i].owner == g_proc && g_wins[i].pos_dirty) {
+                left = 1;
+                break;
+            }
+        }
+
+        if (!left) {
+            gp->any_pos_dirty = 0;
+        }
     }
+
     return dispatched;
 }
 
 void win_flush_pos_now(Win *w)
 {
-    if (!w || !w->used || !w->pos_dirty || w->owner != g_proc || w->tid != g_thread->tid) return;
+    if (!w || !w->used || !w->pos_dirty || w->owner != g_proc || w->tid != g_thread->tid) {
+        return;
+    }
+
     u8 d = w->pos_dirty;
     w->pos_dirty = 0;
     win_send_pos_changed(w, (d & 1u) != 0, (d & 2u) != 0);
@@ -663,23 +977,36 @@ void win_flush_pos_now(Win *w)
    WF_CUSTOM_FRAME. Returns 1 if the frame mode (and thus client rect) changed. */
 int win_probe_nccalcsize(Win *w)
 {
-    if (!w || !w->used || w->is_child || w->msg_only || !w->wm || IS_BUILTIN_PROC(w->wndproc))
+    if (!w || !w->used || w->is_child || w->msg_only || !w->wm || IS_BUILTIN_PROC(w->wndproc)) {
         return 0;
-    if (!decorated(w->style)) return 0;
-    if (w->owner != g_proc || w->tid != g_thread->tid) return 0;
+    }
+
+    if (!decorated(w->style)) {
+        return 0;
+    }
+
+    if (w->owner != g_proc || w->tid != g_thread->tid) {
+        return 0;
+    }
+
     u32 serial = w->serial;
     Rect orig = w->wm->r;
     u64 old_rsp = g_thread->user_rsp, sp = (old_rsp - 128 - 96) & ~15ull;
-    if (!uok(sp, 96, 1)) return 0;
+
+    if (!uok(sp, 96, 1)) {
+        return 0;
+    }
+
     u64 wp = sp + sizeof(WinNcCalcSizeParams);
-    memcpy((void *)(sp + 0),  &orig, 16);
+    memcpy((void *)(sp + 0), &orig, 16);
     memcpy((void *)(sp + 16), &orig, 16);
     memcpy((void *)(sp + 32), &orig, 16);
+
     if (IS_WOW64) {
         *(u32 *)(sp + 48) = (u32)wp;
-        *(u32 *)(wp + 0)  = (u32)hwnd_of(w);
-        *(u32 *)(wp + 4)  = 0;
-        *(i32 *)(wp + 8)  = orig.x0;
+        *(u32 *)(wp + 0) = (u32)hwnd_of(w);
+        *(u32 *)(wp + 4) = 0;
+        *(i32 *)(wp + 8) = orig.x0;
         *(i32 *)(wp + 12) = orig.y0;
         *(i32 *)(wp + 16) = orig.x1 - orig.x0;
         *(i32 *)(wp + 20) = orig.y1 - orig.y0;
@@ -688,8 +1015,8 @@ int win_probe_nccalcsize(Win *w)
         win_call_proc(w, WM_NCCALCSIZE, 1, (u32)sp, 1);
     } else {
         *(u64 *)(sp + 48) = wp;
-        *(u64 *)(wp + 0)  = hwnd_of(w);
-        *(u64 *)(wp + 8)  = 0;
+        *(u64 *)(wp + 0) = hwnd_of(w);
+        *(u64 *)(wp + 8) = 0;
         *(i32 *)(wp + 16) = orig.x0;
         *(i32 *)(wp + 20) = orig.y0;
         *(i32 *)(wp + 24) = orig.x1 - orig.x0;
@@ -698,14 +1025,24 @@ int win_probe_nccalcsize(Win *w)
         g_thread->user_rsp = sp;
         win_call_proc(w, WM_NCCALCSIZE, 1, sp, 1);
     }
+
     g_thread->user_rsp = old_rsp;
-    if (!w->used || w->serial != serial || !w->wm) return 0;
+
+    if (!w->used || w->serial != serial || !w->wm) {
+        return 0;
+    }
+
     Rect calc = orig;
-    if (uok(sp, 16, 0)) memcpy(&calc, (const void *)sp, 16);
+
+    if (uok(sp, 16, 0)) {
+        memcpy(&calc, (const void *)sp, 16);
+    }
+
     i32 top_inset = calc.y0 - orig.y0;
     int custom = (top_inset < NC_TOP / 2);
     u32 before = w->wm->flags;
     wm_set_custom_frame(w->wm, custom);
+
     if (w->wm->flags != before) {
         Rect cr = win_client(w);
         w->invalid = cr;
@@ -713,6 +1050,7 @@ int win_probe_nccalcsize(Win *w)
         invalidate_children(w, cr, 1, 0);
         return 1;
     }
+
     return 0;
 }
 
@@ -727,42 +1065,76 @@ u64 create_window(u64 *a, int wide)
     char title[128] = "";
     Class *c;
     Win *w = NULL, *par = NULL;
-    if (!gp) return fail(ERROR_NOT_ENOUGH_MEMORY);
+
+    if (!gp) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
     if (is_child) {
         par = win_mine(a[8]);
-        if (!par) return fail(ERROR_INVALID_WINDOW_HANDLE);
+        if (!par) {
+            return fail(ERROR_INVALID_WINDOW_HANDLE);
+        }
     }
-    if (!(c = class_find(gp, a[1], wide))) return fail(ERROR_CANNOT_FIND_WND_CLASS);
-    if (a[2] && w32_ucopy(a[2], wide, title, sizeof title) == -1) return fail(ERROR_NOACCESS);
-    for (int i = 0; i < MAX_GUI_WIN && !w; i++)
-        if (!g_wins[i].used) w = &g_wins[i];
+
+    if (!(c = class_find(gp, a[1], wide))) {
+        return fail(ERROR_CANNOT_FIND_WND_CLASS);
+    }
+
+    if (a[2] && w32_ucopy(a[2], wide, title, sizeof title) == -1) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    for (int i = 0; i < MAX_GUI_WIN && !w; i++) {
+        if (!g_wins[i].used) {
+            w = &g_wins[i];
+        }
+    }
+
     if (!w) {
         limit_full(g_proc, LIM_WINDOWS, MAX_GUI_WIN);
         return fail(ERROR_NOT_ENOUGH_MEMORY);
     }
+
     limit_used(g_proc, LIM_WINDOWS, (u32)(w - g_wins) + 1, MAX_GUI_WIN);
 
     int msg_only = !is_child && (a[8] == (u64)(i64)HWND_MESSAGE);
     u64 owner_parent = 0;
+
     if (!is_child && a[8] && a[8] != (u64)(i64)HWND_MESSAGE && a[8] != HWND_DESKTOP_WIN) {
         Win *ow = win_get(a[8]);
-        if (ow && ow->owner == g_proc) owner_parent = a[8];
+        if (ow && ow->owner == g_proc) {
+            owner_parent = a[8];
+        }
     }
+
     if (is_child) {
         x = (x == CW_USEDEFAULT) ? 0 : crd(x);
         y = (y == CW_USEDEFAULT) ? 0 : crd(y);
         cw = (cw == CW_USEDEFAULT || cw < 0) ? 0 : crd(cw);
         ch = (ch == CW_USEDEFAULT || ch < 0) ? 0 : crd(ch);
     } else if (msg_only) {
-        decor = 0; style &= ~WS_VISIBLE; x = y = 0; cw = ch = 1;
+        decor = 0;
+        style &= ~WS_VISIBLE;
+        x = y = 0;
+        cw = ch = 1;
     } else {
-        if (x == CW_USEDEFAULT || y == CW_USEDEFAULT) x = y = -1;       /* the window manager places it */
-        else {
-            x = crd(x); y = crd(y);
-            if (decor && y < 0) y = 0;                                  /* keep title bar on screen */
+        if (x == CW_USEDEFAULT || y == CW_USEDEFAULT) {
+            x = y = -1; /* the window manager places it */
+        } else {
+            x = crd(x);
+
+            y = crd(y);
+            if (decor && y < 0) {
+                y = 0; /* keep title bar on screen */
+            }
         }
-        if (cw == CW_USEDEFAULT || ch == CW_USEDEFAULT) cw = 640, ch = 480;
-        cw = crd(cw) - (decor ? NC_LEFT + NC_RIGHT : 0);                /* outer size -> client size */
+
+        if (cw == CW_USEDEFAULT || ch == CW_USEDEFAULT) {
+            cw = 640, ch = 480;
+        }
+
+        cw = crd(cw) - (decor ? NC_LEFT + NC_RIGHT : 0); /* outer size -> client size */
         ch = crd(ch) - (decor ? NC_TOP + NC_BOTTOM : 0);
     }
 
@@ -770,7 +1142,11 @@ u64 create_window(u64 *a, int wide)
     w->used = 1;
     w->msg_only = msg_only;
     w->is_child = is_child;
-    if (is_child) gp->child_cnt++;
+
+    if (is_child) {
+        gp->child_cnt++;
+    }
+
     w->visible = is_child ? ((style & WS_VISIBLE) != 0) : 0;
     w->disabled = (style & WS_DISABLED) != 0;
     w->builtin_ctrl = c->builtin_ctrl;
@@ -796,20 +1172,27 @@ u64 create_window(u64 *a, int wide)
         w->child_rc = rect_wh(x, y, cw, ch);
     } else {
         u32 wflags = win_wm_flags(w);
-        w->wm = wm_create(title, x, y, cw < 1 ? 1 : cw, ch < 1 ? 1 : ch, wflags, win_event, w, g_proc);
+
+        w->wm =
+            wm_create(title, x, y, cw < 1 ? 1 : cw, ch < 1 ? 1 : ch, wflags, win_event, w, g_proc);
         if (!w->wm) {
             win_free(w);
             return fail(ERROR_NOT_ENOUGH_MEMORY);
         }
+
         Surface s = wm_client(w->wm);
         w->wm->bg = w->bg;
+
         if (!msg_only && w->parent) {
             Win *ow = win_live(w->parent);
-            if (ow && !ow->is_child && ow->wm && ow->wm != w->wm)
+            if (ow && !ow->is_child && ow->wm && ow->wm != w->wm) {
                 w->wm->owner_win = ow->wm;
+            }
         }
+
         if (exstyle & WS_EX_LAYERED) {
-            /* Layered windows stay transparent until SetLayeredWindowAttributes or UpdateLayeredWindow. */
+            /* Layered windows stay transparent until SetLayeredWindowAttributes or
+             * UpdateLayeredWindow. */
             w->wm->alpha = 0;
             gfx_fill(&s, NULL, rect(0, 0, s.w, s.h), 0u);
         } else {
@@ -820,95 +1203,141 @@ u64 create_window(u64 *a, int wide)
     u64 h = hwnd_of(w), proc = w->wndproc;
     u32 serial = w->serial;
     int alive = 1, ok = 1;
+
     if (!IS_BUILTIN_PROC(proc)) {
         /* WM_NCCREATE and WM_CREATE get a CREATESTRUCT on the user stack. */
         u64 old_rsp = g_thread->user_rsp, cs = (old_rsp - 128 - sizeof(WinCreateStruct)) & ~15ull;
         ok = 0;
+
         if (IS_WOW64) {
             if (uok(cs, sizeof(WinCreateStruct32), 1)) {
                 WinCreateStruct32 *d = (WinCreateStruct32 *)cs;
                 d->create_params = (u32)a[11];
-                d->instance      = (u32)a[10];
-                d->menu          = (u32)a[9];
-                d->parent        = (u32)a[8];
+                d->instance = (u32)a[10];
+                d->menu = (u32)a[9];
+                d->parent = (u32)a[8];
+
                 if (is_child) {
-                    d->cy = ch; d->cx = cw; d->y = y; d->x = x;
+                    d->cy = ch;
+                    d->cx = cw;
+                    d->y = y;
+                    d->x = x;
                 } else {
                     d->cy = w->wm->r.y1 - w->wm->r.y0;
                     d->cx = w->wm->r.x1 - w->wm->r.x0;
-                    d->y  = w->wm->r.y0;
-                    d->x  = w->wm->r.x0;
+                    d->y = w->wm->r.y0;
+                    d->x = w->wm->r.x0;
                 }
-                d->style      = (i32)style;
-                d->name       = (u32)a[2];
+
+                d->style = (i32)style;
+                d->name = (u32)a[2];
                 d->class_name = (u32)a[1];
-                d->ex_style   = exstyle;
+                d->ex_style = exstyle;
                 g_thread->user_rsp = cs;
                 ok = (u32)call_user(proc, h, WM_NCCREATE, 0, (u32)cs) != 0;
+
                 alive = w->used && w->serial == serial;
                 if (ok && alive) {
                     ok = (i32)(u32)call_user(proc, h, WM_CREATE, 0, (u32)cs) != -1;
+
                     alive = w->used && w->serial == serial;
-                    if (!ok && alive) win_destroy(w);
+                    if (!ok && alive) {
+                        win_destroy(w);
+                    }
+
                     alive = alive && ok;
                 }
+
                 g_thread->user_rsp = old_rsp;
             }
         } else if (uok(cs, sizeof(WinCreateStruct), 1)) {
             u64 *q = (u64 *)cs;
             i32 *d = (i32 *)cs;
-            q[0] = a[11];                   /* lpCreateParams, hInstance, hMenu, hwndParent */
+            q[0] = a[11]; /* lpCreateParams, hInstance, hMenu, hwndParent */
             q[1] = a[10];
             q[2] = a[9];
             q[3] = a[8];
+
             if (is_child) {
-                d[8] = ch; d[9] = cw; d[10] = y; d[11] = x;
+                d[8] = ch;
+                d[9] = cw;
+                d[10] = y;
+                d[11] = x;
             } else {
                 d[8] = w->wm->r.y1 - w->wm->r.y0;
                 d[9] = w->wm->r.x1 - w->wm->r.x0;
                 d[10] = w->wm->r.y0;
                 d[11] = w->wm->r.x0;
             }
+
             q[6] = style;
-            q[7] = a[2];                    /* lpszName, lpszClass, dwExStyle */
+            q[7] = a[2]; /* lpszName, lpszClass, dwExStyle */
             q[8] = a[1];
             q[9] = exstyle;
             g_thread->user_rsp = cs;
             ok = call_user(proc, h, WM_NCCREATE, 0, cs) != 0;
+
             alive = w->used && w->serial == serial;
             if (ok && alive) {
                 ok = (i64)call_user(proc, h, WM_CREATE, 0, cs) != -1;
+
                 alive = w->used && w->serial == serial;
-                if (!ok && alive) win_destroy(w);
+                if (!ok && alive) {
+                    win_destroy(w);
+                }
+
                 alive = alive && ok;
             }
+
             g_thread->user_rsp = old_rsp;
         }
     }
+
     if (!ok || !alive) {
-        if (alive) win_free(w);             /* refused by WM_NCCREATE (or no stack) */
+        if (alive) {
+            win_free(w); /* refused by WM_NCCREATE (or no stack) */
+        }
+
         return fail(ERROR_INVALID_PARAMETER);
     }
 
     if (is_child) {
         Rect cr = win_client(w);
-        if (w->visible) invalidate(w, cr, 1);
+
+        if (w->visible) {
+            invalidate(w, cr, 1);
+        }
     } else if (!msg_only) {
         win_probe_nccalcsize(w);
-        if (!w->used || w->serial != serial) return h;
-        if ((style & WS_MAXIMIZE) && w->wm && !w->wm->maximized)
+
+        if (!w->used || w->serial != serial) {
+            return h;
+        }
+
+        if ((style & WS_MAXIMIZE) && w->wm && !w->wm->maximized) {
             wm_toggle_max(w->wm);
+        }
+
         w->pos_dirty = 0;
         Rect cr = win_client(w);
         u64 sz_type = (w->wm && w->wm->maximized) ? SIZE_MAXIMIZED : SIZE_RESTORED;
         win_call_proc(w, WM_SIZE, sz_type, make_lp(cr.x1, cr.y1), wide);
-        if (!w->used || w->serial != serial) return h;
+
+        if (!w->used || w->serial != serial) {
+            return h;
+        }
+
         invalidate(w, cr, 1);
+
         if ((style & WS_VISIBLE) && w->wm) {
             wm_show(w->wm, 1);
-            if (!(w->wm->flags & WF_NOFOCUS)) wm_focus(w->wm);
+
+            if (!(w->wm->flags & WF_NOFOCUS)) {
+                wm_focus(w->wm);
+            }
         }
     }
+
     return h;
 }
 
@@ -919,7 +1348,10 @@ u64 CreateWindowExW(u64 *a) { return create_window(a, 1); }
 u64 DestroyWindow(u64 *a)
 {
     Win *w = win_mine(a[0]);
-    if (!w) return 0;
+    if (!w) {
+        return 0;
+    }
+
     win_destroy(w);
     return 1;
 }
@@ -930,19 +1362,35 @@ u64 ShowWindow(u64 *a)
 {
     Win *w = win_live(a[0]);
     u32 cmd = (u32)a[1];
-    if (!w) return 0;
+
+    if (!w) {
+        return 0;
+    }
+
     if (w->is_child) {
         int was = w->visible;
         int show = cmd != 0;
         w->visible = show;
-        if (show) w->style |= WS_VISIBLE;
-        else w->style &= ~WS_VISIBLE;
+
+        if (show) {
+            w->style |= WS_VISIBLE;
+        } else {
+            w->style &= ~WS_VISIBLE;
+        }
+
         Win *par = win_get(w->parent);
-        if (show) invalidate(w, win_client(w), 1);
-        else if (par && par->used) invalidate(par, w->child_rc, 1);
+
+        if (show) {
+            invalidate(w, win_client(w), 1);
+        } else if (par && par->used) {
+            invalidate(par, w->child_rc, 1);
+        }
+
         return (u64)was;
     }
+
     int was = w->wm->visible;
+
     if (cmd == SW_HIDE) {
         wm_show(w->wm, 0);
     } else if (cmd == SW_SHOWMINIMIZED || cmd == SW_MINIMIZE || cmd == SW_SHOWMINNOACTIVE) {
@@ -950,16 +1398,26 @@ u64 ShowWindow(u64 *a)
         wm_minimize(w->wm);
     } else {
         wm_show(w->wm, 1);
-        if (cmd == SW_MAXIMIZE && !w->wm->maximized) wm_toggle_max(w->wm);
-        else if ((cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) && w->wm->maximized) wm_toggle_max(w->wm);
-        if (cmd != SW_SHOWNOACTIVATE && cmd != SW_SHOWNA && !(w->wm->flags & WF_NOFOCUS)) wm_focus(w->wm);
+
+        if (cmd == SW_MAXIMIZE && !w->wm->maximized) {
+            wm_toggle_max(w->wm);
+        } else if ((cmd == SW_SHOWNORMAL || cmd == SW_RESTORE) && w->wm->maximized) {
+            wm_toggle_max(w->wm);
+        }
+
+        if (cmd != SW_SHOWNOACTIVATE && cmd != SW_SHOWNA && !(w->wm->flags & WF_NOFOCUS)) {
+            wm_focus(w->wm);
+        }
+
         win_mark_dirty(w);
+
         if (w->pos_dirty && w->owner == g_proc && w->tid == g_thread->tid) {
             u8 d = w->pos_dirty;
             w->pos_dirty = 0;
             win_send_pos_changed(w, (d & 1u) != 0, (d & 2u) != 0);
         }
     }
+
     return (u64)was;
 }
 
@@ -973,32 +1431,56 @@ static void win_place(Win *w, i32 x, i32 y, i32 ow, i32 oh, int move, int size)
         i32 nw = size ? (ow < 0 ? 0 : ow) : (old_rc.x1 - old_rc.x0);
         i32 nh = size ? (oh < 0 ? 0 : oh) : (old_rc.y1 - old_rc.y0);
         w->child_rc = rect_wh(nx, ny, nw, nh);
+
         Win *par = win_get(w->parent);
         if (par && par->used) {
             invalidate(par, old_rc, 1);
-            if (w->visible) invalidate(par, w->child_rc, 1);
+
+            if (w->visible) {
+                invalidate(par, w->child_rc, 1);
+            }
         }
-        if (w->visible) invalidate(w, win_client(w), 1);
+
+        if (w->visible) {
+            invalidate(w, win_client(w), 1);
+        }
+
         if (size) {
-            if (w->owner == g_proc && w->tid == g_thread->tid)
+            if (w->owner == g_proc && w->tid == g_thread->tid) {
                 win_call_proc(w, WM_SIZE, 0, make_lp(nw, nh), 1);
-            else
+            } else {
                 post(w->owner->gui_state, hwnd_of(w), WM_SIZE, 0, make_lp(nw, nh));
+            }
         }
+
         return;
     }
+
     Window *m = w->wm;
-    if (m->maximized && ((size && (ow != g_scr_w || oh != g_scr_h - PANEL_H)) || (move && (x != 0 || y != 0))))
+    if (m->maximized &&
+        ((size && (ow != g_scr_w || oh != g_scr_h - PANEL_H)) || (move && (x != 0 || y != 0)))) {
         m->maximized = 0;
+    }
+
     Rect c = wm_client_rect(m);
-    i32 cw = ow - ((m->r.x1 - m->r.x0) - (c.x1 - c.x0)), ch = oh - ((m->r.y1 - m->r.y0) - (c.y1 - c.y0));
+    i32 cw = ow - ((m->r.x1 - m->r.x0) - (c.x1 - c.x0)),
+        ch = oh - ((m->r.y1 - m->r.y0) - (c.y1 - c.y0));
+
     if (move) {
-        if ((m->flags & (WF_DECOR | WF_CUSTOM_FRAME)) && y < 0) y = 0;
+        if ((m->flags & (WF_DECOR | WF_CUSTOM_FRAME)) && y < 0) {
+            y = 0;
+        }
+
         wm_move(m, x, y);
     }
+
     cw = cw < 1 ? 1 : cw > MAX_BITMAP ? MAX_BITMAP : cw;
+
     ch = ch < 1 ? 1 : ch > MAX_BITMAP ? MAX_BITMAP : ch;
-    if (size && (cw != c.x1 - c.x0 || ch != c.y1 - c.y0)) wm_resize(m, cw, ch);    /* -> WE_RESIZE */
+    if (size && (cw != c.x1 - c.x0 || ch != c.y1 - c.y0)) {
+        wm_resize(m, cw, ch); /* -> WE_RESIZE */
+    }
+
     w->pos_dirty = 0;
     win_send_pos_changed(w, move, size);
 }
@@ -1007,7 +1489,10 @@ static void win_place(Win *w, i32 x, i32 y, i32 ow, i32 oh, int move, int size)
 u64 MoveWindow(u64 *a)
 {
     Win *w = win_live(a[0]);
-    if (!w) return 0;
+    if (!w) {
+        return 0;
+    }
+
     win_place(w, A32(1), A32(2), A32(3), A32(4), 1, 1);
     return 1;
 }
@@ -1017,60 +1502,103 @@ u64 SetWindowPos(u64 *a)
 {
     Win *w = win_live(a[0]);
     u32 f = (u32)a[6];
-    if (!w) return 0;
+
+    if (!w) {
+        return 0;
+    }
+
     int frame_changed = 0;
-    if ((f & SWP_FRAMECHANGED) && !w->is_child) frame_changed = win_probe_nccalcsize(w);
-    if (!w->used) return 0;
+
+    if ((f & SWP_FRAMECHANGED) && !w->is_child) {
+        frame_changed = win_probe_nccalcsize(w);
+    }
+
+    if (!w->used) {
+        return 0;
+    }
+
     win_place(w, A32(2), A32(3), A32(4), A32(5), !(f & SWP_NOMOVE), !(f & SWP_NOSIZE));
+
     if (frame_changed && (f & SWP_NOSIZE)) {
         w->pos_dirty = 0;
         win_send_pos_changed(w, 0, 1);
     }
-    if (!(f & SWP_NOZORDER) && !w->is_child && (a[1] == HWND_TOP || a[1] == (u64)(i64)HWND_TOPMOST) && w->wm) wm_raise(w->wm);
-    if (f & SWP_HIDEWINDOW) {
-        if (w->is_child) { u64 b[2] = { a[0], SW_HIDE }; ShowWindow(b); }
-        else if (w->wm) wm_show(w->wm, 0);
+
+    if (!(f & SWP_NOZORDER) && !w->is_child &&
+        (a[1] == HWND_TOP || a[1] == (u64)(i64)HWND_TOPMOST) && w->wm) {
+        wm_raise(w->wm);
     }
+
+    if (f & SWP_HIDEWINDOW) {
+        if (w->is_child) {
+            u64 b[2] = {a[0], SW_HIDE};
+            ShowWindow(b);
+        } else if (w->wm) {
+            wm_show(w->wm, 0);
+        }
+    }
+
     if (f & SWP_SHOWWINDOW) {
-        if (w->is_child) { u64 b[2] = { a[0], SW_SHOW }; ShowWindow(b); }
-        else if (w->wm) {
+        if (w->is_child) {
+            u64 b[2] = {a[0], SW_SHOW};
+            ShowWindow(b);
+        } else if (w->wm) {
             wm_show(w->wm, 1);
             win_mark_dirty(w);
         }
     }
+
     return 1;
 }
 
 u64 GetClientRect(u64 *a)
 {
-    if (a[0] == HWND_DESKTOP_WIN)
+    if (a[0] == HWND_DESKTOP_WIN) {
         return put_rect(a[1], rect(0, 0, g_scr_w, g_scr_h)) ? 1 : fail(ERROR_NOACCESS);
+    }
+
     Win *w = win_live_query(a[0]);
-    if (!w) return 0;
+    if (!w) {
+        return 0;
+    }
+
     return put_rect(a[1], win_client(w)) ? 1 : fail(ERROR_NOACCESS);
 }
 
 u64 GetWindowRect(u64 *a)
 {
-    if (a[0] == HWND_DESKTOP_WIN)
+    if (a[0] == HWND_DESKTOP_WIN) {
         return put_rect(a[1], rect(0, 0, g_scr_w, g_scr_h)) ? 1 : fail(ERROR_NOACCESS);
+    }
+
     Win *w = win_live_query(a[0]);
-    if (!w) return 0;
+    if (!w) {
+        return 0;
+    }
+
     if (w->is_child) {
         i32 ox = 0, oy = 0;
         win_screen_origin(w, &ox, &oy);
         Rect r = rect_wh(ox, oy, w->child_rc.x1 - w->child_rc.x0, w->child_rc.y1 - w->child_rc.y0);
         return put_rect(a[1], r) ? 1 : fail(ERROR_NOACCESS);
     }
+
     return put_rect(a[1], w->wm->r) ? 1 : fail(ERROR_NOACCESS);
 }
 
-static u64 map_point(u64 *a, i32 sign)      /* POINT between client and screen coordinates */
+static u64 map_point(u64 *a, i32 sign) /* POINT between client and screen coordinates */
 {
     Win *w = win_live_query(a[0]);
     i32 *pt = (i32 *)a[1];
-    if (!w) return 0;
-    if (!uok(a[1], 8, 1)) return fail(ERROR_NOACCESS);
+
+    if (!w) {
+        return 0;
+    }
+
+    if (!uok(a[1], 8, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     i32 ox = 0, oy = 0;
     win_screen_origin(w, &ox, &oy);
     pt[0] = crd(pt[0]) + sign * ox;
@@ -1088,44 +1616,72 @@ u64 win_set_text_buf(Win *w, u64 src, int wide)
         EditState *es = (EditState *)w->ctrl_pages;
         es->len = 0;
         es->buf[0] = 0;
+
         if (src) {
             i64 k = w32_ucopy(src, wide, es->buf, EDIT_CAP + 1);
-            if (k == -1) return fail(ERROR_NOACCESS);
+            if (k == -1) {
+                return fail(ERROR_NOACCESS);
+            }
+
             es->len = k < 0 ? EDIT_CAP : (u32)k;
         }
+
         es->caret = es->sel_start = es->sel_end = 0;
         es->scroll_y = es->scroll_x = 0;
         es->modified = 0;
         invalidate(w, win_client(w), 1);
         return 1;
     }
+
     char title[128] = "";
-    if (src && w32_ucopy(src, wide, title, sizeof title) == -1) return fail(ERROR_NOACCESS);
+
+    if (src && w32_ucopy(src, wide, title, sizeof title) == -1) {
+        return fail(ERROR_NOACCESS);
+    }
+
     kstrlcpy(w->text, title, sizeof w->text);
-    if (w->wm) wm_set_title(w->wm, title);
-    else invalidate(w, win_client(w), 1);
+
+    if (w->wm) {
+        wm_set_title(w->wm, title);
+    } else {
+        invalidate(w, win_client(w), 1);
+    }
+
     return 1;
 }
 
 u64 win_get_text_buf(Win *w, u64 dst, i32 cap, int wide)
 {
-    if (cap <= 0) return 0;
+    if (cap <= 0) {
+        return 0;
+    }
+
     const char *src = (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages)
-                        ? ((const EditState *)w->ctrl_pages)->buf
-                        : (w->wm ? w->wm->title : w->text);
+                          ? ((const EditState *)w->ctrl_pages)->buf
+                          : (w->wm ? w->wm->title : w->text);
+
     u64 n = (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages)
                 ? (u64)((const EditState *)w->ctrl_pages)->len
                 : kstrlen(src);
-    if (n > (u64)cap - 1) n = (u64)cap - 1;
-    if (!uok(dst, (n + 1) << wide, 1)) return fail(ERROR_NOACCESS);
+    if (n > (u64)cap - 1) {
+        n = (u64)cap - 1;
+    }
+
+    if (!uok(dst, (n + 1) << wide, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     if (wide) {
         u16 *out = (u16 *)dst;
-        for (u64 i = 0; i < n; i++) out[i] = (u8)src[i];
+        for (u64 i = 0; i < n; i++) {
+            out[i] = (u8)src[i];
+        }
         out[n] = 0;
     } else {
         memcpy((void *)dst, src, (usize)n);
         ((char *)dst)[n] = 0;
     }
+
     return n;
 }
 
@@ -1133,11 +1689,23 @@ u64 SetWindowTextA(u64 *a) { return set_window_text(a, 0); }
 
 u64 SetWindowTextW(u64 *a) { return set_window_text(a, 1); }
 
-u64 GetWindowTextA(u64 *a) { Win *w = win_live(a[0]); return w ? win_get_text_buf(w, a[1], (i32)a[2], 0) : 0; }
+u64 GetWindowTextA(u64 *a)
+{
+    Win *w = win_live(a[0]);
+    return w ? win_get_text_buf(w, a[1], (i32)a[2], 0) : 0;
+}
 
-u64 GetWindowTextLengthA(u64 *a) { Win *w = win_live(a[0]); return w ? win_get_text_len(w) : 0; }
+u64 GetWindowTextLengthA(u64 *a)
+{
+    Win *w = win_live(a[0]);
+    return w ? win_get_text_len(w) : 0;
+}
 
-u64 GetWindowTextLengthW(u64 *a) { Win *w = win_live(a[0]); return w ? win_get_text_len(w) : 0; }
+u64 GetWindowTextLengthW(u64 *a)
+{
+    Win *w = win_live(a[0]);
+    return w ? win_get_text_len(w) : 0;
+}
 
 /* Get/SetWindowLongPtr(hwnd, index[, value]) */
 static u64 window_long(u64 *a, int set)
@@ -1145,63 +1713,150 @@ static u64 window_long(u64 *a, int set)
     Win *w = win_mine(a[0]);
     u64 old, v = a[2];
     i32 idx = (i32)a[1];
-    if (!w) return 0;
+
+    if (!w) {
+        return 0;
+    }
+
     if (idx >= 0) {
         if (w->is_dlg) {
-            if (idx == DWLP_MSGRESULT)  { old = w->dlg_msgresult; if (set) w->dlg_msgresult = v; return old; }
-            if (idx == DWLP_DLGPROC)    { old = w->dlg_proc;      if (set) w->dlg_proc = v;      return old; }
-            if (idx == (i32)DWLP_USER)  { old = w->dlg_user;      if (set) w->dlg_user = v;      return old; }
+            if (idx == DWLP_MSGRESULT) {
+                old = w->dlg_msgresult;
+
+                if (set) {
+                    w->dlg_msgresult = v;
+                }
+
+                return old;
+            }
+
+            if (idx == DWLP_DLGPROC) {
+                old = w->dlg_proc;
+
+                if (set) {
+                    w->dlg_proc = v;
+                }
+
+                return old;
+            }
+
+            if (idx == (i32)DWLP_USER) {
+                old = w->dlg_user;
+
+                if (set) {
+                    w->dlg_user = v;
+                }
+
+                return old;
+            }
         }
+
         if ((idx & 7) == 0 && idx < 32) {
             old = w->wnd_extra[idx / 8];
-            if (set) w->wnd_extra[idx / 8] = v;
+
+            if (set) {
+                w->wnd_extra[idx / 8] = v;
+            }
+
             return old;
         }
+
         return fail(ERROR_INVALID_INDEX);
     }
+
     switch (idx) {
-    case GWLP_USERDATA:   old = w->userdata; if (set) w->userdata = v; break;
-    case GWLP_WNDPROC:    old = w->wndproc;  if (set) w->wndproc = v; break;
-    case GWLP_HINSTANCE:  old = w->hinst ? w->hinst : g_mods[0].base; break;
+    case GWLP_USERDATA:
+        old = w->userdata;
+
+        if (set) {
+            w->userdata = v;
+        }
+
+        break;
+    case GWLP_WNDPROC:
+        old = w->wndproc;
+
+        if (set) {
+            w->wndproc = v;
+        }
+
+        break;
+    case GWLP_HINSTANCE: old = w->hinst ? w->hinst : g_mods[0].base; break;
     case GWLP_HWNDPARENT:
         old = w->parent;
+
         if (set) {
-            if (v == HWND_DESKTOP_WIN) v = 0;
+            if (v == HWND_DESKTOP_WIN) {
+                v = 0;
+            }
+
             if (v != 0) {
                 Win *np = win_mine(v);
-                if (!np || np == w || win_is_descendant(np, w))
+                if (!np || np == w || win_is_descendant(np, w)) {
                     return fail(np ? ERROR_INVALID_PARAMETER : ERROR_INVALID_WINDOW_HANDLE);
+                }
             }
+
             w->parent = v;
+
             if (!w->is_child && w->wm) {
                 Win *ow = v ? win_live(v) : NULL;
-                w->wm->owner_win = (ow && !ow->is_child && ow->wm && ow->wm != w->wm) ? ow->wm : NULL;
+                w->wm->owner_win =
+                    (ow && !ow->is_child && ow->wm && ow->wm != w->wm) ? ow->wm : NULL;
             }
         }
+
         break;
-    case GWLP_ID: old = w->ctrl_id;  if (set) w->ctrl_id = v; break;
+    case GWLP_ID:
+        old = w->ctrl_id;
+
+        if (set) {
+            w->ctrl_id = v;
+        }
+
+        break;
     case GWL_STYLE:
         if (!w->is_child && w->wm) {
             u32 cur = w->style & ~(WS_VISIBLE | WS_MINIMIZE | WS_MAXIMIZE);
-            if (w->wm->visible)   cur |= WS_VISIBLE;
-            if (w->wm->minimized) cur |= WS_MINIMIZE;
-            if (w->wm->maximized) cur |= WS_MAXIMIZE;
+
+            if (w->wm->visible) {
+                cur |= WS_VISIBLE;
+            }
+
+            if (w->wm->minimized) {
+                cur |= WS_MINIMIZE;
+            }
+
+            if (w->wm->maximized) {
+                cur |= WS_MAXIMIZE;
+            }
+
             w->style = cur;
         }
+
         old = w->style;
-        if (set) { w->style = (u32)v; w->disabled = (w->style & WS_DISABLED) != 0; }
+
+        if (set) {
+            w->style = (u32)v;
+            w->disabled = (w->style & WS_DISABLED) != 0;
+        }
+
         break;
     case GWL_EXSTYLE:
         old = w->exstyle;
+
         if (set) {
             u32 prev_ex = w->exstyle;
             w->exstyle = (u32)v;
+
             if (!w->is_child && w->wm) {
                 u32 prev = w->wm->flags;
                 u32 nf = win_wm_flags(w) | ((w->exstyle & WS_EX_LAYERED) ? (prev & WF_ALPHA) : 0u);
-                /* Keep existing WF_DECOR/WF_RESIZE/WF_CUSTOM_FRAME untouched unless recalculated. */
+                /* Keep existing WF_DECOR/WF_RESIZE/WF_CUSTOM_FRAME untouched unless recalculated.
+                 */
                 u32 keep = WF_DECOR | WF_RESIZE | WF_CUSTOM_FRAME;
                 w->wm->flags = (prev & keep) | (nf & ~keep);
+
                 if ((prev_ex & WS_EX_LAYERED) && !(w->exstyle & WS_EX_LAYERED)) {
                     w->wm->alpha = 255;
                     w->wm->has_colorkey = 0;
@@ -1211,12 +1866,19 @@ static u64 window_long(u64 *a, int set)
                     w->wm->has_colorkey = 0;
                     wm_damage_all(w->wm);
                 }
-                if ((prev ^ w->wm->flags) & (WF_NOLIST | WF_NOFOCUS)) desktop_windows_changed();
-                if ((prev ^ w->wm->flags) & WF_ALPHA) wm_damage_all(w->wm);
+
+                if ((prev ^ w->wm->flags) & (WF_NOLIST | WF_NOFOCUS)) {
+                    desktop_windows_changed();
+                }
+
+                if ((prev ^ w->wm->flags) & WF_ALPHA) {
+                    wm_damage_all(w->wm);
+                }
             }
         }
+
         break;
-    default:  return fail(ERROR_INVALID_INDEX);
+    default: return fail(ERROR_INVALID_INDEX);
     }
     return old;
 }
@@ -1229,37 +1891,41 @@ u64 SetWindowLongPtrA(u64 *a) { return window_long(a, 1); }
 
 u64 SetWindowLongPtrW(u64 *a) { return window_long(a, 1); }
 
-u64 GetWindowLongA(u64 *a)    { return (u32)window_long(a, 0); }
+u64 GetWindowLongA(u64 *a) { return (u32)window_long(a, 0); }
 
-u64 GetWindowLongW(u64 *a)    { return (u32)window_long(a, 0); }
+u64 GetWindowLongW(u64 *a) { return (u32)window_long(a, 0); }
 
-u64 SetWindowLongA(u64 *a)    { return (u32)window_long(a, 1); }
+u64 SetWindowLongA(u64 *a) { return (u32)window_long(a, 1); }
 
-u64 SetWindowLongW(u64 *a)    { return (u32)window_long(a, 1); }
+u64 SetWindowLongW(u64 *a) { return (u32)window_long(a, 1); }
 
 static u64 call_wnd_proc(u64 *a, int wide)
 {
-    if (!a[0]) return 0;
+    if (!a[0]) {
+        return 0;
+    }
+
     if (IS_BUILTIN_PROC(a[0])) {
         Win *w = win_mine(a[1]);
         return w ? ctrl_proc(w, (int)(a[0] - BUILTIN_PROC_BASE), (u32)a[2], a[3], a[4], wide) : 0;
     }
+
     return call_user(a[0], a[1], a[2], a[3], a[4]);
 }
 
-u64 CallWindowProcA(u64 *a)   { return call_wnd_proc(a, 0); }
+u64 CallWindowProcA(u64 *a) { return call_wnd_proc(a, 0); }
 
-u64 CallWindowProcW(u64 *a)   { return call_wnd_proc(a, 1); }
+u64 CallWindowProcW(u64 *a) { return call_wnd_proc(a, 1); }
 
 u64 InvalidateRgn(u64 *a)
 {
-    u64 b[3] = { a[0], 0, a[2] };
+    u64 b[3] = {a[0], 0, a[2]};
     return InvalidateRect(b);
 }
 
 u64 RedrawWindow(u64 *a)
 {
-    u64 b[3] = { a[0], a[1], 1 };
+    u64 b[3] = {a[0], a[1], 1};
     return InvalidateRect(b);
 }
 
@@ -1267,12 +1933,20 @@ u64 RedrawWindow(u64 *a)
 u64 GetWindowPlacement(u64 *a)
 {
     Win *w = win_live(a[0]);
-    if (!w) return 0;
-    if (!uok(a[1], sizeof(WinWindowPlacement), 1)) return fail(ERROR_NOACCESS);
+    if (!w) {
+        return 0;
+    }
+
+    if (!uok(a[1], sizeof(WinWindowPlacement), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     u8 wp[sizeof(WinWindowPlacement)];
     memset(wp, 0, sizeof wp);
     *(u32 *)(wp + 0) = (u32)sizeof(WinWindowPlacement);
-    *(u32 *)(wp + 8) = (w->wm && w->wm->minimized) ? SW_SHOWMINIMIZED : (w->wm && w->wm->maximized) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    *(u32 *)(wp + 8) = (w->wm && w->wm->minimized)   ? SW_SHOWMINIMIZED
+                       : (w->wm && w->wm->maximized) ? SW_SHOWMAXIMIZED
+                                                     : SW_SHOWNORMAL;
     Rect r = w->wm ? (w->wm->maximized ? w->wm->restore : w->wm->r) : w->child_rc;
     memcpy(wp + WIN_OFF(WinWindowPlacement, normal_pos), &r, sizeof(WinRect));
     memcpy((void *)a[1], wp, sizeof wp);
@@ -1282,41 +1956,69 @@ u64 GetWindowPlacement(u64 *a)
 u64 SetWindowPlacement(u64 *a)
 {
     Win *w = win_live(a[0]);
-    if (!w) return 0;
-    if (!uok(a[1], sizeof(WinWindowPlacement), 0)) return fail(ERROR_NOACCESS);
+    if (!w) {
+        return 0;
+    }
+
+    if (!uok(a[1], sizeof(WinWindowPlacement), 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     u8 wp[sizeof(WinWindowPlacement)];
     memcpy(wp, (const void *)a[1], sizeof wp);
     u32 show = *(const u32 *)(wp + 8);
     Rect r;
     memcpy(&r, wp + WIN_OFF(WinWindowPlacement, normal_pos), sizeof(WinRect));
+
     if (!w->is_child && w->wm) {
         if (show == SW_SHOWMAXIMIZED) {
-            if (r.x1 > r.x0 && r.y1 > r.y0) w->wm->restore = r;
-            if (!w->wm->maximized) wm_toggle_max(w->wm);
+            if (r.x1 > r.x0 && r.y1 > r.y0) {
+                w->wm->restore = r;
+            }
+
+            if (!w->wm->maximized) {
+                wm_toggle_max(w->wm);
+            }
+
             if (w->pos_dirty && w->owner == g_proc && w->tid == g_thread->tid) {
                 u8 d = w->pos_dirty;
                 w->pos_dirty = 0;
                 win_send_pos_changed(w, (d & 1u) != 0, (d & 2u) != 0);
             }
+
             return 1;
         }
+
         if (w->wm->maximized) {
             w->wm->maximized = 0;
             wm_damage_all(w->wm);
         }
-        if (r.x1 > r.x0 && r.y1 > r.y0)
+
+        if (r.x1 > r.x0 && r.y1 > r.y0) {
             win_place(w, crd(r.x0), crd(r.y0), crd(r.x1 - r.x0), crd(r.y1 - r.y0), 1, 1);
-        if (show == SW_SHOWMINIMIZED || show == SW_MINIMIZE || show == SW_SHOWMINNOACTIVE) wm_minimize(w->wm);
+        }
+
+        if (show == SW_SHOWMINIMIZED || show == SW_MINIMIZE || show == SW_SHOWMINNOACTIVE) {
+            wm_minimize(w->wm);
+        }
+
         return 1;
     }
-    if (r.x1 > r.x0 && r.y1 > r.y0)
+
+    if (r.x1 > r.x0 && r.y1 > r.y0) {
         win_place(w, crd(r.x0), crd(r.y0), crd(r.x1 - r.x0), crd(r.y1 - r.y0), 1, 1);
+    }
+
     return 1;
 }
 
 static int prop_key(u64 p, int wide, char *out, usize cap)
 {
-    if (p < 0x10000ull) { ksnprintf(out, cap, "#%llu", p); return 1; }
+    if (p < 0x10000ull) {
+        ksnprintf(out, cap, "#%llu", p);
+        return 1;
+    }
+
     return w32_ucopy(p, wide, out, cap) >= 0;
 }
 
@@ -1324,13 +2026,27 @@ static u64 set_prop(u64 *a, int wide)
 {
     Win *w = win_mine(a[0]);
     char key[48];
-    if (!w || !prop_key(a[1], wide, key, sizeof key)) return 0;
+
+    if (!w || !prop_key(a[1], wide, key, sizeof key)) {
+        return 0;
+    }
+
     int free_i = -1;
     for (int i = 0; i < MAX_PROPS; i++) {
-        if (w->props[i].used && !kstricmp(w->props[i].key, key)) { w->props[i].val = a[2]; return 1; }
-        if (!w->props[i].used && free_i < 0) free_i = i;
+        if (w->props[i].used && !kstricmp(w->props[i].key, key)) {
+            w->props[i].val = a[2];
+            return 1;
+        }
+
+        if (!w->props[i].used && free_i < 0) {
+            free_i = i;
+        }
     }
-    if (free_i < 0) return 0;
+
+    if (free_i < 0) {
+        return 0;
+    }
+
     w->props[free_i].used = 1;
     kstrlcpy(w->props[free_i].key, key, sizeof w->props[free_i].key);
     w->props[free_i].val = a[2];
@@ -1341,9 +2057,16 @@ static u64 get_prop(u64 *a, int wide)
 {
     Win *w = win_get(a[0]);
     char key[48];
-    if (!w || !prop_key(a[1], wide, key, sizeof key)) return 0;
-    for (int i = 0; i < MAX_PROPS; i++)
-        if (w->props[i].used && !kstricmp(w->props[i].key, key)) return w->props[i].val;
+
+    if (!w || !prop_key(a[1], wide, key, sizeof key)) {
+        return 0;
+    }
+
+    for (int i = 0; i < MAX_PROPS; i++) {
+        if (w->props[i].used && !kstricmp(w->props[i].key, key)) {
+            return w->props[i].val;
+        }
+    }
     return 0;
 }
 
@@ -1351,7 +2074,11 @@ static u64 remove_prop(u64 *a, int wide)
 {
     Win *w = win_mine(a[0]);
     char key[48];
-    if (!w || !prop_key(a[1], wide, key, sizeof key)) return 0;
+
+    if (!w || !prop_key(a[1], wide, key, sizeof key)) {
+        return 0;
+    }
+
     for (int i = 0; i < MAX_PROPS; i++) {
         if (w->props[i].used && !kstricmp(w->props[i].key, key)) {
             u64 old = w->props[i].val;
@@ -1362,10 +2089,10 @@ static u64 remove_prop(u64 *a, int wide)
     return 0;
 }
 
-u64 SetPropA(u64 *a)    { return set_prop(a, 0); }
-u64 SetPropW(u64 *a)    { return set_prop(a, 1); }
-u64 GetPropA(u64 *a)    { return get_prop(a, 0); }
-u64 GetPropW(u64 *a)    { return get_prop(a, 1); }
+u64 SetPropA(u64 *a) { return set_prop(a, 0); }
+u64 SetPropW(u64 *a) { return set_prop(a, 1); }
+u64 GetPropA(u64 *a) { return get_prop(a, 0); }
+u64 GetPropW(u64 *a) { return get_prop(a, 1); }
 u64 RemovePropA(u64 *a) { return remove_prop(a, 0); }
 u64 RemovePropW(u64 *a) { return remove_prop(a, 1); }
 
@@ -1375,27 +2102,54 @@ u64 IsIconic(u64 *a)
     return w && w->wm && w->wm->minimized;
 }
 
-u64 IsWindowUnicode(u64 *a)          { return win_get(a[0]) != NULL; }
+u64 IsWindowUnicode(u64 *a) { return win_get(a[0]) != NULL; }
 
-u64 GetActiveWindow(u64 *a)          { return GetForegroundWindow(a); }
+u64 GetActiveWindow(u64 *a) { return GetForegroundWindow(a); }
 
-u64 GetMenu(u64 *a)                  { (void)a; return 0; }
+u64 GetMenu(u64 *a)
+{
+    (void)a;
+    return 0;
+}
 
-u64 GetSystemMenu(u64 *a)            { (void)a; return 0; }
+u64 GetSystemMenu(u64 *a)
+{
+    (void)a;
+    return 0;
+}
 
-u64 EnableMenuItem(u64 *a)           { (void)a; return 0; }
+u64 EnableMenuItem(u64 *a)
+{
+    (void)a;
+    return 0;
+}
 
-u64 SetWindowDisplayAffinity(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
+u64 SetWindowDisplayAffinity(u64 *a)
+{
+    (void)a;
+    return fail(ERROR_CALL_NOT_IMPLEMENTED);
+}
 
-u64 IsProcessDPIAware(u64 *a)        { (void)a; return 1; }
+u64 IsProcessDPIAware(u64 *a)
+{
+    (void)a;
+    return 1;
+}
 
-u64 GetDpiForWindow(u64 *a)          { (void)a; return USER_DEFAULT_SCREEN_DPI; }
+u64 GetDpiForWindow(u64 *a)
+{
+    (void)a;
+    return USER_DEFAULT_SCREEN_DPI;
+}
 
-u64 GetSystemMetricsForDpi(u64 *a)   { return GetSystemMetrics(a); }
+u64 GetSystemMetricsForDpi(u64 *a) { return GetSystemMetrics(a); }
 
 u64 SetCursorPos(u64 *a)
 {
-    if (desktop_secure_prompt_active()) return fail(ERROR_ACCESS_DENIED);
+    if (desktop_secure_prompt_active()) {
+        return fail(ERROR_ACCESS_DENIED);
+    }
+
     wm_set_cursor_pos(A32(0), A32(1));
     return 1;
 }
@@ -1403,25 +2157,47 @@ u64 SetCursorPos(u64 *a)
 u64 ShowCursor(u64 *a)
 {
     GuiProc *gp = gp_get();
-    if (!gp) return 0;
-    if ((u32)a[0]) gp->cur_cnt++;
-    else           gp->cur_cnt--;
+    if (!gp) {
+        return 0;
+    }
+
+    if ((u32)a[0]) {
+        gp->cur_cnt++;
+    } else {
+        gp->cur_cnt--;
+    }
+
     wm_set_cursor_visible(gp->cur_cnt >= 0);
     return (u64)(i64)gp->cur_cnt;
 }
 
 u64 ClipCursor(u64 *a)
 {
-    if (desktop_secure_prompt_active()) return fail(ERROR_ACCESS_DENIED);
+    if (desktop_secure_prompt_active()) {
+        return fail(ERROR_ACCESS_DENIED);
+    }
+
     GuiProc *gp = gp_get();
+
     if (!a[0]) {
-        if (gp) gp->has_clip = 0;
+        if (gp) {
+            gp->has_clip = 0;
+        }
+
         wm_set_clip(NULL);
         return 1;
     }
+
     Rect r;
-    if (!get_rect(a[0], &r)) return fail(ERROR_NOACCESS);
-    if (gp) gp->has_clip = 1;
+
+    if (!get_rect(a[0], &r)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (gp) {
+        gp->has_clip = 1;
+    }
+
     wm_set_clip(&r);
     return 1;
 }
@@ -1434,33 +2210,69 @@ u64 GetClipCursor(u64 *a)
 }
 
 /* Cursors and icons are shared and never released. */
-u64 DestroyCursor(u64 *a)            { (void)a; return 1; }
+u64 DestroyCursor(u64 *a)
+{
+    (void)a;
+    return 1;
+}
 
-u64 DestroyIcon(u64 *a)              { (void)a; return 1; }
+u64 DestroyIcon(u64 *a)
+{
+    (void)a;
+    return 1;
+}
 
-u64 CreateIconIndirect(u64 *a)       { (void)a; return H_ICON; }
+u64 CreateIconIndirect(u64 *a)
+{
+    (void)a;
+    return H_ICON;
+}
 
 /* WM_MOUSELEAVE is sent without a request (user32_window.c, post). */
-u64 TrackMouseEvent(u64 *a)          { (void)a; return 1; }
+u64 TrackMouseEvent(u64 *a)
+{
+    (void)a;
+    return 1;
+}
 
-u64 GetKeyboardLayout(u64 *a)        { (void)a; return 0x04090409ull; }
+u64 GetKeyboardLayout(u64 *a)
+{
+    (void)a;
+    return 0x04090409ull;
+}
 
-u64 SendInput(u64 *a)                { return (u32)a[0]; }
+u64 SendInput(u64 *a) { return (u32)a[0]; }
 
 /* There is no touch input. */
-u64 RegisterTouchWindow(u64 *a) { (void)a; return fail(ERROR_CALL_NOT_IMPLEMENTED); }
+u64 RegisterTouchWindow(u64 *a)
+{
+    (void)a;
+    return fail(ERROR_CALL_NOT_IMPLEMENTED);
+}
 
-u64 CloseTouchInputHandle(u64 *a) { (void)a; return 0; }
+u64 CloseTouchInputHandle(u64 *a)
+{
+    (void)a;
+    return 0;
+}
 
-u64 GetTouchInputInfo(u64 *a)        { (void)a; return 0; }
+u64 GetTouchInputInfo(u64 *a)
+{
+    (void)a;
+    return 0;
+}
 
 char vk_to_ascii_us(u32 vk, int shift)
 {
-    if (vk >= 'A' && vk <= 'Z') return (char)(shift ? vk : (vk + 32));
+    if (vk >= 'A' && vk <= 'Z') {
+        return (char)(shift ? vk : (vk + 32));
+    }
+
     if (vk >= '0' && vk <= '9') {
         static const char sh[] = ")!@#$%^&*(";
         return shift ? sh[vk - '0'] : (char)vk;
     }
+
     switch (vk) {
     case 0x08: return '\b';
     case 0x09: return '\t';
@@ -1484,22 +2296,35 @@ char vk_to_ascii_us(u32 vk, int shift)
     case 0x6E: return '.';
     case 0x6F: return '/';
     }
-    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) return (char)('0' + (vk - VK_NUMPAD0));
+
+    if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) {
+        return (char)('0' + (vk - VK_NUMPAD0));
+    }
+
     return 0;
 }
 
 u64 ToUnicodeEx(u64 *a)
 {
     u32 vk = (u32)a[0];
+
     i32 cap = (i32)a[4];
-    if (cap <= 0 || !uok(a[3], (u64)cap * 2, 1)) return 0;
+    if (cap <= 0 || !uok(a[3], (u64)cap * 2, 1)) {
+        return 0;
+    }
+
     int shift = g_keydown[VK_SHIFT] != 0;
+
     if (a[2] && uok(a[2], 256, 0)) {
         const u8 *ks = (const u8 *)a[2];
         shift = ((ks[VK_SHIFT] | ks[VK_LSHIFT] | ks[VK_RSHIFT]) & 0x80) != 0;
     }
+
     char ch = vk_to_ascii_us(vk, shift);
-    if (!ch) return 0;
+    if (!ch) {
+        return 0;
+    }
+
     *(u16 *)a[3] = (u8)ch;
     return 1;
 }
@@ -1507,22 +2332,38 @@ u64 ToUnicodeEx(u64 *a)
 #define MAX_REG_MSG 128
 typedef struct RegMsg {
     char name[96];
-    u32  id;
+    u32 id;
 } RegMsg;
 static RegMsg s_reg_msgs[MAX_REG_MSG];
-static u32    s_nreg_msgs;
+static u32 s_nreg_msgs;
 
 static u64 register_window_msg(u64 p, int wide)
 {
     char name[96];
-    if (!p) return fail(ERROR_INVALID_PARAMETER);
+
+    if (!p) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
     i64 n = w32_ucopy(p, wide, name, sizeof name);
-    if (n == -1) return fail(ERROR_NOACCESS);
-    if (n == 0) return fail(ERROR_INVALID_PARAMETER);
-    for (u32 i = 0; i < s_nreg_msgs; i++)
-        if (!kstricmp(s_reg_msgs[i].name, name))
+    if (n == -1) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (n == 0) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    for (u32 i = 0; i < s_nreg_msgs; i++) {
+        if (!kstricmp(s_reg_msgs[i].name, name)) {
             return s_reg_msgs[i].id;
-    if (s_nreg_msgs >= MAX_REG_MSG) return fail(ERROR_NOT_ENOUGH_MEMORY);
+        }
+    }
+
+    if (s_nreg_msgs >= MAX_REG_MSG) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
     u32 id = 0xC000u + s_nreg_msgs;
     kstrlcpy(s_reg_msgs[s_nreg_msgs].name, name, sizeof s_reg_msgs[s_nreg_msgs].name);
     s_reg_msgs[s_nreg_msgs].id = id;
@@ -1530,21 +2371,39 @@ static u64 register_window_msg(u64 p, int wide)
     return id;
 }
 
-u64 RegisterWindowMessageA(u64 *a)   { return register_window_msg(a[0], 0); }
+u64 RegisterWindowMessageA(u64 *a) { return register_window_msg(a[0], 0); }
 
-u64 RegisterWindowMessageW(u64 *a)   { return register_window_msg(a[0], 1); }
+u64 RegisterWindowMessageW(u64 *a) { return register_window_msg(a[0], 1); }
 
-u64 MonitorFromWindow(u64 *a)        { (void)a; return H_MONITOR; }
+u64 MonitorFromWindow(u64 *a)
+{
+    (void)a;
+    return H_MONITOR;
+}
 
-u64 MonitorFromPoint(u64 *a)         { (void)a; return H_MONITOR; }
+u64 MonitorFromPoint(u64 *a)
+{
+    (void)a;
+    return H_MONITOR;
+}
 
-u64 MonitorFromRect(u64 *a)          { (void)a; return H_MONITOR; }
+u64 MonitorFromRect(u64 *a)
+{
+    (void)a;
+    return H_MONITOR;
+}
 
 static u64 get_monitor_info(u64 *a, int wide)
 {
-    if (!uok(a[1], sizeof(WinMonitorInfo), 1)) return fail(ERROR_NOACCESS);
+    if (!uok(a[1], sizeof(WinMonitorInfo), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     u32 cb = *(const u32 *)a[1];
-    if (cb < (u32)sizeof(WinMonitorInfo) || !uok(a[1], cb, 1)) return fail(ERROR_INVALID_PARAMETER);
+    if (cb < (u32)sizeof(WinMonitorInfo) || !uok(a[1], cb, 1)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
     u8 mi[sizeof(WinMonitorInfoExW)];
     u32 n = cb > sizeof mi ? (u32)sizeof mi : cb;
     memset(mi, 0, sizeof mi);
@@ -1555,12 +2414,17 @@ static u64 get_monitor_info(u64 *a, int wide)
     memcpy(mi + 20, &wr, 16);
     *(u32 *)(mi + 36) = MONITORINFOF_PRIMARY;
     static const char dev[] = "\\\\.\\DISPLAY1";
+
     if (cb >= (wide ? (u32)sizeof(WinMonitorInfoExW) : (u32)sizeof(WinMonitorInfoExA))) {
         for (u32 i = 0; dev[i]; i++) {
-            if (wide) *(u16 *)(mi + (u32)WIN_OFF(WinMonitorInfoExW, device) + 2 * i) = (u8)dev[i];
-            else mi[(u32)WIN_OFF(WinMonitorInfoExA, device) + i] = (u8)dev[i];
+            if (wide) {
+                *(u16 *)(mi + (u32)WIN_OFF(WinMonitorInfoExW, device) + 2 * i) = (u8)dev[i];
+            } else {
+                mi[(u32)WIN_OFF(WinMonitorInfoExA, device) + i] = (u8)dev[i];
+            }
         }
     }
+
     memcpy((void *)a[1], mi, n);
     return 1;
 }
@@ -1571,10 +2435,17 @@ u64 GetMonitorInfoW(u64 *a) { return get_monitor_info(a, 1); }
 
 u64 EnumDisplayMonitors(u64 *a)
 {
-    if (!a[2]) return 0;
+    if (!a[2]) {
+        return 0;
+    }
+
     Rect mr = rect(0, 0, g_scr_w, g_scr_h);
+
     u64 rc_va = proc_teb() + TEB_SCRATCH_RECT;
-    if (!uok(rc_va, 16, 1)) return 0;
+    if (!uok(rc_va, 16, 1)) {
+        return 0;
+    }
+
     memcpy((void *)rc_va, &mr, 16);
     user_call(a[2], H_MONITOR, 0, rc_va, a[3]);
     return 1;
@@ -1586,35 +2457,54 @@ u64 EnumDisplaySettingsExW(u64 *a)
     u32 mode = (u32)a[1];
     const GpuDisplayOps *disp = gpudev_display();
     u32 hz = disp->hz();
+
     if (mode != ENUM_CURRENT_SETTINGS && mode != ENUM_REGISTRY_SETTINGS) {
         u32 rates[16];
+
         int nr = disp->get_rates(rates, 16);
-        if (nr <= 0 || mode >= (u32)nr) return 0;
+        if (nr <= 0 || mode >= (u32)nr) {
+            return 0;
+        }
+
         hz = rates[mode];
     }
-    if (!uok(a[2], sizeof(WinDevModeW), 1)) return fail(ERROR_NOACCESS);
+
+    if (!uok(a[2], sizeof(WinDevModeW), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
     u8 dm[sizeof(WinDevModeW)];
     memset(dm, 0, sizeof dm);
     *(u16 *)(dm + WIN_OFF(WinDevModeW, size)) = (u16)sizeof(WinDevModeW); /* dmSize */
-    *(u32 *)(dm + 72)  = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-    *(u32 *)(dm + 168) = 32;                /* dmBitsPerPel */
-    *(u32 *)(dm + 172) = (u32)g_scr_w;      /* dmPelsWidth */
-    *(u32 *)(dm + 176) = (u32)g_scr_h;      /* dmPelsHeight */
-    *(u32 *)(dm + 184) = hz;                /* dmDisplayFrequency */
+    *(u32 *)(dm + 72) = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+    *(u32 *)(dm + 168) = 32;           /* dmBitsPerPel */
+    *(u32 *)(dm + 172) = (u32)g_scr_w; /* dmPelsWidth */
+    *(u32 *)(dm + 176) = (u32)g_scr_h; /* dmPelsHeight */
+    *(u32 *)(dm + 184) = hz;           /* dmDisplayFrequency */
     memcpy((void *)a[2], dm, sizeof dm);
     return 1;
 }
 
-u64 ChangeDisplaySettingsExW(u64 *a) { (void)a; return DISP_CHANGE_SUCCESSFUL; }
+u64 ChangeDisplaySettingsExW(u64 *a)
+{
+    (void)a;
+    return DISP_CHANGE_SUCCESSFUL;
+}
 
 void win32_broadcast_display_change(u32 w, u32 h)
 {
     u64 lp = ((u64)(h & 0xFFFFu) << 16) | (u64)(w & 0xFFFFu);
     for (int i = 0; i < MAX_GUI_WIN; i++) {
         Win *win = &g_wins[i];
-        if (!win->used || win->destroying || win->is_child || !win->owner) continue;
+        if (!win->used || win->destroying || win->is_child || !win->owner) {
+            continue;
+        }
+
         GuiProc *gp = (GuiProc *)win->owner->gui_state;
-        if (!gp) continue;
+        if (!gp) {
+            continue;
+        }
+
         post_tid(gp, win->tid, hwnd_of(win), WM_DISPLAYCHANGE, 32u, lp, 0, Q_BACK);
     }
 }
@@ -1623,11 +2513,13 @@ void fill_logfontw(u8 *lf, i32 height, i32 weight)
 {
     static const char face[] = "Consolas";
     memset(lf, 0, sizeof(WinLogFontW));
-    *(i32 *)(lf + 0)  = height;             /* lfHeight */
-    *(i32 *)(lf + 16) = weight;             /* lfWeight */
+    *(i32 *)(lf + 0) = height;  /* lfHeight */
+    *(i32 *)(lf + 16) = weight; /* lfWeight */
     lf[WIN_OFF(WinLogFontW, char_set)] = DEFAULT_CHARSET;
     lf[WIN_OFF(WinLogFontW, pitch_and_family)] = FIXED_PITCH | FF_MODERN;
-    for (int i = 0; face[i]; i++) *(u16 *)(lf + WIN_OFF(WinLogFontW, face_name) + 2 * i) = (u8)face[i];
+    for (int i = 0; face[i]; i++) {
+        *(u16 *)(lf + WIN_OFF(WinLogFontW, face_name) + 2 * i) = (u8)face[i];
+    }
 }
 
 static u64 sys_params_info(u64 *a)
@@ -1637,46 +2529,65 @@ static u64 sys_params_info(u64 *a)
         Rect wr = rect(0, 0, g_scr_w, g_scr_h > PANEL_H ? g_scr_h - PANEL_H : g_scr_h);
         return put_rect(a[2], wr) ? 1 : fail(ERROR_NOACCESS);
     }
+
     if (action == SPI_GETWHEELSCROLLLINES) {
-        if (!uok(a[2], 4, 1)) return fail(ERROR_NOACCESS);
+        if (!uok(a[2], 4, 1)) {
+            return fail(ERROR_NOACCESS);
+        }
+
         *(u32 *)a[2] = 3;
         return 1;
     }
+
     if (action == SPI_GETFONTSMOOTHING) {
-        if (!uok(a[2], 4, 1)) return fail(ERROR_NOACCESS);
+        if (!uok(a[2], 4, 1)) {
+            return fail(ERROR_NOACCESS);
+        }
+
         *(u32 *)a[2] = 1;
         return 1;
     }
+
     if (action == SPI_GETICONTITLELOGFONT) {
-        if (!uok(a[2], sizeof(WinLogFontW), 1)) return fail(ERROR_NOACCESS);
+        if (!uok(a[2], sizeof(WinLogFontW), 1)) {
+            return fail(ERROR_NOACCESS);
+        }
+
         fill_logfontw((u8 *)a[2], -14, FW_NORMAL);
         return 1;
     }
+
     if (action == SPI_GETNONCLIENTMETRICS) { /* 500 or 504 bytes */
-        if (!uok(a[2], WIN_OFF(WinNonClientMetricsW, padded_border_width), 1)) return fail(ERROR_NOACCESS);
+        if (!uok(a[2], WIN_OFF(WinNonClientMetricsW, padded_border_width), 1)) {
+            return fail(ERROR_NOACCESS);
+        }
+
         u32 cb = *(const u32 *)a[2];
         if (cb < (u32)WIN_OFF(WinNonClientMetricsW, padded_border_width) ||
-            cb > (u32)sizeof(WinNonClientMetricsW) || !uok(a[2], cb, 1))
+            cb > (u32)sizeof(WinNonClientMetricsW) || !uok(a[2], cb, 1)) {
             cb = (u32)WIN_OFF(WinNonClientMetricsW, padded_border_width);
+        }
+
         u8 *m = (u8 *)a[2];
         memset(m, 0, cb);
-        *(u32 *)(m + 0)  = cb;
-        *(i32 *)(m + 4)  = WM_BORDER;       /* iBorderWidth */
-        *(i32 *)(m + 8)  = 16;              /* iScrollWidth */
-        *(i32 *)(m + 12) = 16;              /* iScrollHeight */
-        *(i32 *)(m + 16) = 24;              /* iCaptionWidth */
-        *(i32 *)(m + 20) = 24;              /* iCaptionHeight */
+        *(u32 *)(m + 0) = cb;
+        *(i32 *)(m + 4) = WM_BORDER; /* iBorderWidth */
+        *(i32 *)(m + 8) = 16;        /* iScrollWidth */
+        *(i32 *)(m + 12) = 16;       /* iScrollHeight */
+        *(i32 *)(m + 16) = 24;       /* iCaptionWidth */
+        *(i32 *)(m + 20) = 24;       /* iCaptionHeight */
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, caption_font), -14, FW_BOLD);
-        *(i32 *)(m + 116) = 20;             /* iSmCaptionWidth */
-        *(i32 *)(m + 120) = 20;             /* iSmCaptionHeight */
+        *(i32 *)(m + 116) = 20; /* iSmCaptionWidth */
+        *(i32 *)(m + 120) = 20; /* iSmCaptionHeight */
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, sm_caption_font), -14, FW_NORMAL);
-        *(i32 *)(m + 216) = 20;             /* iMenuWidth */
-        *(i32 *)(m + 220) = 20;             /* iMenuHeight */
+        *(i32 *)(m + 216) = 20; /* iMenuWidth */
+        *(i32 *)(m + 220) = 20; /* iMenuHeight */
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, menu_font), -14, FW_NORMAL);
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, status_font), -14, FW_NORMAL);
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, message_font), -14, FW_NORMAL);
         return 1;
     }
+
     return 0;
 }
 
@@ -1695,36 +2606,66 @@ u64 MsgWaitForMultipleObjectsEx(u64 *a)
     GuiProc *gp = gp_get();
     Msg dm;
     u64 hs[MAXIMUM_WAIT_OBJECTS];
+
     if (n > MAXIMUM_WAIT_OBJECTS) {
         w32_set_err(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
+
     if (n > 0) {
         if (!uok(a[1], 8ull * n, 0)) {
             w32_set_err(ERROR_NOACCESS);
             return WAIT_FAILED;
         }
+
         memcpy(hs, (const void *)a[1], 8ull * n);
+
         u64 wr = sync_poll_any(hs, n);
-        if (wr != WAIT_TIMEOUT) return wr;
+        if (wr != WAIT_TIMEOUT) {
+            return wr;
+        }
     }
-    if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) return n;
-    if (!ms) return WAIT_TIMEOUT;
+
+    if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) {
+        return n;
+    }
+
+    if (!ms) {
+        return WAIT_TIMEOUT;
+    }
+
     u64 tick_us = 1000000ull / HZ;
     u64 end_us = (ms == INFINITE) ? ~0ull : (time_us() + (u64)ms * 1000ull);
     for (;;) {
         if (n > 0) {
             u64 wr = sync_poll_any(hs, n);
-            if (wr != WAIT_TIMEOUT) return wr;
+            if (wr != WAIT_TIMEOUT) {
+                return wr;
+            }
         }
-        if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) return n;
+
+        if (gp && (msg_next(gp, 0, 0, 0, 0, &dm) || gp_has_pos_dirty(gp, g_thread->tid))) {
+            return n;
+        }
+
         u64 now = time_us();
-        if (now >= end_us) return WAIT_TIMEOUT;
+        if (now >= end_us) {
+            return WAIT_TIMEOUT;
+        }
+
         u64 tw = gp ? timer_wait(gp) : 0;
+
         u64 rem = (end_us == ~0ull) ? tw : ((end_us - now + tick_us - 1) / tick_us);
-        if (tw && (!rem || tw < rem)) rem = tw;
-        if (n > 0) sync_block_msg_wait(hs, n, rem);
-        else sched_block(gp ? (void *)gp : (void *)&g_ticks, rem);
+        if (tw && (!rem || tw < rem)) {
+            rem = tw;
+        }
+
+        if (n > 0) {
+            sync_block_msg_wait(hs, n, rem);
+        } else {
+            sched_block(gp ? (void *)gp : (void *)&g_ticks, rem);
+        }
+
         proc_check_kill();
     }
 }
@@ -1733,51 +2674,89 @@ u64 GetFocus(u64 *a)
 {
     (void)a;
     GuiProc *gp = gp_cur();
+
     u64 top = focus_hwnd(1);
-    if (!top) return 0;
+    if (!top) {
+        return 0;
+    }
+
     if (gp && gp->focus_hwnd) {
         Win *fw = win_mine(gp->focus_hwnd);
+
         Win *tw = win_get(top);
-        if (fw && (fw == tw || win_is_descendant(fw, tw))) return gp->focus_hwnd;
+        if (fw && (fw == tw || win_is_descendant(fw, tw))) {
+            return gp->focus_hwnd;
+        }
     }
+
     return top;
 }
 
-u64 GetForegroundWindow(u64 *a) { (void)a; return focus_hwnd(0); }
+u64 GetForegroundWindow(u64 *a)
+{
+    (void)a;
+    return focus_hwnd(0);
+}
 
 u64 SetFocus(u64 *a)
 {
     GuiProc *gp = gp_get();
     u64 old = GetFocus(a);
+
     if (!a[0]) {
-        if (gp) gp->focus_hwnd = 0;
+        if (gp) {
+            gp->focus_hwnd = 0;
+        }
+
         return old;
     }
+
     Win *w = win_live(a[0]);
-    if (!w || !gp) return 0;
+    if (!w || !gp) {
+        return 0;
+    }
+
     Win *root = win_root(w);
-    if (root && root->wm) wm_focus(root->wm);
+    if (root && root->wm) {
+        wm_focus(root->wm);
+    }
+
     if (old != a[0]) {
         Win *ow = old ? win_mine(old) : NULL;
         gp->focus_hwnd = a[0];
+
         if (ow) {
             win_call_proc(ow, WM_KILLFOCUS, a[0], 0, 1);
-            if (ow->builtin_ctrl) invalidate(ow, win_client(ow), 1);
+
+            if (ow->builtin_ctrl) {
+                invalidate(ow, win_client(ow), 1);
+            }
         }
+
         if (w->used) {
             win_call_proc(w, WM_SETFOCUS, old, 0, 1);
-            if (w->builtin_ctrl) invalidate(w, win_client(w), 1);
+
+            if (w->builtin_ctrl) {
+                invalidate(w, win_client(w), 1);
+            }
         }
     }
+
     return old;
 }
 
 u64 SetForegroundWindow(u64 *a)
 {
     Win *w = win_live(a[0]);
-    if (!w) return 0;
+    if (!w) {
+        return 0;
+    }
+
     Win *root = win_root(w);
-    if (root && root->wm) wm_focus(root->wm);
+    if (root && root->wm) {
+        wm_focus(root->wm);
+    }
+
     return 1;
 }
 
@@ -1785,7 +2764,10 @@ u64 IsWindow(u64 *a) { return a[0] == HWND_DESKTOP_WIN || win_get(a[0]) != NULL;
 
 u64 IsWindowVisible(u64 *a)
 {
-    if (a[0] == HWND_DESKTOP_WIN) return 1;
+    if (a[0] == HWND_DESKTOP_WIN) {
+        return 1;
+    }
+
     Win *w = win_get(a[0]);
     return w && win_visible_tree(w);
 }
@@ -1795,27 +2777,41 @@ u64 IsWindowVisible(u64 *a)
 u64 SetCapture(u64 *a)
 {
     GuiProc *gp = gp_get();
-    if (!gp) return 0;
+    if (!gp) {
+        return 0;
+    }
+
     u64 old = gp->capture_hwnd;
     Win *nw = win_mine(a[0]);
     u64 nh = nw ? a[0] : 0;
     gp->capture_hwnd = nh;
+
     Win *root = nw ? win_root(nw) : NULL;
-    if (root && root->wm) wm_set_app_capture(root->wm);
-    else wm_clear_app_capture(g_proc);
+    if (root && root->wm) {
+        wm_set_app_capture(root->wm);
+    } else {
+        wm_clear_app_capture(g_proc);
+    }
+
     if (old && old != nh) {
         Win *ow = win_mine(old);
-        if (ow && !IS_BUILTIN_PROC(ow->wndproc))
+        if (ow && !IS_BUILTIN_PROC(ow->wndproc)) {
             win_call_proc(ow, WM_CAPTURECHANGED, 0, nh, 1);
+        }
     }
+
     return old;
 }
 
 u64 ReleaseCapture(u64 *a)
 {
     (void)a;
+
     GuiProc *gp = gp_cur();
-    if (gp) gp->capture_hwnd = 0;
+    if (gp) {
+        gp->capture_hwnd = 0;
+    }
+
     wm_clear_app_capture(g_proc);
     return 1;
 }

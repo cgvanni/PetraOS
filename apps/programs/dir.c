@@ -9,19 +9,24 @@ void entry(void)
     HANDLE h;
     DWORD files = 0, dirs = 0, bytes = 0;
 
-    next_arg(&p, pattern, sizeof(pattern));         /* skip argv[0] */
+    next_arg(&p, pattern, sizeof(pattern)); /* skip argv[0] */
+
     if (!next_arg(&p, pattern, sizeof(pattern))) {
         pattern[0] = '*';
         pattern[1] = 0;
     }
+
     h = FindFirstFileA(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) {
         outf("dir: no files match %s (error %lu)\r\n", pattern, GetLastError());
         ExitProcess(1);
     }
+
     do {
-        if (lstrcmpA(fd.cFileName, ".") == 0 || lstrcmpA(fd.cFileName, "..") == 0)
+        if (lstrcmpA(fd.cFileName, ".") == 0 || lstrcmpA(fd.cFileName, "..") == 0) {
             continue;
+        }
+
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             outf("%-12s      <DIR>\r\n", fd.cFileName);
             dirs++;

@@ -18,9 +18,9 @@
 #pragma once
 #include "kernel.h"
 
-#define WIN_OFF(T, F)           ((usize)&((const T *)0)->F)
-#define WIN_CHECK_SIZE(T, N)    typedef char chk_win_sizeof_##T[(sizeof(T) == (N)) ? 1 : -1]
-#define WIN_CHECK_OFF(T, F, O)  typedef char chk_win_off_##T##_##F[(WIN_OFF(T, F) == (O)) ? 1 : -1]
+#define WIN_OFF(T, F)          ((usize) & ((const T *)0)->F)
+#define WIN_CHECK_SIZE(T, N)   typedef char chk_win_sizeof_##T[(sizeof(T) == (N)) ? 1 : -1]
+#define WIN_CHECK_OFF(T, F, O) typedef char chk_win_off_##T##_##F[(WIN_OFF(T, F) == (O)) ? 1 : -1]
 
 /* ------------------------------------------------------------------ */
 /* Geometry and time                                                    */
@@ -150,46 +150,46 @@ WIN_CHECK_OFF(WinSystemInfo32, num_processors, 20);
 /* Files and directory enumeration                                      */
 /* ------------------------------------------------------------------ */
 typedef struct WinByHandleFileInfo {
-    u32         file_attrs;
+    u32 file_attrs;
     WinFileTime creation_time;
     WinFileTime last_access_time;
     WinFileTime last_write_time;
-    u32         volume_serial;
-    u32         file_size_high;
-    u32         file_size_low;
-    u32         num_links;
-    u32         file_index_high;
-    u32         file_index_low;
+    u32 volume_serial;
+    u32 file_size_high;
+    u32 file_size_low;
+    u32 num_links;
+    u32 file_index_high;
+    u32 file_index_low;
 } WinByHandleFileInfo;
 WIN_CHECK_SIZE(WinByHandleFileInfo, 52);
 
 typedef struct WinFindDataA {
-    u32         file_attrs;
+    u32 file_attrs;
     WinFileTime creation_time;
     WinFileTime last_access_time;
     WinFileTime last_write_time;
-    u32         file_size_high;
-    u32         file_size_low;
-    u32         reserved0;
-    u32         reserved1;
-    char        file_name[260];
-    char        alt_file_name[14];
-    u16         pad;
+    u32 file_size_high;
+    u32 file_size_low;
+    u32 reserved0;
+    u32 reserved1;
+    char file_name[260];
+    char alt_file_name[14];
+    u16 pad;
 } WinFindDataA;
 WIN_CHECK_SIZE(WinFindDataA, 320);
 WIN_CHECK_OFF(WinFindDataA, file_name, 44);
 
 typedef struct WinFindDataW {
-    u32         file_attrs;
+    u32 file_attrs;
     WinFileTime creation_time;
     WinFileTime last_access_time;
     WinFileTime last_write_time;
-    u32         file_size_high;
-    u32         file_size_low;
-    u32         reserved0;
-    u32         reserved1;
-    u16         file_name[260];
-    u16         alt_file_name[14];
+    u32 file_size_high;
+    u32 file_size_low;
+    u32 reserved0;
+    u32 reserved1;
+    u16 file_name[260];
+    u16 alt_file_name[14];
 } WinFindDataW;
 WIN_CHECK_SIZE(WinFindDataW, 592);
 WIN_CHECK_OFF(WinFindDataW, file_name, 44);
@@ -264,16 +264,16 @@ WIN_CHECK_SIZE(WinProcessInfo32, 16);
 /* PROCESSENTRY32 / PROCESSENTRY32W: the "32" is part of Microsoft's Toolhelp32
    API name. WinProcessEntry32A/W are x64 layouts (304/568 B); *_x86 are x86 (296/556 B). */
 typedef struct WinProcessEntry32A {
-    u32  size;
-    u32  usage;
-    u32  pid;
-    u32  pad0;
-    u64  default_heap_id;
-    u32  module_id;
-    u32  threads;
-    u32  parent_pid;
-    i32  pri_class_base;
-    u32  flags;
+    u32 size;
+    u32 usage;
+    u32 pid;
+    u32 pad0;
+    u64 default_heap_id;
+    u32 module_id;
+    u32 threads;
+    u32 parent_pid;
+    i32 pri_class_base;
+    u32 flags;
     char exe_file[260];
 } WinProcessEntry32A;
 WIN_CHECK_SIZE(WinProcessEntry32A, 304);
@@ -281,15 +281,15 @@ WIN_CHECK_OFF(WinProcessEntry32A, threads, 28);
 WIN_CHECK_OFF(WinProcessEntry32A, exe_file, 44);
 
 typedef struct WinProcessEntry32A_x86 {
-    u32  size;
-    u32  usage;
-    u32  pid;
-    u32  default_heap_id;
-    u32  module_id;
-    u32  threads;
-    u32  parent_pid;
-    i32  pri_class_base;
-    u32  flags;
+    u32 size;
+    u32 usage;
+    u32 pid;
+    u32 default_heap_id;
+    u32 module_id;
+    u32 threads;
+    u32 parent_pid;
+    i32 pri_class_base;
+    u32 flags;
     char exe_file[260];
 } WinProcessEntry32A_x86;
 WIN_CHECK_SIZE(WinProcessEntry32A_x86, 296);
@@ -331,11 +331,11 @@ WIN_CHECK_OFF(WinProcessEntry32W_x86, threads, 20);
 WIN_CHECK_OFF(WinProcessEntry32W_x86, exe_file, 36);
 
 typedef struct WinOsVersionInfoA {
-    u32  size;
-    u32  major;
-    u32  minor;
-    u32  build;
-    u32  platform_id;
+    u32 size;
+    u32 major;
+    u32 minor;
+    u32 build;
+    u32 platform_id;
     char csd_version[128];
 } WinOsVersionInfoA;
 WIN_CHECK_SIZE(WinOsVersionInfoA, 148);
@@ -351,17 +351,17 @@ typedef struct WinOsVersionInfoW {
 WIN_CHECK_SIZE(WinOsVersionInfoW, 276);
 
 typedef struct WinOsVersionInfoExA {
-    u32  size;
-    u32  major;
-    u32  minor;
-    u32  build;
-    u32  platform_id;
+    u32 size;
+    u32 major;
+    u32 minor;
+    u32 build;
+    u32 platform_id;
     char csd_version[128];
-    u16  sp_major;
-    u16  sp_minor;
-    u16  suite_mask;
-    u8   product_type;
-    u8   reserved;
+    u16 sp_major;
+    u16 sp_minor;
+    u16 suite_mask;
+    u8 product_type;
+    u8 reserved;
 } WinOsVersionInfoExA;
 WIN_CHECK_SIZE(WinOsVersionInfoExA, 156);
 
@@ -375,8 +375,8 @@ typedef struct WinOsVersionInfoExW {
     u16 sp_major;
     u16 sp_minor;
     u16 suite_mask;
-    u8  product_type;
-    u8  reserved;
+    u8 product_type;
+    u8 reserved;
 } WinOsVersionInfoExW;
 WIN_CHECK_SIZE(WinOsVersionInfoExW, 284);
 
@@ -406,48 +406,48 @@ WIN_CHECK_OFF(WinPerformanceInfo, handle_count, 88);
 /* User32 and GDI32 structures                                          */
 /* ------------------------------------------------------------------ */
 typedef struct WinMsg {
-    u64      hwnd;
-    u32      message;
-    u32      pad0;
-    u64      wparam;
-    u64      lparam;
-    u32      time;
+    u64 hwnd;
+    u32 message;
+    u32 pad0;
+    u64 wparam;
+    u64 lparam;
+    u32 time;
     WinPoint pt;
-    u32      pad1;
+    u32 pad1;
 } WinMsg;
 WIN_CHECK_SIZE(WinMsg, 48);
 WIN_CHECK_OFF(WinMsg, wparam, 16);
 WIN_CHECK_OFF(WinMsg, pt, 36);
 
 typedef struct WinMsg32 {
-    u32      hwnd;
-    u32      message;
-    u32      wparam;
-    u32      lparam;
-    u32      time;
+    u32 hwnd;
+    u32 message;
+    u32 wparam;
+    u32 lparam;
+    u32 time;
     WinPoint pt;
 } WinMsg32;
 WIN_CHECK_SIZE(WinMsg32, 28);
 
 typedef struct WinPaintStruct {
-    u64     hdc;
-    i32     erase;
+    u64 hdc;
+    i32 erase;
     WinRect paint;
-    i32     restore;
-    i32     inc_update;
-    u8      reserved[32];
-    u32     pad;
+    i32 restore;
+    i32 inc_update;
+    u8 reserved[32];
+    u32 pad;
 } WinPaintStruct;
 WIN_CHECK_SIZE(WinPaintStruct, 72);
 WIN_CHECK_OFF(WinPaintStruct, paint, 12);
 
 typedef struct WinPaintStruct32 {
-    u32     hdc;
-    i32     erase;
+    u32 hdc;
+    i32 erase;
     WinRect paint;
-    i32     restore;
-    i32     inc_update;
-    u8      reserved[32];
+    i32 restore;
+    i32 inc_update;
+    u8 reserved[32];
 } WinPaintStruct32;
 WIN_CHECK_SIZE(WinPaintStruct32, 64);
 
@@ -479,9 +479,9 @@ typedef struct WinMinMaxInfo {
 WIN_CHECK_SIZE(WinMinMaxInfo, 40);
 
 typedef struct WinCursorInfo {
-    u32      cb_size;
-    u32      flags;
-    u64      cursor;
+    u32 cb_size;
+    u32 flags;
+    u64 cursor;
     WinPoint screen_pos;
 } WinCursorInfo;
 WIN_CHECK_SIZE(WinCursorInfo, 24);
@@ -581,31 +581,31 @@ typedef struct WinSockAddrIn {
     u16 family;
     u16 port;
     u32 addr;
-    u8  zero[8];
+    u8 zero[8];
 } WinSockAddrIn;
 WIN_CHECK_SIZE(WinSockAddrIn, 16);
 
 typedef struct WinWsaData {
-    u16  version;
-    u16  high_version;
-    u16  max_sockets;
-    u16  max_udp_dg;
-    u64  vendor_info;
+    u16 version;
+    u16 high_version;
+    u16 max_sockets;
+    u16 max_udp_dg;
+    u64 vendor_info;
     char description[257];
     char system_status[129];
-    u8   pad[6];
+    u8 pad[6];
 } WinWsaData;
 WIN_CHECK_SIZE(WinWsaData, 408);
 WIN_CHECK_OFF(WinWsaData, description, 16);
 
 typedef struct WinWsaData32 {
-    u16  version;
-    u16  high_version;
+    u16 version;
+    u16 high_version;
     char description[257];
     char system_status[129];
-    u16  max_sockets;
-    u16  max_udp_dg;
-    u32  vendor_info;
+    u16 max_sockets;
+    u16 max_udp_dg;
+    u32 vendor_info;
 } WinWsaData32;
 WIN_CHECK_SIZE(WinWsaData32, 400);
 WIN_CHECK_OFF(WinWsaData32, max_sockets, 390);
@@ -694,9 +694,9 @@ WIN_CHECK_SIZE(WinExceptionRecord32, 80);
 /* Security and certificates                                            */
 /* ------------------------------------------------------------------ */
 typedef struct WinSid {
-    u8  revision;
-    u8  sub_auth_count;
-    u8  authority[6];
+    u8 revision;
+    u8 sub_auth_count;
+    u8 authority[6];
     u32 sub_auth[1];
 } WinSid;
 WIN_CHECK_SIZE(WinSid, 12);
@@ -712,14 +712,14 @@ WIN_CHECK_SIZE(WinLuid, 8);
 
 typedef struct WinLuidAndAttributes {
     WinLuid luid;
-    u32     attributes;
+    u32 attributes;
 } WinLuidAndAttributes;
 WIN_CHECK_SIZE(WinLuidAndAttributes, 12);
 WIN_CHECK_OFF(WinLuidAndAttributes, attributes, 8);
 
 typedef struct WinPrivilegeSet {
-    u32                  privilege_count;
-    u32                  control;
+    u32 privilege_count;
+    u32 control;
     WinLuidAndAttributes privilege[1];
 } WinPrivilegeSet;
 WIN_CHECK_SIZE(WinPrivilegeSet, 20);
@@ -727,20 +727,20 @@ WIN_CHECK_OFF(WinPrivilegeSet, control, 4);
 WIN_CHECK_OFF(WinPrivilegeSet, privilege, 8);
 
 typedef struct WinCertInfo {
-    u8          head[64];
+    u8 head[64];
     WinFileTime not_before;
     WinFileTime not_after;
-    u8          tail[128];
+    u8 tail[128];
 } WinCertInfo;
 WIN_CHECK_SIZE(WinCertInfo, 208);
 WIN_CHECK_OFF(WinCertInfo, not_before, 64);
 WIN_CHECK_OFF(WinCertInfo, not_after, 72);
 
 typedef struct WinCertInfo32 {
-    u8          head[32];
+    u8 head[32];
     WinFileTime not_before;
     WinFileTime not_after;
-    u8          tail[64];
+    u8 tail[64];
 } WinCertInfo32;
 WIN_CHECK_SIZE(WinCertInfo32, 112);
 WIN_CHECK_OFF(WinCertInfo32, not_before, 32);
@@ -750,11 +750,11 @@ WIN_CHECK_OFF(WinCertInfo32, not_after, 40);
 /* Additional Windows ABI structures (x64)                              */
 /* ------------------------------------------------------------------ */
 typedef struct WinOfStruct {
-    u8   c_bytes;
-    u8   fixed_disk;
-    u16  err_code;
-    u16  reserved1;
-    u16  reserved2;
+    u8 c_bytes;
+    u8 fixed_disk;
+    u16 err_code;
+    u16 reserved1;
+    u16 reserved2;
     char path_name[128];
 } WinOfStruct;
 WIN_CHECK_SIZE(WinOfStruct, 136);
@@ -784,8 +784,8 @@ typedef struct WinWorkingSetExInfo {
 WIN_CHECK_SIZE(WinWorkingSetExInfo, 16);
 
 typedef struct WinSecurityDescriptor {
-    u8  revision;
-    u8  sbz1;
+    u8 revision;
+    u8 sbz1;
     u16 control;
     u32 pad;
     u64 owner;
@@ -840,12 +840,12 @@ typedef struct WinExplicitAccessW {
     u32 access_mode;
     u32 inheritance;
     u32 pad;
-    u8  trustee[32];
+    u8 trustee[32];
 } WinExplicitAccessW;
 WIN_CHECK_SIZE(WinExplicitAccessW, 48);
 
 typedef struct WinPropertyKey {
-    u8  fmtid[16];
+    u8 fmtid[16];
     u32 pid;
 } WinPropertyKey;
 WIN_CHECK_SIZE(WinPropertyKey, 20);
@@ -859,14 +859,14 @@ typedef struct WinPropVariant {
 WIN_CHECK_SIZE(WinPropVariant, 24);
 
 typedef struct WinWaveOutCapsA {
-    u16  mid;
-    u16  pid;
-    u32  driver_version;
+    u16 mid;
+    u16 pid;
+    u32 driver_version;
     char pname[32];
-    u32  formats;
-    u16  channels;
-    u16  reserved1;
-    u32  support;
+    u32 formats;
+    u16 channels;
+    u16 reserved1;
+    u32 support;
 } WinWaveOutCapsA;
 WIN_CHECK_SIZE(WinWaveOutCapsA, 52);
 WIN_CHECK_OFF(WinWaveOutCapsA, pname, 8);
@@ -897,7 +897,7 @@ typedef struct WinXAudio2DeviceDetails {
     u16 device_id[256];
     u16 display_name[256];
     u32 role;
-    u8  output_format[40];
+    u8 output_format[40];
 } WinXAudio2DeviceDetails;
 WIN_CHECK_SIZE(WinXAudio2DeviceDetails, 1068);
 WIN_CHECK_OFF(WinXAudio2DeviceDetails, role, 1024);
@@ -1008,7 +1008,7 @@ typedef struct WinIpAdapterAddresses {
     u64 dns_suffix;
     u64 description;
     u64 friendly_name;
-    u8  physical_address[8];
+    u8 physical_address[8];
     u32 physical_address_length;
     u32 flags;
     u32 mtu;
@@ -1021,7 +1021,7 @@ typedef struct WinIpAdapterAddresses {
     u64 receive_link_speed;
     u64 first_wins_server_address;
     u64 first_gateway_address;
-    u8  tail[232];
+    u8 tail[232];
 } WinIpAdapterAddresses;
 WIN_CHECK_SIZE(WinIpAdapterAddresses, 448);
 WIN_CHECK_OFF(WinIpAdapterAddresses, first_unicast_address, 24);
@@ -1041,8 +1041,8 @@ typedef struct WinIpAdapterUnicastAddress {
     u32 valid_lifetime;
     u32 preferred_lifetime;
     u32 lease_lifetime;
-    u8  on_link_prefix_length;
-    u8  pad1[7];
+    u8 on_link_prefix_length;
+    u8 pad1[7];
 } WinIpAdapterUnicastAddress;
 WIN_CHECK_SIZE(WinIpAdapterUnicastAddress, 64);
 WIN_CHECK_OFF(WinIpAdapterUnicastAddress, on_link_prefix_length, 56);
@@ -1121,8 +1121,8 @@ typedef struct WinFileStandardInfo {
     i64 allocation_size;
     i64 end_of_file;
     u32 number_of_links;
-    u8  delete_pending;
-    u8  directory;
+    u8 delete_pending;
+    u8 directory;
     u16 pad;
 } WinFileStandardInfo;
 WIN_CHECK_SIZE(WinFileStandardInfo, 24);
@@ -1149,7 +1149,7 @@ WIN_CHECK_SIZE(WinCreateFile2ExtParams, 32);
 typedef struct WinInputRecord {
     u16 event_type;
     u16 pad;
-    u8  event[16];
+    u8 event[16];
 } WinInputRecord;
 WIN_CHECK_SIZE(WinInputRecord, 20);
 
@@ -1163,33 +1163,33 @@ typedef struct WinConsoleScreenBufferInfo {
 WIN_CHECK_SIZE(WinConsoleScreenBufferInfo, 22);
 
 typedef struct WinTimeZoneInfo {
-    i32           bias;
-    u16           standard_name[32];
+    i32 bias;
+    u16 standard_name[32];
     WinSystemTime standard_date;
-    i32           standard_bias;
-    u16           daylight_name[32];
+    i32 standard_bias;
+    u16 daylight_name[32];
     WinSystemTime daylight_date;
-    i32           daylight_bias;
+    i32 daylight_bias;
 } WinTimeZoneInfo;
 WIN_CHECK_SIZE(WinTimeZoneInfo, 172);
 
 typedef struct WinDynamicTimeZoneInfo {
     WinTimeZoneInfo base;
-    u16             time_zone_key_name[128];
-    u8              dynamic_dst_disabled;
-    u8              pad[3];
+    u16 time_zone_key_name[128];
+    u8 dynamic_dst_disabled;
+    u8 pad[3];
 } WinDynamicTimeZoneInfo;
 WIN_CHECK_SIZE(WinDynamicTimeZoneInfo, 432);
 WIN_CHECK_OFF(WinDynamicTimeZoneInfo, time_zone_key_name, 172);
 
 typedef struct WinWsaProtocolInfoW {
-    u8  head[76];
+    u8 head[76];
     i32 address_family;
     i32 max_sock_addr;
     i32 min_sock_addr;
     i32 socket_type;
     i32 protocol;
-    u8  mid[20];
+    u8 mid[20];
     u16 protocol_name[256];
 } WinWsaProtocolInfoW;
 WIN_CHECK_SIZE(WinWsaProtocolInfoW, 628);
@@ -1249,8 +1249,8 @@ typedef struct WinContext {
     u64 rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi;
     u64 r8, r9, r10, r11, r12, r13, r14, r15;
     u64 rip;
-    u8  flt_save[512];
-    u8  vector_reg[416];
+    u8 flt_save[512];
+    u8 vector_reg[416];
     u64 vector_control;
     u64 debug_control;
     u64 last_branch_to_rip;
@@ -1277,8 +1277,8 @@ WIN_CHECK_SIZE(WinMemoryStatus, 56);
 
 typedef struct WinImageNtHeaders64 {
     u32 signature;
-    u8  file_header[20];
-    u8  optional_header[240];
+    u8 file_header[20];
+    u8 optional_header[240];
 } WinImageNtHeaders64;
 WIN_CHECK_SIZE(WinImageNtHeaders64, 264);
 WIN_CHECK_OFF(WinImageNtHeaders64, file_header, 4);
@@ -1297,7 +1297,7 @@ typedef struct WinImageDelayloadDesc {
 WIN_CHECK_SIZE(WinImageDelayloadDesc, 32);
 
 typedef struct WinImageImportByName {
-    u16  hint;
+    u16 hint;
     char name[2];
 } WinImageImportByName;
 WIN_CHECK_SIZE(WinImageImportByName, 4);
@@ -1346,19 +1346,19 @@ typedef struct WinVsFixedFileInfo {
 WIN_CHECK_SIZE(WinVsFixedFileInfo, 52);
 
 typedef struct WinModuleEntry32 {
-    u32  size;
-    u32  module_id;
-    u32  process_id;
-    u32  glbl_cnt_usage;
-    u32  proc_cnt_usage;
-    u32  pad0;
-    u64  base_addr;
-    u32  base_size;
-    u32  pad1;
-    u64  hmodule;
+    u32 size;
+    u32 module_id;
+    u32 process_id;
+    u32 glbl_cnt_usage;
+    u32 proc_cnt_usage;
+    u32 pad0;
+    u64 base_addr;
+    u32 base_size;
+    u32 pad1;
+    u64 hmodule;
     char module[256];
     char exe_path[260];
-    u32  pad2;
+    u32 pad2;
 } WinModuleEntry32;
 WIN_CHECK_SIZE(WinModuleEntry32, 568);
 WIN_CHECK_OFF(WinModuleEntry32, module, 48);
@@ -1384,7 +1384,7 @@ WIN_CHECK_OFF(WinModuleEntry32W, exe_path, 560);
 
 typedef struct WinStartupInfoExW {
     WinStartupInfo startup_info;
-    u64            attribute_list;
+    u64 attribute_list;
 } WinStartupInfoExW;
 WIN_CHECK_SIZE(WinStartupInfoExW, 112);
 WIN_CHECK_OFF(WinStartupInfoExW, attribute_list, 104);
@@ -1410,7 +1410,7 @@ WIN_CHECK_SIZE(WinSysLogicalProcInfo, 32);
 typedef struct WinSysLogicalProcInfoEx {
     u32 relationship;
     u32 size;
-    u8  data[72];
+    u8 data[72];
 } WinSysLogicalProcInfoEx;
 WIN_CHECK_SIZE(WinSysLogicalProcInfoEx, 80);
 
@@ -1431,13 +1431,13 @@ WIN_CHECK_SIZE(WinBitmap, 32);
 WIN_CHECK_OFF(WinBitmap, bits, 24);
 
 typedef struct WinDibSection {
-    WinBitmap           bm;
+    WinBitmap bm;
     WinBitmapInfoHeader bmih;
-    u32                 bitfields[3];
-    u32                 pad0;
-    u64                 section;
-    u32                 offset;
-    u32                 pad1;
+    u32 bitfields[3];
+    u32 pad0;
+    u64 section;
+    u32 offset;
+    u32 pad1;
 } WinDibSection;
 WIN_CHECK_SIZE(WinDibSection, 104);
 WIN_CHECK_OFF(WinDibSection, bmih, 32);
@@ -1464,19 +1464,19 @@ WIN_CHECK_SIZE(WinLogBrush, 16);
 WIN_CHECK_OFF(WinLogBrush, hatch, 8);
 
 typedef struct WinLogFontA {
-    i32  height;
-    i32  width;
-    i32  escapement;
-    i32  orientation;
-    i32  weight;
-    u8   italic;
-    u8   underline;
-    u8   strike_out;
-    u8   char_set;
-    u8   out_precision;
-    u8   clip_precision;
-    u8   quality;
-    u8   pitch_and_family;
+    i32 height;
+    i32 width;
+    i32 escapement;
+    i32 orientation;
+    i32 weight;
+    u8 italic;
+    u8 underline;
+    u8 strike_out;
+    u8 char_set;
+    u8 out_precision;
+    u8 clip_precision;
+    u8 quality;
+    u8 pitch_and_family;
     char face_name[32];
 } WinLogFontA;
 WIN_CHECK_SIZE(WinLogFontA, 60);
@@ -1488,14 +1488,14 @@ typedef struct WinLogFontW {
     i32 escapement;
     i32 orientation;
     i32 weight;
-    u8  italic;
-    u8  underline;
-    u8  strike_out;
-    u8  char_set;
-    u8  out_precision;
-    u8  clip_precision;
-    u8  quality;
-    u8  pitch_and_family;
+    u8 italic;
+    u8 underline;
+    u8 strike_out;
+    u8 char_set;
+    u8 out_precision;
+    u8 clip_precision;
+    u8 quality;
+    u8 pitch_and_family;
     u16 face_name[32];
 } WinLogFontW;
 WIN_CHECK_SIZE(WinLogFontW, 92);
@@ -1513,16 +1513,16 @@ typedef struct WinTextMetricA {
     i32 overhang;
     i32 digitized_aspect_x;
     i32 digitized_aspect_y;
-    u8  first_char;
-    u8  last_char;
-    u8  default_char;
-    u8  break_char;
-    u8  italic;
-    u8  underlined;
-    u8  struck_out;
-    u8  pitch_and_family;
-    u8  char_set;
-    u8  pad[3];
+    u8 first_char;
+    u8 last_char;
+    u8 default_char;
+    u8 break_char;
+    u8 italic;
+    u8 underlined;
+    u8 struck_out;
+    u8 pitch_and_family;
+    u8 char_set;
+    u8 pad[3];
 } WinTextMetricA;
 WIN_CHECK_SIZE(WinTextMetricA, 56);
 WIN_CHECK_OFF(WinTextMetricA, pitch_and_family, 51);
@@ -1544,23 +1544,23 @@ typedef struct WinTextMetricW {
     u16 last_char;
     u16 default_char;
     u16 break_char;
-    u8  italic;
-    u8  underlined;
-    u8  struck_out;
-    u8  pitch_and_family;
-    u8  char_set;
-    u8  pad[3];
+    u8 italic;
+    u8 underlined;
+    u8 struck_out;
+    u8 pitch_and_family;
+    u8 char_set;
+    u8 pad[3];
 } WinTextMetricW;
 WIN_CHECK_SIZE(WinTextMetricW, 60);
 WIN_CHECK_OFF(WinTextMetricW, pitch_and_family, 55);
 WIN_CHECK_OFF(WinTextMetricW, char_set, 56);
 
 typedef struct WinGlyphMetrics {
-    u32      black_box_x;
-    u32      black_box_y;
+    u32 black_box_x;
+    u32 black_box_y;
     WinPoint glyph_origin;
-    i16      cell_inc_x;
-    i16      cell_inc_y;
+    i16 cell_inc_x;
+    i16 cell_inc_y;
 } WinGlyphMetrics;
 WIN_CHECK_SIZE(WinGlyphMetrics, 20);
 
@@ -1577,10 +1577,10 @@ typedef struct WinXform {
 WIN_CHECK_SIZE(WinXform, 24);
 
 typedef struct WinRgnDataHeader {
-    u32     size;
-    u32     type;
-    u32     count;
-    u32     rgn_size;
+    u32 size;
+    u32 type;
+    u32 count;
+    u32 rgn_size;
     WinRect bound;
 } WinRgnDataHeader;
 WIN_CHECK_SIZE(WinRgnDataHeader, 32);
@@ -1592,20 +1592,20 @@ typedef struct WinWcRange {
 WIN_CHECK_SIZE(WinWcRange, 4);
 
 typedef struct WinGlyphSet {
-    u32        cb_this;
-    u32        accel;
-    u32        glyphs_supported;
-    u32        ranges_count;
+    u32 cb_this;
+    u32 accel;
+    u32 glyphs_supported;
+    u32 ranges_count;
     WinWcRange ranges[1];
 } WinGlyphSet;
 WIN_CHECK_SIZE(WinGlyphSet, 20);
 WIN_CHECK_OFF(WinGlyphSet, ranges, 16);
 
 typedef struct WinDisplayDeviceA {
-    u32  cb;
+    u32 cb;
     char device_name[32];
     char device_string[128];
-    u32  state_flags;
+    u32 state_flags;
     char device_id[128];
     char device_key[128];
 } WinDisplayDeviceA;
@@ -1625,18 +1625,18 @@ WIN_CHECK_OFF(WinDisplayDeviceW, state_flags, 324);
 
 typedef struct WinDevModeA {
     char device_name[32];
-    u16  spec_version;
-    u16  driver_version;
-    u16  size;
-    u16  driver_extra;
-    u32  fields;
-    u8   mid[60];
-    u32  bits_per_pel;
-    u32  pels_width;
-    u32  pels_height;
-    u32  display_flags;
-    u32  display_frequency;
-    u8   tail[32];
+    u16 spec_version;
+    u16 driver_version;
+    u16 size;
+    u16 driver_extra;
+    u32 fields;
+    u8 mid[60];
+    u32 bits_per_pel;
+    u32 pels_width;
+    u32 pels_height;
+    u32 display_flags;
+    u32 display_frequency;
+    u8 tail[32];
 } WinDevModeA;
 WIN_CHECK_SIZE(WinDevModeA, 156);
 WIN_CHECK_OFF(WinDevModeA, size, 36);
@@ -1651,13 +1651,13 @@ typedef struct WinDevModeW {
     u16 size;
     u16 driver_extra;
     u32 fields;
-    u8  mid[92];
+    u8 mid[92];
     u32 bits_per_pel;
     u32 pels_width;
     u32 pels_height;
     u32 display_flags;
     u32 display_frequency;
-    u8  tail[32];
+    u8 tail[32];
 } WinDevModeW;
 WIN_CHECK_SIZE(WinDevModeW, 220);
 WIN_CHECK_OFF(WinDevModeW, size, 68);
@@ -1710,16 +1710,16 @@ WIN_CHECK_OFF(WinMsgBoxParams, text, 24);
 WIN_CHECK_OFF(WinMsgBoxParams, style, 40);
 
 typedef struct WinIconInfoExA {
-    u32  cb_size;
-    i32  is_icon;
-    u32  x_hotspot;
-    u32  y_hotspot;
-    u64  mask_bmp;
-    u64  color_bmp;
-    u16  res_id;
+    u32 cb_size;
+    i32 is_icon;
+    u32 x_hotspot;
+    u32 y_hotspot;
+    u64 mask_bmp;
+    u64 color_bmp;
+    u16 res_id;
     char mod_name[260];
     char res_name[260];
-    u8   pad[6];
+    u8 pad[6];
 } WinIconInfoExA;
 WIN_CHECK_SIZE(WinIconInfoExA, 560);
 
@@ -1733,7 +1733,7 @@ typedef struct WinIconInfoExW {
     u16 res_id;
     u16 mod_name[260];
     u16 res_name[260];
-    u8  pad[6];
+    u8 pad[6];
 } WinIconInfoExW;
 WIN_CHECK_SIZE(WinIconInfoExW, 1080);
 
@@ -1782,7 +1782,7 @@ typedef struct WinDwmTimingInfo {
     u64 c_refresh;
     u32 c_dx_refresh;
     u64 qpc_compose;
-    u8  tail[236];
+    u8 tail[236];
 } WinDwmTimingInfo;
 WIN_CHECK_SIZE(WinDwmTimingInfo, 292);
 WIN_CHECK_OFF(WinDwmTimingInfo, qpc_refresh_period, 12);
@@ -1790,29 +1790,29 @@ WIN_CHECK_OFF(WinDwmTimingInfo, qpc_compose, 48);
 #pragma pack(pop)
 
 typedef struct WinGuiThreadInfo {
-    u32     cb_size;
-    u32     flags;
-    u64     hwnd_active;
-    u64     hwnd_focus;
-    u64     hwnd_capture;
-    u64     hwnd_menu_owner;
-    u64     hwnd_move_size;
-    u64     hwnd_caret;
+    u32 cb_size;
+    u32 flags;
+    u64 hwnd_active;
+    u64 hwnd_focus;
+    u64 hwnd_capture;
+    u64 hwnd_menu_owner;
+    u64 hwnd_move_size;
+    u64 hwnd_caret;
     WinRect rc_caret;
 } WinGuiThreadInfo;
 WIN_CHECK_SIZE(WinGuiThreadInfo, 72);
 
 typedef struct WinWindowInfo {
-    u32     cb_size;
+    u32 cb_size;
     WinRect rc_window;
     WinRect rc_client;
-    u32     style;
-    u32     ex_style;
-    u32     window_status;
-    u32     cx_window_borders;
-    u32     cy_window_borders;
-    u16     atom_window_type;
-    u16     creator_version;
+    u32 style;
+    u32 ex_style;
+    u32 window_status;
+    u32 cx_window_borders;
+    u32 cy_window_borders;
+    u16 atom_window_type;
+    u16 creator_version;
 } WinWindowInfo;
 WIN_CHECK_SIZE(WinWindowInfo, 60);
 
@@ -1834,7 +1834,7 @@ WIN_CHECK_SIZE(WinRawInputHeader, 24);
 
 typedef struct WinRawInput {
     WinRawInputHeader header;
-    u8                data[24];
+    u8 data[24];
 } WinRawInput;
 WIN_CHECK_SIZE(WinRawInput, 48);
 
@@ -1848,7 +1848,7 @@ WIN_CHECK_SIZE(WinRawInputDeviceList, 16);
 typedef struct WinRidDeviceInfo {
     u32 cb_size;
     u32 type;
-    u8  data[24];
+    u8 data[24];
 } WinRidDeviceInfo;
 WIN_CHECK_SIZE(WinRidDeviceInfo, 32);
 
@@ -1879,58 +1879,58 @@ WIN_CHECK_SIZE(WinUpdateLayeredWindowInfo, 80);
 
 typedef struct WinNcCalcSizeParams {
     WinRect rgrc[3];
-    u64     lppos;
+    u64 lppos;
 } WinNcCalcSizeParams;
 WIN_CHECK_SIZE(WinNcCalcSizeParams, 56);
 WIN_CHECK_OFF(WinNcCalcSizeParams, lppos, 48);
 
 typedef struct WinWindowPlacement {
-    u32      length;
-    u32      flags;
-    u32      show_cmd;
+    u32 length;
+    u32 flags;
+    u32 show_cmd;
     WinPoint min_pos;
     WinPoint max_pos;
-    WinRect  normal_pos;
+    WinRect normal_pos;
 } WinWindowPlacement;
 WIN_CHECK_SIZE(WinWindowPlacement, 44);
 
 typedef struct WinMonitorInfo {
-    u32     cb_size;
+    u32 cb_size;
     WinRect rc_monitor;
     WinRect rc_work;
-    u32     flags;
+    u32 flags;
 } WinMonitorInfo;
 WIN_CHECK_SIZE(WinMonitorInfo, 40);
 
 typedef struct WinMonitorInfoExA {
     WinMonitorInfo base;
-    char           device[32];
+    char device[32];
 } WinMonitorInfoExA;
 WIN_CHECK_SIZE(WinMonitorInfoExA, 72);
 
 typedef struct WinMonitorInfoExW {
     WinMonitorInfo base;
-    u16            device[32];
+    u16 device[32];
 } WinMonitorInfoExW;
 WIN_CHECK_SIZE(WinMonitorInfoExW, 104);
 
 typedef struct WinNonClientMetricsW {
-    u32         cb_size;
-    i32         border_width;
-    i32         scroll_width;
-    i32         scroll_height;
-    i32         caption_width;
-    i32         caption_height;
+    u32 cb_size;
+    i32 border_width;
+    i32 scroll_width;
+    i32 scroll_height;
+    i32 caption_width;
+    i32 caption_height;
     WinLogFontW caption_font;
-    i32         sm_caption_width;
-    i32         sm_caption_height;
+    i32 sm_caption_width;
+    i32 sm_caption_height;
     WinLogFontW sm_caption_font;
-    i32         menu_width;
-    i32         menu_height;
+    i32 menu_width;
+    i32 menu_height;
     WinLogFontW menu_font;
     WinLogFontW status_font;
     WinLogFontW message_font;
-    i32         padded_border_width;
+    i32 padded_border_width;
 } WinNonClientMetricsW;
 WIN_CHECK_SIZE(WinNonClientMetricsW, 504);
 WIN_CHECK_OFF(WinNonClientMetricsW, padded_border_width, 500);
@@ -1938,6 +1938,6 @@ WIN_CHECK_OFF(WinNonClientMetricsW, padded_border_width, 500);
 typedef struct WinInput {
     u32 type;
     u32 pad;
-    u8  data[32];
+    u8 data[32];
 } WinInput;
 WIN_CHECK_SIZE(WinInput, 40);

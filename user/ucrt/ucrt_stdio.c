@@ -6,8 +6,8 @@
 #include "ucrt_int.h"
 
 extern void ucrt_io_set_append(int fd);
-extern int  ucrt_io_get_textmode(int fd);
-extern int  ucrt_io_last_read_stripped_cr(int fd);
+extern int ucrt_io_get_textmode(int fd);
+extern int ucrt_io_last_read_stripped_cr(int fd);
 
 /* ============================================================================
  * SECTION 1: Global Stream Table, Locking, and Initialization
@@ -26,20 +26,34 @@ static char g_tmpnam_buf[UCRT_PATH_MAX];
 static int file_slot(const UCRT_FILE *f)
 {
     ptrdiff_t idx;
-    if (!f) return -1;
+
+    if (!f) {
+        return -1;
+    }
+
     idx = f - g_ucrt_iob;
-    if (idx < 0 || idx >= UCRT_MAX_FILES) return -1;
-    if (&g_ucrt_iob[idx] != f) return -1;
+    if (idx < 0 || idx >= UCRT_MAX_FILES) {
+        return -1;
+    }
+
+    if (&g_ucrt_iob[idx] != f) {
+        return -1;
+    }
+
     return (int)idx;
 }
 
 static UCRT_FILE_EXT *file_ext(const UCRT_FILE *f)
 {
     int idx = file_slot(f);
-    if (idx < 0) return NULL;
+    if (idx < 0) {
+        return NULL;
+    }
+
     if (idx < 3 && !g_stdio_inited) {
         ucrt_stdio_init();
     }
+
     return &g_ucrt_ext[idx];
 }
 
@@ -53,12 +67,14 @@ static void ensure_slot_lock(UCRT_FILE_EXT *ext)
 
 void ucrt_stdio_init(void)
 {
-    if (InterlockedCompareExchange(&g_stdio_inited, 0, 0) != 0)
+    if (InterlockedCompareExchange(&g_stdio_inited, 0, 0) != 0) {
         return;
+    }
 
     ucrt_io_init();
 
     AcquireSRWLockExclusive(&g_stdio_lock);
+
     if (!g_stdio_inited) {
         int i;
         for (i = 0; i < UCRT_MAX_FILES; i++) {
@@ -102,44 +118,61 @@ void ucrt_stdio_init(void)
 
         InterlockedExchange(&g_stdio_inited, 1);
     }
+
     ReleaseSRWLockExclusive(&g_stdio_lock);
 }
 
 UCRT_FILE *__cdecl ucrt_iob_func(unsigned int idx)
 {
-    if (!g_stdio_inited)
+    if (!g_stdio_inited) {
         ucrt_stdio_init();
-    if (idx < 3u)
+    }
+
+    if (idx < 3u) {
         return &g_ucrt_iob[idx];
+    }
+
     return NULL;
 }
 
 UCRT_FILE *__cdecl ucrt_iob_base(void)
 {
-    if (!g_stdio_inited)
+    if (!g_stdio_inited) {
         ucrt_stdio_init();
+    }
+
     return &g_ucrt_iob[0];
 }
 
 void __cdecl ucrt_lock_file(UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext = file_ext(f);
-    if (ext && ext->lock_init)
+    if (ext && ext->lock_init) {
         EnterCriticalSection(&ext->lock);
+    }
 }
 
 void __cdecl ucrt_unlock_file(UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext = file_ext(f);
-    if (ext && ext->lock_init)
+    if (ext && ext->lock_init) {
         LeaveCriticalSection(&ext->lock);
+    }
 }
 
 void __cdecl ucrt_get_stream_buffer_pointers(UCRT_FILE *f, char ***base, char ***ptr, int **cnt)
 {
-    if (base) *base = f ? &f->_base : NULL;
-    if (ptr)  *ptr  = f ? &f->_ptr  : NULL;
-    if (cnt)  *cnt  = f ? &f->_cnt  : NULL;
+    if (base) {
+        *base = f ? &f->_base : NULL;
+    }
+
+    if (ptr) {
+        *ptr = f ? &f->_ptr : NULL;
+    }
+
+    if (cnt) {
+        *cnt = f ? &f->_cnt : NULL;
+    }
 }
 
 int __cdecl ucrt_fileno(UCRT_FILE *f)
@@ -148,6 +181,7 @@ int __cdecl ucrt_fileno(UCRT_FILE *f)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     return f->_file;
 }
 
@@ -157,27 +191,31 @@ int __cdecl ucrt_setmaxstdio(int newmax)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     AcquireSRWLockExclusive(&g_stdio_lock);
     g_max_stdio = newmax;
     ReleaseSRWLockExclusive(&g_stdio_lock);
     return newmax;
 }
 
-int __cdecl ucrt_getmaxstdio(void)
-{
-    return g_max_stdio;
-}
+int __cdecl ucrt_getmaxstdio(void) { return g_max_stdio; }
 
 /* Allocate a free slot >= 3 (caller receives it locked? No, initialized and marked in_use) */
 static UCRT_FILE *alloc_stream_slot(void)
 {
     int i, limit;
-    if (!g_stdio_inited)
+
+    if (!g_stdio_inited) {
         ucrt_stdio_init();
+    }
 
     AcquireSRWLockExclusive(&g_stdio_lock);
+
     limit = g_max_stdio;
-    if (limit > UCRT_MAX_FILES) limit = UCRT_MAX_FILES;
+    if (limit > UCRT_MAX_FILES) {
+        limit = UCRT_MAX_FILES;
+    }
+
     for (i = 3; i < limit; i++) {
         if (!g_ucrt_ext[i].in_use) {
             ensure_slot_lock(&g_ucrt_ext[i]);
@@ -218,8 +256,13 @@ static int parse_mode_a(const char *mode, int *oflag_out, int *sflag_out, int *h
     int has_rw = 0;
     char primary;
 
-    if (!p) return -1;
-    while (*p == ' ' || *p == '\t') p++;
+    if (!p) {
+        return -1;
+    }
+
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
 
     primary = *p++;
     if (primary == 'r') {
@@ -237,9 +280,15 @@ static int parse_mode_a(const char *mode, int *oflag_out, int *sflag_out, int *h
 
     while (*p) {
         char c = *p++;
-        if (c == ' ' || c == '\t') continue;
+        if (c == ' ' || c == '\t') {
+            continue;
+        }
+
         if (c == '+') {
-            if (has_rw) return -1;
+            if (has_rw) {
+                return -1;
+            }
+
             has_rw = 1;
             oflag = (oflag & ~(U_O_RDONLY | U_O_WRONLY)) | U_O_RDWR;
             sflag = U_IORW;
@@ -250,7 +299,10 @@ static int parse_mode_a(const char *mode, int *oflag_out, int *sflag_out, int *h
             oflag = (oflag & ~(U_O_BINARY | U_O_WTEXT | U_O_U16TEXT | U_O_U8TEXT)) | U_O_TEXT;
             has_bt = 1;
         } else if (c == 'x') {
-            if (primary == 'r') return -1;
+            if (primary == 'r') {
+                return -1;
+            }
+
             oflag |= U_O_EXCL;
         } else if (c == 'N') {
             oflag |= U_O_NOINHERIT;
@@ -259,23 +311,38 @@ static int parse_mode_a(const char *mode, int *oflag_out, int *sflag_out, int *h
         } else if (c == 'c' || c == 'n' || c == 'S' || c == 'R' || c == 'T') {
             /* Accepted Windows hints / commit flags */
         } else if (c == ',') {
-            while (*p == ' ' || *p == '\t') p++;
+            while (*p == ' ' || *p == '\t') {
+                p++;
+            }
+
             if (ucrt_strnicmp(p, "ccs", 3) == 0) {
                 p += 3;
-                while (*p == ' ' || *p == '\t') p++;
-                if (*p != '=') return -1;
+                while (*p == ' ' || *p == '\t') {
+                    p++;
+                }
+
+                if (*p != '=') {
+                    return -1;
+                }
+
                 p++;
-                while (*p == ' ' || *p == '\t') p++;
+                while (*p == ' ' || *p == '\t') {
+                    p++;
+                }
+
                 if (ucrt_strnicmp(p, "UTF-8", 5) == 0) {
-                    oflag = (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_WTEXT | U_O_U16TEXT)) | U_O_U8TEXT;
+                    oflag =
+                        (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_WTEXT | U_O_U16TEXT)) | U_O_U8TEXT;
                     p += 5;
                     has_bt = 1;
                 } else if (ucrt_strnicmp(p, "UTF-16LE", 8) == 0) {
-                    oflag = (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_WTEXT | U_O_U8TEXT)) | U_O_U16TEXT;
+                    oflag =
+                        (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_WTEXT | U_O_U8TEXT)) | U_O_U16TEXT;
                     p += 8;
                     has_bt = 1;
                 } else if (ucrt_strnicmp(p, "UNICODE", 7) == 0) {
-                    oflag = (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_U8TEXT | U_O_U16TEXT)) | U_O_WTEXT;
+                    oflag =
+                        (oflag & ~(U_O_BINARY | U_O_TEXT | U_O_U8TEXT | U_O_U16TEXT)) | U_O_WTEXT;
                     p += 7;
                     has_bt = 1;
                 } else {
@@ -289,8 +356,10 @@ static int parse_mode_a(const char *mode, int *oflag_out, int *sflag_out, int *h
         }
     }
 
-    if (has_bt_out)
+    if (has_bt_out) {
         *has_bt_out = has_bt;
+    }
+
     if (!has_bt) {
         oflag |= (g_ucrt_fmode == U_O_BINARY) ? U_O_BINARY : U_O_TEXT;
     }
@@ -304,13 +373,24 @@ static int parse_mode_w(const wchar_t *wmode, int *oflag_out, int *sflag_out, in
 {
     char mbuf[64];
     size_t i = 0;
-    if (!wmode) return -1;
+
+    if (!wmode) {
+        return -1;
+    }
+
     while (wmode[i] && i + 1 < sizeof(mbuf)) {
-        if (wmode[i] > 0x7Fu) return -1;
+        if (wmode[i] > 0x7Fu) {
+            return -1;
+        }
+
         mbuf[i] = (char)wmode[i];
         i++;
     }
-    if (wmode[i]) return -1;
+
+    if (wmode[i]) {
+        return -1;
+    }
+
     mbuf[i] = '\0';
     return parse_mode_a(mbuf, oflag_out, sflag_out, has_bt_out);
 }
@@ -318,16 +398,22 @@ static int parse_mode_w(const wchar_t *wmode, int *oflag_out, int *sflag_out, in
 static int ensure_stream_buffer(UCRT_FILE *f, UCRT_FILE_EXT *ext)
 {
     char *buf;
-    if (ext->buf_mode == U_IONBF || (f->_flag & U_IONBF_F))
+
+    if (ext->buf_mode == U_IONBF || (f->_flag & U_IONBF_F)) {
         return 0;
-    if (f->_base)
+    }
+
+    if (f->_base) {
         return 1;
+    }
+
     buf = (char *)ucrt_malloc(UCRT_BUFSIZ);
     if (!buf) {
         ext->buf_mode = U_IONBF;
         f->_flag |= U_IONBF_F;
         return 0;
     }
+
     f->_base = buf;
     f->_ptr = buf;
     f->_cnt = 0;
@@ -341,7 +427,9 @@ static int count_newlines(const char *p, size_t n)
     int cnt = 0;
     size_t i;
     for (i = 0; i < n; i++) {
-        if (p[i] == '\n') cnt++;
+        if (p[i] == '\n') {
+            cnt++;
+        }
     }
     return cnt;
 }
@@ -350,23 +438,31 @@ static int64_t compute_unread_bytes(UCRT_FILE *f, UCRT_FILE_EXT *ext)
 {
     int64_t unread = (int64_t)f->_cnt;
     int slot = file_slot(f);
-    if (ext->unget_ch >= 0)
+
+    if (ext->unget_ch >= 0) {
         unread += 1;
+    }
+
     if (ext->unget_wch >= 0) {
         int tm = ucrt_io_get_textmode(f->_file);
         if (tm == U_O_BINARY || tm == U_O_U16TEXT || tm == U_O_WTEXT) {
             unread += 2;
         } else {
             ucrt_wint_t wc = (ucrt_wint_t)ext->unget_wch;
-            if (wc < 0x80u)       unread += 1;
-            else if (wc < 0x800u) unread += 2;
-            else                  unread += 3;
+            if (wc < 0x80u) {
+                unread += 1;
+            } else if (wc < 0x800u) {
+                unread += 2;
+            } else {
+                unread += 3;
+            }
         }
     }
-    if (f->_cnt > 0 && f->_ptr && ucrt_fd_is_text(f->_file) &&
-        slot >= 0 && g_cr_stripped[slot]) {
+
+    if (f->_cnt > 0 && f->_ptr && ucrt_fd_is_text(f->_file) && slot >= 0 && g_cr_stripped[slot]) {
         unread += count_newlines(f->_ptr, (size_t)f->_cnt);
     }
+
     return unread;
 }
 
@@ -375,14 +471,23 @@ static int write_all_fd(int fd, const char *data, size_t len, size_t *written_ou
     size_t done = 0;
     while (done < len) {
         unsigned int chunk = (len - done > 0x40000000u) ? 0x40000000u : (unsigned int)(len - done);
+
         int w = ucrt_write(fd, data + done, chunk);
         if (w <= 0) {
-            if (written_out) *written_out = done;
+            if (written_out) {
+                *written_out = done;
+            }
+
             return -1;
         }
+
         done += (size_t)w;
     }
-    if (written_out) *written_out = done;
+
+    if (written_out) {
+        *written_out = done;
+    }
+
     return 0;
 }
 
@@ -390,11 +495,16 @@ int __cdecl ucrt_fflush_nolock(UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext;
     int slot;
-    if (!f)
+
+    if (!f) {
         return ucrt_fflush(NULL);
+    }
+
     ext = file_ext(f);
-    if (!ext || f->_file < 0)
+    if (!ext || f->_file < 0) {
         return 0;
+    }
+
     slot = file_slot(f);
 
     if (ext->dirty_write) {
@@ -408,6 +518,7 @@ int __cdecl ucrt_fflush_nolock(UCRT_FILE *f)
                 return UCRT_EOF;
             }
         }
+
         f->_ptr = f->_base;
         f->_cnt = 0;
         ext->dirty_write = 0;
@@ -419,28 +530,41 @@ int __cdecl ucrt_fflush_nolock(UCRT_FILE *f)
             ucrt_lseeki64(f->_file, -unread, U_SEEK_CUR);
             *ucrt_errno_ptr() = saved_errno;
         }
+
         f->_ptr = f->_base;
         f->_cnt = 0;
         ext->unget_ch = -1;
         ext->unget_wch = -1;
-        if (slot >= 0) g_cr_stripped[slot] = 0;
+
+        if (slot >= 0) {
+            g_cr_stripped[slot] = 0;
+        }
     }
+
     return 0;
 }
 
 int __cdecl ucrt_fflush(UCRT_FILE *f)
 {
     int rc;
+
     if (!f) {
         int i, err = 0;
-        if (!g_stdio_inited) return 0;
+
+        if (!g_stdio_inited) {
+            return 0;
+        }
+
         for (i = 0; i < UCRT_MAX_FILES; i++) {
             if (g_ucrt_ext[i].in_use && g_ucrt_iob[i]._file >= 0) {
                 ucrt_lock_file(&g_ucrt_iob[i]);
+
                 if (g_ucrt_ext[i].in_use && g_ucrt_iob[i]._file >= 0 && g_ucrt_ext[i].dirty_write) {
-                    if (ucrt_fflush_nolock(&g_ucrt_iob[i]) == UCRT_EOF)
+                    if (ucrt_fflush_nolock(&g_ucrt_iob[i]) == UCRT_EOF) {
                         err = 1;
+                    }
                 }
+
                 ucrt_unlock_file(&g_ucrt_iob[i]);
             }
         }
@@ -456,15 +580,23 @@ int __cdecl ucrt_fflush(UCRT_FILE *f)
 int __cdecl ucrt_flushall(void)
 {
     int i, count = 0;
-    if (!g_stdio_inited) return 0;
+
+    if (!g_stdio_inited) {
+        return 0;
+    }
+
     for (i = 0; i < UCRT_MAX_FILES; i++) {
         if (g_ucrt_ext[i].in_use && g_ucrt_iob[i]._file >= 0) {
             ucrt_lock_file(&g_ucrt_iob[i]);
+
             if (g_ucrt_ext[i].in_use && g_ucrt_iob[i]._file >= 0) {
-                if (g_ucrt_ext[i].dirty_write)
+                if (g_ucrt_ext[i].dirty_write) {
                     ucrt_fflush_nolock(&g_ucrt_iob[i]);
+                }
+
                 count++;
             }
+
             ucrt_unlock_file(&g_ucrt_iob[i]);
         }
     }
@@ -481,7 +613,9 @@ static int fclose_body_nolock(UCRT_FILE *f, int release_slot)
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     slot = file_slot(f);
+
     ext = file_ext(f);
     if (!ext || !ext->in_use) {
         return UCRT_EOF;
@@ -489,11 +623,14 @@ static int fclose_body_nolock(UCRT_FILE *f, int release_slot)
 
     if (f->_file >= 0) {
         if (ext->dirty_write) {
-            if (ucrt_fflush_nolock(f) == UCRT_EOF)
+            if (ucrt_fflush_nolock(f) == UCRT_EOF) {
                 rc = UCRT_EOF;
+            }
         }
-        if (ucrt_close(f->_file) < 0)
+
+        if (ucrt_close(f->_file) < 0) {
             rc = UCRT_EOF;
+        }
     }
 
     if (ext->proc_handle) {
@@ -504,6 +641,7 @@ static int fclose_body_nolock(UCRT_FILE *f, int release_slot)
     if ((f->_flag & U_IOMYBUF) && f->_base) {
         ucrt_free(f->_base);
     }
+
     if (f->_tmpfname) {
         ucrt_remove(f->_tmpfname);
         ucrt_free(f->_tmpfname);
@@ -522,7 +660,10 @@ static int fclose_body_nolock(UCRT_FILE *f, int release_slot)
     ext->unget_ch = -1;
     ext->unget_wch = -1;
     ext->buf_mode = U_IOFBF;
-    if (slot >= 0) g_cr_stripped[slot] = 0;
+
+    if (slot >= 0) {
+        g_cr_stripped[slot] = 0;
+    }
 
     if (release_slot) {
         AcquireSRWLockExclusive(&g_stdio_lock);
@@ -533,18 +674,17 @@ static int fclose_body_nolock(UCRT_FILE *f, int release_slot)
     return rc;
 }
 
-int __cdecl ucrt_fclose_nolock(UCRT_FILE *f)
-{
-    return fclose_body_nolock(f, 1);
-}
+int __cdecl ucrt_fclose_nolock(UCRT_FILE *f) { return fclose_body_nolock(f, 1); }
 
 int __cdecl ucrt_fclose(UCRT_FILE *f)
 {
     int rc;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_lock_file(f);
     rc = fclose_body_nolock(f, 1);
     ucrt_unlock_file(f);
@@ -554,14 +694,21 @@ int __cdecl ucrt_fclose(UCRT_FILE *f)
 int __cdecl ucrt_fcloseall(void)
 {
     int i, closed = 0;
-    if (!g_stdio_inited) return 0;
+
+    if (!g_stdio_inited) {
+        return 0;
+    }
+
     for (i = 3; i < UCRT_MAX_FILES; i++) {
         if (g_ucrt_ext[i].in_use) {
             ucrt_lock_file(&g_ucrt_iob[i]);
+
             if (g_ucrt_ext[i].in_use) {
-                if (ucrt_fclose_nolock(&g_ucrt_iob[i]) == 0)
+                if (ucrt_fclose_nolock(&g_ucrt_iob[i]) == 0) {
                     closed++;
+                }
             }
+
             ucrt_unlock_file(&g_ucrt_iob[i]);
         }
     }
@@ -585,7 +732,11 @@ static UCRT_FILE *attach_fd_to_slot(UCRT_FILE *f, int fd, int sflag)
     ext->unget_ch = -1;
     ext->unget_wch = -1;
     ext->buf_mode = ucrt_isatty(fd) ? U_IOLBF : U_IOFBF;
-    if (slot >= 0) g_cr_stripped[slot] = 0;
+
+    if (slot >= 0) {
+        g_cr_stripped[slot] = 0;
+    }
+
     return f;
 }
 
@@ -599,14 +750,16 @@ UCRT_FILE *__cdecl ucrt_fsopen(const char *path, const char *mode, int shflag)
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     if (parse_mode_a(mode, &oflag, &sflag, NULL) < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
 
     err = ucrt_sopen_s(&fd, path, oflag, shflag, U_S_IREAD | U_S_IWRITE);
-    if (err != 0 || fd < 0)
+    if (err != 0 || fd < 0) {
         return NULL;
+    }
 
     f = alloc_stream_slot();
     if (!f) {
@@ -629,14 +782,16 @@ UCRT_FILE *__cdecl ucrt_wfsopen(const wchar_t *path, const wchar_t *mode, int sh
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     if (parse_mode_w(mode, &oflag, &sflag, NULL) < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
 
     err = ucrt_wsopen_s(&fd, path, oflag, shflag, U_S_IREAD | U_S_IWRITE);
-    if (err != 0 || fd < 0)
+    if (err != 0 || fd < 0) {
         return NULL;
+    }
 
     f = alloc_stream_slot();
     if (!f) {
@@ -657,20 +812,25 @@ UCRT_FILE *__cdecl ucrt_fopen(const char *path, const char *mode)
 errno_t __cdecl ucrt_fopen_s(UCRT_FILE **pfile, const char *path, const char *mode)
 {
     UCRT_FILE *f;
+
     if (!pfile) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     *pfile = NULL;
+
     if (!path || !mode) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     f = ucrt_fsopen(path, mode, U_SH_DENYNO);
     if (!f) {
         int e = *ucrt_errno_ptr();
         return e ? e : U_EIO;
     }
+
     *pfile = f;
     return 0;
 }
@@ -683,20 +843,25 @@ UCRT_FILE *__cdecl ucrt_wfopen(const wchar_t *path, const wchar_t *mode)
 errno_t __cdecl ucrt_wfopen_s(UCRT_FILE **pfile, const wchar_t *path, const wchar_t *mode)
 {
     UCRT_FILE *f;
+
     if (!pfile) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     *pfile = NULL;
+
     if (!path || !mode) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     f = ucrt_wfsopen(path, mode, U_SH_DENYNO);
     if (!f) {
         int e = *ucrt_errno_ptr();
         return e ? e : U_EIO;
     }
+
     *pfile = f;
     return 0;
 }
@@ -711,10 +876,12 @@ UCRT_FILE *__cdecl ucrt_freopen(const char *path, const char *mode, UCRT_FILE *f
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     if (parse_mode_a(mode, &oflag, &sflag, NULL) < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
@@ -722,6 +889,7 @@ UCRT_FILE *__cdecl ucrt_freopen(const char *path, const char *mode, UCRT_FILE *f
     }
 
     ucrt_lock_file(f);
+
     if (ext->in_use) {
         fclose_body_nolock(f, 0);
     } else {
@@ -747,16 +915,20 @@ UCRT_FILE *__cdecl ucrt_freopen(const char *path, const char *mode, UCRT_FILE *f
 errno_t __cdecl ucrt_freopen_s(UCRT_FILE **pfile, const char *path, const char *mode, UCRT_FILE *f)
 {
     UCRT_FILE *r;
+
     if (!pfile) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     *pfile = NULL;
+
     r = ucrt_freopen(path, mode, f);
     if (!r) {
         int e = *ucrt_errno_ptr();
         return e ? e : U_EIO;
     }
+
     *pfile = r;
     return 0;
 }
@@ -771,10 +943,12 @@ UCRT_FILE *__cdecl ucrt_wfreopen(const wchar_t *path, const wchar_t *mode, UCRT_
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     if (parse_mode_w(mode, &oflag, &sflag, NULL) < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
@@ -782,6 +956,7 @@ UCRT_FILE *__cdecl ucrt_wfreopen(const wchar_t *path, const wchar_t *mode, UCRT_
     }
 
     ucrt_lock_file(f);
+
     if (ext->in_use) {
         fclose_body_nolock(f, 0);
     } else {
@@ -804,19 +979,24 @@ UCRT_FILE *__cdecl ucrt_wfreopen(const wchar_t *path, const wchar_t *mode, UCRT_
     return f;
 }
 
-errno_t __cdecl ucrt_wfreopen_s(UCRT_FILE **pfile, const wchar_t *path, const wchar_t *mode, UCRT_FILE *f)
+errno_t __cdecl ucrt_wfreopen_s(UCRT_FILE **pfile, const wchar_t *path, const wchar_t *mode,
+                                UCRT_FILE *f)
 {
     UCRT_FILE *r;
+
     if (!pfile) {
         *ucrt_errno_ptr() = U_EINVAL;
         return U_EINVAL;
     }
+
     *pfile = NULL;
+
     r = ucrt_wfreopen(path, mode, f);
     if (!r) {
         int e = *ucrt_errno_ptr();
         return e ? e : U_EIO;
     }
+
     *pfile = r;
     return 0;
 }
@@ -830,21 +1010,31 @@ UCRT_FILE *__cdecl ucrt_fdopen(int fd, const char *mode)
         *ucrt_errno_ptr() = U_EBADF;
         return NULL;
     }
+
     if (!mode || parse_mode_a(mode, &oflag, &sflag, &has_bt) < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
 
     f = alloc_stream_slot();
-    if (!f) return NULL;
+    if (!f) {
+        return NULL;
+    }
 
     if (has_bt) {
-        if (oflag & U_O_BINARY)       ucrt_setmode(fd, U_O_BINARY);
-        else if (oflag & U_O_U8TEXT)  ucrt_setmode(fd, U_O_U8TEXT);
-        else if (oflag & U_O_U16TEXT) ucrt_setmode(fd, U_O_U16TEXT);
-        else if (oflag & U_O_WTEXT)   ucrt_setmode(fd, U_O_WTEXT);
-        else if (oflag & U_O_TEXT)    ucrt_setmode(fd, U_O_TEXT);
+        if (oflag & U_O_BINARY) {
+            ucrt_setmode(fd, U_O_BINARY);
+        } else if (oflag & U_O_U8TEXT) {
+            ucrt_setmode(fd, U_O_U8TEXT);
+        } else if (oflag & U_O_U16TEXT) {
+            ucrt_setmode(fd, U_O_U16TEXT);
+        } else if (oflag & U_O_WTEXT) {
+            ucrt_setmode(fd, U_O_WTEXT);
+        } else if (oflag & U_O_TEXT) {
+            ucrt_setmode(fd, U_O_TEXT);
+        }
     }
+
     if (oflag & U_O_APPEND) {
         ucrt_io_set_append(fd);
     }
@@ -856,17 +1046,16 @@ UCRT_FILE *__cdecl ucrt_fdopen(int fd, const char *mode)
 
 static void flush_stdout_before_stdin_read(UCRT_FILE *f)
 {
-    if (f == &g_ucrt_iob[0] && g_stdio_inited &&
-        g_ucrt_ext[1].in_use &&
-        g_ucrt_ext[1].buf_mode == U_IOLBF &&
-        g_ucrt_ext[1].dirty_write) {
+    if (f == &g_ucrt_iob[0] && g_stdio_inited && g_ucrt_ext[1].in_use &&
+        g_ucrt_ext[1].buf_mode == U_IOLBF && g_ucrt_ext[1].dirty_write) {
         UCRT_FILE *out = &g_ucrt_iob[1];
         ucrt_lock_file(out);
-        if (g_ucrt_ext[1].in_use &&
-            g_ucrt_ext[1].buf_mode == U_IOLBF &&
+
+        if (g_ucrt_ext[1].in_use && g_ucrt_ext[1].buf_mode == U_IOLBF &&
             g_ucrt_ext[1].dirty_write) {
             ucrt_fflush_nolock(out);
         }
+
         ucrt_unlock_file(out);
     }
 }
@@ -881,13 +1070,18 @@ int __cdecl ucrt_fgetc_nolock(UCRT_FILE *f)
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     if (!(f->_flag & (U_IOREAD | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_EOF;
     }
+
     ext = file_ext(f);
-    if (!ext) return UCRT_EOF;
+    if (!ext) {
+        return UCRT_EOF;
+    }
+
     slot = file_slot(f);
 
     if (ext->unget_ch >= 0) {
@@ -898,8 +1092,9 @@ int __cdecl ucrt_fgetc_nolock(UCRT_FILE *f)
     }
 
     if (ext->dirty_write) {
-        if (ucrt_fflush_nolock(f) == UCRT_EOF)
+        if (ucrt_fflush_nolock(f) == UCRT_EOF) {
             return UCRT_EOF;
+        }
     }
 
     if (f->_cnt > 0 && f->_ptr) {
@@ -912,40 +1107,55 @@ int __cdecl ucrt_fgetc_nolock(UCRT_FILE *f)
     if (ensure_stream_buffer(f, ext)) {
         r = ucrt_read(f->_file, f->_base, (unsigned int)f->_bufsiz);
         if (r > 0) {
-            if (slot >= 0)
+            if (slot >= 0) {
                 g_cr_stripped[slot] = (unsigned char)ucrt_io_last_read_stripped_cr(f->_file);
+            }
+
             f->_ptr = f->_base + 1;
             f->_cnt = r - 1;
             return (unsigned char)f->_base[0];
         }
-        if (slot >= 0) g_cr_stripped[slot] = 0;
+
+        if (slot >= 0) {
+            g_cr_stripped[slot] = 0;
+        }
+
         f->_ptr = f->_base;
         f->_cnt = 0;
-        if (r == 0)
+
+        if (r == 0) {
             f->_flag |= U_IOEOF;
-        else
+        } else {
             f->_flag |= U_IOERR;
+        }
+
         return UCRT_EOF;
     }
 
     /* Unbuffered 1-byte read */
     r = ucrt_read(f->_file, &ch, 1);
-    if (r == 1)
+    if (r == 1) {
         return (int)ch;
-    if (r == 0)
+    }
+
+    if (r == 0) {
         f->_flag |= U_IOEOF;
-    else
+    } else {
         f->_flag |= U_IOERR;
+    }
+
     return UCRT_EOF;
 }
 
 int __cdecl ucrt_fgetc(UCRT_FILE *f)
 {
     int c;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_lock_file(f);
     c = ucrt_fgetc_nolock(f);
     ucrt_unlock_file(f);
@@ -961,13 +1171,17 @@ int __cdecl ucrt_fputc_nolock(int c, UCRT_FILE *f)
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     if (!(f->_flag & (U_IOWRT | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_EOF;
     }
+
     ext = file_ext(f);
-    if (!ext) return UCRT_EOF;
+    if (!ext) {
+        return UCRT_EOF;
+    }
 
     if (!ext->dirty_write) {
         /* Switch from read/idle to write mode */
@@ -976,7 +1190,10 @@ int __cdecl ucrt_fputc_nolock(int c, UCRT_FILE *f)
         f->_cnt = 0;
         ext->unget_ch = -1;
         ext->unget_wch = -1;
-        if (slot >= 0) g_cr_stripped[slot] = 0;
+
+        if (slot >= 0) {
+            g_cr_stripped[slot] = 0;
+        }
     }
 
     if (ensure_stream_buffer(f, ext)) {
@@ -985,19 +1202,26 @@ int __cdecl ucrt_fputc_nolock(int c, UCRT_FILE *f)
             f->_cnt = f->_bufsiz;
             ext->dirty_write = 1;
         }
+
         if (f->_cnt <= 0) {
-            if (ucrt_fflush_nolock(f) == UCRT_EOF)
+            if (ucrt_fflush_nolock(f) == UCRT_EOF) {
                 return UCRT_EOF;
+            }
+
             f->_ptr = f->_base;
             f->_cnt = f->_bufsiz;
             ext->dirty_write = 1;
         }
+
         *f->_ptr++ = (char)ch;
         f->_cnt--;
+
         if (f->_cnt == 0 || (ext->buf_mode == U_IOLBF && ch == '\n')) {
-            if (ucrt_fflush_nolock(f) == UCRT_EOF)
+            if (ucrt_fflush_nolock(f) == UCRT_EOF) {
                 return UCRT_EOF;
+            }
         }
+
         return (int)ch;
     }
 
@@ -1006,16 +1230,19 @@ int __cdecl ucrt_fputc_nolock(int c, UCRT_FILE *f)
         f->_flag |= U_IOERR;
         return UCRT_EOF;
     }
+
     return (int)ch;
 }
 
 int __cdecl ucrt_fputc(int c, UCRT_FILE *f)
 {
     int r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_lock_file(f);
     r = ucrt_fputc_nolock(c, f);
     ucrt_unlock_file(f);
@@ -1025,19 +1252,26 @@ int __cdecl ucrt_fputc(int c, UCRT_FILE *f)
 static int ungetc_nolock(int c, UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext;
-    if (c == UCRT_EOF || !f || f->_file < 0)
+
+    if (c == UCRT_EOF || !f || f->_file < 0) {
         return UCRT_EOF;
+    }
+
     if (!(f->_flag & (U_IOREAD | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_EOF;
     }
+
     ext = file_ext(f);
-    if (!ext) return UCRT_EOF;
+    if (!ext) {
+        return UCRT_EOF;
+    }
 
     if (ext->dirty_write) {
-        if (ucrt_fflush_nolock(f) == UCRT_EOF)
+        if (ucrt_fflush_nolock(f) == UCRT_EOF) {
             return UCRT_EOF;
+        }
     }
 
     if (ext->unget_ch < 0) {
@@ -1061,8 +1295,11 @@ static int ungetc_nolock(int c, UCRT_FILE *f)
 int __cdecl ucrt_ungetc(int c, UCRT_FILE *f)
 {
     int r;
-    if (c == UCRT_EOF || !f)
+
+    if (c == UCRT_EOF || !f) {
         return UCRT_EOF;
+    }
+
     ucrt_lock_file(f);
     r = ungetc_nolock(c, f);
     ucrt_unlock_file(f);
@@ -1075,28 +1312,37 @@ size_t __cdecl ucrt_fread_nolock(void *ptr, size_t size, size_t count, UCRT_FILE
     size_t total, done = 0;
     char *dst = (char *)ptr;
 
-    if (size == 0 || count == 0)
+    if (size == 0 || count == 0) {
         return 0;
+    }
+
     if (!ptr || !f || f->_file < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     if (count > ((size_t)-1) / size) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     total = size * count;
+
     if (!(f->_flag & (U_IOREAD | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return 0;
     }
+
     ext = file_ext(f);
-    if (!ext) return 0;
+    if (!ext) {
+        return 0;
+    }
 
     if (ext->dirty_write) {
-        if (ucrt_fflush_nolock(f) == UCRT_EOF)
+        if (ucrt_fflush_nolock(f) == UCRT_EOF) {
             return 0;
+        }
     }
 
     /* Consume pushed-back byte first */
@@ -1116,39 +1362,58 @@ size_t __cdecl ucrt_fread_nolock(void *ptr, size_t size, size_t count, UCRT_FILE
         done += take;
     }
 
-    if (done < total)
+    if (done < total) {
         flush_stdout_before_stdin_read(f);
+    }
 
     while (done < total) {
         size_t rem = total - done;
+
         int buffered = ensure_stream_buffer(f, ext);
         if (!buffered || rem >= (size_t)f->_bufsiz) {
             unsigned int chunk = (rem > 0x40000000u) ? 0x40000000u : (unsigned int)rem;
+
             int r = ucrt_read(f->_file, dst + done, chunk);
             if (r > 0) {
                 done += (size_t)r;
             } else {
-                if (r == 0) f->_flag |= U_IOEOF;
-                else        f->_flag |= U_IOERR;
+                if (r == 0) {
+                    f->_flag |= U_IOEOF;
+                } else {
+                    f->_flag |= U_IOERR;
+                }
+
                 break;
             }
         } else {
             int slot = file_slot(f);
+
             int r = ucrt_read(f->_file, f->_base, (unsigned int)f->_bufsiz);
             if (r > 0) {
                 size_t take = (rem < (size_t)r) ? rem : (size_t)r;
-                if (slot >= 0)
+
+                if (slot >= 0) {
                     g_cr_stripped[slot] = (unsigned char)ucrt_io_last_read_stripped_cr(f->_file);
+                }
+
                 ucrt_mcopy(dst + done, f->_base, take);
                 f->_ptr = f->_base + take;
                 f->_cnt = r - (int)take;
                 done += take;
             } else {
-                if (slot >= 0) g_cr_stripped[slot] = 0;
+                if (slot >= 0) {
+                    g_cr_stripped[slot] = 0;
+                }
+
                 f->_ptr = f->_base;
                 f->_cnt = 0;
-                if (r == 0) f->_flag |= U_IOEOF;
-                else        f->_flag |= U_IOERR;
+
+                if (r == 0) {
+                    f->_flag |= U_IOEOF;
+                } else {
+                    f->_flag |= U_IOERR;
+                }
+
                 break;
             }
         }
@@ -1160,12 +1425,16 @@ size_t __cdecl ucrt_fread_nolock(void *ptr, size_t size, size_t count, UCRT_FILE
 size_t __cdecl ucrt_fread(void *ptr, size_t size, size_t count, UCRT_FILE *f)
 {
     size_t r;
-    if (size == 0 || count == 0)
+
+    if (size == 0 || count == 0) {
         return 0;
+    }
+
     if (!ptr || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     ucrt_lock_file(f);
     r = ucrt_fread_nolock(ptr, size, count, f);
     ucrt_unlock_file(f);
@@ -1178,24 +1447,32 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
     size_t total, done = 0;
     const char *src = (const char *)ptr;
 
-    if (size == 0 || count == 0)
+    if (size == 0 || count == 0) {
         return 0;
+    }
+
     if (!ptr || !f || f->_file < 0) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     if (count > ((size_t)-1) / size) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     total = size * count;
+
     if (!(f->_flag & (U_IOWRT | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return 0;
     }
+
     ext = file_ext(f);
-    if (!ext) return 0;
+    if (!ext) {
+        return 0;
+    }
 
     if (!ext->dirty_write) {
         int slot = file_slot(f);
@@ -1203,18 +1480,24 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
         f->_cnt = 0;
         ext->unget_ch = -1;
         ext->unget_wch = -1;
-        if (slot >= 0) g_cr_stripped[slot] = 0;
+
+        if (slot >= 0) {
+            g_cr_stripped[slot] = 0;
+        }
     }
 
     if (!ensure_stream_buffer(f, ext)) {
         /* Unbuffered direct write */
         while (done < total) {
-            unsigned int chunk = (total - done > 0x40000000u) ? 0x40000000u : (unsigned int)(total - done);
+            unsigned int chunk =
+                (total - done > 0x40000000u) ? 0x40000000u : (unsigned int)(total - done);
+
             int w = ucrt_write(f->_file, src + done, chunk);
             if (w <= 0) {
                 f->_flag |= U_IOERR;
                 break;
             }
+
             done += (size_t)w;
         }
         return done / size;
@@ -1233,19 +1516,23 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
         /* If buffer empty and large write (and not line-buffered), write directly */
         if (f->_ptr == f->_base && rem >= (size_t)f->_bufsiz && ext->buf_mode != U_IOLBF) {
             size_t direct = rem - (rem % (size_t)f->_bufsiz);
+
             size_t wrote = 0;
             if (write_all_fd(f->_file, src + done, direct, &wrote) < 0) {
                 done += wrote;
                 f->_flag |= U_IOERR;
                 break;
             }
+
             done += wrote;
             continue;
         }
 
         if (f->_cnt <= 0) {
-            if (ucrt_fflush_nolock(f) == UCRT_EOF)
+            if (ucrt_fflush_nolock(f) == UCRT_EOF) {
                 break;
+            }
+
             f->_ptr = f->_base;
             f->_cnt = f->_bufsiz;
             ext->dirty_write = 1;
@@ -1254,6 +1541,7 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
         {
             size_t space = (size_t)f->_cnt;
             size_t take = (rem < space) ? rem : space;
+
             if (ext->buf_mode == U_IOLBF) {
                 const char *nl = (const char *)memchr(src + done, '\n', take);
                 if (nl) {
@@ -1261,14 +1549,17 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
                     has_nl = 1;
                 }
             }
+
             ucrt_mcopy(f->_ptr, src + done, take);
             f->_ptr += take;
             f->_cnt -= (int)take;
             done += take;
 
             if (f->_cnt == 0 || has_nl) {
-                if (ucrt_fflush_nolock(f) == UCRT_EOF)
+                if (ucrt_fflush_nolock(f) == UCRT_EOF) {
                     break;
+                }
+
                 if (done < total) {
                     f->_ptr = f->_base;
                     f->_cnt = f->_bufsiz;
@@ -1284,12 +1575,16 @@ size_t __cdecl ucrt_fwrite_nolock(const void *ptr, size_t size, size_t count, UC
 size_t __cdecl ucrt_fwrite(const void *ptr, size_t size, size_t count, UCRT_FILE *f)
 {
     size_t r;
-    if (size == 0 || count == 0)
+
+    if (size == 0 || count == 0) {
         return 0;
+    }
+
     if (!ptr || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return 0;
     }
+
     ucrt_lock_file(f);
     r = ucrt_fwrite_nolock(ptr, size, count, f);
     ucrt_unlock_file(f);
@@ -1304,23 +1599,27 @@ static int fseeki64_nolock(UCRT_FILE *f, int64_t offset, int origin)
     int64_t pos;
     int slot;
 
-    if (!f || f->_file < 0 || (origin != U_SEEK_SET && origin != U_SEEK_CUR && origin != U_SEEK_END)) {
+    if (!f || f->_file < 0 ||
+        (origin != U_SEEK_SET && origin != U_SEEK_CUR && origin != U_SEEK_END)) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     slot = file_slot(f);
 
     /* Always clear EOF flag on seek */
     f->_flag &= ~U_IOEOF;
 
     if (ext->dirty_write) {
-        if (ucrt_fflush_nolock(f) == UCRT_EOF)
+        if (ucrt_fflush_nolock(f) == UCRT_EOF) {
             return -1;
+        }
     } else if (origin == U_SEEK_CUR) {
         offset -= compute_unread_bytes(f, ext);
     }
@@ -1331,7 +1630,10 @@ static int fseeki64_nolock(UCRT_FILE *f, int64_t offset, int origin)
     ext->dirty_write = 0;
     ext->unget_ch = -1;
     ext->unget_wch = -1;
-    if (slot >= 0) g_cr_stripped[slot] = 0;
+
+    if (slot >= 0) {
+        g_cr_stripped[slot] = 0;
+    }
 
     pos = ucrt_lseeki64(f->_file, offset, origin);
     return (pos < 0) ? -1 : 0;
@@ -1346,6 +1648,7 @@ static int64_t ftelli64_nolock(UCRT_FILE *f)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
@@ -1353,19 +1656,25 @@ static int64_t ftelli64_nolock(UCRT_FILE *f)
     }
 
     pos = ucrt_lseeki64(f->_file, 0, U_SEEK_CUR);
-    if (pos < 0)
+    if (pos < 0) {
         return -1;
+    }
 
     if (ext->dirty_write) {
         if (f->_base && f->_ptr > f->_base) {
             size_t buffered = (size_t)(f->_ptr - f->_base);
             pos += (int64_t)buffered;
-            if (ucrt_fd_is_text(f->_file))
+
+            if (ucrt_fd_is_text(f->_file)) {
                 pos += count_newlines(f->_base, buffered);
+            }
         }
     } else {
         pos -= compute_unread_bytes(f, ext);
-        if (pos < 0) pos = 0;
+
+        if (pos < 0) {
+            pos = 0;
+        }
     }
 
     return pos;
@@ -1379,10 +1688,12 @@ int __cdecl ucrt_fseek_nolock(UCRT_FILE *f, long offset, int origin)
 int __cdecl ucrt_fseek(UCRT_FILE *f, long offset, int origin)
 {
     int r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ucrt_lock_file(f);
     r = fseeki64_nolock(f, (int64_t)offset, origin);
     ucrt_unlock_file(f);
@@ -1392,10 +1703,12 @@ int __cdecl ucrt_fseek(UCRT_FILE *f, long offset, int origin)
 int __cdecl ucrt_fseeki64(UCRT_FILE *f, int64_t offset, int origin)
 {
     int r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ucrt_lock_file(f);
     r = fseeki64_nolock(f, offset, origin);
     ucrt_unlock_file(f);
@@ -1406,19 +1719,25 @@ long __cdecl ucrt_ftell_nolock(UCRT_FILE *f)
 {
     int64_t pos = ftelli64_nolock(f);
     if (pos < 0 || pos > LONG_MAX) {
-        if (pos > LONG_MAX) *ucrt_errno_ptr() = U_ERANGE;
+        if (pos > LONG_MAX) {
+            *ucrt_errno_ptr() = U_ERANGE;
+        }
+
         return -1L;
     }
+
     return (long)pos;
 }
 
 long __cdecl ucrt_ftell(UCRT_FILE *f)
 {
     long r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1L;
     }
+
     ucrt_lock_file(f);
     r = ucrt_ftell_nolock(f);
     ucrt_unlock_file(f);
@@ -1428,10 +1747,12 @@ long __cdecl ucrt_ftell(UCRT_FILE *f)
 int64_t __cdecl ucrt_ftelli64(UCRT_FILE *f)
 {
     int64_t r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ucrt_lock_file(f);
     r = ftelli64_nolock(f);
     ucrt_unlock_file(f);
@@ -1441,12 +1762,17 @@ int64_t __cdecl ucrt_ftelli64(UCRT_FILE *f)
 int __cdecl ucrt_fgetpos(UCRT_FILE *f, ucrt_fpos_t *pos)
 {
     int64_t p;
+
     if (!f || !pos) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     p = ucrt_ftelli64(f);
-    if (p < 0) return -1;
+    if (p < 0) {
+        return -1;
+    }
+
     *pos = p;
     return 0;
 }
@@ -1457,12 +1783,16 @@ int __cdecl ucrt_fsetpos(UCRT_FILE *f, const ucrt_fpos_t *pos)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     return ucrt_fseeki64(f, *pos, U_SEEK_SET);
 }
 
 void __cdecl ucrt_rewind(UCRT_FILE *f)
 {
-    if (!f) return;
+    if (!f) {
+        return;
+    }
+
     ucrt_lock_file(f);
     fseeki64_nolock(f, 0, U_SEEK_SET);
     f->_flag &= ~(U_IOEOF | U_IOERR);
@@ -1475,14 +1805,21 @@ static ucrt_wint_t fgetwc_nolock(UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext;
     int c, tm;
-    if (!f || f->_file < 0) return UCRT_WEOF;
+
+    if (!f || f->_file < 0) {
+        return UCRT_WEOF;
+    }
+
     if (!(f->_flag & (U_IOREAD | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_WEOF;
     }
+
     ext = file_ext(f);
-    if (!ext) return UCRT_WEOF;
+    if (!ext) {
+        return UCRT_WEOF;
+    }
 
     if (ext->unget_wch >= 0) {
         ucrt_wint_t wc = (ucrt_wint_t)ext->unget_wch;
@@ -1494,23 +1831,33 @@ static ucrt_wint_t fgetwc_nolock(UCRT_FILE *f)
     tm = ucrt_io_get_textmode(f->_file);
     if (tm == U_O_BINARY) {
         unsigned char b[2];
-        if (ucrt_fread_nolock(b, 1, 2, f) != 2)
+
+        if (ucrt_fread_nolock(b, 1, 2, f) != 2) {
             return UCRT_WEOF;
+        }
+
         return (ucrt_wint_t)((unsigned int)b[0] | ((unsigned int)b[1] << 8));
     }
+
     if (tm == U_O_U16TEXT || tm == U_O_WTEXT) {
         unsigned char b[2];
         ucrt_wint_t wc;
-        if (ucrt_fread_nolock(b, 1, 2, f) != 2)
+
+        if (ucrt_fread_nolock(b, 1, 2, f) != 2) {
             return UCRT_WEOF;
+        }
+
         wc = (ucrt_wint_t)((unsigned int)b[0] | ((unsigned int)b[1] << 8));
         if (wc == 0x000Du) {
             unsigned char nb[2];
+
             size_t got = ucrt_fread_nolock(nb, 1, 2, f);
             if (got == 2) {
                 ucrt_wint_t wc2 = (ucrt_wint_t)((unsigned int)nb[0] | ((unsigned int)nb[1] << 8));
-                if (wc2 == 0x000Au)
+                if (wc2 == 0x000Au) {
                     return 0x000Au;
+                }
+
                 if (ext->unget_ch < 0 && f->_base && f->_ptr >= f->_base + 2) {
                     *--f->_ptr = (char)nb[1];
                     *--f->_ptr = (char)nb[0];
@@ -1524,21 +1871,28 @@ static ucrt_wint_t fgetwc_nolock(UCRT_FILE *f)
                 }
             } else if (got == 1) {
                 ungetc_nolock((int)nb[0], f);
-                if (!(f->_flag & U_IOERR))
+
+                if (!(f->_flag & U_IOERR)) {
                     f->_flag &= ~U_IOEOF;
+                }
             } else {
-                if (!(f->_flag & U_IOERR))
+                if (!(f->_flag & U_IOERR)) {
                     f->_flag &= ~U_IOEOF;
+                }
             }
         }
+
         return wc;
     }
 
     c = ucrt_fgetc_nolock(f);
-    if (c == UCRT_EOF)
+    if (c == UCRT_EOF) {
         return UCRT_WEOF;
-    if (c < 0x80)
+    }
+
+    if (c < 0x80) {
         return (ucrt_wint_t)c;
+    }
 
     /* Try UTF-8 decode if valid multi-byte sequence, else direct byte */
     if ((c & 0xE0) == 0xC0) {
@@ -1546,7 +1900,10 @@ static ucrt_wint_t fgetwc_nolock(UCRT_FILE *f)
         if (c2 != UCRT_EOF && (c2 & 0xC0) == 0x80) {
             return (ucrt_wint_t)(((c & 0x1F) << 6) | (c2 & 0x3F));
         }
-        if (c2 != UCRT_EOF) ungetc_nolock(c2, f);
+
+        if (c2 != UCRT_EOF) {
+            ungetc_nolock(c2, f);
+        }
     } else if ((c & 0xF0) == 0xE0) {
         int c2 = ucrt_fgetc_nolock(f);
         if (c2 != UCRT_EOF && (c2 & 0xC0) == 0x80) {
@@ -1554,31 +1911,47 @@ static ucrt_wint_t fgetwc_nolock(UCRT_FILE *f)
             if (c3 != UCRT_EOF && (c3 & 0xC0) == 0x80) {
                 return (ucrt_wint_t)(((c & 0x0F) << 12) | ((c2 & 0x3F) << 6) | (c3 & 0x3F));
             }
-            if (c3 != UCRT_EOF) ungetc_nolock(c3, f);
+
+            if (c3 != UCRT_EOF) {
+                ungetc_nolock(c3, f);
+            }
         }
-        if (c2 != UCRT_EOF) ungetc_nolock(c2, f);
+
+        if (c2 != UCRT_EOF) {
+            ungetc_nolock(c2, f);
+        }
     }
+
     return (ucrt_wint_t)(unsigned char)c;
 }
 
 static ucrt_wint_t fputwc_nolock(wchar_t wc, UCRT_FILE *f)
 {
     int tm;
-    if (!f || f->_file < 0) return UCRT_WEOF;
+
+    if (!f || f->_file < 0) {
+        return UCRT_WEOF;
+    }
+
     if (!(f->_flag & (U_IOWRT | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_WEOF;
     }
+
     tm = ucrt_io_get_textmode(f->_file);
     if (tm == U_O_BINARY) {
         unsigned char b[2];
         b[0] = (unsigned char)(wc & 0xFFu);
         b[1] = (unsigned char)((wc >> 8) & 0xFFu);
-        if (ucrt_fwrite_nolock(b, 1, 2, f) != 2)
+
+        if (ucrt_fwrite_nolock(b, 1, 2, f) != 2) {
             return UCRT_WEOF;
+        }
+
         return (ucrt_wint_t)wc;
     }
+
     if (tm == U_O_U16TEXT || tm == U_O_WTEXT) {
         if (wc == L'\n') {
             unsigned char crlf[4];
@@ -1587,42 +1960,60 @@ static ucrt_wint_t fputwc_nolock(wchar_t wc, UCRT_FILE *f)
             crlf[1] = 0x00u;
             crlf[2] = 0x0Au;
             crlf[3] = 0x00u;
-            if (ucrt_fwrite_nolock(crlf, 1, 4, f) != 4)
+
+            if (ucrt_fwrite_nolock(crlf, 1, 4, f) != 4) {
                 return UCRT_WEOF;
-            if (ext && ext->buf_mode == U_IOLBF && ext->dirty_write) {
-                if (ucrt_fflush_nolock(f) == UCRT_EOF)
-                    return UCRT_WEOF;
             }
+
+            if (ext && ext->buf_mode == U_IOLBF && ext->dirty_write) {
+                if (ucrt_fflush_nolock(f) == UCRT_EOF) {
+                    return UCRT_WEOF;
+                }
+            }
+
             return (ucrt_wint_t)wc;
         } else {
             unsigned char b[2];
             b[0] = (unsigned char)(wc & 0xFFu);
             b[1] = (unsigned char)((wc >> 8) & 0xFFu);
-            if (ucrt_fwrite_nolock(b, 1, 2, f) != 2)
+
+            if (ucrt_fwrite_nolock(b, 1, 2, f) != 2) {
                 return UCRT_WEOF;
+            }
+
             return (ucrt_wint_t)wc;
         }
     }
+
     if (wc < 0x80u) {
-        if (ucrt_fputc_nolock((int)wc, f) == UCRT_EOF)
+        if (ucrt_fputc_nolock((int)wc, f) == UCRT_EOF) {
             return UCRT_WEOF;
+        }
+
         return (ucrt_wint_t)wc;
     }
+
     /* Encode BMP wchar as UTF-8 */
     if (wc < 0x800u) {
         char b[2];
         b[0] = (char)(0xC0u | (wc >> 6));
         b[1] = (char)(0x80u | (wc & 0x3Fu));
-        if (ucrt_fwrite_nolock(b, 1, 2, f) != 2)
+
+        if (ucrt_fwrite_nolock(b, 1, 2, f) != 2) {
             return UCRT_WEOF;
+        }
+
         return (ucrt_wint_t)wc;
     } else {
         char b[3];
         b[0] = (char)(0xE0u | (wc >> 12));
         b[1] = (char)(0x80u | ((wc >> 6) & 0x3Fu));
         b[2] = (char)(0x80u | (wc & 0x3Fu));
-        if (ucrt_fwrite_nolock(b, 1, 3, f) != 3)
+
+        if (ucrt_fwrite_nolock(b, 1, 3, f) != 3) {
             return UCRT_WEOF;
+        }
+
         return (ucrt_wint_t)wc;
     }
 }
@@ -1630,21 +2021,32 @@ static ucrt_wint_t fputwc_nolock(wchar_t wc, UCRT_FILE *f)
 static ucrt_wint_t ungetwc_nolock(ucrt_wint_t c, UCRT_FILE *f)
 {
     UCRT_FILE_EXT *ext;
-    if (c == UCRT_WEOF || !f || f->_file < 0)
+
+    if (c == UCRT_WEOF || !f || f->_file < 0) {
         return UCRT_WEOF;
+    }
+
     if (!(f->_flag & (U_IOREAD | U_IORW))) {
         f->_flag |= U_IOERR;
         *ucrt_errno_ptr() = U_EBADF;
         return UCRT_WEOF;
     }
+
     ext = file_ext(f);
-    if (!ext) return UCRT_WEOF;
-    if (ext->dirty_write) {
-        if (ucrt_fflush_nolock(f) == UCRT_EOF)
-            return UCRT_WEOF;
-    }
-    if (ext->unget_wch >= 0)
+    if (!ext) {
         return UCRT_WEOF;
+    }
+
+    if (ext->dirty_write) {
+        if (ucrt_fflush_nolock(f) == UCRT_EOF) {
+            return UCRT_WEOF;
+        }
+    }
+
+    if (ext->unget_wch >= 0) {
+        return UCRT_WEOF;
+    }
+
     ext->unget_wch = (int)c;
     f->_flag &= ~U_IOEOF;
     return c;
@@ -1653,10 +2055,12 @@ static ucrt_wint_t ungetwc_nolock(ucrt_wint_t c, UCRT_FILE *f)
 ucrt_wint_t __cdecl ucrt_fgetwc(UCRT_FILE *f)
 {
     ucrt_wint_t r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_WEOF;
     }
+
     ucrt_lock_file(f);
     r = fgetwc_nolock(f);
     ucrt_unlock_file(f);
@@ -1666,10 +2070,12 @@ ucrt_wint_t __cdecl ucrt_fgetwc(UCRT_FILE *f)
 ucrt_wint_t __cdecl ucrt_fputwc(wchar_t c, UCRT_FILE *f)
 {
     ucrt_wint_t r;
+
     if (!f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_WEOF;
     }
+
     ucrt_lock_file(f);
     r = fputwc_nolock(c, f);
     ucrt_unlock_file(f);
@@ -1679,8 +2085,11 @@ ucrt_wint_t __cdecl ucrt_fputwc(wchar_t c, UCRT_FILE *f)
 ucrt_wint_t __cdecl ucrt_ungetwc(ucrt_wint_t c, UCRT_FILE *f)
 {
     ucrt_wint_t r;
-    if (c == UCRT_WEOF || !f)
+
+    if (c == UCRT_WEOF || !f) {
         return UCRT_WEOF;
+    }
+
     ucrt_lock_file(f);
     r = ungetwc_nolock(c, f);
     ucrt_unlock_file(f);
@@ -1690,10 +2099,12 @@ ucrt_wint_t __cdecl ucrt_ungetwc(ucrt_wint_t c, UCRT_FILE *f)
 char *__cdecl ucrt_fgets(char *buf, int maxcount, UCRT_FILE *f)
 {
     int i = 0, had_err;
+
     if (!buf || maxcount <= 0 || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     ucrt_lock_file(f);
     had_err = (f->_flag & U_IOERR);
     f->_flag &= ~U_IOERR;
@@ -1705,11 +2116,15 @@ char *__cdecl ucrt_fgets(char *buf, int maxcount, UCRT_FILE *f)
                 ucrt_unlock_file(f);
                 return NULL;
             }
+
             break;
         }
+
         buf[i++] = (char)c;
-        if (c == '\n')
+
+        if (c == '\n') {
             break;
+        }
     }
     buf[i] = '\0';
     f->_flag |= had_err;
@@ -1720,12 +2135,17 @@ char *__cdecl ucrt_fgets(char *buf, int maxcount, UCRT_FILE *f)
 int __cdecl ucrt_fputs(const char *s, UCRT_FILE *f)
 {
     size_t len, written;
+
     if (!s || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     len = ucrt_strlen(s);
-    if (len == 0) return 0;
+    if (len == 0) {
+        return 0;
+    }
+
     written = ucrt_fwrite(s, 1, len, f);
     return (written == len) ? 0 : UCRT_EOF;
 }
@@ -1733,10 +2153,12 @@ int __cdecl ucrt_fputs(const char *s, UCRT_FILE *f)
 wchar_t *__cdecl ucrt_fgetws(wchar_t *buf, int maxcount, UCRT_FILE *f)
 {
     int i = 0, had_err;
+
     if (!buf || maxcount <= 0 || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     ucrt_lock_file(f);
     had_err = (f->_flag & U_IOERR);
     f->_flag &= ~U_IOERR;
@@ -1748,11 +2170,15 @@ wchar_t *__cdecl ucrt_fgetws(wchar_t *buf, int maxcount, UCRT_FILE *f)
                 ucrt_unlock_file(f);
                 return NULL;
             }
+
             break;
         }
+
         buf[i++] = (wchar_t)c;
-        if (c == L'\n')
+
+        if (c == L'\n') {
             break;
+        }
     }
     buf[i] = L'\0';
     f->_flag |= had_err;
@@ -1763,12 +2189,17 @@ wchar_t *__cdecl ucrt_fgetws(wchar_t *buf, int maxcount, UCRT_FILE *f)
 static int fputws_write_stage(UCRT_FILE *f, const wchar_t *stage, size_t n)
 {
     int tm;
-    if (n == 0) return 0;
+
+    if (n == 0) {
+        return 0;
+    }
+
     tm = ucrt_io_get_textmode(f->_file);
     if (tm == U_O_BINARY) {
         size_t bytes = n * sizeof(wchar_t);
         return (ucrt_fwrite_nolock(stage, 1, bytes, f) == bytes) ? 0 : -1;
     }
+
     if (tm == U_O_U16TEXT || tm == U_O_WTEXT) {
         wchar_t out[512];
         size_t opos = 0, i;
@@ -1780,8 +2211,11 @@ static int fputws_write_stage(UCRT_FILE *f, const wchar_t *stage, size_t n)
                 out[opos++] = stage[i];
             }
         }
-        return (ucrt_fwrite_nolock(out, 1, opos * sizeof(wchar_t), f) == opos * sizeof(wchar_t)) ? 0 : -1;
+        return (ucrt_fwrite_nolock(out, 1, opos * sizeof(wchar_t), f) == opos * sizeof(wchar_t))
+                   ? 0
+                   : -1;
     }
+
     {
         char out[768];
         size_t opos = 0, i;
@@ -1806,32 +2240,40 @@ int __cdecl ucrt_fputws(const wchar_t *s, UCRT_FILE *f)
 {
     size_t i;
     UCRT_FILE_EXT *ext;
+
     if (!s || !f) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_lock_file(f);
+
     ext = file_ext(f);
     if (ext && (ext->buf_mode == U_IONBF || (f->_flag & U_IONBF_F))) {
         wchar_t stage[256];
         size_t spos = 0;
         for (i = 0; s[i]; i++) {
             stage[spos++] = s[i];
+
             if (spos == 256) {
                 if (fputws_write_stage(f, stage, spos) != 0) {
                     ucrt_unlock_file(f);
                     return UCRT_EOF;
                 }
+
                 spos = 0;
             }
         }
+
         if (spos > 0 && fputws_write_stage(f, stage, spos) != 0) {
             ucrt_unlock_file(f);
             return UCRT_EOF;
         }
+
         ucrt_unlock_file(f);
         return 0;
     }
+
     for (i = 0; s[i]; i++) {
         if (fputwc_nolock(s[i], f) == UCRT_WEOF) {
             ucrt_unlock_file(f);
@@ -1846,44 +2288,43 @@ int __cdecl ucrt_puts(const char *s)
 {
     UCRT_FILE *out = ucrt_iob_func(1);
     size_t len;
+
     if (!s) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     len = ucrt_strlen(s);
     ucrt_lock_file(out);
+
     if (len > 0 && ucrt_fwrite_nolock(s, 1, len, out) != len) {
         ucrt_unlock_file(out);
         return UCRT_EOF;
     }
+
     if (ucrt_fputc_nolock('\n', out) == UCRT_EOF) {
         ucrt_unlock_file(out);
         return UCRT_EOF;
     }
+
     ucrt_unlock_file(out);
     return 0;
 }
 
-int __cdecl ucrt_putchar(int c)
-{
-    return ucrt_fputc(c, ucrt_iob_func(1));
-}
+int __cdecl ucrt_putchar(int c) { return ucrt_fputc(c, ucrt_iob_func(1)); }
 
-int __cdecl ucrt_getchar(void)
-{
-    return ucrt_fgetc(ucrt_iob_func(0));
-}
+int __cdecl ucrt_getchar(void) { return ucrt_fgetc(ucrt_iob_func(0)); }
 
-ucrt_wint_t __cdecl ucrt_getwchar(void)
-{
-    return ucrt_fgetwc(ucrt_iob_func(0));
-}
+ucrt_wint_t __cdecl ucrt_getwchar(void) { return ucrt_fgetwc(ucrt_iob_func(0)); }
 
 /* ---- Error / Buffering Control ---- */
 
 void __cdecl ucrt_clearerr(UCRT_FILE *f)
 {
-    if (!f) return;
+    if (!f) {
+        return;
+    }
+
     ucrt_lock_file(f);
     f->_flag &= ~(U_IOEOF | U_IOERR);
     ucrt_unlock_file(f);
@@ -1891,13 +2332,19 @@ void __cdecl ucrt_clearerr(UCRT_FILE *f)
 
 int __cdecl ucrt_ferror(UCRT_FILE *f)
 {
-    if (!f) return 0;
+    if (!f) {
+        return 0;
+    }
+
     return (f->_flag & U_IOERR) ? 1 : 0;
 }
 
 int __cdecl ucrt_feof(UCRT_FILE *f)
 {
-    if (!f) return 0;
+    if (!f) {
+        return 0;
+    }
+
     return (f->_flag & U_IOEOF) ? 1 : 0;
 }
 
@@ -1912,20 +2359,25 @@ int __cdecl ucrt_setvbuf(UCRT_FILE *f, char *buf, int mode, size_t size)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     slot = file_slot(f);
 
     if (mode != U_IONBF) {
-        if (buf == NULL && size == 0)
+        if (buf == NULL && size == 0) {
             size = UCRT_BUFSIZ;
+        }
+
         if (size < 2 || size > INT_MAX) {
             *ucrt_errno_ptr() = U_EINVAL;
             return -1;
         }
+
         if (buf) {
             new_base = buf;
             new_mybuf = 0;
@@ -1935,6 +2387,7 @@ int __cdecl ucrt_setvbuf(UCRT_FILE *f, char *buf, int mode, size_t size)
                 *ucrt_errno_ptr() = U_ENOMEM;
                 return -1;
             }
+
             new_mybuf = 1;
         }
     }
@@ -1958,8 +2411,13 @@ int __cdecl ucrt_setvbuf(UCRT_FILE *f, char *buf, int mode, size_t size)
     } else {
         f->_flag &= ~U_IONBF_F;
         f->_base = new_base;
-        if (new_mybuf) f->_flag |= U_IOMYBUF;
-        else           f->_flag &= ~U_IOMYBUF;
+
+        if (new_mybuf) {
+            f->_flag |= U_IOMYBUF;
+        } else {
+            f->_flag &= ~U_IOMYBUF;
+        }
+
         f->_ptr = f->_base;
         f->_cnt = 0;
         f->_bufsiz = (int)size;
@@ -1969,7 +2427,11 @@ int __cdecl ucrt_setvbuf(UCRT_FILE *f, char *buf, int mode, size_t size)
     ext->dirty_write = 0;
     ext->unget_ch = -1;
     ext->unget_wch = -1;
-    if (slot >= 0) g_cr_stripped[slot] = 0;
+
+    if (slot >= 0) {
+        g_cr_stripped[slot] = 0;
+    }
+
     ucrt_unlock_file(f);
     return 0;
 }
@@ -2009,6 +2471,7 @@ char *__cdecl ucrt_tmpnam(char *buf)
         dir[2] = '\0';
         dlen = 2;
     }
+
     if (dir[dlen - 1] != '\\' && dir[dlen - 1] != '/') {
         dir[dlen++] = '\\';
         dir[dlen] = '\0';
@@ -2019,15 +2482,24 @@ char *__cdecl ucrt_tmpnam(char *buf)
     fmt_u32_hex(h2, seq);
 
     pos = 0;
+
     if (dlen + 24 >= UCRT_PATH_MAX) {
-        dir[0] = '.'; dir[1] = '\\'; dlen = 2;
+        dir[0] = '.';
+        dir[1] = '\\';
+        dlen = 2;
     }
+
     ucrt_mcopy(out, dir, dlen);
     pos = dlen;
-    out[pos++] = 't'; out[pos++] = 'm'; out[pos++] = 'p'; out[pos++] = '_';
-    ucrt_mcopy(out + pos, h1, 8); pos += 8;
+    out[pos++] = 't';
+    out[pos++] = 'm';
+    out[pos++] = 'p';
     out[pos++] = '_';
-    ucrt_mcopy(out + pos, h2, 8); pos += 8;
+    ucrt_mcopy(out + pos, h1, 8);
+    pos += 8;
+    out[pos++] = '_';
+    ucrt_mcopy(out + pos, h2, 8);
+    pos += 8;
     out[pos] = '\0';
     return out;
 }
@@ -2040,8 +2512,8 @@ UCRT_FILE *__cdecl ucrt_tmpfile(void)
         int fd = -1;
         errno_t err;
         ucrt_tmpnam(path);
-        err = ucrt_sopen_s(&fd, path,
-                           U_O_RDWR | U_O_CREAT | U_O_EXCL | U_O_BINARY | U_O_TEMPORARY,
+
+        err = ucrt_sopen_s(&fd, path, U_O_RDWR | U_O_CREAT | U_O_EXCL | U_O_BINARY | U_O_TEMPORARY,
                            U_SH_DENYRW, U_S_IREAD | U_S_IWRITE);
         if (err == 0 && fd >= 0) {
             UCRT_FILE *f = alloc_stream_slot();
@@ -2050,6 +2522,7 @@ UCRT_FILE *__cdecl ucrt_tmpfile(void)
                 ucrt_remove(path);
                 return NULL;
             }
+
             attach_fd_to_slot(f, fd, U_IORW);
             f->_tmpfname = ucrt_strdup(path);
             return f;
@@ -2067,6 +2540,7 @@ wchar_t *__cdecl ucrt_wtempnam(const wchar_t *dir, const wchar_t *prefix)
     DWORD attr;
 
     base[0] = L'\0';
+
     if (dir && *dir) {
         attr = GetFileAttributesW(dir);
         if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
@@ -2075,15 +2549,19 @@ wchar_t *__cdecl ucrt_wtempnam(const wchar_t *dir, const wchar_t *prefix)
             base[blen] = L'\0';
         }
     }
+
     if (blen == 0) {
         DWORD r = GetTempPathW(UCRT_PATH_MAX - 32, base);
         if (r > 0 && r < UCRT_PATH_MAX - 32) {
             blen = (size_t)r;
         } else {
-            base[0] = L'.'; base[1] = L'\\'; base[2] = L'\0';
+            base[0] = L'.';
+            base[1] = L'\\';
+            base[2] = L'\0';
             blen = 2;
         }
     }
+
     if (blen > 0 && base[blen - 1] != L'\\' && base[blen - 1] != L'/') {
         base[blen++] = L'\\';
         base[blen] = L'\0';
@@ -2099,22 +2577,32 @@ wchar_t *__cdecl ucrt_wtempnam(const wchar_t *dir, const wchar_t *prefix)
         wchar_t *res = (wchar_t *)ucrt_malloc(total * sizeof(wchar_t));
         size_t p = 0;
         int k;
+
         if (!res) {
             *ucrt_errno_ptr() = U_ENOMEM;
             return NULL;
         }
+
         fmt_u32_hex(h1, pid);
         fmt_u32_hex(h2, seq);
-        ucrt_mcopy(res + p, base, blen * sizeof(wchar_t)); p += blen;
-        ucrt_mcopy(res + p, pfx, plen * sizeof(wchar_t)); p += plen;
+        ucrt_mcopy(res + p, base, blen * sizeof(wchar_t));
+        p += blen;
+        ucrt_mcopy(res + p, pfx, plen * sizeof(wchar_t));
+        p += plen;
         res[p++] = L'_';
-        for (k = 0; k < 8; k++) res[p++] = (wchar_t)(unsigned char)h1[k];
+        for (k = 0; k < 8; k++) {
+            res[p++] = (wchar_t)(unsigned char)h1[k];
+        }
         res[p++] = L'_';
-        for (k = 0; k < 8; k++) res[p++] = (wchar_t)(unsigned char)h2[k];
+        for (k = 0; k < 8; k++) {
+            res[p++] = (wchar_t)(unsigned char)h2[k];
+        }
         res[p] = L'\0';
 
-        if (GetFileAttributesW(res) == INVALID_FILE_ATTRIBUTES)
+        if (GetFileAttributesW(res) == INVALID_FILE_ATTRIBUTES) {
             return res;
+        }
+
         ucrt_free(res);
     }
 
@@ -2143,23 +2631,34 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
         return NULL;
     }
 
-    while (*mp == L' ' || *mp == L'\t') mp++;
-    if (*mp == L'r')      is_read = 1;
-    else if (*mp == L'w') is_read = 0;
-    else {
+    while (*mp == L' ' || *mp == L'\t') {
+        mp++;
+    }
+
+    if (*mp == L'r') {
+        is_read = 1;
+    } else if (*mp == L'w') {
+        is_read = 0;
+    } else {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     mp++;
     while (*mp) {
-        if (*mp == L'b') is_bin = 1;
-        else if (*mp == L't') is_bin = 0;
+        if (*mp == L'b') {
+            is_bin = 1;
+        } else if (*mp == L't') {
+            is_bin = 0;
+        }
+
         mp++;
     }
 
     sa.nLength = sizeof(sa);
     sa.lpSecurityDescriptor = NULL;
     sa.bInheritHandle = TRUE;
+
     if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
         ucrt_set_errno_from_win32(GetLastError());
         return NULL;
@@ -2167,11 +2666,12 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
 
     if (is_read) {
         hParent = hRead;
-        hChild  = hWrite;
+        hChild = hWrite;
     } else {
         hParent = hWrite;
-        hChild  = hRead;
+        hChild = hRead;
     }
+
     SetHandleInformation(hParent, HANDLE_FLAG_INHERIT, 0);
 
     clen = GetEnvironmentVariableW(L"COMSPEC", comspec, UCRT_PATH_MAX - 1);
@@ -2181,6 +2681,7 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
         has_comspec = 0;
     } else {
         has_comspec = 1;
+
         if (clen >= 2 && comspec[0] == L'"' && comspec[clen - 1] == L'"') {
             clen -= 2;
             memmove(comspec, comspec + 1, (size_t)clen * sizeof(wchar_t));
@@ -2190,6 +2691,7 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
 
     cmdlen = ucrt_wcslen(cmd);
     totlen = (size_t)clen + 6 + cmdlen + 1;
+
     fullcmd = (wchar_t *)ucrt_malloc(totlen * sizeof(wchar_t));
     if (!fullcmd) {
         CloseHandle(hRead);
@@ -2197,6 +2699,7 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
         *ucrt_errno_ptr() = U_ENOMEM;
         return NULL;
     }
+
     fullcmd[0] = L'"';
     ucrt_mcopy(fullcmd + 1, comspec, (size_t)clen * sizeof(wchar_t));
     fullcmd[1 + clen] = L'"';
@@ -2210,12 +2713,13 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
     ucrt_mzero(&pi, sizeof(pi));
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput  = is_read ? GetStdHandle(STD_INPUT_HANDLE) : hChild;
+    si.hStdInput = is_read ? GetStdHandle(STD_INPUT_HANDLE) : hChild;
     si.hStdOutput = is_read ? hChild : GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError  = GetStdHandle(STD_ERROR_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
 
     if (!CreateProcessW(comspec, fullcmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi) &&
-        (has_comspec || !CreateProcessW(NULL, fullcmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))) {
+        (has_comspec ||
+         !CreateProcessW(NULL, fullcmd, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi))) {
         DWORD err = GetLastError();
         ucrt_free(fullcmd);
         CloseHandle(hRead);
@@ -2223,11 +2727,13 @@ UCRT_FILE *__cdecl ucrt_wpopen(const wchar_t *cmd, const wchar_t *mode)
         ucrt_set_errno_from_win32(err);
         return NULL;
     }
+
     ucrt_free(fullcmd);
     CloseHandle(hChild);
     CloseHandle(pi.hThread);
 
     oflag = (is_read ? U_O_RDONLY : U_O_WRONLY) | (is_bin ? U_O_BINARY : U_O_TEXT);
+
     fd = ucrt_open_osfhandle((intptr_t)hParent, oflag);
     if (fd < 0) {
         CloseHandle(hParent);
@@ -2250,18 +2756,28 @@ UCRT_FILE *__cdecl ucrt_popen(const char *cmd, const char *mode)
 {
     wchar_t *wcmd, *wmode;
     UCRT_FILE *f;
+
     if (!cmd || !mode) {
         *ucrt_errno_ptr() = U_EINVAL;
         return NULL;
     }
+
     wcmd = ucrt_a2w_alloc(cmd);
+
     wmode = ucrt_a2w_alloc(mode);
     if (!wcmd || !wmode) {
-        if (wcmd) ucrt_free(wcmd);
-        if (wmode) ucrt_free(wmode);
+        if (wcmd) {
+            ucrt_free(wcmd);
+        }
+
+        if (wmode) {
+            ucrt_free(wmode);
+        }
+
         *ucrt_errno_ptr() = U_ENOMEM;
         return NULL;
     }
+
     f = ucrt_wpopen(wcmd, wmode);
     ucrt_free(wcmd);
     ucrt_free(wmode);
@@ -2278,6 +2794,7 @@ int __cdecl ucrt_pclose(UCRT_FILE *f)
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ext = file_ext(f);
     if (!ext) {
         *ucrt_errno_ptr() = U_EINVAL;
@@ -2290,8 +2807,9 @@ int __cdecl ucrt_pclose(UCRT_FILE *f)
     ucrt_fclose_nolock(f);
     ucrt_unlock_file(f);
 
-    if (!hProc)
+    if (!hProc) {
         return -1;
+    }
 
     WaitForSingleObject(hProc, INFINITE);
     GetExitCodeProcess(hProc, &exit_code);
@@ -2304,13 +2822,18 @@ void __cdecl ucrt_perror(const char *msg)
     int err = *ucrt_errno_ptr();
     const char *estr = ucrt_strerror(err);
     UCRT_FILE *se = ucrt_iob_func(STDERR_FILENO);
-    if (!estr) estr = "Unknown error";
+
+    if (!estr) {
+        estr = "Unknown error";
+    }
 
     ucrt_lock_file(se);
+
     if (msg && *msg) {
         ucrt_fwrite_nolock(msg, 1, ucrt_strlen(msg), se);
         ucrt_fwrite_nolock(": ", 1, 2, se);
     }
+
     ucrt_fwrite_nolock(estr, 1, ucrt_strlen(estr), se);
     ucrt_fputc_nolock('\n', se);
     ucrt_unlock_file(se);
@@ -2321,15 +2844,21 @@ void __cdecl ucrt_wperror(const wchar_t *msg)
     int err = *ucrt_errno_ptr();
     const char *estr = ucrt_strerror(err);
     UCRT_FILE *se = ucrt_iob_func(STDERR_FILENO);
-    if (!estr) estr = "Unknown error";
+
+    if (!estr) {
+        estr = "Unknown error";
+    }
 
     ucrt_lock_file(se);
+
     if (msg && *msg) {
         size_t i;
-        for (i = 0; msg[i]; i++)
+        for (i = 0; msg[i]; i++) {
             fputwc_nolock(msg[i], se);
+        }
         ucrt_fwrite_nolock(": ", 1, 2, se);
     }
+
     ucrt_fwrite_nolock(estr, 1, ucrt_strlen(estr), se);
     ucrt_fputc_nolock('\n', se);
     ucrt_unlock_file(se);
@@ -2339,55 +2868,61 @@ void __cdecl ucrt_wperror(const wchar_t *msg)
  * SECTION 3: UCRT __stdio_common_* Printf Engine & Exact IEEE-754 Formatter
  * ========================================================================== */
 
-#define PF_FLAG_LEFT   0x01
-#define PF_FLAG_PLUS   0x02
-#define PF_FLAG_SPACE  0x04
-#define PF_FLAG_ALT    0x08
-#define PF_FLAG_ZERO   0x10
+#define PF_FLAG_LEFT  0x01
+#define PF_FLAG_PLUS  0x02
+#define PF_FLAG_SPACE 0x04
+#define PF_FLAG_ALT   0x08
+#define PF_FLAG_ZERO  0x10
 
-#define PF_LEN_NONE    0
-#define PF_LEN_HH      1
-#define PF_LEN_H       2
-#define PF_LEN_L       3
-#define PF_LEN_LL      4
-#define PF_LEN_W       5
-#define PF_LEN_LD      6
+#define PF_LEN_NONE 0
+#define PF_LEN_HH   1
+#define PF_LEN_H    2
+#define PF_LEN_L    3
+#define PF_LEN_LL   4
+#define PF_LEN_W    5
+#define PF_LEN_LD   6
 
 /* Output sink supporting narrow/wide FILE* and narrow/wide buffers */
 typedef struct _PF_SINK {
-    int        is_wide;
-    int        is_file;
+    int is_wide;
+    int is_file;
     UCRT_FILE *file;
-    char      *nbuf;
-    wchar_t   *wbuf;
-    size_t     cap;     /* max chars to store into buffer (excluding NUL) */
-    size_t     written; /* total logical chars formatted */
-    int        io_err;
-    char      *stage_n; /* local staging buffer for unbuffered narrow FILE* */
-    wchar_t   *stage_w; /* local staging buffer for unbuffered wide FILE* */
-    size_t     stage_pos;
-    size_t     stage_cap;
+    char *nbuf;
+    wchar_t *wbuf;
+    size_t cap;     /* max chars to store into buffer (excluding NUL) */
+    size_t written; /* total logical chars formatted */
+    int io_err;
+    char *stage_n;    /* local staging buffer for unbuffered narrow FILE* */
+    wchar_t *stage_w; /* local staging buffer for unbuffered wide FILE* */
+    size_t stage_pos;
+    size_t stage_cap;
 } PF_SINK;
 
 static void pf_flush_stage(PF_SINK *s)
 {
-    if (!s->is_file || s->stage_pos == 0)
+    if (!s->is_file || s->stage_pos == 0) {
         return;
+    }
+
     if (s->stage_n) {
         if (!s->io_err) {
-            if (ucrt_fwrite_nolock(s->stage_n, 1, s->stage_pos, s->file) != s->stage_pos)
+            if (ucrt_fwrite_nolock(s->stage_n, 1, s->stage_pos, s->file) != s->stage_pos) {
                 s->io_err = 1;
+            }
         }
+
         s->stage_pos = 0;
         return;
     }
+
     if (s->stage_w) {
         if (!s->io_err) {
             int tm = ucrt_io_get_textmode(s->file->_file);
             if (tm == U_O_BINARY) {
                 size_t bytes = s->stage_pos * sizeof(wchar_t);
-                if (ucrt_fwrite_nolock(s->stage_w, 1, bytes, s->file) != bytes)
+                if (ucrt_fwrite_nolock(s->stage_w, 1, bytes, s->file) != bytes) {
                     s->io_err = 1;
+                }
             } else if (tm == U_O_U16TEXT || tm == U_O_WTEXT) {
                 wchar_t out[512];
                 size_t opos = 0, i;
@@ -2399,8 +2934,11 @@ static void pf_flush_stage(PF_SINK *s)
                         out[opos++] = s->stage_w[i];
                     }
                 }
-                if (ucrt_fwrite_nolock(out, 1, opos * sizeof(wchar_t), s->file) != opos * sizeof(wchar_t))
+
+                if (ucrt_fwrite_nolock(out, 1, opos * sizeof(wchar_t), s->file) !=
+                    opos * sizeof(wchar_t)) {
                     s->io_err = 1;
+                }
             } else {
                 char out[768];
                 size_t opos = 0, i;
@@ -2417,10 +2955,13 @@ static void pf_flush_stage(PF_SINK *s)
                         out[opos++] = (char)(0x80u | (wc & 0x3Fu));
                     }
                 }
-                if (ucrt_fwrite_nolock(out, 1, opos, s->file) != opos)
+
+                if (ucrt_fwrite_nolock(out, 1, opos, s->file) != opos) {
                     s->io_err = 1;
+                }
             }
         }
+
         s->stage_pos = 0;
     }
 }
@@ -2432,16 +2973,20 @@ static void pf_emit_ascii(PF_SINK *s, char c)
             if (s->is_wide) {
                 if (s->stage_w) {
                     s->stage_w[s->stage_pos++] = (wchar_t)(unsigned char)c;
-                    if (s->stage_pos >= s->stage_cap)
+
+                    if (s->stage_pos >= s->stage_cap) {
                         pf_flush_stage(s);
+                    }
                 } else if (fputwc_nolock((wchar_t)(unsigned char)c, s->file) == UCRT_WEOF) {
                     s->io_err = 1;
                 }
             } else {
                 if (s->stage_n) {
                     s->stage_n[s->stage_pos++] = c;
-                    if (s->stage_pos >= s->stage_cap)
+
+                    if (s->stage_pos >= s->stage_cap) {
                         pf_flush_stage(s);
+                    }
                 } else if (ucrt_fputc_nolock((unsigned char)c, s->file) == UCRT_EOF) {
                     s->io_err = 1;
                 }
@@ -2449,11 +2994,16 @@ static void pf_emit_ascii(PF_SINK *s, char c)
         }
     } else if (s->written < s->cap) {
         if (s->is_wide) {
-            if (s->wbuf) s->wbuf[s->written] = (wchar_t)(unsigned char)c;
+            if (s->wbuf) {
+                s->wbuf[s->written] = (wchar_t)(unsigned char)c;
+            }
         } else {
-            if (s->nbuf) s->nbuf[s->written] = c;
+            if (s->nbuf) {
+                s->nbuf[s->written] = c;
+            }
         }
     }
+
     s->written++;
 }
 
@@ -2464,8 +3014,10 @@ static void pf_emit_wchar(PF_SINK *s, wchar_t wc)
             if (!s->io_err) {
                 if (s->stage_w) {
                     s->stage_w[s->stage_pos++] = wc;
-                    if (s->stage_pos >= s->stage_cap)
+
+                    if (s->stage_pos >= s->stage_cap) {
                         pf_flush_stage(s);
+                    }
                 } else if (fputwc_nolock(wc, s->file) == UCRT_WEOF) {
                     s->io_err = 1;
                 }
@@ -2473,6 +3025,7 @@ static void pf_emit_wchar(PF_SINK *s, wchar_t wc)
         } else if (s->written < s->cap && s->wbuf) {
             s->wbuf[s->written] = wc;
         }
+
         s->written++;
     } else {
         /* Narrow output receiving a wide char */
@@ -2482,12 +3035,15 @@ static void pf_emit_wchar(PF_SINK *s, wchar_t wc)
             char mb[4];
             int n = WideCharToMultiByte(CP_ACP, 0, &wc, 1, mb, (int)sizeof(mb), NULL, NULL);
             int i;
+
             if (n <= 0) {
                 mb[0] = (wc < 0x100u) ? (char)wc : '?';
                 n = 1;
             }
-            for (i = 0; i < n; i++)
+
+            for (i = 0; i < n; i++) {
                 pf_emit_ascii(s, mb[i]);
+            }
         }
     }
 }
@@ -2495,24 +3051,26 @@ static void pf_emit_wchar(PF_SINK *s, wchar_t wc)
 static void pf_emit_repeat(PF_SINK *s, char c, size_t count)
 {
     size_t i;
-    for (i = 0; i < count; i++)
+    for (i = 0; i < count; i++) {
         pf_emit_ascii(s, c);
+    }
 }
 
 static void pf_emit_ascii_str(PF_SINK *s, const char *str, size_t len)
 {
     size_t i;
-    for (i = 0; i < len; i++)
+    for (i = 0; i < len; i++) {
         pf_emit_ascii(s, str[i]);
+    }
 }
 
 /* ---- Exact IEEE-754 Binary64 to Decimal Digits (Base 10^9 Big-Int) ---- */
 
 typedef struct _DEC_FLOAT {
     char digits[880]; /* exact decimal digits, digits[0] != '0' unless is_zero */
-    int  ndigits;
-    int  dec_exp;     /* exponent of digits[0]: value = digits[0].digits[1..] * 10^dec_exp */
-    int  is_zero;
+    int ndigits;
+    int dec_exp; /* exponent of digits[0]: value = digits[0].digits[1..] * 10^dec_exp */
+    int is_zero;
 } DEC_FLOAT;
 
 /* Multiply base-10^9 big-int limbs[0..nlimbs-1] by mul (mul <= 5^12 or 2^29) */
@@ -2576,7 +3134,9 @@ static void double_to_exact_decimal(uint64_t mant, int bin_exp, DEC_FLOAT *out)
             int step = (rem > 12) ? 12 : rem;
             uint32_t p5 = 1;
             int j;
-            for (j = 0; j < step; j++) p5 *= 5u;
+            for (j = 0; j < step; j++) {
+                p5 *= 5u;
+            }
             bigint_mul_u32(limbs, &nlimbs, p5);
             rem -= step;
         }
@@ -2591,8 +3151,9 @@ static void double_to_exact_decimal(uint64_t mant, int bin_exp, DEC_FLOAT *out)
             tmp[t++] = (char)('0' + (top % 10u));
             top /= 10u;
         }
-        while (t > 0)
+        while (t > 0) {
             out->digits[pos++] = tmp[--t];
+        }
     }
 
     for (i = nlimbs - 2; i >= 0; i--) {
@@ -2607,8 +3168,9 @@ static void double_to_exact_decimal(uint64_t mant, int bin_exp, DEC_FLOAT *out)
 
     out->dec_exp = (pos - 1) + exp10_adj;
     /* Strip trailing zeros (keep at least 1 digit) */
-    while (pos > 1 && out->digits[pos - 1] == '0')
+    while (pos > 1 && out->digits[pos - 1] == '0') {
         pos--;
+    }
     out->ndigits = pos;
     out->is_zero = 0;
 }
@@ -2619,8 +3181,9 @@ static void dec_round(DEC_FLOAT *df, int keep)
     int round_up = 0;
     int i;
 
-    if (df->is_zero)
+    if (df->is_zero) {
         return;
+    }
 
     if (keep < 0) {
         df->digits[0] = '0';
@@ -2642,6 +3205,7 @@ static void dec_round(DEC_FLOAT *df, int keep)
                 }
             }
         }
+
         if (round_up) {
             df->digits[0] = '1';
             df->ndigits = 1;
@@ -2652,11 +3216,13 @@ static void dec_round(DEC_FLOAT *df, int keep)
             df->dec_exp = 0;
             df->is_zero = 1;
         }
+
         return;
     }
 
-    if (keep >= df->ndigits)
+    if (keep >= df->ndigits) {
         return;
+    }
 
     if (df->digits[keep] > '5') {
         round_up = 1;
@@ -2668,6 +3234,7 @@ static void dec_round(DEC_FLOAT *df, int keep)
                 break;
             }
         }
+
         if (any_nonzero) {
             round_up = 1;
         } else {
@@ -2677,12 +3244,14 @@ static void dec_round(DEC_FLOAT *df, int keep)
     }
 
     df->ndigits = keep;
+
     if (round_up) {
         for (i = keep - 1; i >= 0; i--) {
             if (df->digits[i] < '9') {
                 df->digits[i]++;
                 return;
             }
+
             df->digits[i] = '0';
         }
         /* Carry overflowed past digits[0] */
@@ -2699,28 +3268,32 @@ static size_t format_exp_str(char *buf, char exp_ch, int exp_val, int min_digits
     unsigned int uexp;
 
     buf[pos++] = exp_ch;
+
     if (exp_val < 0) {
         neg = 1;
         uexp = (unsigned int)(-exp_val);
     } else {
         uexp = (unsigned int)exp_val;
     }
+
     buf[pos++] = neg ? '-' : '+';
 
     do {
         tmp[t++] = (char)('0' + (uexp % 10u));
         uexp /= 10u;
     } while (uexp > 0);
-    while (t < min_digits)
+    while (t < min_digits) {
         tmp[t++] = '0';
-    while (t > 0)
+    }
+    while (t > 0) {
         buf[pos++] = tmp[--t];
+    }
     buf[pos] = '\0';
     return (size_t)pos;
 }
 
-static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
-                            int width, int has_prec, int prec, double val)
+static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags, int width, int has_prec,
+                            int prec, double val)
 {
     uint64_t bits;
     int neg, bexp, upper;
@@ -2733,9 +3306,13 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
     frac = bits & ((1ULL << 52) - 1ULL);
     upper = (conv == 'F' || conv == 'E' || conv == 'G' || conv == 'A');
 
-    if (neg) sign_ch = '-';
-    else if (flags & PF_FLAG_PLUS) sign_ch = '+';
-    else if (flags & PF_FLAG_SPACE) sign_ch = ' ';
+    if (neg) {
+        sign_ch = '-';
+    } else if (flags & PF_FLAG_PLUS) {
+        sign_ch = '+';
+    } else if (flags & PF_FLAG_SPACE) {
+        sign_ch = ' ';
+    }
 
     /* Handle Inf and NaN */
     if (bexp == 0x7FF) {
@@ -2763,10 +3340,20 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         sign_len = sign_ch ? 1 : 0;
         pad = ((size_t)width > slen + sign_len) ? ((size_t)width - slen - sign_len) : 0;
 
-        if (!(flags & PF_FLAG_LEFT)) pf_emit_repeat(s, ' ', pad);
-        if (sign_ch) pf_emit_ascii(s, sign_ch);
+        if (!(flags & PF_FLAG_LEFT)) {
+            pf_emit_repeat(s, ' ', pad);
+        }
+
+        if (sign_ch) {
+            pf_emit_ascii(s, sign_ch);
+        }
+
         pf_emit_ascii_str(s, str, slen);
-        if (flags & PF_FLAG_LEFT) pf_emit_repeat(s, ' ', pad);
+
+        if (flags & PF_FLAG_LEFT) {
+            pf_emit_repeat(s, ' ', pad);
+        }
+
         return;
     }
 
@@ -2782,7 +3369,9 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         if (bexp == 0 && frac == 0) {
             lead = 0;
             exp2 = 0;
-            for (i = 0; i < 13; i++) nibbles[i] = 0;
+            for (i = 0; i < 13; i++) {
+                nibbles[i] = 0;
+            }
             n_nib = 0;
         } else {
             if (bexp == 0) {
@@ -2792,6 +3381,7 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
                 lead = 1;
                 exp2 = bexp - 1023;
             }
+
             for (i = 0; i < 13; i++) {
                 nibbles[i] = (int)((frac >> (48 - i * 4)) & 0xFULL);
             }
@@ -2802,13 +3392,18 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
             if (prec < 13 && n_nib > prec) {
                 /* Round half-to-even at nibble `prec` */
                 int rup = 0;
+
                 if (nibbles[prec] > 8) {
                     rup = 1;
                 } else if (nibbles[prec] == 8) {
                     int any = 0;
                     for (i = prec + 1; i < 13; i++) {
-                        if (nibbles[i] != 0) { any = 1; break; }
+                        if (nibbles[i] != 0) {
+                            any = 1;
+                            break;
+                        }
                     }
+
                     if (any) {
                         rup = 1;
                     } else {
@@ -2816,15 +3411,22 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
                         rup = (prev & 1);
                     }
                 }
+
                 if (rup) {
                     int carry = 1;
                     for (i = prec - 1; i >= 0 && carry; i--) {
                         nibbles[i]++;
-                        if (nibbles[i] < 16) carry = 0;
-                        else nibbles[i] = 0;
+
+                        if (nibbles[i] < 16) {
+                            carry = 0;
+                        } else {
+                            nibbles[i] = 0;
+                        }
                     }
+
                     if (carry) {
                         lead++;
+
                         if (lead >= 2 && bexp != 0) {
                             lead = 1;
                             exp2++;
@@ -2832,10 +3434,12 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
                     }
                 }
             }
+
             frac_len = prec;
         } else {
-            while (n_nib > 0 && nibbles[n_nib - 1] == 0)
+            while (n_nib > 0 && nibbles[n_nib - 1] == 0) {
                 n_nib--;
+            }
             frac_len = n_nib;
         }
 
@@ -2845,23 +3449,37 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         body_len = 1u + (has_dot ? 1u : 0u) + (size_t)frac_len + exp_len;
         pad = ((size_t)width > pfx_len + body_len) ? ((size_t)width - pfx_len - body_len) : 0;
 
-        if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO))
+        if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO)) {
             pf_emit_repeat(s, ' ', pad);
-        if (sign_ch) pf_emit_ascii(s, sign_ch);
+        }
+
+        if (sign_ch) {
+            pf_emit_ascii(s, sign_ch);
+        }
+
         pf_emit_ascii(s, '0');
         pf_emit_ascii(s, upper ? 'X' : 'x');
-        if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO))
+
+        if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO)) {
             pf_emit_repeat(s, '0', pad);
+        }
 
         pf_emit_ascii(s, hex[lead]);
-        if (has_dot) pf_emit_ascii(s, '.');
+
+        if (has_dot) {
+            pf_emit_ascii(s, '.');
+        }
+
         for (i = 0; i < frac_len; i++) {
             int d = (i < 13) ? nibbles[i] : 0;
             pf_emit_ascii(s, hex[d]);
         }
         pf_emit_ascii_str(s, expbuf, exp_len);
-        if (flags & PF_FLAG_LEFT)
+
+        if (flags & PF_FLAG_LEFT) {
             pf_emit_repeat(s, ' ', pad);
+        }
+
         return;
     }
 
@@ -2878,7 +3496,10 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         int min_exp_digits = (opt & U_PF_LEGACY_THREE_DIGIT_EXPONENT) ? 3 : 2;
         int i;
 
-        if (!has_prec) prec = 6;
+        if (!has_prec) {
+            prec = 6;
+        }
+
         if (bexp == 0) {
             mant = frac;
             bin_exp = -1022 - 52;
@@ -2891,40 +3512,53 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
 
         if (conv == 'f' || conv == 'F') {
             mode = 0;
+
             if (!df.is_zero) {
                 int keep = df.dec_exp + 1 + prec;
                 dec_round(&df, keep);
             }
+
             frac_digits = prec;
         } else if (conv == 'e' || conv == 'E') {
             mode = 1;
+
             if (!df.is_zero) {
                 dec_round(&df, prec + 1);
             }
+
             frac_digits = prec;
         } else {
             /* %g / %G */
             int gprec = (prec == 0) ? 1 : prec;
             int X;
+
             if (!df.is_zero) {
                 dec_round(&df, gprec);
+
                 if (!(flags & PF_FLAG_ALT)) {
-                    while (df.ndigits > 1 && df.digits[df.ndigits - 1] == '0')
+                    while (df.ndigits > 1 && df.digits[df.ndigits - 1] == '0') {
                         df.ndigits--;
+                    }
                 }
             }
+
             X = df.is_zero ? 0 : df.dec_exp;
             if (X < -4 || X >= gprec) {
                 mode = 1;
-                if (flags & PF_FLAG_ALT)
+
+                if (flags & PF_FLAG_ALT) {
                     frac_digits = gprec - 1;
-                else
+                } else {
                     frac_digits = (df.ndigits > 1) ? (df.ndigits - 1) : 0;
+                }
             } else {
                 mode = 0;
+
                 if (flags & PF_FLAG_ALT) {
                     frac_digits = gprec - 1 - X;
-                    if (frac_digits < 0) frac_digits = 0;
+                    if (frac_digits < 0) {
+                        frac_digits = 0;
+                    }
                 } else if (df.is_zero) {
                     frac_digits = 0;
                 } else {
@@ -2935,8 +3569,10 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         }
 
         has_dot = (frac_digits > 0 || (flags & PF_FLAG_ALT));
+
         if (mode == 1) {
-            exp_len = format_exp_str(expbuf, upper ? 'E' : 'e', df.is_zero ? 0 : df.dec_exp, min_exp_digits);
+            exp_len = format_exp_str(expbuf, upper ? 'E' : 'e', df.is_zero ? 0 : df.dec_exp,
+                                     min_exp_digits);
             body_len = 1u + (has_dot ? 1u : 0u) + (size_t)frac_digits + exp_len;
         } else {
             size_t int_digits = (!df.is_zero && df.dec_exp >= 0) ? (size_t)(df.dec_exp + 1) : 1u;
@@ -2946,15 +3582,25 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         sign_len = sign_ch ? 1u : 0u;
         pad = ((size_t)width > sign_len + body_len) ? ((size_t)width - sign_len - body_len) : 0;
 
-        if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO))
+        if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO)) {
             pf_emit_repeat(s, ' ', pad);
-        if (sign_ch) pf_emit_ascii(s, sign_ch);
-        if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO))
+        }
+
+        if (sign_ch) {
+            pf_emit_ascii(s, sign_ch);
+        }
+
+        if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO)) {
             pf_emit_repeat(s, '0', pad);
+        }
 
         if (mode == 1) {
             pf_emit_ascii(s, df.is_zero ? '0' : df.digits[0]);
-            if (has_dot) pf_emit_ascii(s, '.');
+
+            if (has_dot) {
+                pf_emit_ascii(s, '.');
+            }
+
             for (i = 1; i <= frac_digits; i++) {
                 pf_emit_ascii(s, (!df.is_zero && i < df.ndigits) ? df.digits[i] : '0');
             }
@@ -2962,13 +3608,21 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
         } else {
             if (df.is_zero) {
                 pf_emit_ascii(s, '0');
-                if (has_dot) pf_emit_ascii(s, '.');
+
+                if (has_dot) {
+                    pf_emit_ascii(s, '.');
+                }
+
                 pf_emit_repeat(s, '0', (size_t)frac_digits);
             } else if (df.dec_exp >= 0) {
                 for (i = 0; i <= df.dec_exp; i++) {
                     pf_emit_ascii(s, (i < df.ndigits) ? df.digits[i] : '0');
                 }
-                if (has_dot) pf_emit_ascii(s, '.');
+
+                if (has_dot) {
+                    pf_emit_ascii(s, '.');
+                }
+
                 for (i = 0; i < frac_digits; i++) {
                     int idx = df.dec_exp + 1 + i;
                     pf_emit_ascii(s, (idx < df.ndigits) ? df.digits[idx] : '0');
@@ -2976,7 +3630,11 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
             } else {
                 int lead_zeros = -df.dec_exp - 1;
                 pf_emit_ascii(s, '0');
-                if (has_dot) pf_emit_ascii(s, '.');
+
+                if (has_dot) {
+                    pf_emit_ascii(s, '.');
+                }
+
                 for (i = 0; i < frac_digits; i++) {
                     if (i < lead_zeros) {
                         pf_emit_ascii(s, '0');
@@ -2988,23 +3646,28 @@ static void pf_format_float(PF_SINK *s, uint64_t opt, char conv, int flags,
             }
         }
 
-        if (flags & PF_FLAG_LEFT)
+        if (flags & PF_FLAG_LEFT) {
             pf_emit_repeat(s, ' ', pad);
+        }
     }
 }
 
-static void pf_format_int(PF_SINK *s, int flags, int width, int has_prec, int prec,
-                          uint64_t uval, int is_neg, unsigned int base, int upper,
-                          const char *prefix, size_t pfx_len)
+static void pf_format_int(PF_SINK *s, int flags, int width, int has_prec, int prec, uint64_t uval,
+                          int is_neg, unsigned int base, int upper, const char *prefix,
+                          size_t pfx_len)
 {
     const char *digs = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     char tmp[32];
     size_t n = 0, zeros = 0, total, pad;
     char sign_ch = 0;
 
-    if (is_neg) sign_ch = '-';
-    else if (flags & PF_FLAG_PLUS) sign_ch = '+';
-    else if (flags & PF_FLAG_SPACE) sign_ch = ' ';
+    if (is_neg) {
+        sign_ch = '-';
+    } else if (flags & PF_FLAG_PLUS) {
+        sign_ch = '+';
+    } else if (flags & PF_FLAG_SPACE) {
+        sign_ch = ' ';
+    }
 
     if (uval == 0 && has_prec && prec == 0) {
         n = 0;
@@ -3016,34 +3679,50 @@ static void pf_format_int(PF_SINK *s, int flags, int width, int has_prec, int pr
     }
 
     if (has_prec) {
-        if ((size_t)prec > n)
+        if ((size_t)prec > n) {
             zeros = (size_t)prec - n;
+        }
+
         flags &= ~PF_FLAG_ZERO; /* precision overrides '0' flag */
     }
 
     /* Special octal '#' rule: ensure at least one leading '0' */
     if (base == 8 && (flags & PF_FLAG_ALT)) {
-        if (zeros == 0 && (n == 0 || tmp[n - 1] != '0'))
+        if (zeros == 0 && (n == 0 || tmp[n - 1] != '0')) {
             zeros = 1;
+        }
     }
 
     total = (sign_ch ? 1u : 0u) + pfx_len + zeros + n;
     pad = ((size_t)width > total) ? ((size_t)width - total) : 0;
 
-    if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO))
+    if (!(flags & PF_FLAG_LEFT) && !(flags & PF_FLAG_ZERO)) {
         pf_emit_repeat(s, ' ', pad);
-    if (sign_ch)
+    }
+
+    if (sign_ch) {
         pf_emit_ascii(s, sign_ch);
-    if (pfx_len > 0)
+    }
+
+    if (pfx_len > 0) {
         pf_emit_ascii_str(s, prefix, pfx_len);
-    if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO))
+    }
+
+    if (!(flags & PF_FLAG_LEFT) && (flags & PF_FLAG_ZERO)) {
         pf_emit_repeat(s, '0', pad);
-    if (zeros > 0)
+    }
+
+    if (zeros > 0) {
         pf_emit_repeat(s, '0', zeros);
-    while (n > 0)
+    }
+
+    while (n > 0) {
         pf_emit_ascii(s, tmp[--n]);
-    if (flags & PF_FLAG_LEFT)
+    }
+
+    if (flags & PF_FLAG_LEFT) {
         pf_emit_repeat(s, ' ', pad);
+    }
 }
 
 /* Unified core printf loop (reads either narrow or wide format string) */
@@ -3053,16 +3732,21 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
     size_t idx = 0;
 
     for (;;) {
-        unsigned int ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
-        if (ch == 0)
+        unsigned int ch =
+            is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
+        if (ch == 0) {
             break;
+        }
+
         idx++;
 
         if (ch != '%') {
-            if (is_wide_fmt)
+            if (is_wide_fmt) {
                 pf_emit_wchar(s, (wchar_t)ch);
-            else
+            } else {
                 pf_emit_ascii(s, (char)ch);
+            }
+
             continue;
         }
 
@@ -3078,22 +3762,37 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
             /* 1. Flags */
             for (;;) {
                 ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
-                if (ch == '-')      flags |= PF_FLAG_LEFT;
-                else if (ch == '+') flags |= PF_FLAG_PLUS;
-                else if (ch == ' ') flags |= PF_FLAG_SPACE;
-                else if (ch == '#') flags |= PF_FLAG_ALT;
-                else if (ch == '0') flags |= PF_FLAG_ZERO;
-                else break;
+                if (ch == '-') {
+                    flags |= PF_FLAG_LEFT;
+                } else if (ch == '+') {
+                    flags |= PF_FLAG_PLUS;
+                } else if (ch == ' ') {
+                    flags |= PF_FLAG_SPACE;
+                } else if (ch == '#') {
+                    flags |= PF_FLAG_ALT;
+                } else if (ch == '0') {
+                    flags |= PF_FLAG_ZERO;
+                } else {
+                    break;
+                }
+
                 idx++;
             }
-            if (flags & PF_FLAG_LEFT) flags &= ~PF_FLAG_ZERO;
-            if (flags & PF_FLAG_PLUS) flags &= ~PF_FLAG_SPACE;
+
+            if (flags & PF_FLAG_LEFT) {
+                flags &= ~PF_FLAG_ZERO;
+            }
+
+            if (flags & PF_FLAG_PLUS) {
+                flags &= ~PF_FLAG_SPACE;
+            }
 
             /* 2. Width */
             ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
             if (ch == '*') {
                 int w = va_arg(ap, int);
                 idx++;
+
                 if (w < 0) {
                     flags |= PF_FLAG_LEFT;
                     flags &= ~PF_FLAG_ZERO;
@@ -3103,10 +3802,13 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 }
             } else {
                 while (ch >= '0' && ch <= '9') {
-                    if (width < 100000000)
+                    if (width < 100000000) {
                         width = width * 10 + (int)(ch - '0');
+                    }
+
                     idx++;
-                    ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
+                    ch = is_wide_fmt ? (unsigned int)wfmt[idx]
+                                     : (unsigned int)(unsigned char)nfmt[idx];
                 }
             }
 
@@ -3115,10 +3817,12 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
             if (ch == '.') {
                 has_prec = 1;
                 idx++;
+
                 ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
                 if (ch == '*') {
                     int pr = va_arg(ap, int);
                     idx++;
+
                     if (pr < 0) {
                         has_prec = 0;
                         prec = 0;
@@ -3127,10 +3831,13 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                     }
                 } else {
                     while (ch >= '0' && ch <= '9') {
-                        if (prec < 100000000)
+                        if (prec < 100000000) {
                             prec = prec * 10 + (int)(ch - '0');
+                        }
+
                         idx++;
-                        ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
+                        ch = is_wide_fmt ? (unsigned int)wfmt[idx]
+                                         : (unsigned int)(unsigned char)nfmt[idx];
                     }
                 }
             }
@@ -3139,17 +3846,31 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
             ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
             if (ch == 'h') {
                 idx++;
+
                 ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
-                if (ch == 'h') { len_mod = PF_LEN_HH; idx++; }
-                else           { len_mod = PF_LEN_H; }
+                if (ch == 'h') {
+                    len_mod = PF_LEN_HH;
+                    idx++;
+                } else {
+                    len_mod = PF_LEN_H;
+                }
             } else if (ch == 'l') {
                 idx++;
+
                 ch = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
-                if (ch == 'l') { len_mod = PF_LEN_LL; idx++; }
-                else           { len_mod = PF_LEN_L; }
+                if (ch == 'l') {
+                    len_mod = PF_LEN_LL;
+                    idx++;
+                } else {
+                    len_mod = PF_LEN_L;
+                }
             } else if (ch == 'I') {
-                unsigned int c1 = is_wide_fmt ? (unsigned int)wfmt[idx + 1] : (unsigned int)(unsigned char)nfmt[idx + 1];
-                unsigned int c2 = c1 ? (is_wide_fmt ? (unsigned int)wfmt[idx + 2] : (unsigned int)(unsigned char)nfmt[idx + 2]) : 0;
+                unsigned int c1 = is_wide_fmt ? (unsigned int)wfmt[idx + 1]
+                                              : (unsigned int)(unsigned char)nfmt[idx + 1];
+
+                unsigned int c2 = c1 ? (is_wide_fmt ? (unsigned int)wfmt[idx + 2]
+                                                    : (unsigned int)(unsigned char)nfmt[idx + 2])
+                                     : 0;
                 if (c1 == '6' && c2 == '4') {
                     len_mod = PF_LEN_LL;
                     idx += 3;
@@ -3173,25 +3894,32 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
 
             /* 5. Conversion specifier */
             conv = is_wide_fmt ? (unsigned int)wfmt[idx] : (unsigned int)(unsigned char)nfmt[idx];
-            if (conv == 0)
+            if (conv == 0) {
                 break;
+            }
+
             idx++;
 
             switch (conv) {
-            case '%':
-                pf_emit_ascii(s, '%');
-                break;
+            case '%': pf_emit_ascii(s, '%'); break;
 
             case 'd':
             case 'i': {
                 int64_t sval;
                 uint64_t uval;
                 int neg = 0;
-                if (len_mod == PF_LEN_LL)      sval = va_arg(ap, int64_t);
-                else if (len_mod == PF_LEN_L)  sval = (int64_t)va_arg(ap, long);
-                else if (len_mod == PF_LEN_H)  sval = (int64_t)(short)va_arg(ap, int);
-                else if (len_mod == PF_LEN_HH) sval = (int64_t)(signed char)va_arg(ap, int);
-                else                           sval = (int64_t)va_arg(ap, int);
+
+                if (len_mod == PF_LEN_LL) {
+                    sval = va_arg(ap, int64_t);
+                } else if (len_mod == PF_LEN_L) {
+                    sval = (int64_t)va_arg(ap, long);
+                } else if (len_mod == PF_LEN_H) {
+                    sval = (int64_t)(short)va_arg(ap, int);
+                } else if (len_mod == PF_LEN_HH) {
+                    sval = (int64_t)(signed char)va_arg(ap, int);
+                } else {
+                    sval = (int64_t)va_arg(ap, int);
+                }
 
                 if (sval < 0) {
                     neg = 1;
@@ -3199,6 +3927,7 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 } else {
                     uval = (uint64_t)sval;
                 }
+
                 pf_format_int(s, flags, width, has_prec, prec, uval, neg, 10, 0, NULL, 0);
                 break;
             }
@@ -3213,16 +3942,23 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 const char *pfx = NULL;
                 size_t pfx_len = 0;
 
-                if (len_mod == PF_LEN_LL)      uval = va_arg(ap, uint64_t);
-                else if (len_mod == PF_LEN_L)  uval = (uint64_t)va_arg(ap, unsigned long);
-                else if (len_mod == PF_LEN_H)  uval = (uint64_t)(unsigned short)va_arg(ap, unsigned int);
-                else if (len_mod == PF_LEN_HH) uval = (uint64_t)(unsigned char)va_arg(ap, unsigned int);
-                else                           uval = (uint64_t)va_arg(ap, unsigned int);
+                if (len_mod == PF_LEN_LL) {
+                    uval = va_arg(ap, uint64_t);
+                } else if (len_mod == PF_LEN_L) {
+                    uval = (uint64_t)va_arg(ap, unsigned long);
+                } else if (len_mod == PF_LEN_H) {
+                    uval = (uint64_t)(unsigned short)va_arg(ap, unsigned int);
+                } else if (len_mod == PF_LEN_HH) {
+                    uval = (uint64_t)(unsigned char)va_arg(ap, unsigned int);
+                } else {
+                    uval = (uint64_t)va_arg(ap, unsigned int);
+                }
 
                 if ((flags & PF_FLAG_ALT) && (conv == 'x' || conv == 'X') && uval != 0) {
                     pfx = upper ? "0X" : "0x";
                     pfx_len = 2;
                 }
+
                 flags &= ~(PF_FLAG_PLUS | PF_FLAG_SPACE);
                 pf_format_int(s, flags, width, has_prec, prec, uval, 0, base, upper, pfx, pfx_len);
                 break;
@@ -3253,6 +3989,7 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
             case 'C': {
                 int is_wide_arg;
                 size_t pad;
+
                 if (len_mod == PF_LEN_L || len_mod == PF_LEN_W) {
                     is_wide_arg = 1;
                 } else if (len_mod == PF_LEN_H) {
@@ -3265,8 +4002,11 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 }
 
                 pad = (width > 1) ? (size_t)(width - 1) : 0;
-                if (!(flags & PF_FLAG_LEFT))
+
+                if (!(flags & PF_FLAG_LEFT)) {
                     pf_emit_repeat(s, (flags & PF_FLAG_ZERO) ? '0' : ' ', pad);
+                }
+
                 if (is_wide_arg) {
                     wchar_t wc = (wchar_t)va_arg(ap, int);
                     pf_emit_wchar(s, wc);
@@ -3274,8 +4014,11 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                     char c = (char)va_arg(ap, int);
                     pf_emit_ascii(s, c);
                 }
-                if (flags & PF_FLAG_LEFT)
+
+                if (flags & PF_FLAG_LEFT) {
                     pf_emit_repeat(s, ' ', pad);
+                }
+
                 break;
             }
 
@@ -3283,6 +4026,7 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
             case 'S': {
                 int is_wide_arg;
                 size_t pad, i;
+
                 if (len_mod == PF_LEN_L || len_mod == PF_LEN_W) {
                     is_wide_arg = 1;
                 } else if (len_mod == PF_LEN_H) {
@@ -3297,28 +4041,49 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
                 if (is_wide_arg) {
                     const wchar_t *ws = va_arg(ap, const wchar_t *);
                     size_t slen;
-                    if (!ws) ws = L"(null)";
+
+                    if (!ws) {
+                        ws = L"(null)";
+                    }
+
                     slen = has_prec ? ucrt_wcsnlen(ws, (size_t)prec) : ucrt_wcslen(ws);
                     pad = ((size_t)width > slen) ? ((size_t)width - slen) : 0;
-                    if (!(flags & PF_FLAG_LEFT))
+
+                    if (!(flags & PF_FLAG_LEFT)) {
                         pf_emit_repeat(s, (flags & PF_FLAG_ZERO) ? '0' : ' ', pad);
-                    for (i = 0; i < slen; i++)
+                    }
+
+                    for (i = 0; i < slen; i++) {
                         pf_emit_wchar(s, ws[i]);
-                    if (flags & PF_FLAG_LEFT)
+                    }
+
+                    if (flags & PF_FLAG_LEFT) {
                         pf_emit_repeat(s, ' ', pad);
+                    }
                 } else {
                     const char *ns = va_arg(ap, const char *);
                     size_t slen;
-                    if (!ns) ns = "(null)";
+
+                    if (!ns) {
+                        ns = "(null)";
+                    }
+
                     slen = has_prec ? ucrt_strnlen(ns, (size_t)prec) : ucrt_strlen(ns);
                     pad = ((size_t)width > slen) ? ((size_t)width - slen) : 0;
-                    if (!(flags & PF_FLAG_LEFT))
+
+                    if (!(flags & PF_FLAG_LEFT)) {
                         pf_emit_repeat(s, (flags & PF_FLAG_ZERO) ? '0' : ' ', pad);
-                    for (i = 0; i < slen; i++)
+                    }
+
+                    for (i = 0; i < slen; i++) {
                         pf_emit_ascii(s, ns[i]);
-                    if (flags & PF_FLAG_LEFT)
+                    }
+
+                    if (flags & PF_FLAG_LEFT) {
                         pf_emit_repeat(s, ' ', pad);
+                    }
                 }
+
                 break;
             }
 
@@ -3329,10 +4094,12 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
 
             default:
                 /* Unknown specifier: emit literally */
-                if (is_wide_fmt)
+                if (is_wide_fmt) {
                     pf_emit_wchar(s, (wchar_t)conv);
-                else
+                } else {
                     pf_emit_ascii(s, (char)conv);
+                }
+
                 break;
             }
         }
@@ -3343,67 +4110,84 @@ static size_t pf_core(PF_SINK *s, uint64_t opt, const char *nfmt, const wchar_t 
 
 /* ---- Exported __stdio_common_* Printf Functions ---- */
 
-int __cdecl ucrt_stdio_common_vfprintf(uint64_t opt, UCRT_FILE *f, const char *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vfprintf(uint64_t opt, UCRT_FILE *f, const char *fmt, void *loc,
+                                       va_list ap)
 {
     PF_SINK s;
     UCRT_FILE_EXT *ext;
     char stage[512];
     size_t total;
     (void)loc;
+
     if (!f || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ucrt_mzero(&s, sizeof(s));
     s.is_wide = 0;
     s.is_file = 1;
     s.file = f;
 
     ucrt_lock_file(f);
+
     ext = file_ext(f);
     if (ext && (ext->buf_mode == U_IONBF || (f->_flag & U_IONBF_F))) {
         s.stage_n = stage;
         s.stage_cap = sizeof(stage);
     }
+
     total = pf_core(&s, opt, fmt, NULL, ap);
     pf_flush_stage(&s);
     ucrt_unlock_file(f);
 
-    if (s.io_err) return -1;
+    if (s.io_err) {
+        return -1;
+    }
+
     return (int)total;
 }
 
-int __cdecl ucrt_stdio_common_vfwprintf(uint64_t opt, UCRT_FILE *f, const wchar_t *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vfwprintf(uint64_t opt, UCRT_FILE *f, const wchar_t *fmt, void *loc,
+                                        va_list ap)
 {
     PF_SINK s;
     UCRT_FILE_EXT *ext;
     wchar_t stage[256];
     size_t total;
     (void)loc;
+
     if (!f || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     ucrt_mzero(&s, sizeof(s));
     s.is_wide = 1;
     s.is_file = 1;
     s.file = f;
 
     ucrt_lock_file(f);
+
     ext = file_ext(f);
     if (ext && (ext->buf_mode == U_IONBF || (f->_flag & U_IONBF_F))) {
         s.stage_w = stage;
         s.stage_cap = sizeof(stage) / sizeof(stage[0]);
     }
+
     total = pf_core(&s, opt, NULL, fmt, ap);
     pf_flush_stage(&s);
     ucrt_unlock_file(f);
 
-    if (s.io_err) return -1;
+    if (s.io_err) {
+        return -1;
+    }
+
     return (int)total;
 }
 
-int __cdecl ucrt_stdio_common_vsprintf(uint64_t opt, char *buf, size_t cnt, const char *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vsprintf(uint64_t opt, char *buf, size_t cnt, const char *fmt,
+                                       void *loc, va_list ap)
 {
     PF_SINK s;
     size_t total;
@@ -3413,12 +4197,14 @@ int __cdecl ucrt_stdio_common_vsprintf(uint64_t opt, char *buf, size_t cnt, cons
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     if (!buf) {
         if (cnt == 0) {
             ucrt_mzero(&s, sizeof(s));
             total = pf_core(&s, opt, fmt, NULL, ap);
             return (int)total;
         }
+
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
@@ -3431,40 +4217,51 @@ int __cdecl ucrt_stdio_common_vsprintf(uint64_t opt, char *buf, size_t cnt, cons
     if (opt & U_PF_STANDARD_SNPRINTF) {
         s.cap = (cnt > 0) ? (cnt - 1) : 0;
         total = pf_core(&s, opt, fmt, NULL, ap);
-        if (cnt > 0)
+
+        if (cnt > 0) {
             buf[(total < cnt) ? total : (cnt - 1)] = '\0';
+        }
+
         return (int)total;
     }
 
     if (opt & U_PF_LEGACY_VSPRINTF_NULL_TERM) {
         s.cap = cnt;
+
         total = pf_core(&s, opt, fmt, NULL, ap);
         if (total < cnt) {
             buf[total] = '\0';
             return (int)total;
         }
+
         if (total == cnt) {
             /* Buffer exactly full: do not NUL-terminate */
             return (int)total;
         }
+
         /* Truncated: do not NUL-terminate, return -1 */
         return -1;
     }
 
     /* Neither 0x01 nor 0x02 */
-    if (cnt == 0)
+    if (cnt == 0) {
         return -2;
+    }
+
     s.cap = cnt - 1;
+
     total = pf_core(&s, opt, fmt, NULL, ap);
     if (total < cnt) {
         buf[total] = '\0';
         return (int)total;
     }
+
     buf[cnt - 1] = '\0';
     return -2;
 }
 
-int __cdecl ucrt_stdio_common_vsprintf_s(uint64_t opt, char *buf, size_t cnt, const char *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vsprintf_s(uint64_t opt, char *buf, size_t cnt, const char *fmt,
+                                         void *loc, va_list ap)
 {
     PF_SINK s;
     size_t total;
@@ -3478,12 +4275,14 @@ int __cdecl ucrt_stdio_common_vsprintf_s(uint64_t opt, char *buf, size_t cnt, co
     ucrt_mzero(&s, sizeof(s));
     s.nbuf = buf;
     s.cap = cnt - 1;
+
     total = pf_core(&s, opt, fmt, NULL, ap);
     if (total >= cnt) {
         buf[0] = '\0';
         *ucrt_errno_ptr() = U_ERANGE;
         return -1;
     }
+
     buf[total] = '\0';
     return (int)total;
 }
@@ -3496,16 +4295,19 @@ int __cdecl ucrt_stdio_common_vsnprintf_s(uint64_t opt, char *buf, size_t cnt, s
     int trunc_mode = (maxcnt == (size_t)-1);
     (void)loc;
 
-    if (!buf && cnt == 0 && maxcnt == 0)
+    if (!buf && cnt == 0 && maxcnt == 0) {
         return 0;
+    }
+
     if (!buf || cnt == 0 || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
 
     limit = cnt - 1;
-    if (!trunc_mode && maxcnt < limit)
+    if (!trunc_mode && maxcnt < limit) {
         limit = maxcnt;
+    }
 
     ucrt_mzero(&s, sizeof(s));
     s.nbuf = buf;
@@ -3527,7 +4329,8 @@ int __cdecl ucrt_stdio_common_vsnprintf_s(uint64_t opt, char *buf, size_t cnt, s
     return -1;
 }
 
-int __cdecl ucrt_stdio_common_vswprintf(uint64_t opt, wchar_t *buf, size_t cnt, const wchar_t *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vswprintf(uint64_t opt, wchar_t *buf, size_t cnt, const wchar_t *fmt,
+                                        void *loc, va_list ap)
 {
     PF_SINK s;
     size_t total;
@@ -3537,6 +4340,7 @@ int __cdecl ucrt_stdio_common_vswprintf(uint64_t opt, wchar_t *buf, size_t cnt, 
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
+
     if (!buf) {
         if (cnt == 0) {
             ucrt_mzero(&s, sizeof(s));
@@ -3544,6 +4348,7 @@ int __cdecl ucrt_stdio_common_vswprintf(uint64_t opt, wchar_t *buf, size_t cnt, 
             total = pf_core(&s, opt, NULL, fmt, ap);
             return (int)total;
         }
+
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
@@ -3556,36 +4361,48 @@ int __cdecl ucrt_stdio_common_vswprintf(uint64_t opt, wchar_t *buf, size_t cnt, 
     if (opt & U_PF_STANDARD_SNPRINTF) {
         s.cap = (cnt > 0) ? (cnt - 1) : 0;
         total = pf_core(&s, opt, NULL, fmt, ap);
-        if (cnt > 0)
+
+        if (cnt > 0) {
             buf[(total < cnt) ? total : (cnt - 1)] = L'\0';
+        }
+
         return (int)total;
     }
 
     if (opt & U_PF_LEGACY_VSPRINTF_NULL_TERM) {
         s.cap = cnt;
+
         total = pf_core(&s, opt, NULL, fmt, ap);
         if (total < cnt) {
             buf[total] = L'\0';
             return (int)total;
         }
-        if (total == cnt)
+
+        if (total == cnt) {
             return (int)total;
+        }
+
         return -1;
     }
 
-    if (cnt == 0)
+    if (cnt == 0) {
         return -2;
+    }
+
     s.cap = cnt - 1;
+
     total = pf_core(&s, opt, NULL, fmt, ap);
     if (total < cnt) {
         buf[total] = L'\0';
         return (int)total;
     }
+
     buf[cnt - 1] = L'\0';
     return -2;
 }
 
-int __cdecl ucrt_stdio_common_vswprintf_s(uint64_t opt, wchar_t *buf, size_t cnt, const wchar_t *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vswprintf_s(uint64_t opt, wchar_t *buf, size_t cnt,
+                                          const wchar_t *fmt, void *loc, va_list ap)
 {
     PF_SINK s;
     size_t total;
@@ -3600,12 +4417,14 @@ int __cdecl ucrt_stdio_common_vswprintf_s(uint64_t opt, wchar_t *buf, size_t cnt
     s.is_wide = 1;
     s.wbuf = buf;
     s.cap = cnt - 1;
+
     total = pf_core(&s, opt, NULL, fmt, ap);
     if (total >= cnt) {
         buf[0] = L'\0';
         *ucrt_errno_ptr() = U_ERANGE;
         return -1;
     }
+
     buf[total] = L'\0';
     return (int)total;
 }
@@ -3618,16 +4437,19 @@ int __cdecl ucrt_stdio_common_vsnwprintf_s(uint64_t opt, wchar_t *buf, size_t cn
     int trunc_mode = (maxcnt == (size_t)-1);
     (void)loc;
 
-    if (!buf && cnt == 0 && maxcnt == 0)
+    if (!buf && cnt == 0 && maxcnt == 0) {
         return 0;
+    }
+
     if (!buf || cnt == 0 || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return -1;
     }
 
     limit = cnt - 1;
-    if (!trunc_mode && maxcnt < limit)
+    if (!trunc_mode && maxcnt < limit) {
         limit = maxcnt;
+    }
 
     ucrt_mzero(&s, sizeof(s));
     s.is_wide = 1;
@@ -3684,7 +4506,8 @@ int __cdecl ucrt_printf(const char *fmt, ...)
 
 int __cdecl ucrt_vsprintf(char *buf, const char *fmt, va_list ap)
 {
-    return ucrt_stdio_common_vsprintf(U_PF_LEGACY_VSPRINTF_NULL_TERM, buf, (size_t)-1, fmt, NULL, ap);
+    return ucrt_stdio_common_vsprintf(U_PF_LEGACY_VSPRINTF_NULL_TERM, buf, (size_t)-1, fmt, NULL,
+                                      ap);
 }
 
 int __cdecl ucrt_sprintf(char *buf, const char *fmt, ...)
@@ -3812,8 +4635,8 @@ int __cdecl ucrt__snwprintf(wchar_t *buf, size_t cnt, const wchar_t *fmt, ...)
 
 int __cdecl ucrt__vscwprintf(const wchar_t *fmt, va_list ap)
 {
-    return ucrt_stdio_common_vswprintf(U_PF_STANDARD_SNPRINTF | U_PF_LEGACY_WIDE_SPECIFIERS,
-                                       NULL, 0, fmt, NULL, ap);
+    return ucrt_stdio_common_vswprintf(U_PF_STANDARD_SNPRINTF | U_PF_LEGACY_WIDE_SPECIFIERS, NULL,
+                                       0, fmt, NULL, ap);
 }
 
 int __cdecl ucrt_vfwprintf(UCRT_FILE *f, const wchar_t *fmt, va_list ap)
@@ -3833,7 +4656,8 @@ int __cdecl ucrt_fwprintf(UCRT_FILE *f, const wchar_t *fmt, ...)
 
 int __cdecl ucrt_vwprintf(const wchar_t *fmt, va_list ap)
 {
-    return ucrt_stdio_common_vfwprintf(U_PF_LEGACY_WIDE_SPECIFIERS, ucrt_iob_func(1), fmt, NULL, ap);
+    return ucrt_stdio_common_vfwprintf(U_PF_LEGACY_WIDE_SPECIFIERS, ucrt_iob_func(1), fmt, NULL,
+                                       ap);
 }
 
 int __cdecl ucrt_wprintf(const wchar_t *fmt, ...)
@@ -3851,15 +4675,15 @@ int __cdecl ucrt_wprintf(const wchar_t *fmt, ...)
  * ========================================================================== */
 
 typedef struct _SF_SRC {
-    int            is_wide;
-    int            is_file;
-    UCRT_FILE     *file;
-    const char    *nstr;
+    int is_wide;
+    int is_file;
+    UCRT_FILE *file;
+    const char *nstr;
     const wchar_t *wstr;
-    size_t         max_len;
-    size_t         pos;
-    size_t         chars_read;
-    int            hit_eof;
+    size_t max_len;
+    size_t pos;
+    size_t chars_read;
+    int hit_eof;
 } SF_SRC;
 
 static int sf_getc(SF_SRC *src)
@@ -3867,12 +4691,20 @@ static int sf_getc(SF_SRC *src)
     if (src->is_file) {
         if (src->is_wide) {
             ucrt_wint_t wc = fgetwc_nolock(src->file);
-            if (wc == UCRT_WEOF) { src->hit_eof = 1; return -1; }
+            if (wc == UCRT_WEOF) {
+                src->hit_eof = 1;
+                return -1;
+            }
+
             src->chars_read++;
             return (int)wc;
         } else {
             int c = ucrt_fgetc_nolock(src->file);
-            if (c == UCRT_EOF) { src->hit_eof = 1; return -1; }
+            if (c == UCRT_EOF) {
+                src->hit_eof = 1;
+                return -1;
+            }
+
             src->chars_read++;
             return c;
         }
@@ -3881,15 +4713,24 @@ static int sf_getc(SF_SRC *src)
             src->hit_eof = 1;
             return -1;
         }
+
         if (src->is_wide) {
             wchar_t wc = src->wstr[src->pos];
-            if (wc == L'\0') { src->hit_eof = 1; return -1; }
+            if (wc == L'\0') {
+                src->hit_eof = 1;
+                return -1;
+            }
+
             src->pos++;
             src->chars_read++;
             return (int)(uint16_t)wc;
         } else {
             unsigned char c = (unsigned char)src->nstr[src->pos];
-            if (c == 0) { src->hit_eof = 1; return -1; }
+            if (c == 0) {
+                src->hit_eof = 1;
+                return -1;
+            }
+
             src->pos++;
             src->chars_read++;
             return (int)c;
@@ -3899,14 +4740,25 @@ static int sf_getc(SF_SRC *src)
 
 static void sf_ungetc(SF_SRC *src, int c)
 {
-    if (c < 0) return;
-    if (src->is_file) {
-        if (src->is_wide) ungetwc_nolock((ucrt_wint_t)c, src->file);
-        else              ungetc_nolock(c, src->file);
-    } else {
-        if (src->pos > 0) src->pos--;
+    if (c < 0) {
+        return;
     }
-    if (src->chars_read > 0) src->chars_read--;
+
+    if (src->is_file) {
+        if (src->is_wide) {
+            ungetwc_nolock((ucrt_wint_t)c, src->file);
+        } else {
+            ungetc_nolock(c, src->file);
+        }
+    } else {
+        if (src->pos > 0) {
+            src->pos--;
+        }
+    }
+
+    if (src->chars_read > 0) {
+        src->chars_read--;
+    }
 }
 
 static int sf_isspace(int c)
@@ -3916,14 +4768,23 @@ static int sf_isspace(int c)
 
 static int sf_digit_val(int c)
 {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'Z') return c - 'A' + 10;
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+
+    if (c >= 'a' && c <= 'z') {
+        return c - 'a' + 10;
+    }
+
+    if (c >= 'A' && c <= 'Z') {
+        return c - 'A' + 10;
+    }
+
     return -1;
 }
 
-static int sf_scanset_match(int ch, const char *nfmt, const wchar_t *wfmt,
-                            size_t start, size_t end, int negate)
+static int sf_scanset_match(int ch, const char *nfmt, const wchar_t *wfmt, size_t start, size_t end,
+                            int negate)
 {
     int is_wide = (wfmt != NULL);
     int matched = 0;
@@ -3931,24 +4792,29 @@ static int sf_scanset_match(int ch, const char *nfmt, const wchar_t *wfmt,
 
     while (i < end) {
         int c1 = is_wide ? (int)(uint16_t)wfmt[i] : (int)(unsigned char)nfmt[i];
+
         if (i + 2 < end) {
             int dash = is_wide ? (int)(uint16_t)wfmt[i + 1] : (int)(unsigned char)nfmt[i + 1];
             if (dash == '-') {
                 int c2 = is_wide ? (int)(uint16_t)wfmt[i + 2] : (int)(unsigned char)nfmt[i + 2];
                 int lo = (c1 <= c2) ? c1 : c2;
+
                 int hi = (c1 <= c2) ? c2 : c1;
                 if (ch >= lo && ch <= hi) {
                     matched = 1;
                     break;
                 }
+
                 i += 3;
                 continue;
             }
         }
+
         if (ch == c1) {
             matched = 1;
             break;
         }
+
         i++;
     }
     return negate ? !matched : matched;
@@ -3957,11 +4823,18 @@ static int sf_scanset_match(int ch, const char *nfmt, const wchar_t *wfmt,
 static void sf_store_int(va_list *ap, int len_mod, uint64_t val, int is_signed)
 {
     (void)is_signed;
-    if (len_mod == PF_LEN_HH)      *va_arg(*ap, unsigned char *)      = (unsigned char)val;
-    else if (len_mod == PF_LEN_H)  *va_arg(*ap, unsigned short *)     = (unsigned short)val;
-    else if (len_mod == PF_LEN_LL) *va_arg(*ap, uint64_t *)           = val;
-    else if (len_mod == PF_LEN_L)  *va_arg(*ap, unsigned long *)      = (unsigned long)val;
-    else                           *va_arg(*ap, unsigned int *)       = (unsigned int)val;
+
+    if (len_mod == PF_LEN_HH) {
+        *va_arg(*ap, unsigned char *) = (unsigned char)val;
+    } else if (len_mod == PF_LEN_H) {
+        *va_arg(*ap, unsigned short *) = (unsigned short)val;
+    } else if (len_mod == PF_LEN_LL) {
+        *va_arg(*ap, uint64_t *) = val;
+    } else if (len_mod == PF_LEN_L) {
+        *va_arg(*ap, unsigned long *) = (unsigned long)val;
+    } else {
+        *va_arg(*ap, unsigned int *) = (unsigned int)val;
+    }
 }
 
 static int sf_numbuf_push(char **buf, size_t *cap, size_t *pos, char *stack_buf, char ch)
@@ -3969,21 +4842,29 @@ static int sf_numbuf_push(char **buf, size_t *cap, size_t *pos, char *stack_buf,
     if (*pos + 1 >= *cap) {
         size_t new_cap = (*cap) * 2;
         char *nb;
-        if (new_cap <= *cap)
+
+        if (new_cap <= *cap) {
             return 0;
+        }
+
         if (*buf == stack_buf) {
             nb = (char *)ucrt_malloc(new_cap);
-            if (!nb)
+            if (!nb) {
                 return 0;
+            }
+
             ucrt_mcopy(nb, stack_buf, *pos);
         } else {
             nb = (char *)ucrt_realloc(*buf, new_cap);
-            if (!nb)
+            if (!nb) {
                 return 0;
+            }
         }
+
         *buf = nb;
         *cap = new_cap;
     }
+
     (*buf)[(*pos)++] = ch;
     return 1;
 }
@@ -3998,8 +4879,9 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
 
     for (;;) {
         int fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
-        if (fch == 0)
+        if (fch == 0) {
             break;
+        }
 
         /* Whitespace in format matches 0+ whitespace chars */
         if (sf_isspace(fch)) {
@@ -4007,7 +4889,10 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
             fidx++;
             for (;;) {
                 c = sf_getc(src);
-                if (c < 0) break;
+                if (c < 0) {
+                    break;
+                }
+
                 if (!sf_isspace(c)) {
                     sf_ungetc(src, c);
                     break;
@@ -4020,14 +4905,17 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
         if (fch != '%') {
             int c = sf_getc(src);
             fidx++;
+
             if (c < 0) {
                 any_input_fail = 1;
                 break;
             }
+
             if (c != fch) {
                 sf_ungetc(src, c);
                 break;
             }
+
             continue;
         }
 
@@ -4057,20 +4945,41 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
             /* Length modifiers */
             if (fch == 'h') {
                 fidx++;
+
                 fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
-                if (fch == 'h') { len_mod = PF_LEN_HH; fidx++; }
-                else            { len_mod = PF_LEN_H; }
+                if (fch == 'h') {
+                    len_mod = PF_LEN_HH;
+                    fidx++;
+                } else {
+                    len_mod = PF_LEN_H;
+                }
             } else if (fch == 'l') {
                 fidx++;
+
                 fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
-                if (fch == 'l') { len_mod = PF_LEN_LL; fidx++; }
-                else            { len_mod = PF_LEN_L; }
+                if (fch == 'l') {
+                    len_mod = PF_LEN_LL;
+                    fidx++;
+                } else {
+                    len_mod = PF_LEN_L;
+                }
             } else if (fch == 'I') {
-                int c1 = is_wide_fmt ? (int)(uint16_t)wfmt[fidx + 1] : (int)(unsigned char)nfmt[fidx + 1];
-                int c2 = c1 ? (is_wide_fmt ? (int)(uint16_t)wfmt[fidx + 2] : (int)(unsigned char)nfmt[fidx + 2]) : 0;
-                if (c1 == '6' && c2 == '4') { len_mod = PF_LEN_LL; fidx += 3; }
-                else if (c1 == '3' && c2 == '2') { len_mod = PF_LEN_NONE; fidx += 3; }
-                else { len_mod = PF_LEN_LL; fidx += 1; }
+                int c1 = is_wide_fmt ? (int)(uint16_t)wfmt[fidx + 1]
+                                     : (int)(unsigned char)nfmt[fidx + 1];
+
+                int c2 = c1 ? (is_wide_fmt ? (int)(uint16_t)wfmt[fidx + 2]
+                                           : (int)(unsigned char)nfmt[fidx + 2])
+                            : 0;
+                if (c1 == '6' && c2 == '4') {
+                    len_mod = PF_LEN_LL;
+                    fidx += 3;
+                } else if (c1 == '3' && c2 == '2') {
+                    len_mod = PF_LEN_NONE;
+                    fidx += 3;
+                } else {
+                    len_mod = PF_LEN_LL;
+                    fidx += 1;
+                }
             } else if (fch == 'j' || fch == 'z' || fch == 't') {
                 len_mod = PF_LEN_LL;
                 fidx++;
@@ -4083,14 +4992,18 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
             }
 
             conv = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
-            if (conv == 0)
+            if (conv == 0) {
                 break;
+            }
+
             fidx++;
 
             /* %n: store chars read without consuming input */
             if (conv == 'n') {
-                if (!suppress)
+                if (!suppress) {
                     sf_store_int(&ap, len_mod, (uint64_t)src->chars_read, 1);
+                }
+
                 continue;
             }
 
@@ -4099,7 +5012,10 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                 int c;
                 for (;;) {
                     c = sf_getc(src);
-                    if (c < 0) break;
+                    if (c < 0) {
+                        break;
+                    }
+
                     if (!sf_isspace(c)) {
                         sf_ungetc(src, c);
                         break;
@@ -4109,21 +5025,32 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
 
             if (conv == '%') {
                 int c = sf_getc(src);
-                if (c < 0) { any_input_fail = 1; break; }
-                if (c != '%') { sf_ungetc(src, c); break; }
+                if (c < 0) {
+                    any_input_fail = 1;
+                    break;
+                }
+
+                if (c != '%') {
+                    sf_ungetc(src, c);
+                    break;
+                }
+
                 continue;
             }
 
             /* Integer and pointer conversions */
-            if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'o' ||
-                conv == 'x' || conv == 'X' || conv == 'p') {
+            if (conv == 'd' || conv == 'i' || conv == 'u' || conv == 'o' || conv == 'x' ||
+                conv == 'X' || conv == 'p') {
                 size_t maxw = has_width ? width : (size_t)-1;
                 size_t used = 0;
                 int c, neg = 0, base, got_digit = 0;
                 uint64_t acc = 0;
 
                 c = sf_getc(src);
-                if (c < 0) { any_input_fail = 1; break; }
+                if (c < 0) {
+                    any_input_fail = 1;
+                    break;
+                }
 
                 if (used < maxw && (c == '+' || c == '-')) {
                     neg = (c == '-');
@@ -4131,15 +5058,21 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                     c = (used < maxw) ? sf_getc(src) : -1;
                 }
 
-                if (conv == 'd' || conv == 'u') base = 10;
-                else if (conv == 'o')           base = 8;
-                else if (conv == 'x' || conv == 'X' || conv == 'p') base = 16;
-                else                            base = 0;
+                if (conv == 'd' || conv == 'u') {
+                    base = 10;
+                } else if (conv == 'o') {
+                    base = 8;
+                } else if (conv == 'x' || conv == 'X' || conv == 'p') {
+                    base = 16;
+                } else {
+                    base = 0;
+                }
 
                 /* Optional 0 / 0x prefix */
                 if (c == '0' && used < maxw && (base == 0 || base == 16)) {
                     used++;
                     got_digit = 1;
+
                     if (used < maxw) {
                         int c2 = sf_getc(src);
                         if (c2 == 'x' || c2 == 'X') {
@@ -4148,7 +5081,10 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                             used++;
                             c = (used < maxw) ? sf_getc(src) : -1;
                         } else {
-                            if (base == 0) base = 8;
+                            if (base == 0) {
+                                base = 8;
+                            }
+
                             c = c2;
                         }
                     } else {
@@ -4164,6 +5100,7 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                         sf_ungetc(src, c);
                         break;
                     }
+
                     acc = acc * (uint64_t)base + (uint64_t)dv;
                     got_digit = 1;
                     used++;
@@ -4174,7 +5111,9 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                     break;
                 }
 
-                if (neg) acc = (uint64_t)(-(int64_t)acc);
+                if (neg) {
+                    acc = (uint64_t)(-(int64_t)acc);
+                }
 
                 if (!suppress) {
                     if (conv == 'p') {
@@ -4182,14 +5121,16 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                     } else {
                         sf_store_int(&ap, len_mod, acc, (conv == 'd' || conv == 'i'));
                     }
+
                     assigned++;
                 }
+
                 continue;
             }
 
             /* Floating-point conversions */
-            if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' ||
-                conv == 'g' || conv == 'G' || conv == 'a' || conv == 'A') {
+            if (conv == 'f' || conv == 'F' || conv == 'e' || conv == 'E' || conv == 'g' ||
+                conv == 'G' || conv == 'a' || conv == 'A') {
                 char stack_num[256];
                 char *numbuf = stack_num;
                 size_t ncap = sizeof(stack_num);
@@ -4197,16 +5138,23 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                 size_t used = 0, npos = 0;
                 int c, has_dot = 0, has_exp = 0, is_hex = 0, got_digit = 0, got_exp_digit = 0;
                 int parse_ok = 0, oom = 0;
-                int is_double = (len_mod == PF_LEN_L || len_mod == PF_LEN_LL || len_mod == PF_LEN_LD);
+                int is_double =
+                    (len_mod == PF_LEN_L || len_mod == PF_LEN_LL || len_mod == PF_LEN_LD);
                 char *endp = NULL;
                 double dval = 0.0;
                 float fval = 0.0f;
 
                 c = sf_getc(src);
-                if (c < 0) { any_input_fail = 1; break; }
+                if (c < 0) {
+                    any_input_fail = 1;
+                    break;
+                }
 
                 if (used < maxw && (c == '+' || c == '-')) {
-                    if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+                    if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                        oom = 1;
+                    }
+
                     used++;
                     c = (used < maxw) ? sf_getc(src) : -1;
                 }
@@ -4216,7 +5164,10 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                     while (c >= 0 && used < maxw) {
                         if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
                             (c >= '0' && c <= '9') || c == '_' || c == '(' || c == ')') {
-                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                                oom = 1;
+                            }
+
                             used++;
                             c = (used < maxw) ? sf_getc(src) : -1;
                         } else {
@@ -4225,22 +5176,37 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                         }
                     }
                     numbuf[npos] = '\0';
+
                     if (!oom) {
-                        if (is_double) dval = ucrt_strtod(numbuf, &endp);
-                        else           fval = ucrt_strtof(numbuf, &endp);
-                        if (endp != numbuf) parse_ok = 1;
+                        if (is_double) {
+                            dval = ucrt_strtod(numbuf, &endp);
+                        } else {
+                            fval = ucrt_strtof(numbuf, &endp);
+                        }
+
+                        if (endp != numbuf) {
+                            parse_ok = 1;
+                        }
                     }
                 } else {
                     /* Check 0x hex float */
                     if (c == '0' && used < maxw) {
-                        if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, '0')) oom = 1;
+                        if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, '0')) {
+                            oom = 1;
+                        }
+
                         got_digit = 1;
                         used++;
+
                         c = (used < maxw) ? sf_getc(src) : -1;
                         if (c == 'x' || c == 'X') {
                             is_hex = 1;
                             got_digit = 0;
-                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+
+                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                                oom = 1;
+                            }
+
                             used++;
                             c = (used < maxw) ? sf_getc(src) : -1;
                         }
@@ -4248,11 +5214,17 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
 
                     while (c >= 0 && used < maxw) {
                         int ok = 0;
+
                         if (c >= '0' && c <= '9') {
                             ok = 1;
-                            if (has_exp) got_exp_digit = 1;
-                            else         got_digit = 1;
-                        } else if (is_hex && !has_exp && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+
+                            if (has_exp) {
+                                got_exp_digit = 1;
+                            } else {
+                                got_digit = 1;
+                            }
+                        } else if (is_hex && !has_exp &&
+                                   ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
                             ok = 1;
                             got_digit = 1;
                         } else if (c == '.' && !has_dot && !has_exp) {
@@ -4260,48 +5232,74 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                             ok = 1;
                         } else if (!has_exp && got_digit &&
                                    ((!is_hex && (c == 'e' || c == 'E')) ||
-                                    (is_hex  && (c == 'p' || c == 'P')))) {
+                                    (is_hex && (c == 'p' || c == 'P')))) {
                             has_exp = 1;
-                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+
+                            if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                                oom = 1;
+                            }
+
                             used++;
+
                             c = (used < maxw) ? sf_getc(src) : -1;
                             if (c >= 0 && used < maxw && (c == '+' || c == '-')) {
-                                if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+                                if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                                    oom = 1;
+                                }
+
                                 used++;
                                 c = (used < maxw) ? sf_getc(src) : -1;
                             }
+
                             continue;
                         }
+
                         if (!ok) {
                             sf_ungetc(src, c);
                             break;
                         }
-                        if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) oom = 1;
+
+                        if (!sf_numbuf_push(&numbuf, &ncap, &npos, stack_num, (char)c)) {
+                            oom = 1;
+                        }
+
                         used++;
                         c = (used < maxw) ? sf_getc(src) : -1;
                     }
 
                     numbuf[npos] = '\0';
+
                     if (!oom && got_digit && (!has_exp || got_exp_digit)) {
-                        if (is_double) dval = ucrt_strtod(numbuf, &endp);
-                        else           fval = ucrt_strtof(numbuf, &endp);
-                        if (endp != numbuf) parse_ok = 1;
+                        if (is_double) {
+                            dval = ucrt_strtod(numbuf, &endp);
+                        } else {
+                            fval = ucrt_strtof(numbuf, &endp);
+                        }
+
+                        if (endp != numbuf) {
+                            parse_ok = 1;
+                        }
                     }
                 }
 
-                if (numbuf != stack_num)
+                if (numbuf != stack_num) {
                     ucrt_free(numbuf);
+                }
 
-                if (!parse_ok)
+                if (!parse_ok) {
                     break;
+                }
 
                 if (!suppress) {
-                    if (is_double)
+                    if (is_double) {
                         *va_arg(ap, double *) = dval;
-                    else
+                    } else {
                         *va_arg(ap, float *) = fval;
+                    }
+
                     assigned++;
                 }
+
                 continue;
             }
 
@@ -4325,8 +5323,11 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
 
                 if (!suppress) {
                     dst = va_arg(ap, void *);
-                    if (secure)
+
+                    if (secure) {
                         bufsize = va_arg(ap, unsigned int);
+                    }
+
                     if (!dst || bufsize == 0) {
                         *ucrt_errno_ptr() = U_EINVAL;
                         break;
@@ -4336,25 +5337,45 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                 if (conv == 'c' || conv == 'C') {
                     size_t need = has_width ? width : 1;
                     if (!suppress && secure && need > (size_t)bufsize) {
-                        if (is_wide_arg) ((wchar_t *)dst)[0] = L'\0';
-                        else             ((char *)dst)[0] = '\0';
+                        if (is_wide_arg) {
+                            ((wchar_t *)dst)[0] = L'\0';
+                        } else {
+                            ((char *)dst)[0] = '\0';
+                        }
+
                         *ucrt_errno_ptr() = U_ERANGE;
                         break;
                     }
+
                     while (count < need) {
                         int c = sf_getc(src);
                         if (c < 0) {
-                            if (count == 0) any_input_fail = 1;
+                            if (count == 0) {
+                                any_input_fail = 1;
+                            }
+
                             break;
                         }
+
                         if (!suppress) {
-                            if (is_wide_arg) ((wchar_t *)dst)[count] = (wchar_t)c;
-                            else             ((char *)dst)[count] = (char)c;
+                            if (is_wide_arg) {
+                                ((wchar_t *)dst)[count] = (wchar_t)c;
+                            } else {
+                                ((char *)dst)[count] = (char)c;
+                            }
                         }
+
                         count++;
                     }
-                    if (count < need) break;
-                    if (!suppress) assigned++;
+
+                    if (count < need) {
+                        break;
+                    }
+
+                    if (!suppress) {
+                        assigned++;
+                    }
+
                     continue;
                 }
 
@@ -4365,39 +5386,66 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
 
                     for (;;) {
                         int c;
-                        if (count >= maxw) break;
-                        c = sf_getc(src);
-                        if (c < 0) {
-                            if (count == 0) any_input_fail = 1;
+
+                        if (count >= maxw) {
                             break;
                         }
+
+                        c = sf_getc(src);
+                        if (c < 0) {
+                            if (count == 0) {
+                                any_input_fail = 1;
+                            }
+
+                            break;
+                        }
+
                         if (sf_isspace(c)) {
                             sf_ungetc(src, c);
                             break;
                         }
+
                         if (!suppress) {
                             if (count >= limit) {
                                 overflow = 1;
                                 break;
                             }
-                            if (is_wide_arg) ((wchar_t *)dst)[count] = (wchar_t)c;
-                            else             ((char *)dst)[count] = (char)c;
+
+                            if (is_wide_arg) {
+                                ((wchar_t *)dst)[count] = (wchar_t)c;
+                            } else {
+                                ((char *)dst)[count] = (char)c;
+                            }
                         }
+
                         count++;
                     }
 
                     if (overflow) {
-                        if (is_wide_arg) ((wchar_t *)dst)[0] = L'\0';
-                        else             ((char *)dst)[0] = '\0';
+                        if (is_wide_arg) {
+                            ((wchar_t *)dst)[0] = L'\0';
+                        } else {
+                            ((char *)dst)[0] = '\0';
+                        }
+
                         *ucrt_errno_ptr() = U_ERANGE;
                         break;
                     }
-                    if (count == 0) break;
+
+                    if (count == 0) {
+                        break;
+                    }
+
                     if (!suppress) {
-                        if (is_wide_arg) ((wchar_t *)dst)[count] = L'\0';
-                        else             ((char *)dst)[count] = '\0';
+                        if (is_wide_arg) {
+                            ((wchar_t *)dst)[count] = L'\0';
+                        } else {
+                            ((char *)dst)[count] = '\0';
+                        }
+
                         assigned++;
                     }
+
                     continue;
                 }
 
@@ -4413,56 +5461,94 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
                     if (fch == '^') {
                         negate = 1;
                         fidx++;
-                        fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
+                        fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx]
+                                          : (int)(unsigned char)nfmt[fidx];
                     }
+
                     ss_start = fidx;
+
                     if (fch == ']') {
                         /* Leading ']' is a literal member of the scanset */
                         fidx++;
                     }
+
                     for (;;) {
-                        fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx] : (int)(unsigned char)nfmt[fidx];
-                        if (fch == 0 || fch == ']') break;
+                        fch = is_wide_fmt ? (int)(uint16_t)wfmt[fidx]
+                                          : (int)(unsigned char)nfmt[fidx];
+                        if (fch == 0 || fch == ']') {
+                            break;
+                        }
+
                         fidx++;
                     }
                     ss_end = fidx;
-                    if (fch == ']') fidx++;
+
+                    if (fch == ']') {
+                        fidx++;
+                    }
 
                     for (;;) {
                         int c;
-                        if (count >= maxw) break;
-                        c = sf_getc(src);
-                        if (c < 0) {
-                            if (count == 0) any_input_fail = 1;
+
+                        if (count >= maxw) {
                             break;
                         }
+
+                        c = sf_getc(src);
+                        if (c < 0) {
+                            if (count == 0) {
+                                any_input_fail = 1;
+                            }
+
+                            break;
+                        }
+
                         if (!sf_scanset_match(c, nfmt, wfmt, ss_start, ss_end, negate)) {
                             sf_ungetc(src, c);
                             break;
                         }
+
                         if (!suppress) {
                             if (count >= limit) {
                                 overflow = 1;
                                 break;
                             }
-                            if (is_wide_arg) ((wchar_t *)dst)[count] = (wchar_t)c;
-                            else             ((char *)dst)[count] = (char)c;
+
+                            if (is_wide_arg) {
+                                ((wchar_t *)dst)[count] = (wchar_t)c;
+                            } else {
+                                ((char *)dst)[count] = (char)c;
+                            }
                         }
+
                         count++;
                     }
 
                     if (overflow) {
-                        if (is_wide_arg) ((wchar_t *)dst)[0] = L'\0';
-                        else             ((char *)dst)[0] = '\0';
+                        if (is_wide_arg) {
+                            ((wchar_t *)dst)[0] = L'\0';
+                        } else {
+                            ((char *)dst)[0] = '\0';
+                        }
+
                         *ucrt_errno_ptr() = U_ERANGE;
                         break;
                     }
-                    if (count == 0) break;
+
+                    if (count == 0) {
+                        break;
+                    }
+
                     if (!suppress) {
-                        if (is_wide_arg) ((wchar_t *)dst)[count] = L'\0';
-                        else             ((char *)dst)[count] = '\0';
+                        if (is_wide_arg) {
+                            ((wchar_t *)dst)[count] = L'\0';
+                        } else {
+                            ((char *)dst)[count] = '\0';
+                        }
+
                         assigned++;
                     }
+
                     continue;
                 }
             }
@@ -4472,21 +5558,26 @@ static int sf_core(SF_SRC *src, uint64_t opt, const char *nfmt, const wchar_t *w
         }
     }
 
-    if (assigned == 0 && any_input_fail)
+    if (assigned == 0 && any_input_fail) {
         return UCRT_EOF;
+    }
+
     return assigned;
 }
 
 /* ---- Exported __stdio_common_* Scanf Functions ---- */
 
-int __cdecl ucrt_stdio_common_vsscanf(uint64_t opt, const char *buf, size_t cnt, const char *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vsscanf(uint64_t opt, const char *buf, size_t cnt, const char *fmt,
+                                      void *loc, va_list ap)
 {
     SF_SRC src;
     (void)loc;
+
     if (!buf || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_mzero(&src, sizeof(src));
     src.is_wide = 0;
     src.is_file = 0;
@@ -4495,15 +5586,18 @@ int __cdecl ucrt_stdio_common_vsscanf(uint64_t opt, const char *buf, size_t cnt,
     return sf_core(&src, opt, fmt, NULL, ap);
 }
 
-int __cdecl ucrt_stdio_common_vfscanf(uint64_t opt, UCRT_FILE *f, const char *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vfscanf(uint64_t opt, UCRT_FILE *f, const char *fmt, void *loc,
+                                      va_list ap)
 {
     SF_SRC src;
     int r;
     (void)loc;
+
     if (!f || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_mzero(&src, sizeof(src));
     src.is_wide = 0;
     src.is_file = 1;
@@ -4515,14 +5609,17 @@ int __cdecl ucrt_stdio_common_vfscanf(uint64_t opt, UCRT_FILE *f, const char *fm
     return r;
 }
 
-int __cdecl ucrt_stdio_common_vswscanf(uint64_t opt, const wchar_t *buf, size_t cnt, const wchar_t *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vswscanf(uint64_t opt, const wchar_t *buf, size_t cnt,
+                                       const wchar_t *fmt, void *loc, va_list ap)
 {
     SF_SRC src;
     (void)loc;
+
     if (!buf || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_mzero(&src, sizeof(src));
     src.is_wide = 1;
     src.is_file = 0;
@@ -4531,15 +5628,18 @@ int __cdecl ucrt_stdio_common_vswscanf(uint64_t opt, const wchar_t *buf, size_t 
     return sf_core(&src, opt, NULL, fmt, ap);
 }
 
-int __cdecl ucrt_stdio_common_vfwscanf(uint64_t opt, UCRT_FILE *f, const wchar_t *fmt, void *loc, va_list ap)
+int __cdecl ucrt_stdio_common_vfwscanf(uint64_t opt, UCRT_FILE *f, const wchar_t *fmt, void *loc,
+                                       va_list ap)
 {
     SF_SRC src;
     int r;
     (void)loc;
+
     if (!f || !fmt) {
         *ucrt_errno_ptr() = U_EINVAL;
         return UCRT_EOF;
     }
+
     ucrt_mzero(&src, sizeof(src));
     src.is_wide = 1;
     src.is_file = 1;

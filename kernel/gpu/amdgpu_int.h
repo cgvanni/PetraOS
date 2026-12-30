@@ -12,40 +12,40 @@
 #include "pe.h"
 
 typedef struct AmdFwImage {
-    int            loaded;
-    const char    *name;
-    void          *va;
-    u64            pa;
-    u64            npages;
-    u64            file_size;
+    int loaded;
+    const char *name;
+    void *va;
+    u64 pa;
+    u64 npages;
+    u64 file_size;
     AmdCommonFwHdr hdr;
-    u32            calc_crc;
+    u32 calc_crc;
 } AmdFwImage;
 
 /* GPU bring-up workspace (32 MB BAR0-visible VRAM at 64 MB..96 MB) */
-#define VRAM_STAGE_OFF       (64ull << 20)
-#define STAGE_SDMA_VSRC_OFF  0x01200000ull      /* 2 MB VRAM test src buffer        */
-#define STAGE_SDMA_VDST_OFF  0x01400000ull      /* 2 MB VRAM test dst buffer        */
-#define STAGE_MEC_RING_OFF    0x01F00000ull     /* 256 KB MEC0 compute ring (64K dw)*/
-#define STAGE_MEC_RING_DW     65536u
-#define STAGE_MEC_RING_MASK   (STAGE_MEC_RING_DW - 1u)
-#define STAGE_MEC_WB_OFF      0x01612000ull     /* 4 KB MEC0 rptr/wptr/test/fence   */
-#define STAGE_MEC_NOP_IB_OFF  (STAGE_MEC_WB_OFF + 0x100ull) /* 32 B VMID0 NOP IB    */
-#define STAGE_COMP_CODE_OFF   0x01670000ull     /* 16 KB GPU desktop comp shaders   */
-#define STAGE_COMP_LUT_OFF    0x01674000ull     /* 32 KB GPU desktop comp LUTs      */
-#define STAGE_COMP_IB0_OFF    0x01F40000ull     /* 256 KB (64K dw) comp VMID0 IB 0  */
-#define STAGE_COMP_IB1_OFF    0x01F80000ull     /* 256 KB (64K dw) comp VMID0 IB 1  */
-#define STAGE_COMP_IB_DW      65536u
-#define STAGE_CAP_IB_OFF      0x01FC0000ull     /* 4 KB (1K dw) capture VMID0 IB    */
-#define STAGE_CAP_IB_DW       1024u
-#define STAGE_ZERO_OFF        0x01680000ull     /* 512 KB permanently zeroed VRAM   */
-#define STAGE_ZERO_SIZE       (512ull << 10)
-#define LIVE_VRAM_MIN_OFF     (128ull << 20)    /* 0..64M GOP, 64..96M kernel stage */
-#define LIVE_VRAM_TOP_RSV     (16ull << 20)     /* top 16M IP Discovery / VBIOS TMR */
-#define LIVE_GART_USER_LO     (32ull << 20)     /* 0..8M dmatest, 8..32M WM backbuf */
-#define GPU_ALLOC_PAGES       ((sizeof(AmdVramAlloc) + PAGE_SIZE - 1) / PAGE_SIZE)
-#define SMU_MSG_SET_SOFT_MIN_FREQ       0x19u
-#define SMU_PPCLK_GFXCLK                0u
+#define VRAM_STAGE_OFF            (64ull << 20)
+#define STAGE_SDMA_VSRC_OFF       0x01200000ull /* 2 MB VRAM test src buffer        */
+#define STAGE_SDMA_VDST_OFF       0x01400000ull /* 2 MB VRAM test dst buffer        */
+#define STAGE_MEC_RING_OFF        0x01F00000ull /* 256 KB MEC0 compute ring (64K dw)*/
+#define STAGE_MEC_RING_DW         65536u
+#define STAGE_MEC_RING_MASK       (STAGE_MEC_RING_DW - 1u)
+#define STAGE_MEC_WB_OFF          0x01612000ull /* 4 KB MEC0 rptr/wptr/test/fence   */
+#define STAGE_MEC_NOP_IB_OFF      (STAGE_MEC_WB_OFF + 0x100ull) /* 32 B VMID0 NOP IB    */
+#define STAGE_COMP_CODE_OFF       0x01670000ull /* 16 KB GPU desktop comp shaders   */
+#define STAGE_COMP_LUT_OFF        0x01674000ull /* 32 KB GPU desktop comp LUTs      */
+#define STAGE_COMP_IB0_OFF        0x01F40000ull /* 256 KB (64K dw) comp VMID0 IB 0  */
+#define STAGE_COMP_IB1_OFF        0x01F80000ull /* 256 KB (64K dw) comp VMID0 IB 1  */
+#define STAGE_COMP_IB_DW          65536u
+#define STAGE_CAP_IB_OFF          0x01FC0000ull /* 4 KB (1K dw) capture VMID0 IB    */
+#define STAGE_CAP_IB_DW           1024u
+#define STAGE_ZERO_OFF            0x01680000ull /* 512 KB permanently zeroed VRAM   */
+#define STAGE_ZERO_SIZE           (512ull << 10)
+#define LIVE_VRAM_MIN_OFF         (128ull << 20) /* 0..64M GOP, 64..96M kernel stage */
+#define LIVE_VRAM_TOP_RSV         (16ull << 20)  /* top 16M IP Discovery / VBIOS TMR */
+#define LIVE_GART_USER_LO         (32ull << 20)  /* 0..8M dmatest, 8..32M WM backbuf */
+#define GPU_ALLOC_PAGES           ((sizeof(AmdVramAlloc) + PAGE_SIZE - 1) / PAGE_SIZE)
+#define SMU_MSG_SET_SOFT_MIN_FREQ 0x19u
+#define SMU_PPCLK_GFXCLK          0u
 
 /* ------------------------------------------- Ring-3 petragpu.dll syscalls
  *
@@ -67,18 +67,18 @@ typedef struct AmdFwImage {
  *      or a quarantined VMID 0.
  */
 
-#define MAX_GPU_CTXS            8
-#define MAX_CTX_PINS            2048
-#define MAX_CTX_VRAM            2048
-#define MAX_CTX_IBS             32
-#define MAX_CTX_VMAPS           256
-#define MAX_CTX_VMMAPS          2048
-#define GPU_CTX_SCRATCH_IBS     4
-#define GPU_CTX_SCRATCH_IB_PAGES 128ull         /* 512 KB per kernel scratch IB (fits 2048 dispatches) */
+#define MAX_GPU_CTXS             8
+#define MAX_CTX_PINS             2048
+#define MAX_CTX_VRAM             2048
+#define MAX_CTX_IBS              32
+#define MAX_CTX_VMAPS            256
+#define MAX_CTX_VMMAPS           2048
+#define GPU_CTX_SCRATCH_IBS      4
+#define GPU_CTX_SCRATCH_IB_PAGES 128ull /* 512 KB per kernel scratch IB (fits 2048 dispatches) */
 
 typedef struct GpuCtxPin {
     int used;
-    u8  draining;                   /* 1 while UnpinHost is draining SDMA0        */
+    u8 draining; /* 1 while UnpinHost is draining SDMA0        */
     int pin_id;
     u64 gpu_va;
     u64 gart_off;
@@ -88,10 +88,10 @@ typedef struct GpuCtxPin {
 
 typedef struct GpuCtxVram {
     int used;
-    int visible;                    /* 1 = allocated from s_live_vram_vis, 0 = hi */
-    u8  presented;                  /* 1 once passed to PetraGpuPresentWindow     */
+    int visible;  /* 1 = allocated from s_live_vram_vis, 0 = hi */
+    u8 presented; /* 1 once passed to PetraGpuPresentWindow     */
     u64 gpu_va;
-    u64 vram_pa;                    /* byte offset from VRAM 0 (0..vram_size)     */
+    u64 vram_pa; /* byte offset from VRAM 0 (0..vram_size)     */
     u64 size;
 } GpuCtxVram;
 
@@ -104,24 +104,24 @@ typedef struct GpuCtxVmap {
 
 typedef struct GpuCtxVmMap {
     int used;
-    int is_user;                    /* 1 = pinned host RAM, 0 = VRAM              */
+    int is_user; /* 1 = pinned host RAM, 0 = VRAM              */
     int pin_id;
     u64 gpu_va;
-    u64 vram_pa;                    /* VRAM byte offset (valid when !is_user)     */
+    u64 vram_pa; /* VRAM byte offset (valid when !is_user)     */
     u64 npages;
-    u64 vm_flags;                   /* PETRAGPU_VM_* flags                        */
+    u64 vm_flags; /* PETRAGPU_VM_* flags                        */
 } GpuCtxVmMap;
 
 typedef struct GpuCtxIb {
-    int  used;
-    u8   draining;                  /* 1 while DestroyIB is draining MEC0         */
+    int used;
+    u8 draining; /* 1 while DestroyIB is draining MEC0         */
     u32 *cpu;
-    u64  pa;
-    u64  npages;
-    u64  gpu_va;
-    u64  gart_off;
-    u32  dw_count;
-    u64  last_fence;                /* last MEC0 seq emitted for this IB (0=unfenced) */
+    u64 pa;
+    u64 npages;
+    u64 gpu_va;
+    u64 gart_off;
+    u32 dw_count;
+    u64 last_fence; /* last MEC0 seq emitted for this IB (0=unfenced) */
 } GpuCtxIb;
 
 typedef struct AmdVmFault {
@@ -132,40 +132,40 @@ typedef struct AmdVmFault {
 } AmdVmFault;
 
 typedef struct GpuCtx {
-    int          used;
-    int          live;
-    u8           dying;             /* 1 while teardown drain is in progress      */
-    u8           used_sdma;         /* 1 if context submitted work to SDMA0       */
-    u8           used_mec;          /* 1 if context submitted work to MEC0        */
-    u8           used_gfx;          /* 1 if context submitted work to GFX0        */
-    u8           quar_sticky;       /* 1 if context hit unrecoverable TLB/ring quarantine */
-    u32          gen;               /* monotonic context generation (CAPGPU-8)    */
-    u32          vmid;              /* 0 = legacy VMID0, 1..7 = isolated 4-level VM */
-    u32          pin_count;         /* active vm_pin entries owned by this ctx    */
-    Process     *owner;
-    u64          fence_uva;
-    u64          last_gfx_fence;    /* last GFX0 fence issued by this context     */
-    u64          last_mec_seq;      /* last MEC0 seq submitted on this context    */
-    u64          last_gfx_seq;      /* last GFX0 seq submitted on this context    */
-    u32          last_sdma_seq;     /* last SDMA0 seq submitted on this context   */
-    u32          kib_next;          /* round-robin index for VMID 1..7 scratch IB */
-    u64          quar_mec_seq;      /* pending quarantine MEC0 barrier fence      */
-    u64          quar_gfx_seq;      /* pending quarantine GFX0 barrier fence      */
-    u32         *kib_cpu[GPU_CTX_SCRATCH_IBS];
-    u64          kib_pa[GPU_CTX_SCRATCH_IBS];
-    u64          kib_fence[GPU_CTX_SCRATCH_IBS];
-    AmdGpuVm     vm;                /* VMID 1..7 live page tables (or diag sim VM)*/
+    int used;
+    int live;
+    u8 dying;       /* 1 while teardown drain is in progress      */
+    u8 used_sdma;   /* 1 if context submitted work to SDMA0       */
+    u8 used_mec;    /* 1 if context submitted work to MEC0        */
+    u8 used_gfx;    /* 1 if context submitted work to GFX0        */
+    u8 quar_sticky; /* 1 if context hit unrecoverable TLB/ring quarantine */
+    u32 gen;        /* monotonic context generation (CAPGPU-8)    */
+    u32 vmid;       /* 0 = legacy VMID0, 1..7 = isolated 4-level VM */
+    u32 pin_count;  /* active vm_pin entries owned by this ctx    */
+    Process *owner;
+    u64 fence_uva;
+    u64 last_gfx_fence; /* last GFX0 fence issued by this context     */
+    u64 last_mec_seq;   /* last MEC0 seq submitted on this context    */
+    u64 last_gfx_seq;   /* last GFX0 seq submitted on this context    */
+    u32 last_sdma_seq;  /* last SDMA0 seq submitted on this context   */
+    u32 kib_next;       /* round-robin index for VMID 1..7 scratch IB */
+    u64 quar_mec_seq;   /* pending quarantine MEC0 barrier fence      */
+    u64 quar_gfx_seq;   /* pending quarantine GFX0 barrier fence      */
+    u32 *kib_cpu[GPU_CTX_SCRATCH_IBS];
+    u64 kib_pa[GPU_CTX_SCRATCH_IBS];
+    u64 kib_fence[GPU_CTX_SCRATCH_IBS];
+    AmdGpuVm vm; /* VMID 1..7 live page tables (or diag sim VM)*/
 #if AMDGPU_DIAG
-    AmdRing      sdma;
-    u64          host_next;
-    u64          fence_seq;
+    AmdRing sdma;
+    u64 host_next;
+    u64 fence_seq;
 #endif
-    AmdVramAlloc *sim_vram;         /* diag simulator VRAM allocator (non-live)   */
-    GpuCtxPin    *pins;             /* MAX_CTX_PINS entries (paged)               */
-    GpuCtxVram   *vrams;            /* MAX_CTX_VRAM entries (paged)               */
-    GpuCtxVmap   *vmaps;            /* MAX_CTX_VMAPS entries (paged)              */
-    GpuCtxVmMap  *vmmaps;           /* MAX_CTX_VMMAPS entries (paged, VMID1)      */
-    GpuCtxIb     ibs[MAX_CTX_IBS];
+    AmdVramAlloc *sim_vram; /* diag simulator VRAM allocator (non-live)   */
+    GpuCtxPin *pins;        /* MAX_CTX_PINS entries (paged)               */
+    GpuCtxVram *vrams;      /* MAX_CTX_VRAM entries (paged)               */
+    GpuCtxVmap *vmaps;      /* MAX_CTX_VMAPS entries (paged)              */
+    GpuCtxVmMap *vmmaps;    /* MAX_CTX_VMMAPS entries (paged, VMID1)      */
+    GpuCtxIb ibs[MAX_CTX_IBS];
 } GpuCtx;
 
 /* Per-ASIC MMIO register layout (Navi 21 GC 10.3.0 vs Phoenix GC 11.0.1 / 11.0.4). */
@@ -174,18 +174,18 @@ typedef struct AmdRegMap {
     int use_rs64;
     int has_hdp_rdcache_inv;
     int has_vm_id_aper;
-    u8  mp0_base_idx;
-    u8  mp1_base_idx;
-    u8  mmhub_base_idx;
-    u8  dcn_num_pipes;
-    u8  grbm_gfx_cntl_base;
-    u8  cp_mec_cntl_base;
-    u8  cp_me_cntl_base;
-    u8  sh_mem_bases_base;
-    u8  sh_mem_config_base;
-    u8  user_sa_cfg_base;
-    u8  user_rb_dis_base;
-    u8  sdma0_f32_cntl_base;
+    u8 mp0_base_idx;
+    u8 mp1_base_idx;
+    u8 mmhub_base_idx;
+    u8 dcn_num_pipes;
+    u8 grbm_gfx_cntl_base;
+    u8 cp_mec_cntl_base;
+    u8 cp_me_cntl_base;
+    u8 sh_mem_bases_base;
+    u8 sh_mem_config_base;
+    u8 user_sa_cfg_base;
+    u8 user_rb_dis_base;
+    u8 sdma0_f32_cntl_base;
     u32 grbm_gfx_cntl;
     u32 cp_mec_cntl;
     u32 cp_me_cntl;
@@ -241,10 +241,10 @@ extern volatile u32 *s_mmio;
 extern u32 s_mmio_dwords;
 extern volatile u32 *s_doorbell;
 extern u64 s_vram_total_bytes;
-#define AMD_FW_FILES 16              /* max firmware blobs per ASIC table */
+#define AMD_FW_FILES 16 /* max firmware blobs per ASIC table */
 extern AmdFwImage s_fw_imgs[AMD_FW_FILES];
 void amdgpu_fill_regmap(AmdRegMap *m, int is_gfx11, u8 gc_rev);
-int  amdgpu_is_phoenix_id(u16 dev);
+int amdgpu_is_phoenix_id(u16 dev);
 extern volatile u8 *s_stage_cpu;
 extern u64 s_fb_start;
 extern u64 s_fb_end;
@@ -341,7 +341,8 @@ int amdgpu_gc_common_init(void);
 int amdgpu_mec0_init(void);
 int mec0_wait_fence_ex(u64 expect, u32 timeout_ms, int ignore_killed, int mark_fail);
 int mec0_wait_fence(u64 expect, u32 timeout_ms);
-int mec0_submit_dispatch_ex(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fence_out, int mark_fail);
+int mec0_submit_dispatch_ex(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fence_out,
+                            int mark_fail);
 int mec0_submit_dispatch(const PetraGpuDispatchAbi *d, int emit_fence, u64 *fence_out);
 u32 mec0_compile_ib(const PetraGpuDispatchAbi *descs, u32 count, volatile u32 *out, u32 cap_dw);
 int mec0_submit_vmid0_ib(u64 ib_mc, u32 dw_count, u64 *fence_out);
@@ -408,35 +409,52 @@ int amdgpu_has_quarantined_vmid(void);
 static inline u16 disc_checksum(const u8 *data, usize len)
 {
     u16 sum = 0;
-    for (usize i = 0; i < len; i++) sum = (u16)(sum + data[i]);
+    for (usize i = 0; i < len; i++) {
+        sum = (u16)(sum + data[i]);
+    }
     return sum;
 }
 
 #if AMDGPU_DIAG
 static inline u32 i32_to_f32_bits(i32 v)
 {
-    if (v == 0) return 0u;
-    if (v < 0)  return 0x80000000u | u32_to_f32_bits((u32)(-v));
+    if (v == 0) {
+        return 0u;
+    }
+
+    if (v < 0) {
+        return 0x80000000u | u32_to_f32_bits((u32)(-v));
+    }
+
     return u32_to_f32_bits((u32)v);
 }
 #endif
 
 static inline u32 mmio_r32(u32 reg)
 {
-    if (!s_mmio || reg >= s_mmio_dwords) return 0xFFFFFFFFu;
+    if (!s_mmio || reg >= s_mmio_dwords) {
+        return 0xFFFFFFFFu;
+    }
+
     return s_mmio[reg];
 }
 
 static inline void mmio_w32(u32 reg, u32 val)
 {
-    if (!s_mmio || reg >= s_mmio_dwords) return;
+    if (!s_mmio || reg >= s_mmio_dwords) {
+        return;
+    }
+
     s_mmio[reg] = val;
 }
 
 static inline int ip_reg(u16 hwid, u8 inst, u8 base_idx, u32 off, u32 *reg_out)
 {
     const AmdDiscIp *ip = amdgpu_find_ip(hwid, inst);
-    if (!ip || base_idx >= ip->num_bases) return 0;
+    if (!ip || base_idx >= ip->num_bases) {
+        return 0;
+    }
+
     *reg_out = ip->base[base_idx] + off;
     return 1;
 }
@@ -450,17 +468,19 @@ static inline u32 ip_r32(u16 hwid, u8 base_idx, u32 off)
 static inline void ip_w32(u16 hwid, u8 base_idx, u32 off, u32 val)
 {
     u32 r = 0;
-    if (ip_reg(hwid, 0, base_idx, off, &r)) mmio_w32(r, val);
+    if (ip_reg(hwid, 0, base_idx, off, &r)) {
+        mmio_w32(r, val);
+    }
 }
 
 static inline void amdgpu_read_vm_fault_raw(AmdVmFault *out)
 {
     u32 fstat = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_STATUS);
-    u32 flo   = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
-    u32 fhi   = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
-    out->valid      = (fstat != 0u && fstat != 0xFFFFFFFFu);
-    out->status     = fstat;
-    out->vmid       = (fstat >> GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT) & 0xFu;
+    u32 flo = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_LO32);
+    u32 fhi = ip_r32(HWID_GC, 0, GC_VM_L2_FAULT_ADDR_HI32);
+    out->valid = (fstat != 0u && fstat != 0xFFFFFFFFu);
+    out->status = fstat;
+    out->vmid = (fstat >> GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT) & 0xFu;
     out->fault_addr = (((u64)fhi << 32) | (u64)flo) << 12;
 }
 
@@ -477,6 +497,7 @@ static inline void amdgpu_hdp_invalidate(void)
         ip_w32(HWID_HDP, 0, HDP_READ_CACHE_INVALIDATE, 1u);
         (void)ip_r32(HWID_HDP, 0, HDP_READ_CACHE_INVALIDATE);
     }
+
     _mm_lfence();
 }
 
@@ -484,22 +505,27 @@ static inline void amdgpu_hdp_invalidate(void)
    to that ring. No reset path exists; the flag stays set until reboot. */
 static inline void ring_mark_failed(int *flag, const char *ring, const char *why)
 {
-    if (!*flag)
-        kprintf("amdgpu: %s ring marked failed (%s); further submits return 0 until reboot\n",
-                ring, why);
+    if (!*flag) {
+        kprintf("amdgpu: %s ring marked failed (%s); further submits return 0 until reboot\n", ring,
+                why);
+    }
+
     *flag = 1;
 }
 
 static inline void gpu_mark_all_rings_failed(const char *why)
 {
     ring_mark_failed(&s_sdma_failed, "SDMA0", why);
-    ring_mark_failed(&s_mec_failed,  "MEC0",  why);
-    ring_mark_failed(&s_gfx_failed,  "GFX0",  why);
+    ring_mark_failed(&s_mec_failed, "MEC0", why);
+    ring_mark_failed(&s_gfx_failed, "GFX0", why);
 }
 
 static inline void amdgpu_write_doorbell64(u32 dw_index, u64 val)
 {
-    if (!s_doorbell || (u64)(dw_index + 2) * 4 > s_hw_info.doorbell_size) return;
+    if (!s_doorbell || (u64)(dw_index + 2) * 4 > s_hw_info.doorbell_size) {
+        return;
+    }
+
     _mm_sfence();
     *(volatile u64 *)(s_doorbell + dw_index) = val;
     _mm_sfence();
@@ -509,14 +535,15 @@ static inline void stage_zero_vram(u64 stage_off, usize bytes)
 {
     volatile u32 *dst32 = (volatile u32 *)(s_stage_cpu + stage_off);
     usize dw = bytes / 4;
-    for (usize i = 0; i < dw; i++) dst32[i] = 0u;
-    for (usize i = dw * 4; i < bytes; i++) s_stage_cpu[stage_off + i] = 0u;
+    for (usize i = 0; i < dw; i++) {
+        dst32[i] = 0u;
+    }
+    for (usize i = dw * 4; i < bytes; i++) {
+        s_stage_cpu[stage_off + i] = 0u;
+    }
 }
 
-static inline u64 stage_mc_addr(u64 stage_off)
-{
-    return s_fb_start + VRAM_STAGE_OFF + stage_off;
-}
+static inline u64 stage_mc_addr(u64 stage_off) { return s_fb_start + VRAM_STAGE_OFF + stage_off; }
 
 static inline u64 stage_vram_pa(u64 stage_off)
 {
@@ -529,10 +556,11 @@ void amdgpu_clflush_pt_range(const void *va, usize bytes);
 
 static inline void amdgpu_poll_pause(u64 t0_us, u32 spin_us, void *chan)
 {
-    if (time_us() - t0_us < 1000ull || sched_is_idle())
+    if (time_us() - t0_us < 1000ull || sched_is_idle()) {
         udelay(spin_us);
-    else
+    } else {
         sched_sleep(chan, 1);
+    }
 }
 
 static inline void mec0_push(u32 dw)
@@ -546,31 +574,40 @@ static inline void mec0_push(u32 dw)
    ring-3 submit call, so no packet waits in the ring for a later call. */
 static inline void mec0_flush(void)
 {
-    if (!s_mec_failed && s_mec_wptr != s_mec_committed)
+    if (!s_mec_failed && s_mec_wptr != s_mec_committed) {
         mec0_commit();
+    }
 }
 
 static inline u64 mec0_fence_mc(void)
 {
-    if (s_gart_ready && s_host_fence_va)
+    if (s_gart_ready && s_host_fence_va) {
         return s_host_fence_gva + PETRAGPU_FENCE_MEC_OFF;
+    }
+
     return stage_mc_addr(STAGE_MEC_WB_OFF + 0xC0);
 }
 
 static inline void smu_enter(void)
 {
-    while (!smu_try_enter())
+    while (!smu_try_enter()) {
         sched_sleep(&s_smu_owner, 1);
+    }
 }
 
 static inline int smu_enter_timeout(u32 timeout_ms)
 {
     u64 wait_ticks = ((u64)timeout_ms * (u64)HZ + 999ull) / 1000ull;
-    if (timeout_ms && !wait_ticks) wait_ticks = 1;
+    if (timeout_ms && !wait_ticks) {
+        wait_ticks = 1;
+    }
+
     u64 deadline = g_ticks + wait_ticks;
     while (!smu_try_enter()) {
-        if (g_ticks >= deadline)
+        if (g_ticks >= deadline) {
             return 0;
+        }
+
         sched_sleep(&s_smu_owner, 1);
     }
     return 1;
@@ -578,7 +615,10 @@ static inline int smu_enter_timeout(u32 timeout_ms)
 
 static inline void smu_leave(void)
 {
-    if (--s_smu_depth > 0) return;
+    if (--s_smu_depth > 0) {
+        return;
+    }
+
     s_smu_depth = 0;
     s_smu_owner = NULL;
     s_smu_owner_proc = NULL;
@@ -588,7 +628,10 @@ static inline void smu_leave(void)
 static inline int gpu_active_ctx_count(void)
 {
     int n = 0;
-    for (int i = 0; i < MAX_GPU_CTXS; i++)
-        if (s_ctxs[i] && s_ctxs[i]->used) n++;
+    for (int i = 0; i < MAX_GPU_CTXS; i++) {
+        if (s_ctxs[i] && s_ctxs[i]->used) {
+            n++;
+        }
+    }
     return n;
 }
