@@ -738,7 +738,7 @@ LONG WINAPI ScriptShape(HDC dc, void *cache, const WCHAR *text, int n, int max_g
 {
     (void)dc; (void)cache; (void)analysis;
     if (n < 0 || !text || !glyphs || !clusters || !visattr || !count) return E_INVALIDARG_;
-    if (n > max_glyphs) return (LONG)0x80004005L;
+    if (n > max_glyphs) return E_FAIL;
     for (int i = 0; i < n; i++) {
         glyphs[i] = text[i];
         clusters[i] = (WORD)i;

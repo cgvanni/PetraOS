@@ -13,17 +13,43 @@
  *   - KiUserExceptionDispatcher (entry point for kernel-delivered CPU faults)
  */
 #pragma once
+#define WIN32_NO_STATUS
 #include <windows.h>
+#undef WIN32_NO_STATUS
+typedef LONG NTSTATUS;
+#include <ntstatus.h>
 #include <intrin.h>
 #include <emmintrin.h>
 #include <stdarg.h>
 
-#define WIN32_LEAN_AND_MEAN
 #pragma warning(disable: 4273)
 #define UWOP_EPILOG          6
 
 #define UNW_FLAG_NHANDLER    0x0
 #define EXCEPTION_COLLIDED_F    0x40
+
+/* NT file create dispositions, IoStatusBlock info values, and options (winternl.h) */
+#define FILE_SUPERSEDE                  0x00000000u
+#define FILE_OPEN                       0x00000001u
+#define FILE_CREATE                     0x00000002u
+#define FILE_OPEN_IF                    0x00000003u
+#define FILE_OVERWRITE                  0x00000004u
+#define FILE_OVERWRITE_IF               0x00000005u
+
+#define FILE_SUPERSEDED                 0x00000000u
+#define FILE_OPENED                     0x00000001u
+#define FILE_CREATED                    0x00000002u
+#define FILE_OVERWRITTEN                0x00000003u
+
+#define FILE_DIRECTORY_FILE             0x00000001u
+#define FILE_SYNCHRONOUS_IO_NONALERT    0x00000020u
+
+#define FILE_DEVICE_IS_MOUNTED          0x00000020u
+
+#define LDR_LOCK_LOADER_LOCK_FLAG_TRY_ONLY               0x00000002u
+#define LDR_LOCK_LOADER_LOCK_DISPOSITION_INVALID         0u
+#define LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_ACQUIRED   1u
+#define LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_NOT_ACQUIRED 2u
 #pragma function(memcpy, memset)
 #define TEB_OFF_TID           0x48u
 #define TEB_OFF_LAST_ERROR    0x68u

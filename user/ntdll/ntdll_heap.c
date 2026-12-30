@@ -26,7 +26,8 @@
 #define UHEAP_TCACHE_MAX  16u
 #define UHEAP_DIRECT_MIN  0x400000u
 #define UHEAP_SHRINK_MIN  65536u
-#define TEB_OFF_TCACHE    0x1A00u
+#define TEB_OFF_TCACHE      0x1A00u
+#define TEB_OFF_SCRATCH_MSG 0x1F80u /* TEB_SCRATCH_MSG in kernel\core\pe.h */
 
 typedef struct _UHEAP_HDR {
     ULONG64 magic_cls; /* (UHEAP_MAGIC << 32) | cls */
@@ -38,7 +39,7 @@ typedef struct _UHEAP_TCACHE {
     USHORT count[UHEAP_NCLASSES];
     USHORT fls_armed;
 } UHEAP_TCACHE;
-typedef char uheap_tcache_fits_teb_assert[(TEB_OFF_TCACHE + sizeof(UHEAP_TCACHE) <= 0x1F80u) ? 1 : -1]; /* TEB_SCRATCH_MSG in kernel\core\pe.h follows */
+typedef char uheap_tcache_fits_teb_assert[(TEB_OFF_TCACHE + sizeof(UHEAP_TCACHE) <= TEB_OFF_SCRATCH_MSG) ? 1 : -1];
 
 static const SIZE_T g_uheap_sz[UHEAP_NCLASSES] = {
     16, 32, 48, 64, 80, 96, 112, 128,

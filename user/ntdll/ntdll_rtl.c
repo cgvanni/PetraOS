@@ -71,27 +71,27 @@ LONG NTAPI RtlAnsiStringToUnicodeString(PPETRA_UNICODE_STRING DestinationString,
                                         PCPETRA_STRING SourceString,
                                         BOOLEAN AllocateDestinationString)
 {
-    if (!DestinationString || !SourceString) return (LONG)0xC000000Du;
+    if (!DestinationString || !SourceString) return STATUS_INVALID_PARAMETER;
     USHORT src_len = SourceString->Length;
     ULONG wchars = 0;
     if (src_len > 0) {
-        if (!SourceString->Buffer) return (LONG)0xC000000Du;
+        if (!SourceString->Buffer) return STATUS_INVALID_PARAMETER;
         int r = MultiByteToWideChar(CP_ACP, 0, SourceString->Buffer, (int)src_len, NULL, 0);
-        if (r <= 0) return (LONG)0xC0000001u;
+        if (r <= 0) return STATUS_UNSUCCESSFUL;
         wchars = (ULONG)r;
     }
     ULONG byte_len = wchars * sizeof(WCHAR);
     ULONG max_len  = (wchars + 1) * sizeof(WCHAR);
-    if (max_len > 0xFFFFu) return (LONG)0xC0000106u; /* STATUS_NAME_TOO_LONG */
+    if (max_len > 0xFFFFu) return STATUS_NAME_TOO_LONG;
 
     if (AllocateDestinationString) {
         PWSTR buf = (PWSTR)HeapAlloc(GetProcessHeap(), 0, max_len);
-        if (!buf) return (LONG)0xC0000017u;
+        if (!buf) return STATUS_NO_MEMORY;
         DestinationString->Buffer = buf;
         DestinationString->MaximumLength = (USHORT)max_len;
     } else {
         if (!DestinationString->Buffer || DestinationString->MaximumLength < (USHORT)max_len)
-            return (LONG)0x80000005u; /* STATUS_BUFFER_OVERFLOW */
+            return STATUS_BUFFER_OVERFLOW;
     }
 
     if (src_len > 0)
@@ -106,27 +106,27 @@ LONG NTAPI RtlUnicodeStringToAnsiString(PPETRA_STRING DestinationString,
                                         PCPETRA_UNICODE_STRING SourceString,
                                         BOOLEAN AllocateDestinationString)
 {
-    if (!DestinationString || !SourceString) return (LONG)0xC000000Du;
+    if (!DestinationString || !SourceString) return STATUS_INVALID_PARAMETER;
     USHORT wchars = SourceString->Length / sizeof(WCHAR);
     ULONG mb_len = 0;
     if (wchars > 0) {
-        if (!SourceString->Buffer) return (LONG)0xC000000Du;
+        if (!SourceString->Buffer) return STATUS_INVALID_PARAMETER;
         int r = WideCharToMultiByte(CP_ACP, 0, SourceString->Buffer, (int)wchars,
                                     NULL, 0, NULL, NULL);
-        if (r <= 0) return (LONG)0xC0000001u;
+        if (r <= 0) return STATUS_UNSUCCESSFUL;
         mb_len = (ULONG)r;
     }
     ULONG max_len = mb_len + 1;
-    if (max_len > 0xFFFFu) return (LONG)0xC0000106u;
+    if (max_len > 0xFFFFu) return STATUS_NAME_TOO_LONG;
 
     if (AllocateDestinationString) {
         PCHAR buf = (PCHAR)HeapAlloc(GetProcessHeap(), 0, max_len);
-        if (!buf) return (LONG)0xC0000017u;
+        if (!buf) return STATUS_NO_MEMORY;
         DestinationString->Buffer = buf;
         DestinationString->MaximumLength = (USHORT)max_len;
     } else {
         if (!DestinationString->Buffer || DestinationString->MaximumLength < (USHORT)max_len)
-            return (LONG)0x80000005u;
+            return STATUS_BUFFER_OVERFLOW;
     }
 
     if (wchars > 0)
@@ -166,7 +166,7 @@ static LONG mb_to_unicode_cp(UINT cp, PWSTR UnicodeString, ULONG MaxBytesInUnico
     if (BytesInUnicodeString) *BytesInUnicodeString = 0;
     if (!BytesInMultiByteString || MaxBytesInUnicodeString < sizeof(WCHAR))
         return 0;
-    if (!UnicodeString || !MultiByteString) return (LONG)0xC000000Du;
+    if (!UnicodeString || !MultiByteString) return STATUS_INVALID_PARAMETER;
     ULONG max_wchars = MaxBytesInUnicodeString / sizeof(WCHAR);
     ULONG n = BytesInMultiByteString < max_wchars ? BytesInMultiByteString : max_wchars;
     int got = MultiByteToWideChar(cp, 0, MultiByteString, (int)n, UnicodeString, (int)max_wchars);
@@ -183,7 +183,7 @@ static LONG unicode_to_mb_cp(UINT cp, PCHAR MultiByteString, ULONG MaxBytesInMul
     ULONG wchars = BytesInUnicodeString / sizeof(WCHAR);
     if (!wchars || !MaxBytesInMultiByteString)
         return 0;
-    if (!MultiByteString || !UnicodeString) return (LONG)0xC000000Du;
+    if (!MultiByteString || !UnicodeString) return STATUS_INVALID_PARAMETER;
     ULONG n = wchars < MaxBytesInMultiByteString ? wchars : MaxBytesInMultiByteString;
     int got = WideCharToMultiByte(cp, 0, UnicodeString, (int)n,
                                   MultiByteString, (int)MaxBytesInMultiByteString, NULL, NULL);
@@ -257,15 +257,15 @@ BOOLEAN NTAPI RtlEqualUnicodeString(PCPETRA_UNICODE_STRING String1,
 /* Report Windows 10.0 Build 19045 so modern runtimes (Rust/MSVC/Qt) see Win10+. */
 LONG NTAPI RtlGetVersion(PVOID lpVersionInformation)
 {
-    if (!lpVersionInformation) return (LONG)0xC000000D;
+    if (!lpVersionInformation) return STATUS_INVALID_PARAMETER;
     DWORD *v = (DWORD *)lpVersionInformation;
     DWORD sz = v[0];
-    if (sz < 276) return (LONG)0xC000000D;
+    if (sz < 276) return STATUS_INVALID_PARAMETER;
     mzero(v + 1, sz - 4);
     v[1] = 10;                                  /* dwMajorVersion = 10 */
     v[2] = 0;                                   /* dwMinorVersion = 0  */
     v[3] = 19045;                               /* dwBuildNumber       */
-    v[4] = 2;                                   /* VER_PLATFORM_WIN32_NT */
+    v[4] = VER_PLATFORM_WIN32_NT;
     if (sz >= sizeof(OSVERSIONINFOEXW))
         ((OSVERSIONINFOEXW *)lpVersionInformation)->wProductType = VER_NT_WORKSTATION;
     return 0;                                   /* STATUS_SUCCESS */
@@ -299,7 +299,7 @@ static int ver_cmp_u32(DWORD cur, DWORD req, BYTE cond)
 LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMask,
                                 ULONGLONG ConditionMask)
 {
-    if (!VersionInfo || !TypeMask) return (LONG)0xC000000Du;
+    if (!VersionInfo || !TypeMask) return STATUS_INVALID_PARAMETER;
     OSVERSIONINFOEXW cur;
     cur.dwOSVersionInfoSize = sizeof(cur);
     RtlGetVersion(&cur);
@@ -308,23 +308,23 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
     if (TypeMask & VER_PLATFORMID) {
         BYTE c = (BYTE)((ConditionMask >> (3 * 3)) & 7);
         if (!ver_cmp_u32(cur.dwPlatformId, VersionInfo->dwPlatformId, c))
-            return (LONG)0xC0000059u; /* STATUS_REVISION_MISMATCH */
+            return STATUS_REVISION_MISMATCH;
     }
     if (TypeMask & VER_PRODUCT_TYPE) {
         BYTE c = (BYTE)((ConditionMask >> (7 * 3)) & 7);
         if (!ver_cmp_u32(cur.wProductType, VersionInfo->wProductType, c))
-            return (LONG)0xC0000059u;
+            return STATUS_REVISION_MISMATCH;
     }
     if (TypeMask & VER_SUITENAME) {
         BYTE c = (BYTE)((ConditionMask >> (6 * 3)) & 7);
         if (c == VER_AND) {
             if ((cur.wSuiteMask & VersionInfo->wSuiteMask) != VersionInfo->wSuiteMask)
-                return (LONG)0xC0000059u;
+                return STATUS_REVISION_MISMATCH;
         } else if (c == VER_OR) {
             if ((cur.wSuiteMask & VersionInfo->wSuiteMask) == 0 && VersionInfo->wSuiteMask != 0)
-                return (LONG)0xC0000059u;
+                return STATUS_REVISION_MISMATCH;
         } else {
-            return (LONG)0xC0000059u;
+            return STATUS_REVISION_MISMATCH;
         }
     }
 
@@ -352,26 +352,26 @@ LONG NTAPI RtlVerifyVersionInfo(PRTL_OSVERSIONINFOEXW VersionInfo, ULONG TypeMas
 
         switch (cond) {
         case VER_EQUAL:
-            if (cvals[i] != rvals[i]) return (LONG)0xC0000059u;
+            if (cvals[i] != rvals[i]) return STATUS_REVISION_MISMATCH;
             break;
         case VER_GREATER:
             if (cvals[i] > rvals[i]) return 0;
-            if (cvals[i] < rvals[i] || !has_lower) return (LONG)0xC0000059u;
+            if (cvals[i] < rvals[i] || !has_lower) return STATUS_REVISION_MISMATCH;
             break;
         case VER_GREATER_EQUAL:
             if (cvals[i] > rvals[i]) return 0;
-            if (cvals[i] < rvals[i]) return (LONG)0xC0000059u;
+            if (cvals[i] < rvals[i]) return STATUS_REVISION_MISMATCH;
             break;
         case VER_LESS:
             if (cvals[i] < rvals[i]) return 0;
-            if (cvals[i] > rvals[i] || !has_lower) return (LONG)0xC0000059u;
+            if (cvals[i] > rvals[i] || !has_lower) return STATUS_REVISION_MISMATCH;
             break;
         case VER_LESS_EQUAL:
             if (cvals[i] < rvals[i]) return 0;
-            if (cvals[i] > rvals[i]) return (LONG)0xC0000059u;
+            if (cvals[i] > rvals[i]) return STATUS_REVISION_MISMATCH;
             break;
         default:
-            return (LONG)0xC0000059u;
+            return STATUS_REVISION_MISMATCH;
         }
     }
     return 0; /* STATUS_SUCCESS */
@@ -489,45 +489,45 @@ ULONG NTAPI RtlNtStatusToDosError(LONG Status)
         ((DWORD)Status & 0xFFFF0000u) == 0x80070000u)
         return (DWORD)Status & 0x0000FFFFu;
     switch ((DWORD)Status) {
-    case 0x00000000u: return 0;                         /* ERROR_SUCCESS */
-    case 0x00000102u: return ERROR_TIMEOUT;             /* STATUS_TIMEOUT */
-    case 0x00000103u: return ERROR_IO_PENDING;          /* STATUS_PENDING */
-    case 0x80000005u: return ERROR_MORE_DATA;           /* STATUS_BUFFER_OVERFLOW */
-    case 0x80000006u: return ERROR_NO_MORE_FILES;       /* STATUS_NO_MORE_FILES */
-    case 0xC0000001u: return ERROR_GEN_FAILURE;         /* STATUS_UNSUCCESSFUL */
-    case 0xC0000002u: return ERROR_NOT_SUPPORTED;       /* STATUS_NOT_IMPLEMENTED */
-    case 0xC0000003u: return ERROR_INVALID_PARAMETER;   /* STATUS_INVALID_INFO_CLASS */
-    case 0xC0000004u: return ERROR_INSUFFICIENT_BUFFER; /* STATUS_INFO_LENGTH_MISMATCH */
-    case 0xC0000005u: return ERROR_NOACCESS;            /* STATUS_ACCESS_VIOLATION */
-    case 0xC0000008u: return ERROR_INVALID_HANDLE;      /* STATUS_INVALID_HANDLE */
-    case 0xC000000Du: return ERROR_INVALID_PARAMETER;   /* STATUS_INVALID_PARAMETER */
-    case 0xC000000Fu: return ERROR_FILE_NOT_FOUND;      /* STATUS_NO_SUCH_FILE */
-    case 0xC0000011u: return ERROR_HANDLE_EOF;          /* STATUS_END_OF_FILE */
-    case 0xC0000017u: return ERROR_NOT_ENOUGH_MEMORY;   /* STATUS_NO_MEMORY */
-    case 0xC0000018u: return ERROR_INVALID_ADDRESS;     /* STATUS_CONFLICTING_ADDRESSES */
-    case 0xC0000022u: return ERROR_ACCESS_DENIED;       /* STATUS_ACCESS_DENIED */
-    case 0xC0000023u: return ERROR_INSUFFICIENT_BUFFER; /* STATUS_BUFFER_TOO_SMALL */
-    case 0xC0000033u: return ERROR_INVALID_NAME;        /* STATUS_OBJECT_NAME_INVALID */
-    case 0xC0000034u: return ERROR_FILE_NOT_FOUND;      /* STATUS_OBJECT_NAME_NOT_FOUND */
-    case 0xC0000035u: return ERROR_ALREADY_EXISTS;      /* STATUS_OBJECT_NAME_COLLISION */
-    case 0xC000003Au: return ERROR_PATH_NOT_FOUND;      /* STATUS_OBJECT_PATH_NOT_FOUND */
-    case 0xC0000043u: return ERROR_SHARING_VIOLATION;   /* STATUS_SHARING_VIOLATION */
-    case 0xC0000052u: return ERROR_EAS_NOT_SUPPORTED;   /* STATUS_NO_EAS_ON_FILE */
-    case 0xC0000059u: return ERROR_OLD_WIN_VERSION;     /* STATUS_REVISION_MISMATCH */
-    case 0xC000007Fu: return ERROR_DISK_FULL;           /* STATUS_DISK_FULL */
-    case 0xC00000A2u: return ERROR_WRITE_PROTECT;       /* STATUS_MEDIA_WRITE_PROTECTED */
-    case 0xC00000AEu: return ERROR_PIPE_BUSY;           /* STATUS_PIPE_BUSY */
-    case 0xC00000B0u: return ERROR_PIPE_NOT_CONNECTED;  /* STATUS_PIPE_DISCONNECTED */
-    case 0xC00000B1u: return ERROR_NO_DATA;             /* STATUS_PIPE_CLOSING */
-    case 0xC00000B2u: return ERROR_PIPE_CONNECTED;      /* STATUS_PIPE_CONNECTED */
-    case 0xC00000B3u: return ERROR_PIPE_LISTENING;      /* STATUS_PIPE_LISTENING */
-    case 0xC00000B4u: return ERROR_NO_DATA;             /* STATUS_PIPE_EMPTY */
-    case 0xC00000BAu: return ERROR_ACCESS_DENIED;       /* STATUS_FILE_IS_A_DIRECTORY */
-    case 0xC00000BBu: return ERROR_NOT_SUPPORTED;       /* STATUS_NOT_SUPPORTED */
-    case 0xC0000101u: return ERROR_DIR_NOT_EMPTY;       /* STATUS_DIRECTORY_NOT_EMPTY */
-    case 0xC0000120u: return ERROR_OPERATION_ABORTED;   /* STATUS_CANCELLED */
-    case 0xC000014Bu: return ERROR_BROKEN_PIPE;         /* STATUS_PIPE_BROKEN */
-    default:          return 317;                       /* ERROR_MR_MID_NOT_FOUND */
+    case (DWORD)STATUS_SUCCESS:                return ERROR_SUCCESS;
+    case (DWORD)STATUS_TIMEOUT:                return ERROR_TIMEOUT;
+    case (DWORD)STATUS_PENDING:                return ERROR_IO_PENDING;
+    case (DWORD)STATUS_BUFFER_OVERFLOW:        return ERROR_MORE_DATA;
+    case (DWORD)STATUS_NO_MORE_FILES:          return ERROR_NO_MORE_FILES;
+    case (DWORD)STATUS_UNSUCCESSFUL:           return ERROR_GEN_FAILURE;
+    case (DWORD)STATUS_NOT_IMPLEMENTED:        return ERROR_NOT_SUPPORTED;
+    case (DWORD)STATUS_INVALID_INFO_CLASS:     return ERROR_INVALID_PARAMETER;
+    case (DWORD)STATUS_INFO_LENGTH_MISMATCH:   return ERROR_INSUFFICIENT_BUFFER;
+    case (DWORD)STATUS_ACCESS_VIOLATION:       return ERROR_NOACCESS;
+    case (DWORD)STATUS_INVALID_HANDLE:         return ERROR_INVALID_HANDLE;
+    case (DWORD)STATUS_INVALID_PARAMETER:      return ERROR_INVALID_PARAMETER;
+    case (DWORD)STATUS_NO_SUCH_FILE:           return ERROR_FILE_NOT_FOUND;
+    case (DWORD)STATUS_END_OF_FILE:            return ERROR_HANDLE_EOF;
+    case (DWORD)STATUS_NO_MEMORY:              return ERROR_NOT_ENOUGH_MEMORY;
+    case (DWORD)STATUS_CONFLICTING_ADDRESSES:  return ERROR_INVALID_ADDRESS;
+    case (DWORD)STATUS_ACCESS_DENIED:          return ERROR_ACCESS_DENIED;
+    case (DWORD)STATUS_BUFFER_TOO_SMALL:       return ERROR_INSUFFICIENT_BUFFER;
+    case (DWORD)STATUS_OBJECT_NAME_INVALID:    return ERROR_INVALID_NAME;
+    case (DWORD)STATUS_OBJECT_NAME_NOT_FOUND:  return ERROR_FILE_NOT_FOUND;
+    case (DWORD)STATUS_OBJECT_NAME_COLLISION:  return ERROR_ALREADY_EXISTS;
+    case (DWORD)STATUS_OBJECT_PATH_NOT_FOUND:  return ERROR_PATH_NOT_FOUND;
+    case (DWORD)STATUS_SHARING_VIOLATION:      return ERROR_SHARING_VIOLATION;
+    case (DWORD)STATUS_NO_EAS_ON_FILE:         return ERROR_EAS_NOT_SUPPORTED;
+    case (DWORD)STATUS_REVISION_MISMATCH:      return ERROR_OLD_WIN_VERSION;
+    case (DWORD)STATUS_DISK_FULL:              return ERROR_DISK_FULL;
+    case (DWORD)STATUS_MEDIA_WRITE_PROTECTED:  return ERROR_WRITE_PROTECT;
+    case (DWORD)STATUS_PIPE_BUSY:              return ERROR_PIPE_BUSY;
+    case (DWORD)STATUS_PIPE_DISCONNECTED:      return ERROR_PIPE_NOT_CONNECTED;
+    case (DWORD)STATUS_PIPE_CLOSING:           return ERROR_NO_DATA;
+    case (DWORD)STATUS_PIPE_CONNECTED:         return ERROR_PIPE_CONNECTED;
+    case (DWORD)STATUS_PIPE_LISTENING:         return ERROR_PIPE_LISTENING;
+    case (DWORD)STATUS_INVALID_READ_MODE:      return ERROR_NO_DATA;
+    case (DWORD)STATUS_FILE_IS_A_DIRECTORY:    return ERROR_ACCESS_DENIED;
+    case (DWORD)STATUS_NOT_SUPPORTED:          return ERROR_NOT_SUPPORTED;
+    case (DWORD)STATUS_DIRECTORY_NOT_EMPTY:    return ERROR_DIR_NOT_EMPTY;
+    case (DWORD)STATUS_CANCELLED:              return ERROR_OPERATION_ABORTED;
+    case (DWORD)STATUS_PIPE_BROKEN:            return ERROR_BROKEN_PIPE;
+    default:                                   return ERROR_MR_MID_NOT_FOUND;
     }
 }
 
@@ -543,7 +543,7 @@ LONG NTAPI RtlAdjustPrivilege(ULONG Privilege, BOOLEAN Enable, BOOLEAN CurrentTh
 {
     (void)Privilege; (void)Enable; (void)CurrentThread;
     if (PreviousValue) *PreviousValue = FALSE;
-    return (LONG)0xC0000002u; /* STATUS_NOT_IMPLEMENTED */
+    return STATUS_NOT_IMPLEMENTED;
 }
 
 BOOLEAN NTAPI RtlDosPathNameToRelativeNtPathName_U(PCWSTR DosFileName,
@@ -582,7 +582,7 @@ LONG NTAPI RtlGetControlSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescript
                                            PSECURITY_DESCRIPTOR_CONTROL Control,
                                            PULONG Revision)
 {
-    if (!SecurityDescriptor) return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    if (!SecurityDescriptor) return STATUS_INVALID_PARAMETER;
     const SECURITY_DESCRIPTOR_RELATIVE *sd = (const SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     if (Control)  *Control  = sd->Control;
     if (Revision) *Revision = sd->Revision ? (ULONG)sd->Revision : SECURITY_DESCRIPTOR_REVISION;
@@ -593,7 +593,7 @@ LONG NTAPI RtlSetControlSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescript
                                            SECURITY_DESCRIPTOR_CONTROL ControlBitsOfInterest,
                                            SECURITY_DESCRIPTOR_CONTROL ControlBitsToSet)
 {
-    if (!SecurityDescriptor) return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    if (!SecurityDescriptor) return STATUS_INVALID_PARAMETER;
     SECURITY_DESCRIPTOR_RELATIVE *sd = (SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     sd->Control = (SECURITY_DESCRIPTOR_CONTROL)(
         (sd->Control & ~ControlBitsOfInterest) | (ControlBitsToSet & ControlBitsOfInterest));
@@ -605,7 +605,7 @@ LONG NTAPI RtlGetDaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
                                         PACL *Dacl,
                                         PBOOLEAN DaclDefaulted)
 {
-    if (!SecurityDescriptor) return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    if (!SecurityDescriptor) return STATUS_INVALID_PARAMETER;
     const SECURITY_DESCRIPTOR_RELATIVE *sd = (const SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     BOOLEAN present = (sd->Control & SE_DACL_PRESENT) ? TRUE : FALSE;
     if (DaclPresent) *DaclPresent = present;
@@ -630,7 +630,7 @@ LONG NTAPI RtlGetSaclSecurityDescriptor(PSECURITY_DESCRIPTOR SecurityDescriptor,
                                         PACL *Sacl,
                                         PBOOLEAN SaclDefaulted)
 {
-    if (!SecurityDescriptor) return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+    if (!SecurityDescriptor) return STATUS_INVALID_PARAMETER;
     const SECURITY_DESCRIPTOR_RELATIVE *sd = (const SECURITY_DESCRIPTOR_RELATIVE *)SecurityDescriptor;
     BOOLEAN present = (sd->Control & SE_SACL_PRESENT) ? TRUE : FALSE;
     if (SaclPresent) *SaclPresent = present;
@@ -824,17 +824,17 @@ VOID NTAPI RtlSetLastWin32Error(ULONG Win32Error)
 LONG NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER PerformanceCounter,
                                      PLARGE_INTEGER PerformanceFrequency)
 {
-    if (!PerformanceCounter) return (LONG)0xC0000005u;
+    if (!PerformanceCounter) return STATUS_ACCESS_VIOLATION;
     if (!QueryPerformanceCounter(PerformanceCounter))
-        return (LONG)0xC0000001u;
+        return STATUS_UNSUCCESSFUL;
     if (PerformanceFrequency && !QueryPerformanceFrequency(PerformanceFrequency))
-        return (LONG)0xC0000001u;
+        return STATUS_UNSUCCESSFUL;
     return 0;
 }
 
 LONG NTAPI NtQuerySystemTime(PLARGE_INTEGER SystemTime)
 {
-    if (!SystemTime) return (LONG)0xC0000005u;
+    if (!SystemTime) return STATUS_ACCESS_VIOLATION;
     FILETIME ft;
     GetSystemTimeAsFileTime(&ft);
     SystemTime->LowPart  = ft.dwLowDateTime;
@@ -910,9 +910,9 @@ LONG NTAPI NtQueryFullAttributesFile(PPETRA_OBJECT_ATTRIBUTES ObjectAttributes,
                                      PETRA_FILE_NET_OPEN_INFO *FileInformation)
 {
     if (!ObjectAttributes || !ObjectAttributes->ObjectName || !FileInformation)
-        return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
+        return STATUS_INVALID_PARAMETER;
     PPETRA_UNICODE_STRING us = ObjectAttributes->ObjectName;
-    if (!us->Buffer || us->Length == 0) return (LONG)0xC0000033u;
+    if (!us->Buffer || us->Length == 0) return STATUS_OBJECT_NAME_INVALID;
     WCHAR path[300];
     ULONG n = us->Length / 2;
     const WCHAR *src = us->Buffer;

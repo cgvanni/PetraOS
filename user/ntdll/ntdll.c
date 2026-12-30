@@ -18,7 +18,7 @@ EXCEPTION_DISPOSITION __cdecl ntdll_unwind_collided_handler(
     PDISPATCHER_CONTEXT DispatcherContext)
 {
     (void)ContextRecord;
-    if (ExceptionRecord->ExceptionFlags & 0x66u /* EXCEPTION_UNWIND */) {
+    if (ExceptionRecord->ExceptionFlags & EXCEPTION_UNWIND) {
         PDISPATCHER_CONTEXT saved = *(PDISPATCHER_CONTEXT *)((BYTE *)EstablisherFrame + 32);
         if (saved && DispatcherContext) {
             DispatcherContext->ControlPc        = saved->ControlPc;
@@ -73,12 +73,6 @@ typedef struct _UNWIND_INFO {
 #define EXCEPTION_UNWINDING_F   0x02
 #define EXCEPTION_EXIT_UNWIND_F 0x04
 #define EXCEPTION_TARGET_UNW_F  0x20
-
-#define STATUS_UNWIND_CODE                0xC0000027u
-#define STATUS_BAD_STACK_CODE             0xC0000028u
-#define STATUS_INVALID_UNWIND_TARGET_CODE 0xC0000029u
-#define STATUS_LONGJUMP_CODE              0x80000026u
-#define STATUS_CONSOLIDATE_CODE           0x80000029u
 
 /* MSVC x64 _JUMP_BUFFER layout (from <setjmp.h>). */
 typedef struct _PETRA_JUMP_BUFFER {
@@ -253,12 +247,12 @@ DWORD NTAPI RtlAddGrowableFunctionTable(PVOID *DynamicTable, PRUNTIME_FUNCTION F
                                         ULONG_PTR RangeBase, ULONG_PTR RangeEnd)
 {
     if (!DynamicTable || !FunctionTable || EntryCount > MaximumEntryCount || RangeBase >= RangeEnd)
-        return 0xC000000Du; /* STATUS_INVALID_PARAMETER */
+        return (DWORD)STATUS_INVALID_PARAMETER;
     *DynamicTable = NULL;
 
     DYN_FUNC_TABLE *node = (DYN_FUNC_TABLE *)HeapAlloc(
         GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(DYN_FUNC_TABLE));
-    if (!node) return 0xC0000017u; /* STATUS_NO_MEMORY */
+    if (!node) return (DWORD)STATUS_NO_MEMORY;
 
     node->kind      = DYN_FT_GROWABLE;
     node->sorted    = rf_table_is_sorted(FunctionTable, EntryCount);
@@ -675,7 +669,7 @@ PEXCEPTION_ROUTINE NTAPI RtlVirtualUnwind(DWORD HandlerType, DWORD64 ImageBase, 
 VOID NTAPI RtlRestoreContext(PCONTEXT ContextRecord, PEXCEPTION_RECORD ExceptionRecord)
 {
     if (ExceptionRecord) {
-        if (ExceptionRecord->ExceptionCode == STATUS_LONGJUMP_CODE &&
+        if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_LONGJUMP &&
             ExceptionRecord->NumberParameters >= 1) {
             const PETRA_JUMP_BUFFER *jb = (const PETRA_JUMP_BUFFER *)ExceptionRecord->ExceptionInformation[0];
             ContextRecord->Rbx   = jb->Rbx;
@@ -699,7 +693,7 @@ VOID NTAPI RtlRestoreContext(PCONTEXT ContextRecord, PEXCEPTION_RECORD Exception
             ContextRecord->Xmm13 = jb->Xmm13;
             ContextRecord->Xmm14 = jb->Xmm14;
             ContextRecord->Xmm15 = jb->Xmm15;
-        } else if (ExceptionRecord->ExceptionCode == STATUS_CONSOLIDATE_CODE &&
+        } else if (ExceptionRecord->ExceptionCode == (DWORD)STATUS_UNWIND_CONSOLIDATE &&
                    ExceptionRecord->NumberParameters >= 1) {
             PVOID cb = (PVOID)ExceptionRecord->ExceptionInformation[0];
             ntdll_consolidate(ContextRecord, ExceptionRecord, cb);
@@ -720,7 +714,7 @@ VOID NTAPI RtlUnwindEx(PVOID TargetFrame, PVOID TargetIp, PEXCEPTION_RECORD Exce
     RtlCaptureContext(ContextRecord);
     if (!ExceptionRecord) {
         mzero(&local_rec, sizeof local_rec);
-        local_rec.ExceptionCode = STATUS_UNWIND_CODE;
+        local_rec.ExceptionCode = (DWORD)STATUS_UNWIND;
         local_rec.ExceptionAddress = (PVOID)ContextRecord->Rip;
         ExceptionRecord = &local_rec;
     }
@@ -849,8 +843,8 @@ VOID NTAPI RtlUnwindEx(PVOID TargetFrame, PVOID TargetIp, PEXCEPTION_RECORD Exce
     if (TargetFrame != NULL) {
         EXCEPTION_RECORD fail_rec;
         mzero(&fail_rec, sizeof fail_rec);
-        fail_rec.ExceptionCode    = bad_stack ? STATUS_BAD_STACK_CODE
-                                              : STATUS_INVALID_UNWIND_TARGET_CODE;
+        fail_rec.ExceptionCode    = bad_stack ? (DWORD)STATUS_BAD_STACK
+                                              : (DWORD)STATUS_INVALID_UNWIND_TARGET;
         fail_rec.ExceptionFlags   = EXCEPTION_NONCONTINUABLE;
         fail_rec.ExceptionAddress = (PVOID)ContextRecord->Rip;
         RtlRaiseException(&fail_rec);
@@ -900,7 +894,7 @@ EXCEPTION_DISPOSITION __cdecl __C_specific_handler(
     DWORD pc = (DWORD)(DispatcherContext->ControlPc - base);
     DWORD flags = ExceptionRecord->ExceptionFlags;
 
-    if (!(flags & 0x66u /* EXCEPTION_UNWIND */)) {
+    if (!(flags & EXCEPTION_UNWIND)) {
         /* Dispatch pass: run __except filters matching pc */
         EXCEPTION_POINTERS ep;
         ep.ExceptionRecord = ExceptionRecord;
@@ -1131,20 +1125,20 @@ static void ensure_ldr_lock(void)
 
 LONG NTAPI LdrLockLoaderLock(ULONG Flags, PULONG Disposition, PVOID *Cookie)
 {
-    if (Disposition) *Disposition = 0; /* LDR_LOCK_LOADER_LOCK_DISPOSITION_INVALID */
+    if (Disposition) *Disposition = LDR_LOCK_LOADER_LOCK_DISPOSITION_INVALID;
     if (Cookie) *Cookie = NULL;
-    if (!Cookie) return (LONG)0xC000000Du; /* STATUS_INVALID_PARAMETER */
-    if ((Flags & 2u) && !Disposition) return (LONG)0xC000000Du;
+    if (!Cookie) return STATUS_INVALID_PARAMETER;
+    if ((Flags & LDR_LOCK_LOADER_LOCK_FLAG_TRY_ONLY) && !Disposition) return STATUS_INVALID_PARAMETER;
     ensure_ldr_lock();
-    if (Flags & 2u /* LDR_LOCK_LOADER_LOCK_FLAG_TRY_ONLY */) {
+    if (Flags & LDR_LOCK_LOADER_LOCK_FLAG_TRY_ONLY) {
         if (!RtlTryEnterCriticalSection(&g_ldr_lock)) {
-            *Disposition = 2u; /* LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_NOT_ACQUIRED */
+            *Disposition = LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_NOT_ACQUIRED;
             return 0;
         }
     } else {
         RtlEnterCriticalSection(&g_ldr_lock);
     }
-    if (Disposition) *Disposition = 1u; /* LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_ACQUIRED */
+    if (Disposition) *Disposition = LDR_LOCK_LOADER_LOCK_DISPOSITION_LOCK_ACQUIRED;
     *Cookie = (PVOID)(ULONG_PTR)0x4C44524Cu;
     return 0; /* STATUS_SUCCESS */
 }
@@ -1153,7 +1147,7 @@ LONG NTAPI LdrUnlockLoaderLock(ULONG Flags, PVOID Cookie)
 {
     (void)Flags;
     if (!Cookie) return 0;
-    if (Cookie != (PVOID)(ULONG_PTR)0x4C44524Cu) return (LONG)0xC000000Du;
+    if (Cookie != (PVOID)(ULONG_PTR)0x4C44524Cu) return STATUS_INVALID_PARAMETER;
     ensure_ldr_lock();
     RtlLeaveCriticalSection(&g_ldr_lock);
     return 0; /* STATUS_SUCCESS */

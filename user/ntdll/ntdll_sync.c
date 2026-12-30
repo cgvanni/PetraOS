@@ -696,7 +696,7 @@ USHORT WINAPI QueryDepthSList(PSLIST_HEADER ListHead)
 
 LONG NTAPI RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     InitializeCriticalSection(CriticalSection);
     return 0;
 }
@@ -704,22 +704,22 @@ LONG NTAPI RtlInitializeCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 LONG NTAPI RtlInitializeCriticalSectionAndSpinCount(PRTL_CRITICAL_SECTION CriticalSection,
                                                     ULONG SpinCount)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     return InitializeCriticalSectionAndSpinCount(CriticalSection, SpinCount)
-        ? 0 : (LONG)0xC0000017u;
+        ? 0 : STATUS_NO_MEMORY;
 }
 
 LONG NTAPI RtlInitializeCriticalSectionEx(PRTL_CRITICAL_SECTION CriticalSection,
                                           ULONG SpinCount, ULONG Flags)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     return InitializeCriticalSectionEx(CriticalSection, SpinCount, Flags)
         ? 0 : dos_to_ntstatus(GetLastError());
 }
 
 LONG NTAPI RtlEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     EnterCriticalSection(CriticalSection);
     return 0;
 }
@@ -732,14 +732,14 @@ BOOLEAN NTAPI RtlTryEnterCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 
 LONG NTAPI RtlLeaveCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     LeaveCriticalSection(CriticalSection);
     return 0;
 }
 
 LONG NTAPI RtlDeleteCriticalSection(PRTL_CRITICAL_SECTION CriticalSection)
 {
-    if (!CriticalSection) return (LONG)0xC000000Du;
+    if (!CriticalSection) return STATUS_INVALID_PARAMETER;
     DeleteCriticalSection(CriticalSection);
     return 0;
 }
@@ -788,22 +788,22 @@ LONG NTAPI RtlSleepConditionVariableCS(PRTL_CONDITION_VARIABLE ConditionVariable
                                        PRTL_CRITICAL_SECTION CriticalSection,
                                        PLARGE_INTEGER Timeout)
 {
-    if (!ConditionVariable || !CriticalSection) return (LONG)0xC000000Du;
+    if (!ConditionVariable || !CriticalSection) return STATUS_INVALID_PARAMETER;
     DWORD ms = nt_timeout_to_ms(Timeout);
     if (SleepConditionVariableCS(ConditionVariable, CriticalSection, ms))
         return 0;
-    return (GetLastError() == ERROR_TIMEOUT) ? (LONG)0x00000102u : dos_to_ntstatus(GetLastError());
+    return (GetLastError() == ERROR_TIMEOUT) ? STATUS_TIMEOUT : dos_to_ntstatus(GetLastError());
 }
 
 LONG NTAPI RtlSleepConditionVariableSRW(PRTL_CONDITION_VARIABLE ConditionVariable,
                                         PRTL_SRWLOCK SRWLock,
                                         PLARGE_INTEGER Timeout, ULONG Flags)
 {
-    if (!ConditionVariable || !SRWLock) return (LONG)0xC000000Du;
+    if (!ConditionVariable || !SRWLock) return STATUS_INVALID_PARAMETER;
     DWORD ms = nt_timeout_to_ms(Timeout);
     if (SleepConditionVariableSRW(ConditionVariable, SRWLock, ms, Flags))
         return 0;
-    return (GetLastError() == ERROR_TIMEOUT) ? (LONG)0x00000102u : dos_to_ntstatus(GetLastError());
+    return (GetLastError() == ERROR_TIMEOUT) ? STATUS_TIMEOUT : dos_to_ntstatus(GetLastError());
 }
 
 VOID NTAPI RtlWakeConditionVariable(PRTL_CONDITION_VARIABLE ConditionVariable)
@@ -819,13 +819,13 @@ VOID NTAPI RtlWakeAllConditionVariable(PRTL_CONDITION_VARIABLE ConditionVariable
 LONG NTAPI RtlWaitOnAddress(volatile VOID *Address, PVOID CompareAddress,
                             SIZE_T AddressSize, PLARGE_INTEGER Timeout)
 {
-    if (!Address || !CompareAddress) return (LONG)0xC000000Du;
+    if (!Address || !CompareAddress) return STATUS_INVALID_PARAMETER;
     if (AddressSize != 1 && AddressSize != 2 && AddressSize != 4 && AddressSize != 8)
-        return (LONG)0xC000000Du;
+        return STATUS_INVALID_PARAMETER;
     DWORD ms = nt_timeout_to_ms(Timeout);
     if (WaitOnAddress(Address, CompareAddress, AddressSize, ms))
         return 0;
-    return (nt_get_last_error() == ERROR_TIMEOUT) ? (LONG)0x00000102u : dos_to_ntstatus(nt_get_last_error());
+    return (nt_get_last_error() == ERROR_TIMEOUT) ? STATUS_TIMEOUT : dos_to_ntstatus(nt_get_last_error());
 }
 
 VOID NTAPI RtlWakeAddressSingle(PVOID Address)
