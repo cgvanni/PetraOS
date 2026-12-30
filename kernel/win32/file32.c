@@ -1,4 +1,10 @@
 /* file32.c -- the file functions of kernel32.dll: open, read, write, attributes, search, pipes.
+ *
+ * Known gaps:
+ *   - `file32_pipe_get_peer_pid()` (backing `GetNamedPipeClientProcessId` /
+ *     `GetNamedPipeServerProcessId`) supports named pipes (`NamedPipeInst`);
+ *     anonymous pipes (`CreatePipe`) return `ERROR_INVALID_HANDLE`.
+ *   - `LockFile`, `UnlockFile`, `LockFileEx`, and `UnlockFileEx` are placeholders.
  */
 #include "file32_int.h"
 #include "sync.h"
@@ -97,6 +103,7 @@ typedef struct NamedPipeInst {
     u8       used;
     u8       connected;
     u8       client_net_blocked;                /* 1 if connected client is privacy-tainted or sandboxed */
+    u32      server_pid;                        /* PID of process that created the named pipe */
     u32      client_pid;                        /* PID of connected client (0 if none) */
     u32      client_tx_id;                      /* >0 if connected client belongs to a tx sandbox */
     char     client_privacy_reason[64];         /* privacy path reason from client */
@@ -2413,6 +2420,7 @@ static u64 create_named_pipe(u64 *a, int wide)
     memset(np, 0, sizeof *np);
     np->used = 1;
     np->inst_id = inst_id;
+    np->server_pid = g_proc ? g_proc->pid : 0;
     np->server_open = 1;
     np->gen = gen;
     np->kp_c2s = k_c2s;
@@ -2686,6 +2694,34 @@ u64 PetraPipePeerPrivacy(u64 *a)
     }
     w32_set_err(0);
     return blk;
+}
+
+/* Query client or server PID of a named pipe handle. Returns 0 on success or a Win32 error code. */
+u32 file32_pipe_get_peer_pid(u64 h, int want_client, u32 *pid_out)
+{
+    PipeEnd *pe = pipe_of(h, NULL);
+    if (!pe || pe->npipe_idx < 0 || pe->npipe_idx >= MAX_NPIPES)
+        return ERROR_INVALID_HANDLE;
+    NamedPipeInst *np = &s_npipes[pe->npipe_idx];
+    if (!np->used || np->inst_id != pe->npipe_inst_id)
+        return ERROR_INVALID_HANDLE;
+    if (pe->is_server) {
+        if (!np->server_open || pe->kpipe != np->kp_c2s || pe->wr_kpipe != np->kp_s2c)
+            return ERROR_INVALID_HANDLE;
+    } else {
+        if (pe->kpipe != np->kp_s2c || pe->wr_kpipe != np->kp_c2s)
+            return ERROR_NOT_FOUND;
+    }
+    if (want_client) {
+        if (!np->connected || !np->client_pid)
+            return ERROR_NOT_FOUND;
+        *pid_out = np->client_pid;
+        return 0;
+    }
+    if (!np->server_pid)
+        return ERROR_NOT_FOUND;
+    *pid_out = np->server_pid;
+    return 0;
 }
 
 int file32_pipe_set_iocp(u64 h, u64 port, u64 key)

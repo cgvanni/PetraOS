@@ -4,6 +4,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <wincrypt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -341,6 +342,57 @@ int main(int argc, char **argv)
         }
     }
     dc_run_all(dc_check);
+
+    /* 8b. 32-bit CertVerifyTimeValidity (x86 CERT_INFO layout differs from x64). */
+    {
+        HMODULE hcr = LoadLibraryA("crypt32.dll");
+        CHECK(hcr != NULL, "LoadLibraryA(crypt32.dll) 32-bit failed");
+        if (hcr) {
+            typedef LONG (WINAPI *pfn_cert_time_t)(LPFILETIME, PCERT_INFO);
+            pfn_cert_time_t p_cv = (pfn_cert_time_t)GetProcAddress(hcr, "CertVerifyTimeValidity");
+            CHECK(p_cv != NULL, "crypt32!CertVerifyTimeValidity 32-bit missing");
+            if (p_cv) {
+                CERT_INFO ci;
+                memset(&ci, 0, sizeof ci);
+                const uint64_t t_before = 132223104000000000ULL;
+                const uint64_t t_after  = 135379296000000000ULL;
+                ci.NotBefore.dwLowDateTime  = (DWORD)(t_before & 0xFFFFFFFFULL);
+                ci.NotBefore.dwHighDateTime = (DWORD)(t_before >> 32);
+                ci.NotAfter.dwLowDateTime   = (DWORD)(t_after & 0xFFFFFFFFULL);
+                ci.NotAfter.dwHighDateTime  = (DWORD)(t_after >> 32);
+
+                FILETIME t;
+                uint64_t v = t_before - 1;
+                t.dwLowDateTime = (DWORD)(v & 0xFFFFFFFFULL);
+                t.dwHighDateTime = (DWORD)(v >> 32);
+                CHECK(p_cv(&t, &ci) == -1, "32-bit CertVerifyTimeValidity before NotBefore != -1");
+                t = ci.NotBefore;
+                CHECK(p_cv(&t, &ci) == 0, "32-bit CertVerifyTimeValidity at NotBefore != 0");
+                v = t_after + 1;
+                t.dwLowDateTime = (DWORD)(v & 0xFFFFFFFFULL);
+                t.dwHighDateTime = (DWORD)(v >> 32);
+                CHECK(p_cv(&t, &ci) == 1, "32-bit CertVerifyTimeValidity after NotAfter != +1");
+
+                /* NULL pTimeToVerify checks against current UTC time. */
+                const uint64_t t_old_lo = 122756256000000000ULL;
+                const uint64_t t_old_hi = 124333056000000000ULL;
+                ci.NotBefore.dwLowDateTime  = (DWORD)(t_old_lo & 0xFFFFFFFFULL);
+                ci.NotBefore.dwHighDateTime = (DWORD)(t_old_lo >> 32);
+                ci.NotAfter.dwLowDateTime   = (DWORD)(t_old_hi & 0xFFFFFFFFULL);
+                ci.NotAfter.dwHighDateTime  = (DWORD)(t_old_hi >> 32);
+                CHECK(p_cv(NULL, &ci) == 1, "32-bit CertVerifyTimeValidity(NULL) expired != +1");
+
+                const uint64_t t_wide_lo = 125911584000000000ULL;
+                const uint64_t t_wide_hi = 157469184000000000ULL;
+                ci.NotBefore.dwLowDateTime  = (DWORD)(t_wide_lo & 0xFFFFFFFFULL);
+                ci.NotBefore.dwHighDateTime = (DWORD)(t_wide_lo >> 32);
+                ci.NotAfter.dwLowDateTime   = (DWORD)(t_wide_hi & 0xFFFFFFFFULL);
+                ci.NotAfter.dwHighDateTime  = (DWORD)(t_wide_hi >> 32);
+                CHECK(p_cv(NULL, &ci) == 0, "32-bit CertVerifyTimeValidity(NULL) valid != 0");
+            }
+            FreeLibrary(hcr);
+        }
+    }
 
     /* Call a shared stub (Beep), a named placeholder (SetConsoleCtrlHandler),
        a marked stub without a WoW64 descriptor (SetFileApisToOEM), and real

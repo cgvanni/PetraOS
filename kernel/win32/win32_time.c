@@ -18,6 +18,12 @@ static int cpu_has_invariant_tsc(void)
     return (r[3] & (1 << 8)) != 0;
 }
 
+/* Current UTC wall-clock time as a Windows FILETIME (100 ns ticks since 1601-01-01). */
+u64 win32_filetime_now(void)
+{
+    return (wall_unix_us() + 11644473600000000ull) * 10ull;
+}
+
 int win32_map_time_page(void)
 {
     if (!s_time_inited) {
@@ -32,7 +38,7 @@ int win32_map_time_page(void)
             mult = (1000000ull << 40) / tsc_hz;
             flags = 1;
         }
-        u64 ft = (wall_unix_us() + 11644473600000000ull) * 10ull;
+        u64 ft = win32_filetime_now();
         s_time_page.t.seq = 1;
         _WriteBarrier();
         s_time_page.t.flags = flags;
@@ -46,7 +52,7 @@ int win32_map_time_page(void)
         s_time_inited = 1;
     } else {
         u64 t = time_us();
-        u64 ft = (wall_unix_us() + 11644473600000000ull) * 10ull;
+        u64 ft = win32_filetime_now();
         u32 seq = s_time_page.t.seq;
         s_time_page.t.seq = seq + 1;
         _WriteBarrier();
@@ -78,7 +84,7 @@ u64 win32_qpc_now(void)
 u64 _PetraQueryTime(u64 *a)
 {
     if (a[0] == 1) return g_ticks * 1000 / HZ;
-    if (a[0] == 2) return (wall_unix_us() + 11644473600000000ull) * 10ull;
+    if (a[0] == 2) return win32_filetime_now();
     return time_us();
 }
 

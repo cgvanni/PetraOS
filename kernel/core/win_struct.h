@@ -18,8 +18,9 @@
 #pragma once
 #include "kernel.h"
 
+#define WIN_OFF(T, F)           ((usize)&((const T *)0)->F)
 #define WIN_CHECK_SIZE(T, N)    typedef char chk_win_sizeof_##T[(sizeof(T) == (N)) ? 1 : -1]
-#define WIN_CHECK_OFF(T, F, O)  typedef char chk_win_off_##T##_##F[(((usize)&((const T *)0)->F) == (O)) ? 1 : -1]
+#define WIN_CHECK_OFF(T, F, O)  typedef char chk_win_off_##T##_##F[(WIN_OFF(T, F) == (O)) ? 1 : -1]
 
 /* ------------------------------------------------------------------ */
 /* Geometry and time                                                    */
@@ -688,3 +689,59 @@ typedef struct WinExceptionRecord32 {
     u32 params[15];
 } WinExceptionRecord32;
 WIN_CHECK_SIZE(WinExceptionRecord32, 80);
+
+/* ------------------------------------------------------------------ */
+/* Security and certificates                                            */
+/* ------------------------------------------------------------------ */
+typedef struct WinSid {
+    u8  revision;
+    u8  sub_auth_count;
+    u8  authority[6];
+    u32 sub_auth[1];
+} WinSid;
+WIN_CHECK_SIZE(WinSid, 12);
+WIN_CHECK_OFF(WinSid, sub_auth_count, 1);
+WIN_CHECK_OFF(WinSid, authority, 2);
+WIN_CHECK_OFF(WinSid, sub_auth, 8);
+
+typedef struct WinLuid {
+    u32 low;
+    i32 high;
+} WinLuid;
+WIN_CHECK_SIZE(WinLuid, 8);
+
+typedef struct WinLuidAndAttributes {
+    WinLuid luid;
+    u32     attributes;
+} WinLuidAndAttributes;
+WIN_CHECK_SIZE(WinLuidAndAttributes, 12);
+WIN_CHECK_OFF(WinLuidAndAttributes, attributes, 8);
+
+typedef struct WinPrivilegeSet {
+    u32                  privilege_count;
+    u32                  control;
+    WinLuidAndAttributes privilege[1];
+} WinPrivilegeSet;
+WIN_CHECK_SIZE(WinPrivilegeSet, 20);
+WIN_CHECK_OFF(WinPrivilegeSet, control, 4);
+WIN_CHECK_OFF(WinPrivilegeSet, privilege, 8);
+
+typedef struct WinCertInfo {
+    u8          head[64];
+    WinFileTime not_before;
+    WinFileTime not_after;
+    u8          tail[128];
+} WinCertInfo;
+WIN_CHECK_SIZE(WinCertInfo, 208);
+WIN_CHECK_OFF(WinCertInfo, not_before, 64);
+WIN_CHECK_OFF(WinCertInfo, not_after, 72);
+
+typedef struct WinCertInfo32 {
+    u8          head[32];
+    WinFileTime not_before;
+    WinFileTime not_after;
+    u8          tail[64];
+} WinCertInfo32;
+WIN_CHECK_SIZE(WinCertInfo32, 112);
+WIN_CHECK_OFF(WinCertInfo32, not_before, 32);
+WIN_CHECK_OFF(WinCertInfo32, not_after, 40);

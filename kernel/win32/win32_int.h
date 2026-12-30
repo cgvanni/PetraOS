@@ -134,6 +134,7 @@ W32API(GlobalMemoryStatusEx) W32API(GlobalMemoryStatus) W32API(VirtualAllocEx)
 W32API(VirtualFreeEx) W32API(VirtualProtect) W32API(VirtualProtectEx) W32API(VirtualQuery)
 
 /* win32_time.c */
+u64 win32_filetime_now(void);
 u64 _PetraQueryTime(u64 *a);
 u64 _PetraTick64(u64 *a);
 u64 GetTickCount64(u64 *a);

@@ -1,4 +1,12 @@
 /* win32_support.c -- Other DLLs: advapi32 (tokens, SIDs), shell32, ole32, oleaut32, secur32, crypt32, psapi and the functions that report "not available".
+ *
+ * Known gaps:
+ *   - CreateWellKnownSid implements the fixed non-domain WELL_KNOWN_SID_TYPE
+ *     values; domain-relative and other unimplemented enum values fail with
+ *     ERROR_CALL_NOT_IMPLEMENTED.
+ *   - PetraOS has no Windows token privilege model or Authz DACL evaluation:
+ *     PrivilegeCheck reports FALSE when any privilege is required, and
+ *     AuthzAccessCheck fails with ERROR_CALL_NOT_IMPLEMENTED.
  */
 #include "win32_int.h"
 #include "file32.h"
@@ -10,6 +18,11 @@
 /* ------------------------------------------- advapi32 / shell32 / bcryptprimitives */
 
 #define H_TOKEN_DEFAULT 0x67001ull
+
+static int token_handle_valid(u64 h)
+{
+    return h == H_TOKEN_DEFAULT || h == (u64)-4 || h == (u64)-5 || h == (u64)-6;
+}
 
 static void fill_default_user_sid(u8 *sid)
 {
@@ -32,7 +45,7 @@ u64 GetTokenInformation(u64 *a)
     /* (TokenHandle, TokenInformationClass, TokenInformation, TokenInformationLength, ReturnLength) */
     u32 cls = (u32)a[1], cap = (u32)a[3];
     if (!a[4] || !uok(a[4], 4, 1)) return fail(ERROR_NOACCESS);
-    if (a[0] != H_TOKEN_DEFAULT && a[0] != (u64)-4 && a[0] != (u64)-5 && a[0] != (u64)-6)
+    if (!token_handle_valid(a[0]))
         return fail(ERROR_INVALID_HANDLE);
     u32 need = 0;
     switch (cls) {
@@ -1842,13 +1855,72 @@ u64 GetSecurityDescriptorLength(u64 *a)  { (void)a; return 40u; }
 
 u64 CreateWellKnownSid(u64 *a)           /* (type, domainSid, pSid, cbSid) */
 {
-    static const u8 sid_everyone[12] = { 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0 };
-    if (!a[3] || !uok(a[3], 4, 1)) return fail(ERROR_NOACCESS);
+    static const struct {
+        u32 type;
+        u8  auth;                        /* IdentifierAuthority[5] */
+        u8  nsub;
+        u32 sub[2];
+    } k_sids[] = {
+        { WIN_NULL_SID,                         SECURITY_NULL_SID_AUTHORITY_ID,        1, { SECURITY_NULL_RID,                0 } },
+        { WIN_WORLD_SID,                        SECURITY_WORLD_SID_AUTHORITY_ID,       1, { SECURITY_WORLD_RID,               0 } },
+        { WIN_LOCAL_SID,                        SECURITY_LOCAL_SID_AUTHORITY_ID,       1, { SECURITY_LOCAL_RID,               0 } },
+        { WIN_CREATOR_OWNER_SID,                SECURITY_CREATOR_SID_AUTHORITY_ID,     1, { SECURITY_CREATOR_OWNER_RID,       0 } },
+        { WIN_CREATOR_GROUP_SID,                SECURITY_CREATOR_SID_AUTHORITY_ID,     1, { SECURITY_CREATOR_GROUP_RID,       0 } },
+        { WIN_NT_AUTHORITY_SID,                 SECURITY_NT_AUTHORITY_ID,              0, { 0,                                0 } },
+        { WIN_DIALUP_SID,                       SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_DIALUP_RID,              0 } },
+        { WIN_NETWORK_SID,                      SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_NETWORK_RID,             0 } },
+        { WIN_BATCH_SID,                        SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_BATCH_RID,               0 } },
+        { WIN_INTERACTIVE_SID,                  SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_INTERACTIVE_RID,         0 } },
+        { WIN_SERVICE_SID,                      SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_SERVICE_RID,             0 } },
+        { WIN_ANONYMOUS_SID,                    SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_ANONYMOUS_LOGON_RID,     0 } },
+        { WIN_PROXY_SID,                        SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_PROXY_RID,               0 } },
+        { WIN_SELF_SID,                         SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_PRINCIPAL_SELF_RID,      0 } },
+        { WIN_AUTHENTICATED_USER_SID,           SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_AUTHENTICATED_USER_RID,  0 } },
+        { WIN_RESTRICTED_CODE_SID,              SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_RESTRICTED_CODE_RID,     0 } },
+        { WIN_TERMINAL_SERVER_SID,              SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_TERMINAL_SERVER_RID,     0 } },
+        { WIN_LOCAL_SYSTEM_SID,                 SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_LOCAL_SYSTEM_RID,        0 } },
+        { WIN_LOCAL_SERVICE_SID,                SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_LOCAL_SERVICE_RID,       0 } },
+        { WIN_NETWORK_SERVICE_SID,              SECURITY_NT_AUTHORITY_ID,              1, { SECURITY_NETWORK_SERVICE_RID,     0 } },
+        { WIN_BUILTIN_ADMINISTRATORS_SID,       SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS } },
+        { WIN_BUILTIN_USERS_SID,                SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_USERS } },
+        { WIN_BUILTIN_GUESTS_SID,               SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_GUESTS } },
+        { WIN_BUILTIN_POWER_USERS_SID,          SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_POWER_USERS } },
+        { WIN_BUILTIN_BACKUP_OPERATORS_SID,     SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_BACKUP_OPS } },
+        { WIN_BUILTIN_REPLICATOR_SID,           SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_REPLICATOR } },
+        { WIN_BUILTIN_REMOTE_DESKTOP_USERS_SID, SECURITY_NT_AUTHORITY_ID,              2, { SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_REMOTE_DESKTOP_USERS } },
+        { WIN_UNTRUSTED_LABEL_SID,              SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, { SECURITY_MANDATORY_UNTRUSTED_RID, 0 } },
+        { WIN_LOW_LABEL_SID,                    SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, { SECURITY_MANDATORY_LOW_RID,       0 } },
+        { WIN_MEDIUM_LABEL_SID,                 SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, { SECURITY_MANDATORY_MEDIUM_RID,    0 } },
+        { WIN_HIGH_LABEL_SID,                   SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, { SECURITY_MANDATORY_HIGH_RID,      0 } },
+        { WIN_SYSTEM_LABEL_SID,                 SECURITY_MANDATORY_LABEL_AUTHORITY_ID, 1, { SECURITY_MANDATORY_SYSTEM_RID,    0 } },
+    };
+    if (!a[3] || !uok(a[3], sizeof(u32), 1)) return fail(ERROR_NOACCESS);
+    u32 sid_type = (u32)a[0];
+    int idx = -1;
+    for (int i = 0; i < (int)(sizeof k_sids / sizeof k_sids[0]); i++) {
+        if (k_sids[i].type == sid_type) { idx = i; break; }
+    }
+    if (idx < 0)
+        return fail(sid_type <= WIN_WELL_KNOWN_SID_MAX ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_INVALID_PARAMETER);
+
+    u8 nsub = k_sids[idx].nsub;
+    u32 need = (u32)WIN_OFF(WinSid, sub_auth) + (u32)nsub * (u32)sizeof(u32);
     u32 cap = *(const u32 *)a[3];
-    *(u32 *)a[3] = sizeof sid_everyone;
-    if (!a[2] || cap < sizeof sid_everyone) return fail(ERROR_INSUFFICIENT_BUFFER);
-    if (!uok(a[2], sizeof sid_everyone, 1)) return fail(ERROR_NOACCESS);
-    memcpy((void *)a[2], sid_everyone, sizeof sid_everyone);
+    *(u32 *)a[3] = need;
+    if (!a[2] || cap < need) return fail(ERROR_INSUFFICIENT_BUFFER);
+    if (!uok(a[2], need, 1)) return fail(ERROR_NOACCESS);
+
+    struct {
+        WinSid base;
+        u32    sub1;
+    } buf;
+    memset(&buf, 0, sizeof buf);
+    buf.base.revision = SID_REVISION;
+    buf.base.sub_auth_count = nsub;
+    buf.base.authority[5] = k_sids[idx].auth;
+    if (nsub >= 1) buf.base.sub_auth[0] = k_sids[idx].sub[0];
+    if (nsub >= 2) buf.sub1 = k_sids[idx].sub[1];
+    memcpy((void *)a[2], &buf, need);
     return 1;
 }
 
@@ -2410,11 +2482,29 @@ u64 SetProcessDpiAwarenessContext(u64 *a)
 }
 u64 CharPrevExA(u64 *a) { return a[2] > a[1] ? a[2] - 1 : a[1]; }
 
-/* advapi32.dll: PrivilegeCheck */
+/* advapi32.dll: PrivilegeCheck(ClientToken, RequiredPrivileges, pfResult).
+   PetraOS grants no Windows token privileges: report FALSE when any privilege is required. */
 u64 PrivilegeCheck(u64 *a)
 {
-    if (!a[2] || !uok(a[2], 4, 1)) return fail(ERROR_INVALID_PARAMETER);
-    *(u32 *)a[2] = 1;
+    if (!token_handle_valid(a[0]))
+        return fail(ERROR_INVALID_HANDLE);
+    if (!a[1] || !a[2] || !uok(a[1], WIN_OFF(WinPrivilegeSet, privilege), 0) || !uok(a[2], sizeof(u32), 1))
+        return fail(ERROR_INVALID_PARAMETER);
+    const WinPrivilegeSet *ps = (const WinPrivilegeSet *)a[1];
+    u32 cnt = ps->privilege_count;
+    if (cnt > 1024u)
+        return fail(ERROR_INVALID_PARAMETER);
+    if (cnt > 0) {
+        u64 bytes = WIN_OFF(WinPrivilegeSet, privilege) + (u64)cnt * sizeof(WinLuidAndAttributes);
+        if (!uok(a[1], bytes, 1))
+            return fail(ERROR_NOACCESS);
+        WinLuidAndAttributes *privs = (WinLuidAndAttributes *)(a[1] + WIN_OFF(WinPrivilegeSet, privilege));
+        for (u32 i = 0; i < cnt; i++)
+            privs[i].attributes &= ~SE_PRIVILEGE_USED_FOR_ACCESS;
+        *(u32 *)a[2] = 0;
+    } else {
+        *(u32 *)a[2] = 1;
+    }
     return 1;
 }
 
@@ -2544,18 +2634,8 @@ u64 TaskDialogIndirect(u64 *a)
 
 u64 AuthzAccessCheck(u64 *a)
 {
-    u32 desired = (a[2] && uok(a[2], 4, 0)) ? *(const u32 *)a[2] : 0;
-    if (!desired) desired = 0x001F01FFu;
-    if (!a[7] || !uok(a[7], 32, 0)) return fail(ERROR_INVALID_PARAMETER);
-    u32 cnt = *(const u32 *)a[7];
-    u64 granted = *(const u64 *)(a[7] + 8);
-    u64 errs = *(const u64 *)(a[7] + 24);
-    if (cnt > 64) cnt = 64;
-    for (u32 i = 0; i < cnt; i++) {
-        if (granted && uok(granted + (u64)i * 4, 4, 1)) ((u32 *)granted)[i] = desired;
-        if (errs && uok(errs + (u64)i * 4, 4, 1))       ((u32 *)errs)[i] = 0;
-    }
-    return 1;
+    (void)a;
+    return fail(ERROR_CALL_NOT_IMPLEMENTED);
 }
 
 extern void file32_dir_watch_notify(const char *full_path, u32 action);

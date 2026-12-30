@@ -1152,6 +1152,29 @@ static u64 w64_send_input(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
+static u64 w64_cert_verify_time_validity(const u32 *r, SysFn orig, const char *name)
+{
+    (void)name;
+    /* CERT_INFO32 (112 B, NotBefore +32, NotAfter +40) -> CERT_INFO (208 B, NotBefore +64, NotAfter +72). */
+    u64 src = w64_ptr_strict(r[1]);
+    if (!src || !uok(src, sizeof(WinCertInfo32), 0)) {
+        set_err(ERROR_INVALID_PARAMETER);
+        return (u64)(i64)-1;
+    }
+    u64 dst = w64_scratch(0, sizeof(WinCertInfo));
+    if (!dst) {
+        set_err(ERROR_NOACCESS);
+        return (u64)(i64)-1;
+    }
+    memset((void *)dst, 0, sizeof(WinCertInfo));
+    const WinCertInfo32 *c32 = (const WinCertInfo32 *)src;
+    WinCertInfo *c64 = (WinCertInfo *)dst;
+    c64->not_before = c32->not_before;
+    c64->not_after  = c32->not_after;
+    u64 a[2] = { r[0] ? w64_ptr_strict(r[0]) : 0, dst };
+    return orig(a);
+}
+
 /* --------------------------------------------------- Win32 API descriptor table */
 /* Bit helpers for concise, readable pointer/handle masks: */
 #define P0 (1u << 0)
@@ -2266,6 +2289,14 @@ static const W64Desc k_w64_descs[] = {
     { "AvRevertMmThreadCharacteristics",1, 0, 0,  0, NULL },
     { "DevGetObjectProperties",         7, 0, P1|P4|P5|P6, 0, NULL },
     { "DevFreeObjectProperties",        2, 0, P1, 0, NULL },
+    { "CertVerifyTimeValidity",         2, 0, 0, 0, w64_cert_verify_time_validity },
+    { "PathMatchSpecW",                 2, 0, P0|P1, 0, NULL },
+    { "GetNamedPipeClientProcessId",    2, 0, P1, P0, NULL },
+    { "GetNamedPipeServerProcessId",    2, 0, P1, P0, NULL },
+    { "CreateWellKnownSid",             4, 0, P1|P2|P3, 0, NULL },
+    { "PrivilegeCheck",                 3, 0, P1|P2, P0, NULL },
+    { "ImpersonateNamedPipeClient",     1, 0, 0, P0, NULL },
+    { "AuthzAccessCheck",               9, 0, P2|P4|P5|P7|P8, 0, NULL },
 };
 
 static const W64Desc *s_w64_cache[W64_MAX_CACHE];

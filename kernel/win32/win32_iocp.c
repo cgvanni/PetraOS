@@ -1,4 +1,12 @@
-/* win32_iocp.c -- kernel32.dll: I/O completion ports and thread pool objects.
+/* win32_iocp.c -- kernel32.dll: I/O completion ports, thread pool objects,
+ *                 and auxiliary Win32 / crypt32 / shlwapi helpers.
+ *
+ * Known gaps:
+ *   - CertVerifyTimeValidity compares NotBefore/NotAfter against the supplied
+ *     FILETIME or current UTC wall clock, without parsing X.509 certificate
+ *     chains or revocation lists.
+ *   - DPAPI helpers (CryptProtectData/CryptUnprotectData) pass blobs through
+ *     without per-user key encryption.
  */
 #include "win32_int.h"
 #include "gpudev.h"
@@ -567,15 +575,21 @@ u64 SetProcessInformation(u64 *a) { (void)a; return 1; }
 
 u64 GetNamedPipeClientProcessId(u64 *a)
 {
-    if (!uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
-    *(u32 *)a[1] = g_proc ? g_proc->pid : 1;
+    if (!a[1] || !uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
+    u32 pid = 0;
+    u32 err = file32_pipe_get_peer_pid(a[0], 1, &pid);
+    if (err) return fail(err);
+    *(u32 *)a[1] = pid;
     return 1;
 }
 
 u64 GetNamedPipeServerProcessId(u64 *a)
 {
-    if (!uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
-    *(u32 *)a[1] = g_proc ? g_proc->pid : 1;
+    if (!a[1] || !uok(a[1], 4, 1)) return fail(ERROR_NOACCESS);
+    u32 pid = 0;
+    u32 err = file32_pipe_get_peer_pid(a[0], 0, &pid);
+    if (err) return fail(err);
+    *(u32 *)a[1] = pid;
     return 1;
 }
 
@@ -719,7 +733,31 @@ u64 CryptProtectData(u64 *a)    { return dpapi_copy_blob(a[0], a[6], 0); }
 u64 CryptUnprotectData(u64 *a)  { return dpapi_copy_blob(a[0], a[6], a[1]); }
 u64 CryptProtectMemory(u64 *a)  { (void)a; return 1; }
 u64 CryptUnprotectMemory(u64 *a){ (void)a; return 1; }
-u64 CertVerifyTimeValidity(u64 *a) { (void)a; return 0; } /* 0 = valid */
+/* CertVerifyTimeValidity(pTimeToVerify, pCertInfo): -1 before NotBefore, +1 after NotAfter, 0 valid. */
+u64 CertVerifyTimeValidity(u64 *a)
+{
+    if (!a[1] || !uok(a[1], sizeof(WinCertInfo), 0)) {
+        set_err(ERROR_INVALID_PARAMETER);
+        return (u64)(i64)-1;
+    }
+    u64 now;
+    if (a[0]) {
+        if (!uok(a[0], sizeof(WinFileTime), 0)) {
+            set_err(ERROR_INVALID_PARAMETER);
+            return (u64)(i64)-1;
+        }
+        const WinFileTime *ft = (const WinFileTime *)a[0];
+        now = (u64)ft->low | ((u64)ft->high << 32);
+    } else {
+        now = win32_filetime_now();
+    }
+    const WinCertInfo *ci = (const WinCertInfo *)a[1];
+    u64 not_before = (u64)ci->not_before.low | ((u64)ci->not_before.high << 32);
+    u64 not_after  = (u64)ci->not_after.low  | ((u64)ci->not_after.high  << 32);
+    if (now < not_before) return (u64)(i64)-1;
+    if (now > not_after)  return 1;
+    return 0;
+}
 
 u64 RasEnumConnectionsW(u64 *a)
 {
@@ -854,25 +892,6 @@ u64 PathRemoveExtensionW(u64 *a)
     return 0;
 }
 
-static int wild_match_ci(const char *s, const char *p)
-{
-    while (*p) {
-        if (*p == '*') {
-            while (*p == '*') p++;
-            if (!*p) return 1;
-            for (; *s; s++) if (wild_match_ci(s, p)) return 1;
-            return 0;
-        }
-        if (!*s) return 0;
-        char a = *s, b = *p;
-        if (a >= 'A' && a <= 'Z') a += 32;
-        if (b >= 'A' && b <= 'Z') b += 32;
-        if (*p != '?' && a != b) return 0;
-        s++; p++;
-    }
-    return *s == 0;
-}
-
 u64 PathMatchSpecW(u64 *a)
 {
     char str[512], spec[256];
@@ -886,7 +905,7 @@ u64 PathMatchSpecW(u64 *a)
         while (*q && *q != ';') q++;
         char save = *q;
         *q = 0;
-        if (wild_match_ci(str, p)) return 1;
+        if (vfs_match(p, str)) return 1;
         *q = save;
         p = save ? q + 1 : q;
     }

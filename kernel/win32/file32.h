@@ -87,6 +87,7 @@ int  file32_pipe_read_kbuf(u64 h, void *kbuf, u32 n, u32 *got);
 int  file32_pipe_set_pcon(u64 h, int slot);
 int  file32_pipe_set_pcon_in(u64 h, int slot, u32 gen);
 int  file32_pipe_get_pcon(u64 h);
+u32  file32_pipe_get_peer_pid(u64 h, int want_client, u32 *pid_out);
 u64  file32_read_dir_changes(u64 *a);
 int  file32_dir_watch_cancel(u64 h, u64 ov);
 int  file32_dir_ov_wait(u64 h, u64 ov, int wait, u32 *out_bytes);

@@ -128,6 +128,8 @@ PROGRAMS = [
             libs=["kernel32.lib", "shell32.lib", "ole32.lib", "oleaut32.lib", "psapi.lib"], test_only=True),
     program("aitest", "cpp",
             libs=["kernel32.lib", "user32.lib", "gdi32.lib", "ws2_32.lib"], test_only=True),
+    program("sectest", "cpp",
+            libs=["kernel32.lib", "advapi32.lib"], test_only=True),
 
     # 32-bit (WoW64) test programs
     program("wow64dll", arch="x86", dll=True, test_only=True),

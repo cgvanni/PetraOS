@@ -1007,6 +1007,21 @@ int vfs_remove(const char *path, int dir)
     return fs_remove(full + 2);
 }
 
+/* 1 if `dir` is a strict ancestor of any privacy-protected prefix (so renaming `dir`
+   would move a protected folder out from under its configured prefix). */
+static int privacy_contains_protected(const char *dir)
+{
+    if (!dir || !dir[0]) return 0;
+    if (s_priv_private && path_prefix_match("C:\\private", dir) &&
+        !vfs_same_path("C:\\private", dir))
+        return 1;
+    for (int i = 0; i < s_npriv_pfx; i++) {
+        if (path_prefix_match(s_priv_pfx[i], dir) && !vfs_same_path(s_priv_pfx[i], dir))
+            return 1;
+    }
+    return 0;
+}
+
 int vfs_rename(const char *from, const char *to)
 {
     char a[VFS_PATH], b[VFS_PATH];
@@ -1014,6 +1029,8 @@ int vfs_rename(const char *from, const char *to)
     if (a[0] != b[0]) return FS_EINVAL;         /* not across volumes */
     if (g_proc != NULL && (is_sys_protected(a) || is_sys_protected(b) ||
                            is_petraos_root(a) || is_petraos_root(b)))
+        return VFS_EROFS;
+    if (g_proc != NULL && privacy_contains_protected(a))
         return VFS_EROFS;
     if (g_proc != NULL && (privacy_is_path(a) || privacy_is_path(b))) {
         privacy_mark_proc(g_proc, privacy_is_path(a) ? a : b);
