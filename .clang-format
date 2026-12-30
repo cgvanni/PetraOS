@@ -1,4 +1,4 @@
-# For new code and for functions you change. Do not reformat whole existing files.
+# Not for third_party, the Mesa code in user/radv_petra and user/nvk_petra, or generated files.
 BasedOnStyle: LLVM
 IndentWidth: 4
 ColumnLimit: 100
