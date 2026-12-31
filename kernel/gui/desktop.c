@@ -11,6 +11,8 @@
 #include "file32.h"
 #include "sync.h"
 #include "audio.h"
+#include "wifi.h"
+#include "petra_dev_abi.h"
 
 /* ------------------------------------------------------------ wallpaper */
 
@@ -2131,102 +2133,242 @@ void gui_about(void)
 
 /* ----------------------------------------------------------------- menu */
 
-#define MENU_W      252
-#define MENU_HDR_H  34
-#define MENU_ITEM_H 30
-#define MENU_PAD    7
-#define MENU_MAX    64 /* configured/discovered apps + system tail items */
-#define MENU_SYS_TAIL \
-    7 /* Petra AI, Settings, Screenshot, System Diag, About PetraOS, Reboot, Shut Down */
-enum { ACT_TERMINAL, ACT_RUN, ACT_SHOT, ACT_DIAG, ACT_ABOUT, ACT_REBOOT, ACT_SHUTDOWN };
+#define MENU_W        264
+#define MENU_SEARCH_H 50
+#define MENU_FOOT_H   42
+#define MENU_ITEM_H   30
+#define MENU_PAD      6
+#define MENU_MAX      64 /* configured/discovered apps + system tail items */
+#define MENU_SYS_TAIL 6  /* Petra AI, Settings, System Diag, About PetraOS, Restart, Shut down */
+enum { ACT_TERMINAL, ACT_RUN, ACT_FILE, ACT_DIAG, ACT_ABOUT, ACT_REBOOT, ACT_SHUTDOWN };
 
-static Window *s_menu;
-static struct {
+typedef struct MenuItem {
     char label[40];
     char path[VFS_PATH];
     char args[128];
     int action, sep;
     u32 color;
     i32 y;
-} s_item[MENU_MAX];
-static int s_nitems, s_menu_sel, s_menu_injected, s_menu_cfg_boot_kick;
+    u8 is_footer;
+} MenuItem;
+
+static Window *s_menu;
+static MenuItem s_item[MENU_MAX];
+static MenuItem s_menu_flt[MENU_MAX];
+static int s_nitems, s_menu_nflt, s_menu_sel, s_menu_injected, s_menu_cfg_boot_kick;
+static int s_menu_foot_idx[3]; /* 0=Settings, 1=Restart, 2=Shut down */
+static int s_menu_foot_hover = -1;
+static Rect s_menu_foot_r[3];
+static char s_menu_q[64];
+static usize s_menu_qlen;
 static i32 s_menu_scroll, s_menu_max_scroll;
 static void pal_push_term_cmd(const char *cmd, int injected);
+static int pal_ci_has(const char *hay, const char *needle);
+static const char *pal_file_icon(const char *path);
+static void desktop_open_file(const char *path, const char *dir_hint, const char *title,
+                              int injected);
+static void status_pop_close(void);
 
-static void menu_add(const char *label, const char *path, const char *args, int action, int sep,
-                     u32 color, i32 *y)
+static void menu_add_ex(const char *label, const char *path, const char *args, int action, int sep,
+                        u32 color, u8 is_footer, i32 *y)
 {
     if (s_nitems >= (int)ARRAY_LEN(s_item)) {
         return;
     }
 
-    if (sep) {
+    if (!is_footer && sep) {
         *y += 9;
     }
 
-    kstrlcpy(s_item[s_nitems].label, label, sizeof s_item[0].label);
-    kstrlcpy(s_item[s_nitems].path, path, sizeof s_item[0].path);
-    kstrlcpy(s_item[s_nitems].args, args, sizeof s_item[0].args);
-    s_item[s_nitems].action = action;
-    s_item[s_nitems].sep = sep;
-    s_item[s_nitems].color = color;
-    s_item[s_nitems].y = *y;
-    s_nitems++;
-    *y += MENU_ITEM_H;
+    MenuItem *it = &s_item[s_nitems++];
+    kstrlcpy(it->label, label, sizeof it->label);
+    kstrlcpy(it->path, path, sizeof it->path);
+    kstrlcpy(it->args, args, sizeof it->args);
+    it->action = action;
+    it->sep = is_footer ? 0 : sep;
+    it->color = color;
+    it->y = is_footer ? 0 : *y;
+    it->is_footer = is_footer;
+
+    if (!is_footer) {
+        *y += MENU_ITEM_H;
+    }
+}
+
+static void menu_add(const char *label, const char *path, const char *args, int action, int sep,
+                     u32 color, i32 *y)
+{
+    menu_add_ex(label, path, args, action, sep, color, 0, y);
 }
 
 #include "desktop_menu.inl"
 
-static void menu_draw(void)
+static void menu_recalc_scroll(Window *w)
 {
-    Surface s = wm_client(s_menu);
-    gfx_fill(&s, NULL, rect(0, 0, s.w, s.h), C_MANTLE);
-    gfx_frame(&s, NULL, rect(0, 0, s.w, s.h), 0x4A4E6A);
-
-    /* Minimalist header strip */
-    gfx_vgrad(&s, NULL, rect(1, 1, s.w - 1, MENU_HDR_H), 0x222437, C_MANTLE);
-    gfx_fill(&s, NULL, rect(1, MENU_HDR_H, s.w - 1, MENU_HDR_H + 1), C_SURFACE0);
-    gfx_round(&s, NULL, rect_wh(16, (MENU_HDR_H - 10) / 2, 10, 10), 5, C_BLUE);
-    gfx_round(&s, NULL, rect_wh(19, (MENU_HDR_H - 4) / 2, 4, 4), 2, C_MANTLE);
-    gfx_text(&s, NULL, 34, (MENU_HDR_H - font_ui_bold.height) / 2, &font_ui_bold, "PetraOS", -1,
-             C_TEXT, -1);
-    {
-        i32 bw = gfx_text_w(&font_ui_sm, "Super", 5) + 12;
-        Rect badge = rect(s.w - 14 - bw, 8, s.w - 14, MENU_HDR_H - 7);
-        gfx_round(&s, NULL, badge, 5, C_SURFACE0);
-        gfx_text(&s, NULL, badge.x0 + 6, (badge.y0 + badge.y1 - font_ui_sm.height) / 2, &font_ui_sm,
-                 "Super", 5, C_OVERLAY1, -1);
+    if (!w) {
+        return;
     }
 
-    /* Scrollable item list clipped strictly below the header and inside the 1px border */
-    Surface list = gfx_sub(&s, rect(1, MENU_HDR_H + 1, s.w - 1, s.h - 1));
+    i32 view_h = wm_client(w).h - MENU_SEARCH_H - MENU_FOOT_H;
+    i32 content_h = 2 * MENU_PAD;
+    if (s_menu_qlen > 0) {
+        content_h += s_menu_nflt * MENU_ITEM_H;
+    } else {
+        i32 max_y = MENU_SEARCH_H + MENU_PAD;
+        for (int i = 0; i < s_nitems; i++) {
+            if (!s_item[i].is_footer && s_item[i].y + MENU_ITEM_H > max_y) {
+                max_y = s_item[i].y + MENU_ITEM_H;
+            }
+        }
+        content_h = (max_y - MENU_SEARCH_H) + MENU_PAD;
+    }
+
+    s_menu_max_scroll = content_h > view_h ? content_h - view_h : 0;
+    if (s_menu_scroll > s_menu_max_scroll) {
+        s_menu_scroll = s_menu_max_scroll;
+    }
+
+    if (s_menu_scroll < 0) {
+        s_menu_scroll = 0;
+    }
+}
+
+static void menu_filter_rebuild(void)
+{
+    s_menu_nflt = 0;
+    if (s_menu_qlen == 0) {
+        s_menu_sel = -1;
+        s_menu_scroll = 0;
+        menu_recalc_scroll(s_menu);
+        return;
+    }
+
+    i32 y = MENU_SEARCH_H + MENU_PAD;
+    for (int i = 0; i < s_nitems && s_menu_nflt < MENU_MAX; i++) {
+        if (!pal_ci_has(s_item[i].label, s_menu_q)) {
+            continue;
+        }
+
+        MenuItem *dst = &s_menu_flt[s_menu_nflt++];
+        *dst = s_item[i];
+        dst->sep = 0;
+        dst->is_footer = 0;
+        dst->y = y;
+        y += MENU_ITEM_H;
+    }
+
+    if (s_menu_qlen >= 2 && fs_mounted()) {
+        static const char *const k_dirs[] = {"C:\\", "C:\\Home\\Desktop\\", "C:\\Home\\Documents\\",
+                                             "C:\\Home\\Downloads\\"};
+        int fadded = 0;
+        for (usize d = 0; d < ARRAY_LEN(k_dirs) && fadded < 6 && s_menu_nflt < MENU_MAX; d++) {
+            u64 cookie = 0;
+            FsStat st;
+            int checked = 0;
+            while (checked++ < 64 && fadded < 6 && s_menu_nflt < MENU_MAX &&
+                   vfs_readdir(k_dirs[d], &cookie, &st) > 0) {
+                if ((st.attr & FS_ATTR_DIR) || !pal_ci_has(st.name, s_menu_q)) {
+                    continue;
+                }
+
+                MenuItem *dst = &s_menu_flt[s_menu_nflt++];
+                memset(dst, 0, sizeof *dst);
+                kstrlcpy(dst->label, st.name, sizeof dst->label);
+                ksnprintf(dst->path, sizeof dst->path, "%s%s", k_dirs[d], st.name);
+                kstrlcpy(dst->args, k_dirs[d], sizeof dst->args);
+                dst->action = ACT_FILE;
+                dst->color = C_SUBTEXT;
+                dst->y = y;
+                y += MENU_ITEM_H;
+                fadded++;
+            }
+        }
+    }
+
+    s_menu_sel = s_menu_nflt > 0 ? 0 : -1;
+    s_menu_scroll = 0;
+    menu_recalc_scroll(s_menu);
+}
+
+static void menu_draw(void)
+{
+    if (!s_menu) {
+        return;
+    }
+
+    Surface s = wm_client(s_menu);
+    i32 W = s.w, H = s.h;
+    gfx_vgrad(&s, NULL, rect(0, 0, W, H), 0x1E2030, C_MANTLE);
+    gfx_frame(&s, NULL, rect(0, 0, W, H), 0x4A4E6A);
+
+    /* Top search input box */
+    Rect sb = rect(12, 12, W - 12, 42);
+    gfx_round(&s, NULL, sb, 7, 0x141522);
+    gfx_round_frame(&s, NULL, sb, 7, s_menu_qlen > 0 ? C_BLUE : 0x343750);
+    gfx_ellipse(&s, NULL, rect_wh(sb.x0 + 10, sb.y0 + 9, 10, 10), 0, 0, C_OVERLAY1, 1);
+    gfx_line(&s, NULL, sb.x0 + 19, sb.y0 + 18, sb.x0 + 22, sb.y0 + 21, 1, C_OVERLAY1);
+
+    i32 qx = sb.x0 + 29;
+    i32 qy = (sb.y0 + sb.y1 - font_ui.height) / 2;
+    i32 qmax = sb.x1 - 10 - qx;
+    if (s_menu_qlen > 0) {
+        const char *q = s_menu_q;
+        while (*q && gfx_text_w(&font_ui, q, -1) > qmax - 4) {
+            q++;
+        }
+
+        i32 end_x = gfx_text(&s, NULL, qx, qy, &font_ui, q, -1, C_TEXT, -1);
+        gfx_fill(&s, NULL, rect(end_x + 1, qy + 2, end_x + 3, qy + font_ui.height - 2), C_BLUE);
+    } else {
+        i32 n = gfx_text_fit(&font_ui, "Search programs and files", -1, qmax);
+        gfx_text(&s, NULL, qx, qy, &font_ui, "Search programs and files", n, C_OVERLAY0, -1);
+    }
+
+    /* Scrollable list between search box and footer */
+    i32 list_y0 = MENU_SEARCH_H;
+    i32 list_y1 = H - MENU_FOOT_H;
+    Surface list = gfx_sub(&s, rect(1, list_y0, W - 1, list_y1));
     i32 sb_pad = s_menu_max_scroll > 0 ? 7 : 0;
-    for (int i = 0; i < s_nitems; i++) {
-        i32 ly = s_item[i].y - s_menu_scroll - (MENU_HDR_H + 1);
+
+    int filtering = s_menu_qlen > 0;
+    const MenuItem *arr = filtering ? s_menu_flt : s_item;
+    int cnt = filtering ? s_menu_nflt : s_nitems;
+
+    if (filtering && cnt == 0) {
+        gfx_text(&list, NULL, 18, 16, &font_ui, "No matches", 10, C_OVERLAY1, -1);
+    }
+
+    for (int i = 0; i < cnt; i++) {
+        if (!filtering && arr[i].is_footer) {
+            continue;
+        }
+
+        i32 ly = arr[i].y - s_menu_scroll - list_y0;
         if (ly + MENU_ITEM_H <= 0 || ly - 6 >= list.h) {
             continue;
         }
 
-        int sel = i == s_menu_sel;
-        int danger = s_item[i].action == ACT_SHUTDOWN || s_item[i].action == ACT_REBOOT;
+        int sel = (i == s_menu_sel);
+        int danger = (arr[i].action == ACT_SHUTDOWN || arr[i].action == ACT_REBOOT);
 
-        if (s_item[i].sep) {
-            gfx_fill(&list, NULL, rect(13, ly - 5, list.w - 13 - sb_pad, ly - 4), C_SURFACE0);
+        if (arr[i].sep) {
+            gfx_fill(&list, NULL, rect(14, ly - 5, list.w - 14 - sb_pad, ly - 4), C_SURFACE0);
         }
 
         if (sel) {
-            Rect hi =
-                rect(MENU_PAD - 1, ly + 1, list.w - (MENU_PAD - 1) - sb_pad, ly + MENU_ITEM_H - 1);
+            Rect hi = rect(8, ly + 1, list.w - 8 - sb_pad, ly + MENU_ITEM_H - 1);
             gfx_round(&list, NULL, hi, 7, danger ? 0x35202B : C_SURFACE0);
             gfx_round(&list, NULL, rect(hi.x0 + 2, hi.y0 + 6, hi.x0 + 5, hi.y1 - 6), 1,
-                      s_item[i].color);
+                      arr[i].color);
         }
 
-        draw_app_icon(&list, 19, ly + (MENU_ITEM_H - 12) / 2, s_item[i].label, s_item[i].color);
-        i32 text_avail = list.w - 41 - MENU_PAD - sb_pad;
-        i32 n = gfx_text_fit(&font_ui, s_item[i].label, -1, text_avail > 0 ? text_avail : 0);
-        gfx_text(&list, NULL, 41, ly + (MENU_ITEM_H - font_ui.height) / 2, &font_ui,
-                 s_item[i].label, n, sel ? (danger ? C_RED : C_TEXT) : C_SUBTEXT, -1);
+        const char *icon_name =
+            (arr[i].action == ACT_FILE) ? pal_file_icon(arr[i].path) : arr[i].label;
+        draw_app_icon(&list, 19, ly + (MENU_ITEM_H - 12) / 2, icon_name, arr[i].color);
+        i32 text_avail = list.w - 42 - 10 - sb_pad;
+        i32 n = gfx_text_fit(&font_ui, arr[i].label, -1, text_avail > 0 ? text_avail : 0);
+        gfx_text(&list, NULL, 42, ly + (MENU_ITEM_H - font_ui.height) / 2, &font_ui, arr[i].label,
+                 n, sel ? (danger ? C_RED : C_TEXT) : 0xBAC2DE, -1);
     }
 
     if (s_menu_max_scroll > 0 && list.h > 28) {
@@ -2248,6 +2390,33 @@ static void menu_draw(void)
         gfx_round(&list, NULL, rect(list.w - 6, ty, list.w - 2, ty + th), 2, C_SURFACE2);
     }
 
+    /* Fixed bottom footer: Settings (left) | Restart | Shut down (right) */
+    i32 fy = H - MENU_FOOT_H;
+    gfx_fill(&s, NULL, rect(12, fy, W - 12, fy + 1), C_SURFACE0);
+    i32 fby0 = fy + 7, fby1 = H - 7;
+    i32 fty = (fby0 + fby1 - font_ui.height) / 2;
+
+    const char *flbl[3] = {"Settings", "Restart", "Shut down"};
+    i32 fw[3];
+    for (int f = 0; f < 3; f++) {
+        fw[f] = gfx_text_w(&font_ui, flbl[f], -1) + 14;
+    }
+
+    s_menu_foot_r[0] = rect(10, fby0, 10 + fw[0], fby1);
+    s_menu_foot_r[2] = rect(W - 10 - fw[2], fby0, W - 10, fby1);
+    s_menu_foot_r[1] = rect(s_menu_foot_r[2].x0 - 4 - fw[1], fby0, s_menu_foot_r[2].x0 - 4, fby1);
+
+    for (int f = 0; f < 3; f++) {
+        int sel = (s_menu_foot_hover == f) ||
+                  (!filtering && s_menu_sel >= 0 && s_menu_sel == s_menu_foot_idx[f]);
+        if (sel) {
+            gfx_round(&s, NULL, s_menu_foot_r[f], 6, f > 0 ? 0x35202B : C_SURFACE0);
+        }
+
+        u32 tc = sel ? (f == 2 ? C_RED : f == 1 ? C_PEACH : C_TEXT) : C_SUBTEXT;
+        gfx_text(&s, NULL, s_menu_foot_r[f].x0 + 7, fty, &font_ui, flbl[f], -1, tc, -1);
+    }
+
     wm_damage_all(s_menu);
 }
 
@@ -2258,23 +2427,19 @@ static void menu_close(void)
     }
 }
 
-static void menu_activate(int i, int injected)
+static void menu_activate_item(const MenuItem *it, int injected)
 {
-    int action = s_item[i].action;
+    int action = it->action;
     int was_injected = (injected || s_menu_injected || dev_injected_within(2 * HZ)) ? 1 : 0;
     char label[40], path[VFS_PATH], args[128];
-    kstrlcpy(label, s_item[i].label, sizeof label);
-    kstrlcpy(path, s_item[i].path, sizeof path);
-    kstrlcpy(args, s_item[i].args, sizeof args);
+    kstrlcpy(label, it->label, sizeof label);
+    kstrlcpy(path, it->path, sizeof path);
+    kstrlcpy(args, it->args, sizeof args);
     menu_close();
     switch (action) {
     case ACT_TERMINAL: desktop_open_terminal(); break;
     case ACT_RUN: menu_launch_app(path, args, label, was_injected); break;
-    case ACT_SHOT:
-        /* Defer 2 frames so the closed menu is gone from the back buffer before capture. */
-        s_shot_defer = 2;
-        wm_request_frame();
-        break;
+    case ACT_FILE: desktop_open_file(path, args, label, was_injected); break;
     case ACT_DIAG: pal_push_term_cmd("diag", was_injected); break;
     case ACT_ABOUT: gui_about(); break;
     case ACT_REBOOT:
@@ -2298,16 +2463,35 @@ static void menu_activate(int i, int injected)
     }
 }
 
-static int menu_hit_at(Window *w, i32 my)
+static int menu_hit_footer_slot(i32 mx, i32 my)
 {
-    i32 ch = wm_client(w).h;
-    if (my <= MENU_HDR_H || my >= ch - 1) {
+    for (int f = 0; f < 3; f++) {
+        if (rect_has(s_menu_foot_r[f], mx, my)) {
+            return f;
+        }
+    }
+    return -1;
+}
+
+static int menu_hit_list(Window *w, i32 mx, i32 my)
+{
+    Surface cl = wm_client(w);
+    if (mx < 0 || mx >= cl.w || my < MENU_SEARCH_H || my >= cl.h - MENU_FOOT_H) {
         return -1;
     }
 
     i32 vy = my + s_menu_scroll;
+    if (s_menu_qlen > 0) {
+        for (int i = 0; i < s_menu_nflt; i++) {
+            if (vy >= s_menu_flt[i].y && vy < s_menu_flt[i].y + MENU_ITEM_H) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     for (int i = 0; i < s_nitems; i++) {
-        if (vy >= s_item[i].y && vy < s_item[i].y + MENU_ITEM_H) {
+        if (!s_item[i].is_footer && vy >= s_item[i].y && vy < s_item[i].y + MENU_ITEM_H) {
             return i;
         }
     }
@@ -2316,13 +2500,19 @@ static int menu_hit_at(Window *w, i32 my)
 
 static void menu_ensure_visible(Window *w, int idx)
 {
-    if (idx < 0 || idx >= s_nitems || s_menu_max_scroll <= 0) {
+    if (s_menu_max_scroll <= 0) {
         return;
     }
 
-    i32 ch = wm_client(w).h;
-    i32 top = s_item[idx].y - MENU_HDR_H - MENU_PAD;
-    i32 bot = s_item[idx].y + MENU_ITEM_H + MENU_PAD - ch;
+    const MenuItem *arr = s_menu_qlen > 0 ? s_menu_flt : s_item;
+    int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
+    if (idx < 0 || idx >= cnt || (!s_menu_qlen && arr[idx].is_footer)) {
+        return;
+    }
+
+    i32 list_h = wm_client(w).h - MENU_SEARCH_H - MENU_FOOT_H;
+    i32 top = arr[idx].y - MENU_SEARCH_H - MENU_PAD;
+    i32 bot = arr[idx].y - MENU_SEARCH_H + MENU_ITEM_H + MENU_PAD - list_h;
 
     if (s_menu_scroll > top) {
         s_menu_scroll = top;
@@ -2348,15 +2538,47 @@ static void menu_event(Window *w, const WmEvent *e)
         s_menu_injected = 1;
     }
 
-    int hit = menu_hit_at(w, e->y);
+    int fslot = menu_hit_footer_slot(e->x, e->y);
+    int fhit = fslot >= 0 ? s_menu_foot_idx[fslot] : -1;
+    int lhit = menu_hit_list(w, e->x, e->y);
     switch (e->type) {
-    case WE_MOUSE_MOVE:
-        if (hit != s_menu_sel) {
-            s_menu_sel = hit;
+    case WE_MOUSE_LEAVE:
+        if (s_menu_foot_hover != -1 || (s_menu_qlen == 0 && s_menu_sel != -1)) {
+            s_menu_foot_hover = -1;
+            if (s_menu_qlen == 0) {
+                s_menu_sel = -1;
+            }
+
             menu_draw();
         }
 
         break;
+    case WE_MOUSE_MOVE: {
+        int changed = 0;
+        if (fslot != s_menu_foot_hover) {
+            s_menu_foot_hover = fslot;
+            changed = 1;
+        }
+
+        if (s_menu_qlen > 0) {
+            if (lhit >= 0 && lhit != s_menu_sel) {
+                s_menu_sel = lhit;
+                changed = 1;
+            }
+        } else {
+            int hit = fhit >= 0 ? fhit : lhit;
+            if (hit != s_menu_sel) {
+                s_menu_sel = hit;
+                changed = 1;
+            }
+        }
+
+        if (changed) {
+            menu_draw();
+        }
+
+        break;
+    }
     case WE_MOUSE_WHEEL:
         if (s_menu_max_scroll > 0) {
             i32 next = s_menu_scroll - e->button * MENU_ITEM_H;
@@ -2370,55 +2592,101 @@ static void menu_event(Window *w, const WmEvent *e)
 
             if (next != s_menu_scroll) {
                 s_menu_scroll = next;
-                s_menu_sel = menu_hit_at(w, e->y);
+                int nhit = menu_hit_list(w, e->x, e->y);
+                if (s_menu_qlen == 0 || nhit >= 0) {
+                    s_menu_sel = nhit;
+                }
+
                 menu_draw();
             }
         }
 
         break;
     case WE_MOUSE_UP:
-        if (hit >= 0) {
-            menu_activate(hit, e->injected);
+        if (e->button != 0) {
+            break;
+        }
+
+        if (fhit >= 0 && fhit < s_nitems) {
+            menu_activate_item(&s_item[fhit], e->injected);
+        } else if (lhit >= 0) {
+            const MenuItem *arr = s_menu_qlen > 0 ? s_menu_flt : s_item;
+            int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
+            if (lhit < cnt) {
+                menu_activate_item(&arr[lhit], e->injected);
+            }
         }
 
         break;
-    case WE_KEY:
+    case WE_KEY: {
         if (!e->down) {
             break;
         }
 
-        if (e->vk == 0x1B) {
-            menu_close();
-        } else if (e->vk == 0x0D && s_menu_sel >= 0) {
-            menu_activate(s_menu_sel, e->injected);
-        } else if (e->vk == 0x28 || e->vk == 0x26) {
-            s_menu_sel =
-                s_menu_sel < 0 ? 0 : (s_menu_sel + (e->vk == 0x28 ? 1 : s_nitems - 1)) % s_nitems;
+        int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
+        if (e->vk == VK_ESCAPE) {
+            if (s_menu_qlen > 0) {
+                s_menu_q[0] = 0;
+                s_menu_qlen = 0;
+                menu_filter_rebuild();
+                menu_draw();
+            } else {
+                menu_close();
+            }
+        } else if (e->vk == VK_RETURN && s_menu_sel >= 0 && s_menu_sel < cnt) {
+            const MenuItem *arr = s_menu_qlen > 0 ? s_menu_flt : s_item;
+            menu_activate_item(&arr[s_menu_sel], e->injected);
+        } else if (e->vk == VK_BACK) {
+            if (s_menu_qlen > 0) {
+                if (e->mods & MOD_CTRL) {
+                    while (s_menu_qlen > 0 && s_menu_q[s_menu_qlen - 1] == ' ') {
+                        s_menu_qlen--;
+                    }
+                    while (s_menu_qlen > 0 && s_menu_q[s_menu_qlen - 1] != ' ') {
+                        s_menu_qlen--;
+                    }
+                    s_menu_q[s_menu_qlen] = 0;
+                } else {
+                    s_menu_q[--s_menu_qlen] = 0;
+                }
+
+                menu_filter_rebuild();
+                menu_draw();
+            }
+        } else if ((e->vk == VK_DOWN || e->vk == VK_UP) && cnt > 0) {
+            s_menu_sel = s_menu_sel < 0 ? 0 : (s_menu_sel + (e->vk == VK_DOWN ? 1 : cnt - 1)) % cnt;
             menu_ensure_visible(w, s_menu_sel);
             menu_draw();
-        } else if (e->vk == 0x21 && s_nitems > 0) {
+        } else if (e->vk == 0x21 && cnt > 0) {
             s_menu_sel = s_menu_sel < 5 ? 0 : s_menu_sel - 5;
             menu_ensure_visible(w, s_menu_sel);
             menu_draw();
-        } else if (e->vk == 0x22 && s_nitems > 0) {
+        } else if (e->vk == 0x22 && cnt > 0) {
             s_menu_sel = s_menu_sel < 0 ? 0 : s_menu_sel + 5;
-            if (s_menu_sel >= s_nitems) {
-                s_menu_sel = s_nitems - 1;
+            if (s_menu_sel >= cnt) {
+                s_menu_sel = cnt - 1;
             }
 
             menu_ensure_visible(w, s_menu_sel);
             menu_draw();
-        } else if (e->vk == 0x24 && s_nitems > 0) {
+        } else if (e->vk == 0x24 && cnt > 0) {
             s_menu_sel = 0;
             menu_ensure_visible(w, s_menu_sel);
             menu_draw();
-        } else if (e->vk == 0x23 && s_nitems > 0) {
-            s_menu_sel = s_nitems - 1;
+        } else if (e->vk == 0x23 && cnt > 0) {
+            s_menu_sel = cnt - 1;
             menu_ensure_visible(w, s_menu_sel);
+            menu_draw();
+        } else if (!(e->mods & (MOD_CTRL | MOD_ALT)) && e->ch >= 0x20 && e->ch < 0x7F &&
+                   s_menu_qlen + 1 < sizeof s_menu_q) {
+            s_menu_q[s_menu_qlen++] = (char)e->ch;
+            s_menu_q[s_menu_qlen] = 0;
+            menu_filter_rebuild();
             menu_draw();
         }
 
         break;
+    }
     case WE_FOCUS:
         if (!e->down) {
             menu_close(); /* clicked elsewhere */
@@ -2428,6 +2696,10 @@ static void menu_event(Window *w, const WmEvent *e)
     case WE_DESTROY:
         s_menu = NULL;
         s_menu_injected = 0;
+        s_menu_foot_hover = -1;
+        s_menu_q[0] = 0;
+        s_menu_qlen = 0;
+        s_menu_nflt = 0;
         s_menu_scroll = 0;
         s_menu_max_scroll = 0;
         panel_changed();
@@ -2469,11 +2741,15 @@ void desktop_toggle_menu_ex(int injected)
         return;
     }
 
-    i32 y = MENU_HDR_H + MENU_PAD;
+    status_pop_close();
+
+    i32 y = MENU_SEARCH_H + MENU_PAD;
     s_nitems = 0;
+    s_menu_q[0] = 0;
+    s_menu_qlen = 0;
+    s_menu_nflt = 0;
 
     if (!menu_load_config(&y)) {
-        int napps = 0;
         menu_add("Terminal", "", "", ACT_TERMINAL, 0, C_GREEN, &y);
         for (u32 i = 0; i < g_boot.nfiles; i++) { /* every GUI program on the boot volume */
             if (s_nitems >= (int)ARRAY_LEN(s_item) - MENU_SYS_TAIL) {
@@ -2487,31 +2763,34 @@ void desktop_toggle_menu_ex(int injected)
                 continue;
             }
 
-            menu_add(label, name, "", ACT_RUN, !napps, app_accent(label), &y);
-            napps++;
+            menu_add(label, name, "", ACT_RUN, 0, app_accent(label), &y);
         }
     }
 
     menu_cfg_reload_async();
 
     if (!s_ai_off) {
-        menu_add("Petra AI", CHAT_EXE, "", ACT_RUN, s_nitems > 0, C_MAUVE, &y);
+        menu_add("Petra AI", CHAT_EXE, "", ACT_RUN, 0, C_MAUVE, &y);
     }
 
-    menu_add("Settings", "C:\\PetraOS\\system\\settings.exe", "", ACT_RUN, s_ai_off && s_nitems > 0,
-             C_MAUVE, &y);
-    menu_add("Screenshot", "", "", ACT_SHOT, 0, C_LAVENDER, &y);
-    menu_add("System Diag", "", "", ACT_DIAG, 0, C_TEAL, &y);
+    /* Footer + diagnostic tail order keeps keyboard Up wrap: Shut down, Restart, About, Diag. */
+    s_menu_foot_idx[0] = s_nitems;
+    menu_add_ex("Settings", "C:\\PetraOS\\system\\settings.exe", "", ACT_RUN, 0, C_MAUVE, 1, &y);
+    menu_add("System Diag", "", "", ACT_DIAG, 1, C_TEAL, &y);
     menu_add("About PetraOS", "", "", ACT_ABOUT, 0, C_YELLOW, &y);
-    menu_add("Reboot", "", "", ACT_REBOOT, 1, C_PEACH, &y);
-    menu_add("Shut Down", "", "", ACT_SHUTDOWN, 0, C_RED, &y);
+    s_menu_foot_idx[1] = s_nitems;
+    menu_add_ex("Restart", "", "", ACT_REBOOT, 0, C_PEACH, 1, &y);
+    s_menu_foot_idx[2] = s_nitems;
+    menu_add_ex("Shut down", "", "", ACT_SHUTDOWN, 0, C_RED, 1, &y);
+
     s_menu_sel = -1;
+    s_menu_foot_hover = -1;
     s_menu_injected = (injected || dev_injected_within(2 * HZ)) ? 1 : 0;
-    i32 content_h = y + MENU_PAD;
+    i32 content_h = y + MENU_PAD + MENU_FOOT_H;
 
     i32 max_h = g_scr_h - PANEL_H - 14;
-    if (max_h < MENU_HDR_H + MENU_ITEM_H + 2 * MENU_PAD) {
-        max_h = MENU_HDR_H + MENU_ITEM_H + 2 * MENU_PAD;
+    if (max_h < MENU_SEARCH_H + MENU_ITEM_H + 2 * MENU_PAD + MENU_FOOT_H) {
+        max_h = MENU_SEARCH_H + MENU_ITEM_H + 2 * MENU_PAD + MENU_FOOT_H;
     }
 
     i32 mh = content_h;
@@ -2548,12 +2827,14 @@ void desktop_toggle_menu(void) { desktop_toggle_menu_ex(0); }
 
 static void panel_changed(void);
 
+#define MAX_PIN_APPS 5
 static Window *s_panel;
-static int s_panel_dirty, s_panel_hover = -1, s_net_hover, s_vol_hover, s_shot_hover, s_rec_hover,
-                          s_dev_hover;
-static int s_clock_hover, s_cpu_hover, s_mem_hover;
-static Rect s_net_rect, s_vol_rect, s_shot_rect, s_rec_rect, s_dev_rect;
-static Rect s_clock_rect, s_cpu_rect, s_mem_rect;
+static int s_panel_dirty, s_panel_hover = -1, s_pin_hover = -1, s_status_hover, s_shot_hover,
+                          s_rec_hover, s_dev_hover, s_cpu_hover, s_mem_hover, s_more_hover;
+static Rect s_pin_rects[MAX_PIN_APPS];
+static int s_pin_count;
+static Rect s_status_rect, s_net_rect, s_vol_rect, s_clock_rect;
+static Rect s_shot_rect, s_rec_rect, s_dev_rect, s_cpu_rect, s_mem_rect, s_more_rect;
 static int s_rec_active;
 static u32 s_rec_elapsed_sec;
 static u32 s_rec_toggle_seq;
@@ -2740,6 +3021,8 @@ static void tx_pop_open(u32 id, i32 anchor_x, int injected)
             return;
         }
     }
+
+    status_pop_close();
 
     i32 pw = 420, ph = 240;
 
@@ -3565,6 +3848,61 @@ static void pal_push_term_cmd(const char *cmd, int injected)
     input_push(id, '\n');
 }
 
+static void desktop_open_file(const char *path, const char *dir_hint, const char *title,
+                              int injected)
+{
+    char qarg[VFS_PATH + 4];
+    int fk = pal_file_kind(path);
+    if (fk == PAL_FK_EXE) {
+        menu_launch_app(path, "", title, injected);
+    } else if (fk == PAL_FK_SCRIPT) {
+        ksnprintf(qarg, sizeof qarg, "\"%s\"", path);
+        pal_push_term_cmd(qarg, injected);
+    } else if (fk == PAL_FK_IMAGE) {
+        ksnprintf(qarg, sizeof qarg, "\"%s\"", path);
+        menu_launch_app("C:\\PetraOS\\system\\images.exe", qarg, title, injected);
+    } else if (fk == PAL_FK_VIDEO) {
+        ksnprintf(qarg, sizeof qarg, "\"%s\"", path);
+        menu_launch_app("C:\\PetraOS\\system\\player.exe", qarg, title, injected);
+    } else if (fk == PAL_FK_TEXT) {
+        ksnprintf(qarg, sizeof qarg, "\"%s\"", path);
+        menu_launch_app("C:\\PetraOS\\system\\edit.exe", qarg, title, injected);
+    } else {
+        char dir[VFS_PATH];
+        FsStat st;
+
+        if (vfs_stat(path, &st) == FS_OK && (st.attr & FS_ATTR_DIR)) {
+            kstrlcpy(dir, path, sizeof dir);
+        } else {
+            const char *sep = NULL;
+            for (const char *p = path; *p; p++) {
+                if (*p == '\\' || *p == '/') {
+                    sep = p;
+                }
+            }
+
+            if (sep) {
+                usize dl = (usize)(sep - path);
+                if (dl == 2 && path[1] == ':') {
+                    dl = 3;
+                }
+
+                if (dl >= sizeof dir) {
+                    dl = sizeof dir - 1;
+                }
+
+                memcpy(dir, path, dl);
+                dir[dl] = 0;
+            } else {
+                kstrlcpy(dir, (dir_hint && dir_hint[0]) ? dir_hint : "C:\\", sizeof dir);
+            }
+        }
+
+        ksnprintf(qarg, sizeof qarg, "\"%s\"", dir);
+        menu_launch_app("C:\\PetraOS\\system\\files.exe", qarg, "Files", injected);
+    }
+}
+
 static void pal_activate(int idx, int injected)
 {
     if (idx < 0 || idx >= s_pal_nrows) {
@@ -3598,61 +3936,7 @@ static void pal_activate(int idx, int injected)
         }
 
         break;
-    case PAL_FILE: {
-        char qarg[VFS_PATH + 4];
-
-        int fk = pal_file_kind(r.payload);
-        if (fk == PAL_FK_EXE) {
-            menu_launch_app(r.payload, "", r.title, was_inj);
-        } else if (fk == PAL_FK_SCRIPT) {
-            ksnprintf(qarg, sizeof qarg, "\"%s\"", r.payload);
-            pal_push_term_cmd(qarg, was_inj);
-        } else if (fk == PAL_FK_IMAGE) {
-            ksnprintf(qarg, sizeof qarg, "\"%s\"", r.payload);
-            menu_launch_app("C:\\PetraOS\\system\\images.exe", qarg, r.title, was_inj);
-        } else if (fk == PAL_FK_VIDEO) {
-            ksnprintf(qarg, sizeof qarg, "\"%s\"", r.payload);
-            menu_launch_app("C:\\PetraOS\\system\\player.exe", qarg, r.title, was_inj);
-        } else if (fk == PAL_FK_TEXT) {
-            ksnprintf(qarg, sizeof qarg, "\"%s\"", r.payload);
-            menu_launch_app("C:\\PetraOS\\system\\edit.exe", qarg, r.title, was_inj);
-        } else {
-            char dir[VFS_PATH];
-            FsStat st;
-
-            if (vfs_stat(r.payload, &st) == FS_OK && (st.attr & FS_ATTR_DIR)) {
-                kstrlcpy(dir, r.payload, sizeof dir);
-            } else {
-                const char *sep = NULL;
-                for (const char *p = r.payload; *p; p++) {
-                    if (*p == '\\' || *p == '/') {
-                        sep = p;
-                    }
-                }
-
-                if (sep) {
-                    usize dl = (usize)(sep - r.payload);
-                    if (dl == 2 && r.payload[1] == ':') {
-                        dl = 3;
-                    }
-
-                    if (dl >= sizeof dir) {
-                        dl = sizeof dir - 1;
-                    }
-
-                    memcpy(dir, r.payload, dl);
-                    dir[dl] = 0;
-                } else {
-                    kstrlcpy(dir, r.sub[0] ? r.sub : "C:\\", sizeof dir);
-                }
-            }
-
-            ksnprintf(qarg, sizeof qarg, "\"%s\"", dir);
-            menu_launch_app("C:\\PetraOS\\system\\files.exe", qarg, "Files", was_inj);
-        }
-
-        break;
-    }
+    case PAL_FILE: desktop_open_file(r.payload, r.sub, r.title, was_inj); break;
     case PAL_SHELL:
         if (r.payload[0]) {
             pal_push_term_cmd(r.payload, was_inj);
@@ -3841,6 +4125,8 @@ void desktop_toggle_palette(void)
     if (s_tx_pop) {
         tx_pop_close();
     }
+
+    status_pop_close();
 
     s_pal_q[0] = 0;
     s_pal_qlen = 0;
@@ -4051,21 +4337,21 @@ typedef struct TaskbarCfg {
     u8 petra_ai_autostart;
 } TaskbarCfg;
 
-static TaskbarCfg s_tb_cfg = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+static TaskbarCfg s_tb_cfg = {1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
 static int s_tb_cfg_loading;
 static int s_tb_cfg_again;
 
 static void tb_cfg_defaults(TaskbarCfg *c)
 {
     c->clock_24h = 1;
-    c->show_seconds = 1;
+    c->show_seconds = 0;
     c->show_date = 1;
-    c->show_cpu = 1;
-    c->show_mem = 1;
+    c->show_cpu = 0;
+    c->show_mem = 0;
     c->show_net = 1;
     c->show_audio = 1;
-    c->show_screenshot = 1;
-    c->show_record = 1;
+    c->show_screenshot = 0;
+    c->show_record = 0;
     c->petra_ai = 1;
     c->petra_ai_autostart = 0;
 }
@@ -4221,481 +4507,12 @@ void desktop_reload_taskbar_cfg(void)
 
 void desktop_reload_apps_cfg(void) { menu_cfg_reload_async(); }
 
-/* --------------------------------------------------- audio volume popup */
-
-#define VOL_POP_W     286
-#define VOL_DEV_ROW_H 30
-
-static Window *s_vol_pop;
-static int s_vol_drag;
-static int s_vol_pop_hover_dev = -1;
-static int s_vol_pop_hover_btn = 0; /* 1=mute, 2=test, 3=settings */
-static Rect s_vol_mute_r, s_vol_track_r, s_vol_test_r, s_vol_cfg_r;
-static Rect s_vol_dev_r[AUDIO_MAX_BACKENDS];
-static int s_vol_dev_id[AUDIO_MAX_BACKENDS];
-static int s_vol_ndevs;
-static int s_aud_cfg_saving;
-static int s_aud_cfg_again;
-
-static void audio_cfg_save_thread(void *arg)
-{
-    (void)arg;
-    for (;;) {
-        s_aud_cfg_again = 0;
-
-        if (fs_mounted()) {
-            AudioBackendInfo act;
-            const char *dev_name = audio_get_active_backend(&act) ? act.name : "";
-            u32 vol = audio_get_master_vol();
-            u32 mute = audio_get_master_mute() ? 1u : 0u;
-            char buf[256];
-            int n = ksnprintf(
-                buf, sizeof buf,
-                "# PetraOS System Audio Configuration\r\ndevice=%s\r\nvolume=%u\r\nmute=%u\r\n",
-                dev_name, vol, mute);
-            fs_mkdir("\\PetraOS");
-            fs_mkdir("\\PetraOS\\config");
-
-            FsFile *f = NULL;
-            if (n > 0 &&
-                fs_open("\\PetraOS\\config\\audio.cfg", FS_O_WRITE | FS_O_CREATE | FS_O_TRUNC,
-                        &f) == FS_OK &&
-                f) {
-                fs_write(f, 0, buf, (u64)n);
-                fs_close(f);
-                fs_sync();
-            }
-        }
-
-        if (!s_aud_cfg_again) {
-            break;
-        }
-    }
-    s_aud_cfg_saving = 0;
-    thread_exit();
-}
-
-static void desktop_save_audio_cfg(void)
-{
-    if (!fs_mounted()) {
-        return;
-    }
-
-    if (s_aud_cfg_saving) {
-        s_aud_cfg_again = 1;
-        return;
-    }
-
-    s_aud_cfg_saving = 1;
-    s_aud_cfg_again = 0;
-
-    if (!thread_create("audcfg", audio_cfg_save_thread, NULL, NULL, as_kernel(), 0)) {
-        s_aud_cfg_saving = 0;
-    }
-}
-
-static void draw_speaker_icon(Surface *s, i32 ix, i32 iy, u32 vol, int muted, int has_dev, u32 col)
-{
-    /* Speaker body (3x4 rectangle + triangular cone) */
-    gfx_fill(s, NULL, rect_wh(ix + 0, iy + 3, 3, 5), col);
-    gfx_fill(s, NULL, rect_wh(ix + 3, iy + 2, 1, 7), col);
-    gfx_fill(s, NULL, rect_wh(ix + 4, iy + 1, 1, 9), col);
-    gfx_fill(s, NULL, rect_wh(ix + 5, iy + 0, 2, 11), col);
-
-    if (!has_dev) {
-        gfx_fill(s, NULL, rect_wh(ix + 9, iy + 5, 4, 1), C_OVERLAY0);
-        return;
-    }
-
-    if (muted || vol == 0) {
-        u32 xc = muted ? C_RED : C_OVERLAY1;
-        gfx_line(s, NULL, ix + 9, iy + 3, ix + 13, iy + 7, 1, xc);
-        gfx_line(s, NULL, ix + 13, iy + 3, ix + 9, iy + 7, 1, xc);
-    } else {
-        /* Low wave */
-        gfx_fill(s, NULL, rect_wh(ix + 9, iy + 3, 1, 5), col);
-
-        if (vol >= 40) {
-            /* Mid wave */
-            gfx_fill(s, NULL, rect_wh(ix + 11, iy + 2, 1, 7), col);
-        }
-
-        if (vol >= 75) {
-            /* High wave */
-            gfx_fill(s, NULL, rect_wh(ix + 13, iy + 1, 1, 9), col);
-        }
-    }
-}
-
-static void vol_pop_close(void)
-{
-    if (s_vol_pop) {
-        Window *w = s_vol_pop;
-        int was_drag = s_vol_drag;
-        s_vol_pop = NULL;
-        s_vol_drag = 0;
-
-        if (was_drag) {
-            desktop_save_audio_cfg();
-        }
-
-        wm_destroy(w);
-        panel_changed();
-    }
-}
-
-static void vol_pop_draw(void)
-{
-    if (!s_vol_pop) {
-        return;
-    }
-
-    Surface s = wm_client(s_vol_pop);
-    i32 W = s.w, H = s.h;
-    gfx_vgrad(&s, NULL, rect(0, 0, W, H), 0x1E2030, C_MANTLE);
-    gfx_round_frame(&s, NULL, rect(0, 0, W, H), 10, 0x3A3D58);
-
-    int has_dev = audio_has_device();
-    u32 vol = audio_get_master_vol();
-    int muted = audio_get_master_mute();
-
-    /* Header: "Audio" + percentage */
-    gfx_text(&s, NULL, 14, 12, &font_ui_bold, "Audio", 5, C_TEXT, -1);
-    char vbuf[24];
-    int vn;
-
-    if (!has_dev) {
-        vn = ksnprintf(vbuf, sizeof vbuf, "No device");
-    } else if (muted) {
-        vn = ksnprintf(vbuf, sizeof vbuf, "Muted");
-    } else {
-        vn = ksnprintf(vbuf, sizeof vbuf, "%u%%", vol);
-    }
-
-    u32 vc = !has_dev ? C_OVERLAY0 : muted ? C_RED : C_BLUE;
-    gfx_text(&s, NULL, W - 14 - gfx_text_w(&font_ui_bold, vbuf, vn), 12, &font_ui_bold, vbuf, vn,
-             vc, -1);
-
-    /* Volume slider row */
-    i32 ry = 40;
-    s_vol_mute_r = rect_wh(14, ry, 28, 26);
-    u32 mbg = s_vol_pop_hover_btn == 1 ? C_SURFACE1 : C_SURFACE0;
-    gfx_round(&s, NULL, s_vol_mute_r, 6, mbg);
-    gfx_round_frame(&s, NULL, s_vol_mute_r, 6, muted ? C_RED : 0x3A3D58);
-    draw_speaker_icon(&s, s_vol_mute_r.x0 + 7, s_vol_mute_r.y0 + 7, vol, muted, has_dev,
-                      muted ? C_RED : (has_dev ? C_TEXT : C_OVERLAY0));
-
-    s_vol_track_r = rect(52, ry + 5, W - 16, ry + 21);
-    i32 ty = (s_vol_track_r.y0 + s_vol_track_r.y1) / 2;
-    i32 tw = s_vol_track_r.x1 - s_vol_track_r.x0;
-    gfx_round(&s, NULL, rect(s_vol_track_r.x0, ty - 3, s_vol_track_r.x1, ty + 3), 3, C_SURFACE0);
-    u32 fill_vol = muted ? 0 : vol;
-
-    i32 fw = (i32)((fill_vol * (u32)tw) / 100u);
-    if (fw > 0) {
-        gfx_round(&s, NULL, rect(s_vol_track_r.x0, ty - 3, s_vol_track_r.x0 + fw, ty + 3), 3,
-                  has_dev ? C_BLUE : C_OVERLAY0);
-    }
-
-    i32 kx = s_vol_track_r.x0 + fw;
-    if (kx < s_vol_track_r.x0 + 6) {
-        kx = s_vol_track_r.x0 + 6;
-    }
-
-    if (kx > s_vol_track_r.x1 - 6) {
-        kx = s_vol_track_r.x1 - 6;
-    }
-
-    gfx_round(&s, NULL, rect(kx - 6, ty - 6, kx + 6, ty + 6), 6,
-              s_vol_drag ? C_LAVENDER : (muted ? C_OVERLAY1 : C_TEXT));
-
-    /* Divider */
-    i32 y = 76;
-    gfx_fill(&s, NULL, rect(14, y, W - 14, y + 1), C_SURFACE0);
-    y += 9;
-
-    /* Output Devices list */
-    gfx_text(&s, NULL, 14, y, &font_ui_sm, "OUTPUT DEVICE", 13, C_OVERLAY0, -1);
-    y += font_ui_sm.height + 6;
-
-    AudioBackendInfo devs[AUDIO_MAX_BACKENDS];
-
-    s_vol_ndevs = audio_enum_backends(devs, AUDIO_MAX_BACKENDS);
-    if (s_vol_ndevs == 0) {
-        gfx_text(&s, NULL, 14, y + 4, &font_ui, "No audio hardware detected", -1, C_OVERLAY1, -1);
-        y += VOL_DEV_ROW_H;
-    } else {
-        for (int i = 0; i < s_vol_ndevs; i++) {
-            s_vol_dev_r[i] = rect(10, y, W - 10, y + VOL_DEV_ROW_H - 2);
-            s_vol_dev_id[i] = devs[i].id;
-            int act = devs[i].active;
-
-            int hov = (i == s_vol_pop_hover_dev);
-            if (act || hov) {
-                gfx_round(&s, NULL, s_vol_dev_r[i], 6, act ? C_SURFACE1 : C_SURFACE0);
-            }
-
-            /* Radio indicator */
-            i32 rcx = 22, rcy = y + (VOL_DEV_ROW_H - 2) / 2;
-            gfx_round_frame(&s, NULL, rect(rcx - 5, rcy - 5, rcx + 5, rcy + 5), 5,
-                            act ? C_BLUE : C_OVERLAY0);
-
-            if (act) {
-                gfx_round(&s, NULL, rect(rcx - 2, rcy - 2, rcx + 3, rcy + 3), 2, C_BLUE);
-            }
-
-            /* Bus tag on right */
-            const char *tag = devs[i].kind == AUDIO_BACK_USB    ? "USB"
-                              : devs[i].kind == AUDIO_BACK_HDMI ? "HDMI"
-                                                                : "HDA";
-            u32 tc = devs[i].kind == AUDIO_BACK_USB    ? C_TEAL
-                     : devs[i].kind == AUDIO_BACK_HDMI ? C_PEACH
-                                                       : C_MAUVE;
-            i32 tlen = (i32)kstrlen(tag);
-            i32 tag_w = gfx_text_w(&font_ui_sm, tag, tlen) + 10;
-            Rect tr = rect(W - 16 - tag_w, y + 6, W - 16, y + VOL_DEV_ROW_H - 8);
-            gfx_round(&s, NULL, tr, 4, C_BASE);
-            gfx_text(&s, NULL, tr.x0 + 5, (tr.y0 + tr.y1 - font_ui_sm.height) / 2, &font_ui_sm, tag,
-                     tlen, tc, -1);
-
-            /* Device name truncated */
-            i32 nx = 34, avail = tr.x0 - 8 - nx;
-            const Font *nf = act ? &font_ui_bold : &font_ui;
-            i32 nlen = (i32)kstrlen(devs[i].name);
-            i32 ny = y + (VOL_DEV_ROW_H - 2 - nf->height) / 2;
-
-            if (gfx_text_w(nf, devs[i].name, nlen) <= avail) {
-                gfx_text(&s, NULL, nx, ny, nf, devs[i].name, nlen, act ? C_TEXT : C_SUBTEXT, -1);
-            } else {
-                i32 dw = gfx_text_w(nf, "..", 2);
-                i32 show = gfx_text_fit(nf, devs[i].name, nlen, avail > dw ? avail - dw : 0);
-                i32 tx = gfx_text(&s, NULL, nx, ny, nf, devs[i].name, show,
-                                  act ? C_TEXT : C_SUBTEXT, -1);
-
-                if (avail >= dw) {
-                    gfx_text(&s, NULL, tx, ny, nf, "..", 2, C_OVERLAY0, -1);
-                }
-            }
-
-            y += VOL_DEV_ROW_H;
-        }
-    }
-
-    /* Footer buttons: Test Sound + Sound Settings */
-    y += 4;
-    gfx_fill(&s, NULL, rect(14, y, W - 14, y + 1), C_SURFACE0);
-    y += 8;
-    s_vol_test_r = rect(14, y, 114, y + 26);
-    s_vol_cfg_r = rect(122, y, W - 14, y + 26);
-    gfx_round(&s, NULL, s_vol_test_r, 6, s_vol_pop_hover_btn == 2 ? C_SURFACE1 : C_SURFACE0);
-    gfx_text(&s, NULL,
-             (s_vol_test_r.x0 + s_vol_test_r.x1 - gfx_text_w(&font_ui_sm, "Test Tone", 9)) / 2,
-             (s_vol_test_r.y0 + s_vol_test_r.y1 - font_ui_sm.height) / 2, &font_ui_sm, "Test Tone",
-             9, has_dev ? C_TEAL : C_OVERLAY0, -1);
-
-    gfx_round(&s, NULL, s_vol_cfg_r, 6, s_vol_pop_hover_btn == 3 ? C_SURFACE1 : C_SURFACE0);
-    gfx_text(&s, NULL,
-             (s_vol_cfg_r.x0 + s_vol_cfg_r.x1 - gfx_text_w(&font_ui_sm, "Sound Settings...", 17)) /
-                 2,
-             (s_vol_cfg_r.y0 + s_vol_cfg_r.y1 - font_ui_sm.height) / 2, &font_ui_sm,
-             "Sound Settings...", 17, C_TEXT, -1);
-
-    wm_damage_all(s_vol_pop);
-}
-
-static void vol_pop_set_from_x(i32 mx)
-{
-    i32 tw = s_vol_track_r.x1 - s_vol_track_r.x0;
-    if (tw <= 0) {
-        return;
-    }
-
-    i32 rel = mx - s_vol_track_r.x0;
-    if (rel < 0) {
-        rel = 0;
-    }
-
-    if (rel > tw) {
-        rel = tw;
-    }
-
-    u32 v = (u32)((rel * 100 + tw / 2) / tw);
-    if (audio_get_master_mute() && v > 0) {
-        audio_set_master_mute(0);
-    }
-
-    audio_set_master_vol(v);
-}
-
-static void vol_pop_event(Window *w, const WmEvent *e)
-{
-    (void)w;
-    int hdev = -1, hbtn = 0;
-
-    if (rect_has(s_vol_mute_r, e->x, e->y)) {
-        hbtn = 1;
-    } else if (rect_has(s_vol_test_r, e->x, e->y)) {
-        hbtn = 2;
-    } else if (rect_has(s_vol_cfg_r, e->x, e->y)) {
-        hbtn = 3;
-    }
-
-    for (int i = 0; i < s_vol_ndevs; i++) {
-        if (rect_has(s_vol_dev_r[i], e->x, e->y)) {
-            hdev = i;
-        }
-    }
-
-    switch (e->type) {
-    case WE_MOUSE_MOVE:
-        if (s_vol_drag) {
-            vol_pop_set_from_x(e->x);
-            break;
-        }
-
-        if (hdev != s_vol_pop_hover_dev || hbtn != s_vol_pop_hover_btn) {
-            s_vol_pop_hover_dev = hdev;
-            s_vol_pop_hover_btn = hbtn;
-            vol_pop_draw();
-        }
-
-        break;
-    case WE_MOUSE_LEAVE:
-        if (!s_vol_drag && (s_vol_pop_hover_dev != -1 || s_vol_pop_hover_btn != 0)) {
-            s_vol_pop_hover_dev = -1;
-            s_vol_pop_hover_btn = 0;
-            vol_pop_draw();
-        }
-
-        break;
-    case WE_MOUSE_DOWN:
-        if (e->button != 0) {
-            break;
-        }
-
-        if (rect_has(s_vol_track_r, e->x, e->y)) {
-            s_vol_drag = 1;
-            vol_pop_set_from_x(e->x);
-        } else if (hbtn == 1) {
-            audio_set_master_mute(!audio_get_master_mute());
-            desktop_save_audio_cfg();
-        } else if (hbtn == 2) {
-            if (audio_has_device()) {
-                audio_beep(523, 220);
-            }
-        } else if (hbtn == 3) {
-            vol_pop_close();
-            menu_launch_app("C:\\PetraOS\\system\\settings.exe", "--sound", "Settings",
-                            e->injected);
-        } else if (hdev >= 0 && hdev < s_vol_ndevs) {
-            if (audio_select_backend(s_vol_dev_id[hdev])) {
-                desktop_save_audio_cfg();
-            }
-        }
-
-        break;
-    case WE_MOUSE_UP:
-        if (s_vol_drag) {
-            s_vol_drag = 0;
-            desktop_save_audio_cfg();
-            vol_pop_draw();
-        }
-
-        break;
-    case WE_MOUSE_WHEEL: {
-        i32 cur = (i32)audio_get_master_vol();
-        cur += e->button * 5;
-
-        if (cur < 0) {
-            cur = 0;
-        }
-
-        if (cur > 100) {
-            cur = 100;
-        }
-
-        if (e->button > 0 && audio_get_master_mute()) {
-            audio_set_master_mute(0);
-        }
-
-        audio_set_master_vol((u32)cur);
-        desktop_save_audio_cfg();
-        break;
-    }
-    case WE_KEY:
-        if (e->down && e->vk == 0x1B) {
-            vol_pop_close();
-        }
-
-        break;
-    case WE_FOCUS:
-        if (!e->down) {
-            vol_pop_close();
-        }
-
-        break;
-    case WE_DESTROY:
-        s_vol_pop = NULL;
-        s_vol_drag = 0;
-        panel_changed();
-        break;
-    }
-}
-
-static void vol_pop_toggle(void)
-{
-    if (s_vol_pop) {
-        vol_pop_close();
-        return;
-    }
-
-    if (s_menu) {
-        menu_close();
-    }
-
-    AudioBackendInfo devs[AUDIO_MAX_BACKENDS];
-
-    int n = audio_enum_backends(devs, AUDIO_MAX_BACKENDS);
-    if (n < 1) {
-        n = 1;
-    }
-
-    i32 mh = 114 + n * VOL_DEV_ROW_H + 38;
-
-    i32 mx = s_vol_rect.x1 - VOL_POP_W;
-    if (mx + VOL_POP_W > g_scr_w - 8) {
-        mx = g_scr_w - VOL_POP_W - 8;
-    }
-
-    if (mx < 8) {
-        mx = 8;
-    }
-
-    i32 my = g_scr_h - PANEL_H - mh - 8;
-    if (my < 6) {
-        my = 6;
-    }
-
-    s_vol_drag = 0;
-    s_vol_pop_hover_dev = -1;
-    s_vol_pop_hover_btn = 0;
-
-    s_vol_pop = wm_create("", mx, my, VOL_POP_W, mh, WF_POPUP | WF_TOPMOST | WF_NOLIST | WF_GLASS,
-                          vol_pop_event, NULL, NULL);
-    if (!s_vol_pop) {
-        return;
-    }
-
-    vol_pop_draw();
-    wm_show(s_vol_pop, 1);
-    wm_focus(s_vol_pop);
-    panel_changed();
-}
+#include "desktop_status.inl"
 
 void desktop_audio_changed(void)
 {
-    if (s_vol_pop) {
-        vol_pop_draw();
+    if (s_status_pop) {
+        status_pop_draw();
     }
 
     if (s_panel) {
@@ -4703,64 +4520,11 @@ void desktop_audio_changed(void)
     }
 }
 
-static void net_status_done(int result)
-{
-    if (result == 100) {
-        menu_launch_app("C:\\PetraOS\\system\\settings.exe", "--network", "Settings", 0);
-    }
-}
-
-static void gui_net_status(void)
-{
-    static const int ids[2] = {100, IDOK};
-    static const char *const labels[2] = {"Network Settings...", "OK"};
-    NetSummary ns;
-    char text[512];
-    net_summary(&ns);
-
-    if (ns.state == NET_ST_NONE) {
-        ksnprintf(text, sizeof text,
-                  "Status    No network controller detected\n"
-                  "Loopback  127.0.0.1/8 active");
-    } else if (ns.state == NET_ST_DOWN) {
-        ksnprintf(text, sizeof text,
-                  "Interface %s (%s)\n"
-                  "Status    Link down (cable disconnected)\n"
-                  "RX / TX   %llu KB / %llu KB",
-                  ns.name, ns.model, ns.rx_bytes / 1024, ns.tx_bytes / 1024);
-    } else if (ns.state == NET_ST_DHCP) {
-        ksnprintf(text, sizeof text,
-                  "Interface %s (%s)\n"
-                  "Status    Link up (%u Mbit/s), acquiring DHCP...\n"
-                  "RX / TX   %llu KB / %llu KB",
-                  ns.name, ns.model, ns.speed_mbps, ns.rx_bytes / 1024, ns.tx_bytes / 1024);
-    } else {
-        u32 bits = 0;
-        for (u32 m = ns.mask; m & 0x80000000u; m <<= 1) {
-            bits++;
-        }
-        ksnprintf(text, sizeof text,
-                  "Interface %s (%s)\n"
-                  "Status    Connected (%u Mbit/s)\n"
-                  "IPv4      %u.%u.%u.%u/%u\n"
-                  "Gateway   %u.%u.%u.%u\n"
-                  "DNS       %u.%u.%u.%u\n"
-                  "RX / TX   %llu KB / %llu KB",
-                  ns.name, ns.model, ns.speed_mbps, (ns.ip >> 24) & 0xFF, (ns.ip >> 16) & 0xFF,
-                  (ns.ip >> 8) & 0xFF, ns.ip & 0xFF, bits, (ns.gw >> 24) & 0xFF,
-                  (ns.gw >> 16) & 0xFF, (ns.gw >> 8) & 0xFF, ns.gw & 0xFF, (ns.dns >> 24) & 0xFF,
-                  (ns.dns >> 16) & 0xFF, (ns.dns >> 8) & 0xFF, ns.dns & 0xFF, ns.rx_bytes / 1024,
-                  ns.tx_bytes / 1024);
-    }
-
-    dlg_open_ex_cb("Network Status", text, ids, labels, 2, 1, 1, NULL, 0, net_status_done, 0, NULL);
-}
-
 static void gui_dev_status(void)
 {
     char text[448], st[360];
     dev_status_text(st, sizeof st);
-    ksnprintf(text, sizeof text, "%s\nRight-click DEV or run 'dev off' to stop.", st);
+    ksnprintf(text, sizeof text, "%s\nRight-click Dev Mode or run 'dev off' to stop.", st);
     dlg_open("Dev Mode", text, 0, NULL, 0);
 }
 
@@ -4791,6 +4555,50 @@ u64 desktop_next_wake(void)
     return w;
 }
 
+typedef struct PinnedApp {
+    const char *label;
+    const char *exe;
+    int is_terminal;
+} PinnedApp;
+
+static const PinnedApp k_pin_apps[MAX_PIN_APPS] = {
+    {"Terminal", "", 1},
+    {"Files", "C:\\PetraOS\\system\\files.exe", 0},
+    {"Browser", "C:\\PetraOS\\system\\browser.exe", 0},
+    {"Edit", "C:\\PetraOS\\system\\edit.exe", 0},
+    {"Petra AI", CHAT_EXE, 0},
+};
+
+static void pin_launch(int idx, int injected)
+{
+    if (idx < 0 || idx >= s_pin_count) {
+        return;
+    }
+
+    const PinnedApp *p = &k_pin_apps[idx];
+    if (p->is_terminal) {
+        desktop_open_terminal();
+        return;
+    }
+
+    if (s_menu_cfg_loaded) {
+        for (int i = 0; i < s_menu_cfg_count; i++) {
+            if (kstricmp(s_menu_cfg_cache[i].label, p->label) == 0) {
+                if (s_menu_cfg_cache[i].action == ACT_TERMINAL) {
+                    desktop_open_terminal();
+                } else {
+                    menu_launch_app(s_menu_cfg_cache[i].path, s_menu_cfg_cache[i].args, p->label,
+                                    injected);
+                }
+
+                return;
+            }
+        }
+    }
+
+    menu_launch_app(p->exe, "", p->label, injected);
+}
+
 static void panel_draw(void)
 {
     if (!s_panel) {
@@ -4810,25 +4618,40 @@ static void panel_draw(void)
     gfx_fill(&s, NULL, rect(0, 0, W, 1), 0x3C3F59); /* subtle glass top rim */
     s_nslots = 0;
 
-    /* Launcher */
-    Rect b = rect(8, 5, 8 + 30 + gfx_text_w(&font_ui_bold, "Applications", -1) + 12, H - 5);
-
+    /* Compact circular PetraOS launcher button */
+    Rect b = rect(8, 5, 36, H - 5);
     if (s_menu || s_panel_hover == 0) {
         gfx_round(&s, NULL, b, 7, s_menu ? C_SURFACE0 : 0x25273B);
         gfx_round_frame(&s, NULL, b, 7, s_menu ? C_BLUE : 0x444762);
     }
 
-    gfx_round(&s, NULL, rect_wh(b.x0 + 10, H / 2 - 6, 12, 12), 6, C_BLUE);
-    gfx_round(&s, NULL, rect_wh(b.x0 + 13, H / 2 - 3, 6, 6), 3, C_CRUST);
-    gfx_round(&s, NULL, rect_wh(b.x0 + 15, H / 2 - 1, 2, 2), 1, C_LAVENDER);
-    gfx_text(&s, NULL, b.x0 + 29, ty_b, &font_ui_bold, "Applications", -1, C_TEXT, -1);
+    gfx_round(&s, NULL, rect_wh(b.x0 + 7, H / 2 - 7, 14, 14), 7, C_BLUE);
+    gfx_round(&s, NULL, rect_wh(b.x0 + 11, H / 2 - 3, 6, 6), 3, C_CRUST);
+    gfx_round(&s, NULL, rect_wh(b.x0 + 13, H / 2 - 1, 2, 2), 1, C_LAVENDER);
     s_slot[s_nslots].r = b;
     s_slot[s_nslots++].w = NULL;
 
-    /* Subtle divider between Launcher and task list */
-    gfx_fill(&s, NULL, rect(b.x1 + 8, 9, b.x1 + 9, H - 9), C_SURFACE0);
+    /* Pinned quick-launch icons */
+    s_pin_count = s_ai_off ? (MAX_PIN_APPS - 1) : MAX_PIN_APPS;
+    i32 px = b.x1 + 6;
+    for (int i = 0; i < s_pin_count; i++) {
+        Rect pr = rect(px, 5, px + 28, H - 5);
+        s_pin_rects[i] = pr;
+        int hov = (s_pin_hover == i);
+        if (hov) {
+            gfx_round(&s, NULL, pr, 7, 0x25273B);
+            gfx_round_frame(&s, NULL, pr, 7, 0x3A3D56);
+        }
 
-    /* Right tray: clock (SemiBold time + calm date), meters, network chip, screenshot button */
+        draw_app_icon(&s, pr.x0 + 8, H / 2 - 6, k_pin_apps[i].label, hov ? C_TEXT : C_SUBTEXT);
+        px += 32;
+    }
+
+    /* Subtle divider between pinned icons and window list */
+    i32 left_div = px + 2;
+    gfx_fill(&s, NULL, rect(left_div, 9, left_div + 1, H - 9), C_SURFACE0);
+
+    /* Right status cluster: [Net] [Audio] [Date  Time] */
     u32 y, mo, d, wd, t = rtc_seconds_today();
     rtc_date(&y, &mo, &d, &wd);
     char tbuf[20], dbuf[24];
@@ -4843,7 +4666,6 @@ static void panel_draw(void)
         }
     } else {
         const char *ampm = hh >= 12u ? "PM" : "AM";
-
         u32 h12 = hh % 12u;
         if (!h12) {
             h12 = 12u;
@@ -4859,274 +4681,175 @@ static void panel_draw(void)
     i32 tw_time = gfx_text_w(&font_ui_bold, tbuf, tn);
     int dn = 0;
     i32 tw_date = 0;
-
     if (s_tb_cfg.show_date) {
         dn = ksnprintf(dbuf, sizeof dbuf, "%s %u %s", days[wd % 7], d, months[(mo + 11) % 12]);
         tw_date = gfx_text_w(&font_ui, dbuf, dn);
     }
 
-    i32 clk_w = tw_time + (s_tb_cfg.show_date ? (10 + tw_date) : 0);
-    i32 clk_x1 = W - 8;
-    i32 clk_x0 = clk_x1 - clk_w - 12;
-    s_clock_rect = rect(clk_x0, 5, clk_x1, H - 5);
-
-    if (s_clock_hover) {
-        gfx_round(&s, NULL, s_clock_rect, 7, C_SURFACE0);
-        gfx_round_frame(&s, NULL, s_clock_rect, 7, 0x444762);
+    i32 clk_w = tw_time + (s_tb_cfg.show_date ? (8 + tw_date) : 0);
+    i32 st_x1 = W - 8;
+    i32 st_content_w = clk_w;
+    if (s_tb_cfg.show_audio) {
+        st_content_w += 14 + 12;
     }
 
-    i32 x = clk_x1 - 6 - tw_time;
-    gfx_text(&s, NULL, x, ty_b, &font_ui_bold, tbuf, tn, C_TEXT, -1);
+    if (s_tb_cfg.show_net) {
+        st_content_w += 14 + 12;
+    }
 
+    i32 st_x0 = st_x1 - st_content_w - 16;
+    s_status_rect = rect(st_x0, 4, st_x1, H - 4);
+    u32 st_bg = s_status_pop ? C_SURFACE0 : s_status_hover ? 0x25273B : 0x161724;
+    if (s_status_pop || s_status_hover) {
+        gfx_round(&s, NULL, s_status_rect, 7, st_bg);
+        gfx_round_frame(&s, NULL, s_status_rect, 7, s_status_pop ? 0x4E526E : 0x3A3D56);
+    }
+
+    i32 sx = st_x1 - 8 - tw_time;
+    gfx_text(&s, NULL, sx, ty_b, &font_ui_bold, tbuf, tn, C_TEXT, -1);
     if (s_tb_cfg.show_date) {
-        x -= 10 + tw_date;
-        gfx_text(&s, NULL, x, ty, &font_ui, dbuf, dn, C_SUBTEXT, -1);
+        sx -= 8 + tw_date;
+        gfx_text(&s, NULL, sx, ty, &font_ui, dbuf, dn, C_SUBTEXT, -1);
     }
 
-    x = clk_x0 + 4;
+    s_clock_rect = rect(sx - 4, 4, st_x1, H - 4);
 
-    /* Divider before telemetry */
-    if (s_tb_cfg.show_cpu || s_tb_cfg.show_mem) {
-        x -= 10;
-        gfx_fill(&s, NULL, rect(x, 9, x + 1, H - 9), C_SURFACE0);
-    }
-
-    /* CPU % + mini live utilization bar (clickable -> Resource Monitor) */
-    if (s_tb_cfg.show_cpu) {
-        u32 cpu_col = s_cpu >= 80 ? C_RED : s_cpu >= 50 ? C_PEACH : C_GREEN;
-        int n = ksnprintf(buf, sizeof buf, "%3u%%", s_cpu);
-        i32 tw_cpu = gfx_text_w(&font_ui, buf, n);
-        i32 lw_cpu = gfx_text_w(&font_ui_sm, "CPU", 3);
-        i32 bw = 24, bh = 7;
-        i32 cpu_x1 = x - 4;
-        i32 cpu_x0 = cpu_x1 - (lw_cpu + 6 + bw + 6 + tw_cpu) - 12;
-        s_cpu_rect = rect(cpu_x0, 5, cpu_x1, H - 5);
-
-        if (s_cpu_hover) {
-            gfx_round(&s, NULL, s_cpu_rect, 7, C_SURFACE0);
-            gfx_round_frame(&s, NULL, s_cpu_rect, 7, 0x444762);
-        }
-
-        i32 cx = cpu_x0 + 6;
-        gfx_text(&s, NULL, cx, ty_s, &font_ui_sm, "CPU", 3, C_OVERLAY1, -1);
-        i32 bx = cx + lw_cpu + 6, by = (H - bh) / 2;
-        gfx_round(&s, NULL, rect_wh(bx, by, bw, bh), 3, C_SURFACE0);
-
-        i32 fw = (i32)(s_cpu * (u32)bw / 100u);
-        if (fw > 0) {
-            if (fw < 4) {
-                fw = 4;
-            }
-
-            if (fw > bw) {
-                fw = bw;
-            }
-
-            gfx_round(&s, NULL, rect_wh(bx, by, fw, bh), 3, cpu_col);
-        }
-
-        gfx_text(&s, NULL, bx + bw + 6, ty, &font_ui, buf, n, cpu_col, -1);
-        x = cpu_x0;
+    if (s_tb_cfg.show_audio) {
+        int has_dev = audio_has_device();
+        u32 vol = audio_get_master_vol();
+        int muted = audio_get_master_mute();
+        sx -= 12 + 14;
+        s_vol_rect = rect(sx - 4, 4, sx + 18, H - 4);
+        u32 ic = !has_dev ? C_OVERLAY0
+                 : muted  ? C_RED
+                          : ((s_status_pop || s_status_hover) ? C_TEXT : C_SUBTEXT);
+        draw_speaker_icon(&s, sx, H / 2 - 5, vol, muted, has_dev, ic);
     } else {
-        s_cpu_rect = rect(0, 0, 0, 0);
-        s_cpu_hover = 0;
+        s_vol_rect = rect(0, 0, 0, 0);
     }
 
-    /* MEM (clickable -> Resource Monitor) */
-    if (s_tb_cfg.show_mem) {
-        u64 used = (mm_total_pages() - mm_free_pages()) / 256;
-        int n = ksnprintf(buf, sizeof buf, "%lluM", used);
-        i32 tw_mem = gfx_text_w(&font_ui, buf, n);
-        i32 lw_mem = gfx_text_w(&font_ui_sm, "MEM", 3);
-        i32 mem_x1 = x - 4;
-        i32 mem_x0 = mem_x1 - (lw_mem + 5 + tw_mem) - 12;
-        s_mem_rect = rect(mem_x0, 5, mem_x1, H - 5);
+    if (s_tb_cfg.show_net) {
+        NetSummary ns;
+        net_summary(&ns);
+        sx -= 12 + 14;
+        s_net_rect = rect(sx - 4, 4, sx + 18, H - 4);
+        u32 up_col = (s_status_pop || s_status_hover) ? C_TEXT : C_SUBTEXT;
+        draw_net_icon(&s, sx, H / 2 - 5, &ns, st_bg, up_col);
+    } else {
+        s_net_rect = rect(0, 0, 0, 0);
+    }
 
+    i32 x = st_x0;
+
+    /* Optional Memory readout (enabled in Settings -> Taskbar) */
+    if (s_tb_cfg.show_mem) {
+        u64 used_mb = (mm_total_pages() - mm_free_pages()) / 256ull;
+        int mn = fmt_mem_used(used_mb, buf, sizeof buf);
+        i32 mw = gfx_text_w(&font_ui_sm, buf, mn) + 12;
+        x -= 6 + mw;
+        s_mem_rect = rect(x, 5, x + mw, H - 5);
         if (s_mem_hover) {
-            gfx_round(&s, NULL, s_mem_rect, 7, C_SURFACE0);
-            gfx_round_frame(&s, NULL, s_mem_rect, 7, 0x444762);
+            gfx_round(&s, NULL, s_mem_rect, 7, 0x25273B);
+            gfx_round_frame(&s, NULL, s_mem_rect, 7, 0x3A3D56);
         }
 
-        i32 mx = mem_x0 + 6;
-        gfx_text(&s, NULL, mx, ty_s, &font_ui_sm, "MEM", 3, C_OVERLAY1, -1);
-        gfx_text(&s, NULL, mx + lw_mem + 5, ty, &font_ui, buf, n, C_PEACH, -1);
-        x = mem_x0;
+        gfx_text(&s, NULL, x + 6, ty_s, &font_ui_sm, buf, mn, s_mem_hover ? C_TEXT : C_SUBTEXT, -1);
     } else {
         s_mem_rect = rect(0, 0, 0, 0);
         s_mem_hover = 0;
     }
 
-    /* Divider before status controls */
-    if (s_tb_cfg.show_net || s_tb_cfg.show_audio || s_tb_cfg.show_screenshot ||
-        s_tb_cfg.show_record || s_rec_active || dev_is_on()) {
-        x -= 12;
-        gfx_fill(&s, NULL, rect(x, 9, x + 1, H - 9), C_SURFACE0);
-    }
-
-    /* Network status icon button (clickable for details) */
-    if (s_tb_cfg.show_net) {
-        NetSummary ns;
-        net_summary(&ns);
-        i32 nw = 30;
-        x -= 10 + nw;
-        s_net_rect = rect(x, 5, x + nw, H - 5);
-        u32 bg = s_net_hover ? C_SURFACE0 : 0x1D1F30;
-        u32 bd = s_net_hover ? (ns.state == NET_ST_UP     ? C_GREEN
-                                : ns.state == NET_ST_DHCP ? C_YELLOW
-                                : ns.state == NET_ST_DOWN ? C_RED
-                                                          : C_OVERLAY1)
-                             : 0x2F3248;
-        gfx_round(&s, NULL, s_net_rect, 7, bg);
-        gfx_round_frame(&s, NULL, s_net_rect, 7, bd);
-
-        i32 ix = x + 8, iy = H / 2 - 5;
-        u32 ic = (ns.state == NET_ST_UP)     ? C_GREEN
-                 : (ns.state == NET_ST_DHCP) ? C_YELLOW
-                                             : C_OVERLAY0;
-
-        /* Top node (4x3) + bottom-left and bottom-right nodes (5x3) */
-        gfx_round_frame(&s, NULL, rect_wh(ix + 5, iy + 0, 4, 3), 1, ic);
-        gfx_fill(&s, NULL, rect_wh(ix + 6, iy + 1, 2, 1), ic);
-        gfx_round_frame(&s, NULL, rect_wh(ix + 0, iy + 8, 5, 3), 1, ic);
-        gfx_round_frame(&s, NULL, rect_wh(ix + 9, iy + 8, 5, 3), 1, ic);
-
-        if (ns.state == NET_ST_UP) {
-            /* Solid connected stem, bus bar, and drops */
-            gfx_fill(&s, NULL, rect_wh(ix + 6, iy + 3, 2, 2), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 2, iy + 5, 10, 1), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 2, iy + 6, 1, 2), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 11, iy + 6, 1, 2), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 1, iy + 9, 3, 1), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 10, iy + 9, 3, 1), ic);
-        } else if (ns.state == NET_ST_DHCP) {
-            /* Connecting / DHCP: 3 stepping progress dots across the link bus */
-            u32 phase = (u32)((g_ticks / HZ) % 3u);
-            for (u32 di = 0; di < 3; di++) {
-                u32 dc = (di == phase) ? C_YELLOW : C_SURFACE2;
-                gfx_fill(&s, NULL, rect_wh(ix + 2 + (i32)di * 4, iy + 5, 2, 2), dc);
-            }
-        } else {
-            /* Disconnected (down = red slash, no controller = muted gray slash) */
-            gfx_fill(&s, NULL, rect_wh(ix + 6, iy + 3, 2, 2), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 2, iy + 5, 10, 1), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 2, iy + 6, 1, 2), ic);
-            gfx_fill(&s, NULL, rect_wh(ix + 11, iy + 6, 1, 2), ic);
-            u32 sc = (ns.state == NET_ST_DOWN) ? C_RED : C_OVERLAY1;
-            gfx_line(&s, NULL, ix + 1, iy + 11, ix + 12, iy + 0, 2, bg);
-            gfx_line(&s, NULL, ix + 1, iy + 10, ix + 12, iy - 1, 1, sc);
-        }
-    } else {
-        s_net_rect = rect(0, 0, 0, 0);
-        s_net_hover = 0;
-    }
-
-    /* Audio volume icon + percentage pill */
-    if (s_tb_cfg.show_audio) {
-        int has_dev = audio_has_device();
-        u32 vol = audio_get_master_vol();
-        int muted = audio_get_master_mute();
-        char vtxt[12];
-        int vn;
-
-        if (!has_dev) {
-            vn = ksnprintf(vtxt, sizeof vtxt, "--");
-        } else if (muted) {
-            vn = ksnprintf(vtxt, sizeof vtxt, "Mute");
-        } else {
-            vn = ksnprintf(vtxt, sizeof vtxt, "%u%%", vol);
+    /* Optional CPU readout (enabled in Settings -> Taskbar) */
+    if (s_tb_cfg.show_cpu) {
+        u32 cpu_col = s_cpu >= 80u   ? C_RED
+                      : s_cpu >= 50u ? C_PEACH
+                                     : (s_cpu_hover ? C_TEXT : C_SUBTEXT);
+        int cn = ksnprintf(buf, sizeof buf, "CPU %u%%", s_cpu);
+        i32 cw = gfx_text_w(&font_ui_sm, buf, cn) + 12;
+        x -= 4 + cw;
+        s_cpu_rect = rect(x, 5, x + cw, H - 5);
+        if (s_cpu_hover) {
+            gfx_round(&s, NULL, s_cpu_rect, 7, 0x25273B);
+            gfx_round_frame(&s, NULL, s_cpu_rect, 7, 0x3A3D56);
         }
 
-        i32 vw = 26 + gfx_text_w(&font_ui_sm, vtxt, vn) + 8;
-        x -= 8 + vw;
-        s_vol_rect = rect(x, 5, x + vw, H - 5);
-        u32 bg = (s_vol_pop || s_vol_hover) ? C_SURFACE0 : 0x1D1F30;
-        u32 bd = s_vol_pop ? C_BLUE : (s_vol_hover ? (muted ? C_RED : C_TEAL) : 0x2F3248);
-        u32 ic = !has_dev ? C_OVERLAY0
-                 : muted  ? C_RED
-                          : (s_vol_pop || s_vol_hover ? C_TEAL : C_SUBTEXT);
-        gfx_round(&s, NULL, s_vol_rect, 7, bg);
-        gfx_round_frame(&s, NULL, s_vol_rect, 7, bd);
-        draw_speaker_icon(&s, x + 7, H / 2 - 5, vol, muted, has_dev, ic);
-        gfx_text(&s, NULL, x + 25, ty_s, &font_ui_sm, vtxt, vn,
-                 !has_dev ? C_OVERLAY0
-                 : muted  ? C_RED
-                          : C_TEXT,
-                 -1);
+        gfx_text(&s, NULL, x + 6, ty_s, &font_ui_sm, buf, cn, cpu_col, -1);
     } else {
-        s_vol_rect = rect(0, 0, 0, 0);
-        s_vol_hover = 0;
+        s_cpu_rect = rect(0, 0, 0, 0);
+        s_cpu_hover = 0;
     }
 
-    /* Clickable Screenshot button (saves PNG to C:\screenshots\) */
+    /* Optional standalone Screenshot button (when enabled in Settings -> Taskbar) */
     if (s_tb_cfg.show_screenshot) {
-        i32 sw = 30;
-        x -= 8 + sw;
+        i32 sw = 28;
+        x -= 6 + sw;
         s_shot_rect = rect(x, 5, x + sw, H - 5);
         int flash = s_shot_flash_until && g_ticks < s_shot_flash_until;
-        u32 bg = flash ? 0x23382E : s_shot_hover ? C_SURFACE0 : 0x1D1F30;
-        u32 bd = flash ? C_GREEN : s_shot_hover ? C_BLUE : 0x2F3248;
-        u32 ic = flash ? C_GREEN : s_shot_hover ? C_LAVENDER : C_SUBTEXT;
-        gfx_round(&s, NULL, s_shot_rect, 7, bg);
-        gfx_round_frame(&s, NULL, s_shot_rect, 7, bd);
-        /* Crisp minimalist camera icon centered in the 30x26 button */
-        i32 ix = x + 8, iy = H / 2 - 5;
-        gfx_round(&s, NULL, rect_wh(ix + 4, iy - 1, 6, 2), 1, ic);
-        gfx_round_frame(&s, NULL, rect_wh(ix, iy + 1, 14, 10), 2, ic);
-        gfx_ellipse(&s, NULL, rect_wh(ix + 4, iy + 3, 6, 6), 0, 0, ic, 1);
-        gfx_fill(&s, NULL, rect_wh(ix + 11, iy + 3, 1, 1), ic);
+        if (flash || s_shot_hover) {
+            gfx_round(&s, NULL, s_shot_rect, 7, flash ? 0x23382E : 0x25273B);
+            gfx_round_frame(&s, NULL, s_shot_rect, 7, flash ? C_GREEN : 0x3A3D56);
+        }
+
+        draw_camera_icon(&s, x + 7, H / 2 - 5, flash ? C_GREEN : s_shot_hover ? C_TEXT : C_SUBTEXT);
     } else {
         s_shot_rect = rect(0, 0, 0, 0);
         s_shot_hover = 0;
     }
 
-    /* Clickable Screen Record button / live REC MM:SS pill (Alt+F9 or Win+Shift+R) */
-    if (s_tb_cfg.show_record || s_rec_active) {
+    /* Transient Recording pill (always shown while recording) or optional Record button */
+    if (s_rec_active || s_tb_cfg.show_record) {
         if (s_rec_active) {
-            char rtxt[20];
-            int rn = ksnprintf(rtxt, sizeof rtxt, "REC %02u:%02u", (s_rec_elapsed_sec / 60u) % 100u,
+            char rtxt[16];
+            int rn = ksnprintf(rtxt, sizeof rtxt, "%02u:%02u", (s_rec_elapsed_sec / 60u) % 100u,
                                s_rec_elapsed_sec % 60u);
-            i32 rw = 22 + gfx_text_w(&font_ui_sm, rtxt, rn) + 10;
+            i32 rw = 20 + gfx_text_w(&font_ui_sm, rtxt, rn) + 8;
             x -= 8 + rw;
             s_rec_rect = rect(x, 5, x + rw, H - 5);
-            gfx_round(&s, NULL, s_rec_rect, 7, s_rec_hover ? 0x4A1D28 : 0x381620);
-            gfx_round_frame(&s, NULL, s_rec_rect, 7, C_RED);
+            if (s_rec_hover) {
+                gfx_round(&s, NULL, s_rec_rect, 7, 0x3A1A25);
+                gfx_round_frame(&s, NULL, s_rec_rect, 7, C_RED);
+            }
+
             u32 dot_col = ((g_ticks / (HZ / 2)) & 1u) ? C_RED : 0xF5A9B8;
-            gfx_round(&s, NULL, rect_wh(x + 9, H / 2 - 4, 8, 8), 4, dot_col);
-            gfx_text(&s, NULL, x + 21, ty_s, &font_ui_sm, rtxt, rn, C_TEXT, -1);
+            gfx_round(&s, NULL, rect_wh(x + 7, H / 2 - 3, 7, 7), 3, dot_col);
+            gfx_text(&s, NULL, x + 19, ty_s, &font_ui_sm, rtxt, rn, C_TEXT, -1);
         } else {
-            i32 rw = 30;
-            x -= 8 + rw;
+            i32 rw = 28;
+            x -= 6 + rw;
             s_rec_rect = rect(x, 5, x + rw, H - 5);
-            u32 bg = s_rec_hover ? C_SURFACE0 : 0x1D1F30;
-            u32 bd = s_rec_hover ? C_RED : 0x2F3248;
-            u32 ring = s_rec_hover ? C_RED : C_SUBTEXT;
-            u32 dot = s_rec_hover ? C_RED : 0xD26478;
-            gfx_round(&s, NULL, s_rec_rect, 7, bg);
-            gfx_round_frame(&s, NULL, s_rec_rect, 7, bd);
-            gfx_ellipse(&s, NULL, rect_wh(x + 9, H / 2 - 6, 12, 12), 0, 0, ring, 1);
-            gfx_round(&s, NULL, rect_wh(x + 12, H / 2 - 3, 6, 6), 3, dot);
+            if (s_rec_hover) {
+                gfx_round(&s, NULL, s_rec_rect, 7, 0x25273B);
+                gfx_round_frame(&s, NULL, s_rec_rect, 7, C_RED);
+            }
+
+            gfx_ellipse(&s, NULL, rect_wh(x + 8, H / 2 - 6, 12, 12), 0, 0,
+                        s_rec_hover ? C_RED : C_SUBTEXT, 1);
+            gfx_round(&s, NULL, rect_wh(x + 11, H / 2 - 3, 6, 6), 3, C_RED);
         }
     } else {
         s_rec_rect = rect(0, 0, 0, 0);
         s_rec_hover = 0;
     }
 
-    /* Dev Mode indicator pill (visible only while Dev Mode listener is active) */
+    /* Transient Dev Mode pill (only while Dev Mode is active) */
     if (dev_is_on()) {
-        const char *lbl = "DEV";
-        i32 pw = 22 + gfx_text_w(&font_ui_sm, lbl, 3) + 10;
+        const char *lbl = "Dev Mode";
+        i32 pw = 20 + gfx_text_w(&font_ui_sm, lbl, 8) + 8;
         x -= 8 + pw;
         s_dev_rect = rect(x, 5, x + pw, H - 5);
-        gfx_round(&s, NULL, s_dev_rect, 7, s_dev_hover ? 0x3A2E22 : 0x2B231B);
-        gfx_round_frame(&s, NULL, s_dev_rect, 7, s_dev_hover ? C_YELLOW : C_PEACH);
-        gfx_round(&s, NULL, rect_wh(x + 9, H / 2 - 4, 8, 8), 4, C_PEACH);
-        gfx_text(&s, NULL, x + 21, ty_s, &font_ui_sm, lbl, 3, C_PEACH, -1);
+        if (s_dev_hover) {
+            gfx_round(&s, NULL, s_dev_rect, 7, 0x322920);
+            gfx_round_frame(&s, NULL, s_dev_rect, 7, C_PEACH);
+        }
+
+        gfx_round(&s, NULL, rect_wh(x + 7, H / 2 - 3, 7, 7), 3, C_PEACH);
+        gfx_text(&s, NULL, x + 19, ty_s, &font_ui_sm, lbl, 8, C_TEXT, -1);
     } else {
         s_dev_rect = rect(0, 0, 0, 0);
         s_dev_hover = 0;
     }
 
-    /* Transactional Agent Sandbox Pills (tx run active / diff ready) */
+    /* Transient TX sandbox pills (only while active or pending review) */
     if (!privacy_tx_enabled()) {
         if (s_tx_pop) {
             tx_pop_close();
@@ -5139,30 +4862,38 @@ static void panel_draw(void)
 
     for (int ti = 0; ti < s_tx_count; ti++) {
         const TxDesktopItem *it = &s_tx_items[ti];
-        char ttxt[32];
-        int tn;
-
+        char ttxt[40];
+        int tlen;
         if (it->running) {
-            tn = ksnprintf(ttxt, sizeof ttxt, "TX#%u run", it->id);
+            tlen = ksnprintf(ttxt, sizeof ttxt, "TX#%u running", it->id);
         } else {
-            tn = ksnprintf(ttxt, sizeof ttxt, "TX#%u +%d ~%d -%d", it->id, it->created,
-                           it->modified, it->deleted);
+            int total = it->created + it->modified + it->deleted;
+            if (total == 1) {
+                tlen = ksnprintf(ttxt, sizeof ttxt, "1 change to review");
+            } else if (total > 1) {
+                tlen = ksnprintf(ttxt, sizeof ttxt, "%d changes to review", total);
+            } else {
+                tlen = ksnprintf(ttxt, sizeof ttxt, "TX#%u ready", it->id);
+            }
         }
 
-        i32 tw = 20 + gfx_text_w(&font_ui_sm, ttxt, tn) + 10;
+        i32 tw = 20 + gfx_text_w(&font_ui_sm, ttxt, tlen) + 8;
         x -= 8 + tw;
         s_tx_rects[ti] = rect(x, 5, x + tw, H - 5);
-        int hov = (s_tx_hover == ti);
-        u32 bg = it->running ? (hov ? 0x322645 : 0x261D36) : (hov ? 0x223A2E : 0x1A2E24);
-        u32 bd = it->running ? C_MAUVE : C_GREEN;
-        gfx_round(&s, NULL, s_tx_rects[ti], 7, bg);
-        gfx_round_frame(&s, NULL, s_tx_rects[ti], 7, bd);
-        gfx_round(&s, NULL, rect_wh(x + 8, H / 2 - 3, 6, 6), 3, bd);
-        gfx_text(&s, NULL, x + 18, ty_s, &font_ui_sm, ttxt, tn, C_TEXT, -1);
+        u32 dot = it->running ? C_MAUVE : C_GREEN;
+        if (s_tx_hover == ti) {
+            gfx_round(&s, NULL, s_tx_rects[ti], 7, it->running ? 0x2A203A : 0x1D3227);
+            gfx_round_frame(&s, NULL, s_tx_rects[ti], 7, dot);
+        }
+
+        gfx_round(&s, NULL, rect_wh(x + 7, H / 2 - 3, 7, 7), 3, dot);
+        gfx_text(&s, NULL, x + 19, ty_s, &font_ui_sm, ttxt, tlen, C_TEXT, -1);
     }
 
-    /* Window list (graceful shrinking down to compact icon pills + overflow badge) */
-    i32 left = b.x1 + 17, avail = x - 14 - left;
+    /* Window list: keep current PetraOS selected-window coloration, shrink titles -> icons -> N
+     * more */
+    s_more_rect = rect(0, 0, 0, 0);
+    i32 left = left_div + 10, avail = x - 12 - left;
     Window *wins[MAX_WIN];
     int count = 0;
     for (Window *w = wm_next(NULL); w && count < MAX_WIN; w = wm_next(w)) {
@@ -5171,66 +4902,84 @@ static void panel_draw(void)
         }
     }
 
-    const i32 min_bw = 32;
-    if (count > 0 && avail >= min_bw) {
+    const i32 icon_w = 30;
+    if (count > 0 && avail >= icon_w) {
+        Window *fw = wm_focused();
+        int fidx = -1;
+        for (int i = 0; i < count; i++) {
+            if (wins[i] == fw) {
+                fidx = i;
+                break;
+            }
+        }
+
         int slot_cap = (int)ARRAY_LEN(s_slot) - s_nslots;
+        int compact = (avail / count < 56) ? 1 : 0;
         int show_n = count;
         int overflow = 0;
         i32 ov_w = 0;
+        i32 bw = 0, focus_w = 0;
 
-        i32 bw = avail / count;
-        if (bw > 204) {
-            bw = 204;
-        }
-
-        if (bw < min_bw || show_n > slot_cap) {
-            ov_w = 34;
-
-            int fit = (avail - ov_w) / min_bw;
-            if (fit < 1) {
-                fit = avail / min_bw;
-                ov_w = 0;
+        if (!compact && count <= slot_cap) {
+            bw = avail / count;
+            if (bw > 196) {
+                bw = 196;
             }
-
+        } else {
+            compact = 1;
+            focus_w = (fidx >= 0 && avail >= 140) ? 132 : icon_w;
+            i32 other_avail = avail - (fidx >= 0 ? focus_w : 0);
+            int max_other = other_avail > 0 ? other_avail / icon_w : 0;
+            int fit = (fidx >= 0 ? 1 : 0) + max_other;
             if (fit > slot_cap) {
                 fit = slot_cap;
             }
 
-            if (fit > count) {
-                fit = count;
-            }
-
-            show_n = fit;
-            overflow = count - show_n;
-
-            bw = show_n > 0 ? (avail - ov_w) / show_n : 0;
-            if (bw > 204) {
-                bw = 204;
-            }
-
-            /* Keep the focused window visible in the last slot if it would overflow. */
-            Window *fw = wm_focused();
-            if (fw && show_n > 0 && overflow > 0) {
-                int fidx = -1;
-                for (int i = 0; i < count; i++) {
-                    if (wins[i] == fw) {
-                        fidx = i;
-                        break;
-                    }
+            if (fit < count) {
+                ov_w = 56;
+                other_avail = avail - ov_w - (fidx >= 0 ? focus_w : 0);
+                if (other_avail < 0 && fidx >= 0) {
+                    focus_w = icon_w;
+                    other_avail = avail - ov_w - focus_w;
                 }
 
-                if (fidx >= show_n) {
+                if (other_avail < 0) {
+                    ov_w = 0;
+                    other_avail = avail - (fidx >= 0 ? focus_w : 0);
+                }
+
+                max_other = other_avail > 0 ? other_avail / icon_w : 0;
+                fit = (fidx >= 0 ? 1 : 0) + max_other;
+                if (fit < 1) {
+                    fit = 1;
+                    ov_w = 0;
+                }
+
+                if (fit > slot_cap) {
+                    fit = slot_cap;
+                }
+
+                if (fit > count) {
+                    fit = count;
+                }
+
+                show_n = fit;
+                overflow = count - show_n;
+                if (fidx >= show_n && show_n > 0) {
                     wins[show_n - 1] = fw;
+                    fidx = show_n - 1;
                 }
             }
         }
 
-        i32 gap = bw >= 44 ? 6 : 4;
         for (int i = 0; i < show_n; i++) {
             Window *w = wins[i];
-            Rect r = rect(left, 5, left + bw - gap, H - 5);
+            int focus = (w == fw);
+            i32 slot_w = compact ? (focus ? focus_w : icon_w) : bw;
+            i32 gap = slot_w >= 46 ? 6 : 4;
+            Rect r = rect(left, 5, left + slot_w - gap, H - 5);
             i32 pw = r.x1 - r.x0;
-            int focus = w == wm_focused(), hover = s_panel_hover == s_nslots;
+            int hover = (s_panel_hover == s_nslots);
             u32 accent = app_accent(w->title);
 
             if (focus) {
@@ -5239,13 +4988,9 @@ static void panel_draw(void)
             } else if (hover) {
                 gfx_round(&s, NULL, r, 7, 0x25273B);
                 gfx_round_frame(&s, NULL, r, 7, 0x3A3D56);
-            } else if (!w->minimized) {
-                gfx_round(&s, NULL, r, 7, 0x1B1D2D);
             }
 
-            /* Bottom active/running indicator pip centered along the bottom edge */
             i32 cx = (r.x0 + r.x1) / 2;
-
             if (focus) {
                 i32 hw = pw >= 36 ? 11 : (pw / 2 - 4);
                 if (hw < 3) {
@@ -5254,16 +4999,16 @@ static void panel_draw(void)
 
                 gfx_round(&s, NULL, rect(cx - hw, H - 3, cx + hw, H - 1), 1, C_BLUE);
             } else if (!w->minimized) {
-                gfx_round(&s, NULL, rect(cx - 3, H - 3, cx + 3, H - 1), 1, C_OVERLAY0);
+                u32 dot_c = pw < 46 ? accent : C_OVERLAY0;
+                gfx_round(&s, NULL, rect(cx - 2, H - 3, cx + 2, H - 1), 1, dot_c);
             }
 
-            /* Mini app icon + truncated title (or centered icon when compact) */
             if (pw >= 46) {
                 draw_app_icon(&s, r.x0 + 8, (r.y0 + r.y1 - 12) / 2, w->title,
                               w->minimized ? C_OVERLAY0 : accent);
                 i32 text_x = r.x0 + 26, avail_px = r.x1 - 8 - text_x;
                 i32 len = (i32)kstrlen(w->title);
-                u32 tc = focus ? C_TEXT : w->minimized ? C_OVERLAY0 : C_SUBTEXT;
+                u32 tc = focus ? C_TEXT : hover ? C_TEXT : w->minimized ? C_OVERLAY0 : C_SUBTEXT;
 
                 if (avail_px > 0) {
                     if (gfx_text_w(&font_ui, w->title, len) <= avail_px) {
@@ -5286,17 +5031,21 @@ static void panel_draw(void)
 
             s_slot[s_nslots].r = r;
             s_slot[s_nslots++].w = w;
-            left += bw;
+            left += slot_w;
         }
 
         if (overflow > 0 && ov_w > 0) {
-            char obuf[16];
-            int on = ksnprintf(obuf, sizeof obuf, "+%d", overflow);
-            Rect or_r = rect(left, 5, left + ov_w - 4, H - 5);
-            gfx_round(&s, NULL, or_r, 7, 0x1D1F30);
-            gfx_round_frame(&s, NULL, or_r, 7, 0x3A3D56);
-            gfx_text(&s, NULL, (or_r.x0 + or_r.x1 - gfx_text_w(&font_ui_sm, obuf, on)) / 2, ty_s,
-                     &font_ui_sm, obuf, on, C_SUBTEXT, -1);
+            char obuf[20];
+            int on = ksnprintf(obuf, sizeof obuf, "%d more", overflow);
+            i32 ow = gfx_text_w(&font_ui_sm, obuf, on) + 12;
+            s_more_rect = rect(left + 2, 5, left + 2 + ow, H - 5);
+            if (s_more_hover) {
+                gfx_round(&s, NULL, s_more_rect, 7, 0x25273B);
+                gfx_round_frame(&s, NULL, s_more_rect, 7, 0x3A3D56);
+            }
+
+            gfx_text(&s, NULL, s_more_rect.x0 + 6, ty_s, &font_ui_sm, obuf, on,
+                     s_more_hover ? C_TEXT : C_SUBTEXT, -1);
         }
     }
 
@@ -5306,25 +5055,29 @@ static void panel_draw(void)
 static void panel_event(Window *w, const WmEvent *e)
 {
     (void)w;
-    int hit = -1, nhov = 0, vhov = 0, shov = 0, rhov = 0, dhov = 0, txhov = -1;
-    int clkhov = 0, cpuhov = 0, memhov = 0;
+    int hit = -1, phov = -1, txhov = -1;
+    int sthov = 0, shov = 0, rhov = 0, dhov = 0, cpuhov = 0, memhov = 0, mhov = 0;
+
     for (int i = 0; i < s_nslots; i++) {
         if (rect_has(s_slot[i].r, e->x, e->y)) {
             hit = i;
         }
     }
+
+    for (int i = 0; i < s_pin_count; i++) {
+        if (rect_has(s_pin_rects[i], e->x, e->y)) {
+            phov = i;
+        }
+    }
+
     for (int i = 0; i < s_tx_count; i++) {
         if (rect_has(s_tx_rects[i], e->x, e->y)) {
             txhov = i;
         }
     }
 
-    if (rect_has(s_net_rect, e->x, e->y)) {
-        nhov = 1;
-    }
-
-    if (rect_has(s_vol_rect, e->x, e->y)) {
-        vhov = 1;
+    if (rect_has(s_status_rect, e->x, e->y)) {
+        sthov = 1;
     }
 
     if (rect_has(s_shot_rect, e->x, e->y)) {
@@ -5339,10 +5092,6 @@ static void panel_event(Window *w, const WmEvent *e)
         dhov = 1;
     }
 
-    if (rect_has(s_clock_rect, e->x, e->y)) {
-        clkhov = 1;
-    }
-
     if (rect_has(s_cpu_rect, e->x, e->y)) {
         cpuhov = 1;
     }
@@ -5351,42 +5100,45 @@ static void panel_event(Window *w, const WmEvent *e)
         memhov = 1;
     }
 
+    if (rect_has(s_more_rect, e->x, e->y)) {
+        mhov = 1;
+    }
+
     switch (e->type) {
     case WE_MOUSE_LEAVE:
         hit = -1;
+        phov = -1;
         txhov = -1;
-        nhov = 0;
-        vhov = 0;
+        sthov = 0;
         shov = 0;
         rhov = 0;
         dhov = 0;
-        clkhov = 0;
         cpuhov = 0;
-        memhov = 0; /* fall through */
+        memhov = 0;
+        mhov = 0; /* fall through */
     case WE_MOUSE_MOVE:
-        if (hit != s_panel_hover || nhov != s_net_hover || vhov != s_vol_hover ||
+        if (hit != s_panel_hover || phov != s_pin_hover || sthov != s_status_hover ||
             shov != s_shot_hover || rhov != s_rec_hover || dhov != s_dev_hover ||
-            txhov != s_tx_hover || clkhov != s_clock_hover || cpuhov != s_cpu_hover ||
-            memhov != s_mem_hover) {
+            txhov != s_tx_hover || cpuhov != s_cpu_hover || memhov != s_mem_hover ||
+            mhov != s_more_hover) {
             s_panel_hover = hit;
-            s_net_hover = nhov;
-            s_vol_hover = vhov;
+            s_pin_hover = phov;
+            s_status_hover = sthov;
             s_shot_hover = shov;
             s_rec_hover = rhov;
             s_dev_hover = dhov;
             s_tx_hover = txhov;
-            s_clock_hover = clkhov;
             s_cpu_hover = cpuhov;
             s_mem_hover = memhov;
+            s_more_hover = mhov;
             panel_changed();
         }
 
         break;
     case WE_MOUSE_WHEEL:
-        if (vhov && audio_has_device()) {
+        if (sthov && audio_has_device()) {
             i32 cur = (i32)audio_get_master_vol();
             cur += e->button * 5;
-
             if (cur < 0) {
                 cur = 0;
             }
@@ -5405,18 +5157,25 @@ static void panel_event(Window *w, const WmEvent *e)
 
         break;
     case WE_MOUSE_DOWN:
-        if (vhov && e->button == 1) {
-            if (audio_has_device()) {
-                audio_set_master_mute(!audio_get_master_mute());
-                desktop_save_audio_cfg();
+        if (e->button == 1) {
+            if (rect_has(s_vol_rect, e->x, e->y)) {
+                if (audio_has_device()) {
+                    audio_set_master_mute(!audio_get_master_mute());
+                    desktop_save_audio_cfg();
+                }
+            } else if (rect_has(s_net_rect, e->x, e->y)) {
+                NetSummary ns;
+                net_summary(&ns);
+                menu_launch_app("C:\\PetraOS\\system\\settings.exe",
+                                net_is_wifi(&ns) ? "--wifi" : "--network", "Settings", e->injected);
+            } else if (rect_has(s_clock_rect, e->x, e->y)) {
+                menu_launch_app("C:\\PetraOS\\system\\settings.exe", "--taskbar", "Settings",
+                                e->injected);
+            } else if (dhov) {
+                dev_request_stop();
+                desktop_toast("Dev Mode stopped", C_PEACH);
             }
 
-            break;
-        }
-
-        if (dhov && e->button == 1) {
-            dev_request_stop();
-            desktop_toast("Dev Mode stopped", C_PEACH);
             break;
         }
 
@@ -5424,20 +5183,14 @@ static void panel_event(Window *w, const WmEvent *e)
             break;
         }
 
-        if (clkhov) {
-            menu_launch_app("C:\\PetraOS\\system\\settings.exe", "--taskbar", "Settings",
-                            e->injected);
+        if (sthov) {
+            status_pop_toggle();
             break;
         }
 
         if (cpuhov || memhov) {
             menu_launch_app("C:\\PetraOS\\system\\monitor.exe", "", "Resource Monitor",
                             e->injected);
-            break;
-        }
-
-        if (vhov) {
-            vol_pop_toggle();
             break;
         }
 
@@ -5453,7 +5206,16 @@ static void panel_event(Window *w, const WmEvent *e)
         }
 
         if (shov) {
-            desktop_screenshot();
+            int had_pop = (s_menu != NULL || s_status_pop != NULL);
+            menu_close();
+            status_pop_close();
+            if (had_pop) {
+                s_shot_defer = 2;
+                wm_request_frame();
+            } else {
+                desktop_screenshot();
+            }
+
             break;
         }
 
@@ -5462,8 +5224,13 @@ static void panel_event(Window *w, const WmEvent *e)
             break;
         }
 
-        if (nhov) {
-            gui_net_status();
+        if (mhov) {
+            desktop_toggle_palette();
+            break;
+        }
+
+        if (phov >= 0) {
+            pin_launch(phov, e->injected);
             break;
         }
 
@@ -5542,6 +5309,10 @@ void desktop_frame(void)
         last_idle = g_idle_ticks;
         s_next_tick = (g_ticks / HZ + 1) * HZ;
         s_panel_dirty = 1;
+
+        if (s_status_pop) {
+            status_pop_draw();
+        }
     }
 
     if (s_panel_dirty) {
@@ -5599,13 +5370,11 @@ void desktop_on_resize(i32 w, i32 h)
         menu_close();
     }
 
-    if (s_vol_pop) {
-        vol_pop_close();
-    }
-
     if (s_tx_pop) {
         tx_pop_close();
     }
+
+    status_pop_close();
 
     if (s_pal) {
         pal_close();

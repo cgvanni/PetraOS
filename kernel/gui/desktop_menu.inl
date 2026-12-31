@@ -364,10 +364,7 @@ static int menu_load_config(i32 *y)
             break;
         }
 
-        int sep = (s_nitems == 1 && s_item[0].action == ACT_TERMINAL && e->action != ACT_TERMINAL)
-                      ? 1
-                      : 0;
-        menu_add(e->label, e->path, e->args, e->action, sep, app_accent(e->label), y);
+        menu_add(e->label, e->path, e->args, e->action, 0, app_accent(e->label), y);
     }
     return 1;
 }

@@ -146,12 +146,45 @@ class Gui:
         if out is None and not self.resync():
             self.serial_dead = True
             return self._summary()
-        if self.shots:
-            mon.key("meta_l")
+        # Application menu: open with Super, filter via search box, clear with Esc, close with Esc.
+        mon.key("meta_l")
+        time.sleep(0.3)
+        m_open = self.wm()
+        m_pop = [w for w in m_open["windows"] if w["title"] == "" and w["cw"] == 264 and w["x"] == 8]
+        self.check("menu: opens on Super key", bool(m_pop), m_open["raw"])
+        self.shot("1b-menu")
+        for k in ("c", "a", "l", "c"):
+            mon.key(k)
+        time.sleep(0.2)
+        self.shot("1d-menu-search")
+        mon.key("esc")
+        time.sleep(0.2)
+        m_clr = self.wm()
+        m_still = [w for w in m_clr["windows"] if w["title"] == "" and w["cw"] == 264 and w["x"] == 8]
+        self.check("menu: first Esc clears search filter and keeps menu open", bool(m_still), m_clr["raw"])
+        mon.key("esc")
+        time.sleep(0.2)
+        m_closed = self.wm()
+        m_gone = [w for w in m_closed["windows"] if w["title"] == "" and w["cw"] == 264 and w["x"] == 8]
+        self.check("menu: second Esc closes menu", not m_gone, m_closed["raw"])
+
+        # Unified status panel: click bottom-right status cluster, verify popup opens and Esc closes it.
+        sw, sh = info.get("w", 1280), info.get("h", 800)
+        if self.mouse_to(sw - 60, sh - 18):
+            mon.click()
             time.sleep(0.3)
-            self.shot("1b-menu")
+            st_info = self.wm()
+            st_pop = [w for w in st_info["windows"]
+                      if w["title"] == "" and w["cw"] == 296 and w["x"] > sw - 340]
+            self.check("status panel: opens on status cluster click", bool(st_pop), st_info["raw"])
+            self.shot("1c-status")
             mon.key("esc")
             time.sleep(0.2)
+            st_after = self.wm()
+            st_pop2 = [w for w in st_after["windows"]
+                       if w["title"] == "" and w["cw"] == 296 and w["x"] > sw - 340]
+            self.check("status panel: closes on Esc", not st_pop2, st_after["raw"])
+            self.mouse_to(sw // 2, sh // 2)
 
         # Message boxes are real dialogs now: answer them with the keyboard.
         ser.send(b"msgbox\r")

@@ -46,7 +46,7 @@ typedef struct SecCfg {
     int npaths;
 } SecCfg;
 
-static TbCfg g_tb_cfg = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0};
+static TbCfg g_tb_cfg = {1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
 
 static EnvStore g_env_sys;
 static EnvStore g_env_usr;
@@ -158,14 +158,14 @@ static void save_audio_config(void)
 static void tb_cfg_reset_defaults(TbCfg *c)
 {
     c->clock_24h = 1;
-    c->show_seconds = 1;
+    c->show_seconds = 0;
     c->show_date = 1;
-    c->show_cpu = 1;
-    c->show_mem = 1;
+    c->show_cpu = 0;
+    c->show_mem = 0;
     c->show_net = 1;
     c->show_audio = 1;
-    c->show_screenshot = 1;
-    c->show_record = 1;
+    c->show_screenshot = 0;
+    c->show_record = 0;
     c->petra_ai = 1;
     c->petra_ai_autostart = 0;
 }
