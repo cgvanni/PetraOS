@@ -458,6 +458,60 @@ def scan_oversized_files():
     return oversized
 
 
+def scan_wow64_tables():
+    """Verify every stub ordinal in win32_table.c has a WoW64 descriptor and no dead/duplicate entries exist."""
+    errors = []
+    tbl_path = os.path.join(ROOT, "kernel", "win32", "win32_table.c")
+    w64_path = os.path.join(ROOT, "kernel", "win32", "wow64.c")
+    if not (os.path.exists(tbl_path) and os.path.exists(w64_path)):
+        return errors
+
+    with open(tbl_path, "r", encoding="utf-8", errors="replace") as f:
+        tbl = f.read()
+    with open(w64_path, "r", encoding="utf-8", errors="replace") as f:
+        w64 = f.read()
+
+    m_named = re.search(r"k_w64_descs\[\]\s*=\s*\{(.*?)\n\};", w64, re.S)
+    m_qual = re.search(r"k_w64_qual_descs\[\]\s*=\s*\{(.*?)\n\};", w64, re.S)
+    if not m_named:
+        errors.append("kernel/win32/wow64.c: k_w64_descs[] table not found")
+        return errors
+    if not m_qual:
+        errors.append("kernel/win32/wow64.c: k_w64_qual_descs[] table not found")
+        return errors
+    named_entries = re.findall(r'\{\s*"([^"]+)"', m_named.group(1))
+    qual_entries = re.findall(r'\{\s*"([^"]+)"', m_qual.group(1))
+
+    seen_named = set()
+    for name in named_entries:
+        if "!" in name or name.startswith("#"):
+            errors.append(
+                f"kernel/win32/wow64.c: k_w64_descs[] contains qualified/ordinal entry '{name}' "
+                "(unreachable; move to k_w64_qual_descs[])"
+            )
+        if name in seen_named:
+            errors.append(f"kernel/win32/wow64.c: duplicate entry '{name}' in k_w64_descs[]")
+        seen_named.add(name)
+
+    seen_qual = set()
+    for name in qual_entries:
+        low = name.lower()
+        if low in seen_qual:
+            errors.append(f"kernel/win32/wow64.c: duplicate entry '{name}' in k_w64_qual_descs[]")
+        seen_qual.add(low)
+
+    for m in re.finditer(
+        r'STUB(?:_UNREVIEWED)?\(\s*"([^"]+)"\s*,\s*"(#\d+)"\s*,', tbl
+    ):
+        key = f"{m.group(1)}!{m.group(2)}"
+        if key.lower() not in seen_qual:
+            errors.append(
+                f"kernel/win32/wow64.c: stub ordinal '{key}' from win32_table.c has no entry in "
+                "k_w64_qual_descs[]"
+            )
+    return errors
+
+
 def build_current_snapshot():
     raw_hits, local_defines, dup_defines = scan_raw_status_numbers()
     if dup_defines:
@@ -607,6 +661,9 @@ def run_checks(show_all=False):
             f"tools/rules_baseline.json: {len(shrunk_oversized)} oversized file(s) shrunk and can "
             f"be lowered with --update-baseline (e.g. {shrunk_oversized[0]})"
         )
+
+    # 3. WoW64 ordinal stub coverage and duplicate/dead descriptor checks
+    errors.extend(scan_wow64_tables())
 
     return errors, warnings
 
@@ -830,6 +887,37 @@ def run_self_test():
             assert rc_bad_json == 1, rc_bad_json
             with open(BASELINE_PATH, "w", encoding="utf-8") as f:
                 f.write(orig_base_txt)
+
+            # Verify scan_wow64_tables() catches missing stub ordinals, duplicates, misplaced # entries, and missing tables.
+            tbl_p = os.path.join(td, "kernel", "win32", "win32_table.c")
+            w64_p = os.path.join(td, "kernel", "win32", "wow64.c")
+            with open(tbl_p, "w", encoding="utf-8") as f:
+                f.write(
+                    'STUB_UNREVIEWED("foo.dll", "#10", stub_zero),\n'
+                    'STUB("foo.dll", "#20", stub_zero, "test"),\n'
+                )
+            with open(w64_p, "w", encoding="utf-8") as f:
+                f.write(
+                    'static const W64Desc k_w64_descs[] = {\n'
+                    '    {"Foo", 1, 0, 0, 0, NULL},\n'
+                    '    {"Foo", 1, 0, 0, 0, NULL},\n'
+                    '    {"foo.dll!#10", 0, 0, 0, 0, NULL},\n'
+                    '};\n'
+                    'static const W64Desc k_w64_qual_descs[] = {\n'
+                    '    {"foo.dll!#10", 0, 0, 0, 0, NULL},\n'
+                    '    {"foo.dll!#10", 0, 0, 0, 0, NULL},\n'
+                    '};\n'
+                )
+            w64_errs = scan_wow64_tables()
+            w64_txt = "\n".join(w64_errs)
+            for needle in ("unreachable", "duplicate entry 'Foo'", "duplicate entry 'foo.dll!#10'", "foo.dll!#20"):
+                assert needle in w64_txt, f"scan_wow64_tables missing {needle!r} in:\n{w64_txt}"
+            with open(w64_p, "w", encoding="utf-8") as f:
+                f.write("/* renamed tables */\n")
+            missing_tbl_errs = scan_wow64_tables()
+            assert any("k_w64_descs[] table not found" in e for e in missing_tbl_errs), missing_tbl_errs
+            os.remove(tbl_p)
+            os.remove(w64_p)
 
             # Verify unknown CLI flags are rejected with a non-zero exit code.
             orig_stderr = sys.stderr

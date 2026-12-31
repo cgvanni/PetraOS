@@ -1,4 +1,8 @@
 /* user32_dialog.c -- user32.dll: dialog boxes.
+ *
+ * Known gaps:
+ *   - Dialog-template child items using app-registered window classes are
+ *     instantiated directly without sending WM_NCCREATE or WM_CREATE.
  */
 #include "gui32_int.h"
 
@@ -240,7 +244,7 @@ static u64 is_dialog_msg(u64 *a, int wide)
     memcpy(m, (const void *)a[1], sizeof(WinMsg));
 
     Win *mw = win_get(m[0]);
-    if (mw && mw != dlg && !win_is_descendant(mw, dlg)) {
+    if (!mw || (mw != dlg && !win_is_descendant(mw, dlg))) {
         return 0;
     }
 
@@ -442,9 +446,14 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
     }
 
     /* Create dialog window using built-in #32770 class (atom 0x8002). */
-    u32 wstyle = (style & ~WS_VISIBLE) | WS_CAPTION;
-    u64 ca[12] = {exstyle,      WC_DIALOG,    0,           wstyle, (u64)(i64)px, (u64)(i64)py,
-                  (u64)(i64)pw, (u64)(i64)ph, hwnd_parent, 0,      hinst,        0};
+    u32 win_style = (style & ~WS_VISIBLE);
+
+    if (!(style & WS_CHILD)) {
+        win_style |= WS_CAPTION;
+    }
+
+    u64 ca[12] = {exstyle,      WC_DIALOG,    0,           win_style, (u64)(i64)px, (u64)(i64)py,
+                  (u64)(i64)pw, (u64)(i64)ph, hwnd_parent, 0,         hinst,        0};
     u64 hdlg = create_window(ca, 1);
 
     Win *dlg = hdlg ? win_mine(hdlg) : NULL;
@@ -460,28 +469,39 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         GuiProc *gp = gp_cur();
         if (gp && gp->cbt_hook_fn && (!gp->cbt_hook_tid || gp->cbt_hook_tid == g_thread->tid) &&
             !g_proc->is_wow64) {
-            u64 cbt_va = proc_teb() + 0x1E80ull;
-            if (uok(cbt_va, 112, 1)) {
-                u64 cs_va = cbt_va + 16;
-                memset((void *)cbt_va, 0, 112);
-                *(u64 *)(cbt_va + 0) = cs_va;
-                *(u64 *)(cs_va + 8) = hinst;
-                *(u64 *)(cs_va + 24) = hwnd_parent;
-                *(i32 *)(cs_va + 32) = ph;
-                *(i32 *)(cs_va + 36) = pw;
-                *(i32 *)(cs_va + 40) = py;
-                *(i32 *)(cs_va + 44) = px;
-                *(u32 *)(cs_va + 48) = wstyle;
-                *(u64 *)(cs_va + 64) = WC_DIALOG;
-                *(u32 *)(cs_va + 72) = exstyle;
-                u64 fn = gp->cbt_hook_fn;
-                u32 dser = dlg->serial;
+            typedef struct CbtCreateWndBlock {
+                u64 lpcs;
+                u64 hwnd_insert_after;
+                WinCreateStruct create_struct;
+            } CbtCreateWndBlock;
 
-                if (uok(fn, 1, 0)) {
-                    user_call(fn, 3 /* HCBT_CREATEWND */, hdlg, cbt_va, 0);
+            enum {
+                CBT_HOOK_TEB_SCRATCH_OFF = 0x1E80,
+                HCBT_CREATEWND_CODE = 3,
+            };
+
+            u64 cbt_va = proc_teb() + CBT_HOOK_TEB_SCRATCH_OFF;
+            if (uok(cbt_va, sizeof(CbtCreateWndBlock), 1)) {
+                CbtCreateWndBlock *cbt_block = (CbtCreateWndBlock *)cbt_va;
+                memset(cbt_block, 0, sizeof *cbt_block);
+                cbt_block->lpcs = (u64)&cbt_block->create_struct;
+                cbt_block->create_struct.instance = hinst;
+                cbt_block->create_struct.parent = hwnd_parent;
+                cbt_block->create_struct.cy = ph;
+                cbt_block->create_struct.cx = pw;
+                cbt_block->create_struct.y = py;
+                cbt_block->create_struct.x = px;
+                cbt_block->create_struct.style = (i32)win_style;
+                cbt_block->create_struct.class_name = WC_DIALOG;
+                cbt_block->create_struct.ex_style = exstyle;
+                u64 hook_fn = gp->cbt_hook_fn;
+                u32 dlg_serial = dlg->serial;
+
+                if (uok(hook_fn, 1, 0)) {
+                    user_call(hook_fn, HCBT_CREATEWND_CODE, hdlg, cbt_va, 0);
                 }
 
-                if (!dlg->used || dlg->serial != dser) {
+                if (!dlg->used || dlg->serial != dlg_serial) {
                     return 0;
                 }
             }
@@ -565,29 +585,28 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         } else if (iord == 0x0084) {
             cname = "SCROLLBAR";
         } else if (iord == 0x0085) {
-            cname = "EDIT";
+            cname = "COMBOBOX";
         }
 
-        /* Allocate child control directly using resolved Class. */
+        /* Allocate child control directly using resolved Class (app classes first). */
         GuiProc *gp = gp_cur();
-        Class *cc = builtin_class_find(cname, 0);
-        for (int k = 0; !cc && gp && k < MAX_CLASS; k++) {
-            if (gp->classes[k].used && !kstricmp(gp->classes[k].name, cname)) {
-                cc = &gp->classes[k];
-            }
-        }
+        Class *ctrl_class = class_find_name(gp, cname);
+        int class_known = (ctrl_class != NULL);
 
-        if (!cc) {
+        if (!ctrl_class) {
             if (kstrnicmp(cname, "RichEdit", 8) == 0) {
-                cc = builtin_class_find("EDIT", 0);
+                ctrl_class = builtin_class_find("EDIT", 0);
             } else {
-                cc = builtin_class_find("STATIC", 0);
+                ctrl_class = builtin_class_find("STATIC", 0);
             }
         }
 
-        if (!cc) {
+        if (!ctrl_class) {
             continue;
         }
+
+        i32 ctrl_height = (i32)icy * by / 8;
+        win_resolve_combo(cname, istyle, &ctrl_class, &ctrl_height);
 
         Win *cw = NULL;
         for (int k = 0; k < MAX_GUI_WIN && !cw; k++) {
@@ -610,21 +629,20 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
 
         cw->visible = 1;
         cw->disabled = (istyle & WS_DISABLED) != 0;
-        cw->builtin_ctrl = cc->builtin_ctrl;
+        cw->builtin_ctrl = ctrl_class->builtin_ctrl;
         cw->serial = ++g_serial;
         cw->tid = g_thread->tid;
         cw->owner = g_proc;
         cw->parent = hdlg;
         cw->ctrl_id = iid;
         cw->hinst = hinst;
-        cw->wndproc = cc->wndproc;
+        cw->wndproc = ctrl_class->wndproc;
         cw->style = istyle | WS_CHILD | WS_VISIBLE;
         cw->exstyle = iex;
-        cw->has_bg = cc->has_bg;
-        cw->bg = cc->bg;
-        cw->child_rc =
-            rect_wh((i32)ix * bx / 4, (i32)iy * by / 8, (i32)icx * bx / 4, (i32)icy * by / 8);
-        kstrlcpy(cw->class_name, cc->name, sizeof cw->class_name);
+        cw->has_bg = ctrl_class->has_bg;
+        cw->bg = ctrl_class->bg;
+        cw->child_rc = rect_wh((i32)ix * bx / 4, (i32)iy * by / 8, (i32)icx * bx / 4, ctrl_height);
+        kstrlcpy(cw->class_name, class_known ? cname : ctrl_class->name, sizeof cw->class_name);
         kstrlcpy(cw->text, ititle, sizeof cw->text);
         ctrl_init_state(cw, ititle);
         cw->invalid = win_client(cw);
@@ -648,6 +666,13 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         wm_show(dlg->wm, 1);
         wm_focus(dlg->wm);
         invalidate(dlg, win_client(dlg), 1);
+    } else if (dlg->is_child && (force_show || (style & WS_VISIBLE))) {
+        dlg->visible = 1;
+
+        Win *parent_win = win_mine(dlg->parent);
+        if (parent_win) {
+            invalidate(parent_win, dlg->child_rc, 1);
+        }
     }
 
     return hdlg;

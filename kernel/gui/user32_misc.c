@@ -2301,7 +2301,9 @@ u64 UnloadKeyboardLayout(u64 *a)
 }
 
 u64 GetClassLongA(u64 *a) { return GetClassLongPtrA(a); }
+u64 GetClassLongW(u64 *a) { return GetClassLongPtrW(a); }
 u64 SetClassLongA(u64 *a) { return SetClassLongPtrA(a); }
+u64 SetClassLongW(u64 *a) { return SetClassLongPtrW(a); }
 
 u64 GetWindowInfo(u64 *a)
 {
@@ -3147,7 +3149,7 @@ static usize ui_tree_serialize(u32 flags, char *dst, usize cap)
             i32 ch = c->child_rc.y1 - c->child_rc.y0;
             const char *ctext = c->text;
 
-            if (c->builtin_ctrl == CTRL_EDIT && (c->style & ES_PASSWORD)) {
+            if (win_is_password_edit(c)) {
                 ctext = "****";
             } else if (c->builtin_ctrl == CTRL_EDIT && c->ctrl_pages) {
                 ctext = ((const EditState *)c->ctrl_pages)->buf;

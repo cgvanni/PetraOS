@@ -172,6 +172,7 @@ EXPORTS
     InterlockedDecrement=ntdll32_InterlockedDecrement
     InterlockedExchange=ntdll32_InterlockedExchange
     InterlockedCompareExchange=ntdll32_InterlockedCompareExchange
+    InterlockedExchangeAdd=ntdll32_InterlockedExchangeAdd
     IsBadReadPtr
     IsBadWritePtr
     IsBadCodePtr

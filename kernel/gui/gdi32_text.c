@@ -456,7 +456,7 @@ static void win_log_text(DC *dc, const Target *t, Rect r, const char *s, i32 n)
     const Win *w = dc_win(dc);
     r = rect_move(r, -t->ox, -t->oy);
 
-    if (w && w->builtin_ctrl == CTRL_EDIT && (w->style & ES_PASSWORD)) {
+    if (win_is_password_edit(w)) {
         text_log_put(l, r, "****", 4);
     } else {
         text_log_put(l, r, s, n);

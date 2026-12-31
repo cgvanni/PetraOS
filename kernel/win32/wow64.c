@@ -15,6 +15,12 @@
  * APIs whose 32-bit structs, out-parameters, or 64-bit integer arguments differ
  * from x64 use per-thread scratch space at TEB32 + TEB32_WOW64_SCRATCH (1.5 KB)
  * to stage 64-bit structs safely without racing across threads.
+ *
+ * Known gaps:
+ *   - 32-bit wsprintfA/W reject format strings of 256 or more characters and
+ *     calls requiring more than 8 staged vararg slots (or 10 stack dwords).
+ *   - SHGetDesktopFolder returns E_NOTIMPL in WoW64 rather than exposing an
+ *     x64 IShellFolder vtable to 32-bit callers.
  */
 #include "win32_int.h"
 
@@ -62,6 +68,15 @@ static u64 w64_ptr_strict(u32 p32)
     }
 
     return WOW64_BASE + (u64)p32;
+}
+
+static u64 w64_wndproc_ptr(u32 proc32)
+{
+    if (IS_BUILTIN_PROC((u64)proc32)) {
+        return (u64)proc32;
+    }
+
+    return w64_ptr_strict(proc32);
 }
 
 static u64 w64_handle(u32 h32)
@@ -706,7 +721,7 @@ static u64 w64_register_class(const u32 *r, SysFn orig, const char *name)
            5 hInstance, 6 hIcon, 7 hCursor, 8 hbrBackground, 9 lpszMenuName, 10 lpszClassName, 11
            hIconSm */
         q[0] = (u64)sizeof(WinWndClassEx) | ((u64)s[1] << 32);
-        q[1] = w64_ptr_strict(s[2]);
+        q[1] = w64_wndproc_ptr(s[2]);
         q[2] = (u64)s[3] | ((u64)s[4] << 32);
         q[3] = w64_ptr(s[5]);
         q[4] = (u64)s[6];
@@ -719,7 +734,7 @@ static u64 w64_register_class(const u32 *r, SysFn orig, const char *name)
         /* WNDCLASS32: 0 style, 1 lpfnWndProc, 2 cbClsExtra, 3 cbWndExtra,
            4 hInstance, 5 hIcon, 6 hCursor, 7 hbrBackground, 8 lpszMenuName, 9 lpszClassName */
         q[0] = (u64)s[0];
-        q[1] = w64_ptr_strict(s[1]);
+        q[1] = w64_wndproc_ptr(s[1]);
         q[2] = (u64)s[2] | ((u64)s[3] << 32);
         q[3] = w64_ptr(s[4]);
         q[4] = (u64)s[5];
@@ -792,6 +807,72 @@ static u64 w64_trans_dispatch_msg(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
+static u64 w64_is_dialog_msg(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+
+    u64 src_va = w64_ptr_strict(raw[1]);
+    if (!uok(src_va, sizeof(WinMsg32), 0)) {
+        return 0;
+    }
+
+    u64 msg_va = w64_scratch(0, sizeof(WinMsg));
+    if (!msg_va) {
+        return 0;
+    }
+
+    WinMsg32 msg32;
+    memcpy(&msg32, (const void *)src_va, sizeof msg32);
+
+    WinMsg *msg64 = (WinMsg *)msg_va;
+    memset(msg64, 0, sizeof *msg64);
+    msg64->hwnd = w64_handle(msg32.hwnd);
+    msg64->message = msg32.message;
+    msg64->wparam = (u64)msg32.wparam;
+    msg64->lparam = (u64)msg32.lparam;
+    msg64->time = msg32.time;
+    msg64->pt = msg32.pt;
+
+    u64 args[2] = {w64_handle(raw[0]), msg_va};
+    return orig(args);
+}
+
+static u64 w64_browse_for_folder(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+
+    u64 src_va = w64_ptr_strict(raw[0]);
+    if (!uok(src_va, sizeof(WinBrowseInfo32), 0)) {
+        return 0;
+    }
+
+    u64 dst_va = w64_scratch(0, sizeof(WinBrowseInfoW));
+    if (!dst_va) {
+        return 0;
+    }
+
+    WinBrowseInfo32 info32;
+    memcpy(&info32, (const void *)src_va, sizeof info32);
+
+    if (info32.callback != 0) {
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
+    }
+
+    WinBrowseInfoW *info64 = (WinBrowseInfoW *)dst_va;
+    memset(info64, 0, sizeof *info64);
+    info64->hwnd_owner = w64_handle(info32.hwnd_owner);
+    info64->pidl_root = w64_ptr_strict(info32.pidl_root);
+    info64->display_name = w64_ptr_strict(info32.display_name);
+    info64->title = w64_ptr_strict(info32.title);
+    info64->flags = info32.flags;
+    info64->callback = w64_ptr_strict(info32.callback);
+    info64->lparam = (u64)info32.lparam;
+    info64->image = info32.image;
+
+    u64 args[1] = {dst_va};
+    return orig(args);
+}
+
 static u64 w64_begin_paint(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
@@ -862,7 +943,7 @@ static u64 w64_set_window_long(const u32 *r, SysFn orig, const char *name)
     (void)name;
     /* If GWL_WNDPROC (-4), translate 32-bit callback address -> WOW64_BASE + fn32. */
     i32 idx = (i32)r[1];
-    u64 val = (idx == GWLP_WNDPROC) ? w64_ptr_strict(r[2]) : (u64)r[2];
+    u64 val = (idx == GWLP_WNDPROC) ? w64_wndproc_ptr(r[2]) : (u64)r[2];
     u64 a[3] = {w64_handle(r[0]), (u64)(i64)idx, val};
     return orig(a);
 }
@@ -1040,101 +1121,229 @@ static u64 w64_get_exit_code_thread(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
-static u64 w64_wsprintf_a(const u32 *r, SysFn orig, const char *name)
+enum {
+    W64_WSPRINTF_FMT_CAP = 256,
+    W64_WSPRINTF_ARGS_CAP = 16,
+    W64_WSPRINTF_MAX_DST_ARGS = 10,
+    W64_WSPRINTF_MAX_SRC_ARGS = 12,
+};
+
+static int w64_wsprintf_copy_format(u64 fmt_va, int wide, u16 *fmt_wide, usize fmt_cap,
+                                    u64 *scratch_out)
 {
-    (void)orig;
-    (void)name;
+    char fmt_ansi[W64_WSPRINTF_FMT_CAP];
+    usize fmt_len = 0;
+    int got_nul = 0;
 
-    /* __cdecl varargs: wsprintfA(dst, fmt, ...). Copy format string into scratch so a
-       concurrent thread cannot swap %d -> %s (TOCTOU), and reject > 8 specifiers so
-       wsprintfA never reads past our 8 staged argument slots. */
-    u64 dst = w64_ptr_strict(r[0]), fmt_va = w64_ptr_strict(r[1]);
-    if (!dst || !fmt_va) {
-        return 0;
-    }
-
-    char fmt[256];
-
-    i64 flen = w32_ucopy(fmt_va, 0, fmt, sizeof fmt);
-    if (flen < 0) {
-        return 0;
-    }
-
-    u64 fmt_sc = w64_scratch(0, (u64)flen + 1);
-    if (!fmt_sc) {
-        return 0;
-    }
-
-    memcpy((void *)fmt_sc, fmt, (usize)flen + 1);
-    u64 a[16];
-    memset(a, 0, sizeof a);
-    a[0] = dst;
-    a[1] = fmt_sc;
-    int ai = 2;
-    for (const char *p = fmt; *p; p++) {
-        if (*p != '%') {
-            continue;
-        }
-
-        p++;
-
-        if (*p == '%' || !*p) {
-            continue;
-        }
-
-        while (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '0') {
-            p++;
-        }
-
-        if (*p == '*') {
-            if (ai >= 10) {
+    if (wide) {
+        while (fmt_len < fmt_cap) {
+            if (!uok(fmt_va + fmt_len * sizeof(u16), sizeof(u16), 0)) {
                 return 0;
             }
 
-            a[ai] = r[ai];
-            ai++;
-            p++;
-        } else {
-            while (*p >= '0' && *p <= '9') {
-                p++;
+            u16 ch = *(const u16 *)(fmt_va + fmt_len * sizeof(u16));
+            fmt_wide[fmt_len] = ch;
+
+            if (!ch) {
+                got_nul = 1;
+                break;
+            }
+
+            fmt_len++;
+        }
+    } else {
+        i64 ansi_len = w32_ucopy(fmt_va, 0, fmt_ansi, sizeof fmt_ansi);
+        if (ansi_len >= 0 && (usize)ansi_len < fmt_cap) {
+            fmt_len = (usize)ansi_len;
+            for (usize index = 0; index <= fmt_len; index++) {
+                fmt_wide[index] = (u8)fmt_ansi[index];
+            }
+            got_nul = 1;
+        }
+    }
+
+    if (!got_nul) {
+        return 0;
+    }
+
+    usize raw_bytes = (fmt_len + 1u) << wide;
+    u64 fmt_scratch = w64_scratch(0, (u64)raw_bytes);
+
+    if (!fmt_scratch) {
+        return 0;
+    }
+
+    memcpy((void *)fmt_scratch, wide ? (const void *)fmt_wide : (const void *)fmt_ansi, raw_bytes);
+    *scratch_out = fmt_scratch;
+    return 1;
+}
+
+static int w64_wsprintf_stage_args(const u16 *fmt_wide, const u32 *raw, u64 *args)
+{
+    int src_idx = 2;
+    int dst_idx = 2;
+
+    for (usize i = 0; fmt_wide[i];) {
+        if (fmt_wide[i] != '%') {
+            i++;
+            continue;
+        }
+
+        i++;
+
+        while (fmt_wide[i] == '-' || fmt_wide[i] == '0' || fmt_wide[i] == '#') {
+            i++;
+        }
+
+        while (fmt_wide[i] >= '0' && fmt_wide[i] <= '9') {
+            i++;
+        }
+
+        if (fmt_wide[i] == '.') {
+            i++;
+            while (fmt_wide[i] >= '0' && fmt_wide[i] <= '9') {
+                i++;
             }
         }
 
-        if (*p == '.') {
-            p++;
+        int is_int64 = 0;
 
-            if (*p == '*') {
-                if (ai >= 10) {
+        if (fmt_wide[i] == 'h') {
+            i++;
+        } else if (fmt_wide[i] == 'l' || fmt_wide[i] == 'w') {
+            i++;
+
+            if (fmt_wide[i] == 'l') {
+                is_int64 = 1;
+                i++;
+            }
+        } else if (fmt_wide[i] == 'I' && fmt_wide[i + 1] == '6' && fmt_wide[i + 2] == '4') {
+            is_int64 = 1;
+            i += 3;
+        }
+
+        u16 spec = fmt_wide[i];
+        if (!spec) {
+            break;
+        }
+
+        i++;
+
+        if (spec == 's' || spec == 'S') {
+            if (dst_idx >= W64_WSPRINTF_MAX_DST_ARGS || src_idx >= W64_WSPRINTF_MAX_SRC_ARGS) {
+                return 0;
+            }
+
+            args[dst_idx++] = w64_ptr_strict(raw[src_idx++]);
+        } else if (spec == 'c' || spec == 'C' || spec == 'p') {
+            if (dst_idx >= W64_WSPRINTF_MAX_DST_ARGS || src_idx >= W64_WSPRINTF_MAX_SRC_ARGS) {
+                return 0;
+            }
+
+            args[dst_idx++] = (u64)raw[src_idx++];
+        } else if (spec == 'd' || spec == 'i' || spec == 'u' || spec == 'x' || spec == 'X') {
+            if (is_int64) {
+                if (dst_idx >= W64_WSPRINTF_MAX_DST_ARGS ||
+                    src_idx + 2 > W64_WSPRINTF_MAX_SRC_ARGS) {
                     return 0;
                 }
 
-                a[ai] = r[ai];
-                ai++;
-                p++;
+                args[dst_idx++] = (u64)raw[src_idx] | ((u64)raw[src_idx + 1] << 32);
+                src_idx += 2;
             } else {
-                while (*p >= '0' && *p <= '9') {
-                    p++;
+                if (dst_idx >= W64_WSPRINTF_MAX_DST_ARGS || src_idx >= W64_WSPRINTF_MAX_SRC_ARGS) {
+                    return 0;
                 }
+
+                args[dst_idx++] = (u64)raw[src_idx++];
             }
         }
 
-        while (*p == 'l' || *p == 'h' || *p == 'I' || *p == '6' || *p == '4') {
-            p++;
-        }
-
-        if (!*p || ai >= 10) {
-            return 0;
-        }
-
-        if (*p == 's' || *p == 'S') {
-            a[ai] = w64_ptr_strict(r[ai]);
-        } else {
-            a[ai] = (u64)r[ai];
-        }
-
-        ai++;
+        /* '%' and unknown specifiers emit a literal character and consume no argument. */
     }
-    return wsprintfA(a);
+
+    return 1;
+}
+
+static u64 w64_wsprintf_common(const u32 *raw, SysFn orig, int wide)
+{
+    /* __cdecl varargs: wsprintfA/W(dst, fmt, ...). Copy the format string into scratch
+       once to prevent TOCTOU, reject truncated formats, and mirror wsp_format()/wspw_format()
+       specifier parsing (flags '-', '0', '#'; optional width/precision; h/l/w/ll/I64). */
+    u64 dst_va = w64_ptr_strict(raw[0]);
+    u64 fmt_va = w64_ptr_strict(raw[1]);
+
+    if (!dst_va || !fmt_va) {
+        return 0;
+    }
+
+    u16 fmt_wide[W64_WSPRINTF_FMT_CAP];
+    u64 fmt_scratch = 0;
+
+    if (!w64_wsprintf_copy_format(fmt_va, wide, fmt_wide, ARRAY_LEN(fmt_wide), &fmt_scratch)) {
+        return 0;
+    }
+
+    u64 args[W64_WSPRINTF_ARGS_CAP];
+    memset(args, 0, sizeof args);
+    args[0] = dst_va;
+    args[1] = fmt_scratch;
+
+    if (!w64_wsprintf_stage_args(fmt_wide, raw, args)) {
+        return 0;
+    }
+
+    return orig(args);
+}
+
+static u64 w64_wsprintf_a(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_wsprintf_common(raw, orig, 0);
+}
+
+static u64 w64_wsprintf_w(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_wsprintf_common(raw, orig, 1);
+}
+
+static u64 w64_msgbox_indirect(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+
+    u64 src_va = w64_ptr_strict(raw[0]);
+    if (!uok(src_va, sizeof(WinMsgBoxParams32), 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinMsgBoxParams32 params32;
+    memcpy(&params32, (const void *)src_va, sizeof params32);
+
+    if (params32.cb_size < sizeof(WinMsgBoxParams32)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    u64 dst_va = w64_scratch(0, sizeof(WinMsgBoxParams));
+    if (!dst_va) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinMsgBoxParams *params64 = (WinMsgBoxParams *)dst_va;
+    memset(params64, 0, sizeof *params64);
+    params64->cb_size = (u32)sizeof(WinMsgBoxParams);
+    params64->hwnd_owner = w64_handle(params32.hwnd_owner);
+    params64->hinstance = w64_ptr(params32.hinstance);
+    params64->text = w64_ptr(params32.text);
+    params64->caption = w64_ptr(params32.caption);
+    params64->style = params32.style;
+    params64->icon = w64_ptr(params32.icon);
+    params64->context_help_id = (u64)params32.context_help_id;
+    params64->msg_box_callback = w64_ptr_strict(params32.msg_box_callback);
+    params64->language_id = params32.language_id;
+
+    u64 args[1] = {dst_va};
+    return orig(args);
 }
 
 static u64 w64_get_full_path_name(const u32 *r, SysFn orig, const char *name)
@@ -1208,9 +1417,14 @@ static int w64_msg_lparam_is_ptr(u32 msg)
     case LB_ADDSTRING:
     case LB_INSERTSTRING:
     case LB_GETTEXT:
+    case LB_FINDSTRING:
+    case LB_FINDSTRINGEXACT:
     case CB_ADDSTRING:
     case CB_INSERTSTRING:
-    case CB_GETLBTEXT: return 1;
+    case CB_GETLBTEXT:
+    case CB_FINDSTRING:
+    case CB_FINDSTRINGEXACT:
+    case CB_SELECTSTRING: return 1;
     default: return 0;
     }
 }
@@ -1225,13 +1439,281 @@ static u64 w64_msg_call(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
+static u64 w64_send_dlg_item_msg(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u32 msg = raw[2];
+    u64 wparam = (msg == EM_GETSEL) ? w64_ptr_strict(raw[3]) : (u64)raw[3];
+    u64 lparam = w64_msg_lparam_is_ptr(msg) ? w64_ptr_strict(raw[4]) : (u64)(i64)(i32)raw[4];
+    u64 args[5] = {w64_handle(raw[0]), (u64)raw[1], (u64)msg, wparam, lparam};
+    return orig(args);
+}
+
+static u64 w64_send_msg_timeout(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u32 msg = raw[1];
+    u64 wparam = (msg == EM_GETSEL) ? w64_ptr_strict(raw[2]) : (u64)raw[2];
+    u64 lparam = w64_msg_lparam_is_ptr(msg) ? w64_ptr_strict(raw[3]) : (u64)(i64)(i32)raw[3];
+    u64 out32_va = w64_ptr_strict(raw[6]);
+    u64 res_scratch = 0;
+
+    if (raw[6]) {
+        if (!uok(out32_va, sizeof(u32), 1)) {
+            return 0;
+        }
+
+        res_scratch = w64_scratch(0, sizeof(u64));
+        if (!res_scratch) {
+            return 0;
+        }
+
+        *(u64 *)res_scratch = 0;
+    }
+
+    u64 args[7] = {w64_handle(raw[0]), (u64)msg,    wparam,     lparam,
+                   (u64)raw[4],        (u64)raw[5], res_scratch};
+
+    u64 ret = orig(args);
+    if (ret && raw[6] && uok(out32_va, sizeof(u32), 1)) {
+        *(u32 *)out32_va = (u32)(*(const u64 *)res_scratch);
+    }
+
+    return ret;
+}
+
+static u64 w64_child_win_from_pt_common(const u32 *raw, SysFn orig, int is_ex)
+{
+    u64 packed_pt = (u64)raw[1] | ((u64)raw[2] << 32);
+    u64 args[3] = {w64_handle(raw[0]), packed_pt, is_ex ? (u64)raw[3] : 0ull};
+    return orig(args);
+}
+
+static u64 w64_child_win_from_pt(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_child_win_from_pt_common(raw, orig, 0);
+}
+
+static u64 w64_child_win_from_pt_ex(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_child_win_from_pt_common(raw, orig, 1);
+}
+
+static u64 w64_get_class_info(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+
+    u64 dst_va = w64_ptr_strict(raw[2]);
+    if (!uok(dst_va, sizeof(WinWndClass32), 1)) {
+        return 0;
+    }
+
+    u64 scratch_va = w64_scratch(0, sizeof(WinWndClass));
+    if (!scratch_va) {
+        return 0;
+    }
+
+    u64 args[3] = {w64_ptr(raw[0]), w64_ptr(raw[1]), scratch_va};
+
+    u64 ret = orig(args);
+    if (ret && uok(dst_va, sizeof(WinWndClass32), 1)) {
+        const WinWndClass *src = (const WinWndClass *)scratch_va;
+        WinWndClass32 *dst = (WinWndClass32 *)dst_va;
+        memset(dst, 0, sizeof *dst);
+        dst->style = src->style;
+        dst->wnd_proc = (u32)src->wnd_proc;
+        dst->cls_extra = src->cls_extra;
+        dst->wnd_extra = src->wnd_extra;
+        dst->instance = (u32)src->instance;
+        dst->icon = (u32)src->icon;
+        dst->cursor = (u32)src->cursor;
+        dst->background = (u32)src->background;
+        dst->menu_name = (u32)src->menu_name;
+        dst->class_name = (u32)src->class_name;
+    }
+
+    return ret;
+}
+
+enum {
+    W64_OUT_PTR_REQUIRED = 0u,
+    W64_OUT_PTR_ALLOW_NULL = 1u << 0,
+    W64_OUT_PTR_WRITE_ALWAYS = 1u << 1,
+};
+
+static u64 w64_call_hresult_out_ptr32(SysFn orig, u64 *args, usize out_arg_idx, u32 out32_ptr,
+                                      u32 out_flags)
+{
+    u64 out_va = w64_ptr_strict(out32_ptr);
+    int allow_null_out = (out_flags & W64_OUT_PTR_ALLOW_NULL) != 0;
+    int write_always = (out_flags & W64_OUT_PTR_WRITE_ALWAYS) != 0;
+
+    if ((!out_va && !allow_null_out) || (out_va && !uok(out_va, sizeof(u32), 1))) {
+        return (u64)(u32)E_INVALIDARG;
+    }
+
+    u64 scratch_va = 0;
+
+    if (out_va) {
+        scratch_va = w64_scratch(0, sizeof(u64));
+        if (!scratch_va) {
+            return (u64)(u32)E_OUTOFMEMORY;
+        }
+
+        *(u64 *)scratch_va = 0;
+    }
+
+    args[out_arg_idx] = scratch_va;
+    u64 hr = orig(args);
+
+    if (out_va && (write_always || hr == 0) && uok(out_va, sizeof(u32), 1)) {
+        *(u32 *)out_va = (u32)(*(const u64 *)scratch_va);
+    }
+
+    return hr;
+}
+
+static u64 w64_sh_get_special_folder_loc(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u64 args[3] = {w64_handle(raw[0]), (u64)raw[1], 0};
+    return w64_call_hresult_out_ptr32(orig, args, 2, raw[2], W64_OUT_PTR_REQUIRED);
+}
+
+static u64 w64_sh_get_known_folder_path(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u64 args[4] = {w64_ptr_strict(raw[0]), (u64)raw[1], w64_handle(raw[2]), 0};
+    return w64_call_hresult_out_ptr32(orig, args, 3, raw[3], W64_OUT_PTR_REQUIRED);
+}
+
+static u64 w64_get_error_info(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u64 args[2] = {(u64)raw[0], 0};
+    return w64_call_hresult_out_ptr32(orig, args, 1, raw[1],
+                                      W64_OUT_PTR_ALLOW_NULL | W64_OUT_PTR_WRITE_ALWAYS);
+}
+
+static u64 w64_sh_get_desktop_folder(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)orig;
+    (void)name;
+
+    u64 out_va = w64_ptr_strict(raw[0]);
+    if (out_va && uok(out_va, sizeof(u32), 1)) {
+        *(u32 *)out_va = 0;
+    }
+
+    return (u64)(u32)E_NOTIMPL;
+}
+
+static u64 w64_open_save_file_name(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+
+    u64 src_va = w64_ptr_strict(raw[0]);
+    if (!uok(src_va, OPENFILENAME32_SIZE_VERSION_400, 1)) {
+        return 0;
+    }
+
+    u32 size32 = *(const u32 *)src_va;
+    if (size32 < OPENFILENAME32_SIZE_VERSION_400) {
+        return 0;
+    }
+
+    usize copy32 = size32 < sizeof(WinOpenFileName32) ? (usize)size32 : sizeof(WinOpenFileName32);
+    if (!uok(src_va, copy32, 1)) {
+        return 0;
+    }
+
+    WinOpenFileName32 ofn32;
+    memset(&ofn32, 0, sizeof ofn32);
+    memcpy(&ofn32, (const void *)src_va, copy32);
+
+    if (ofn32.flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE)) {
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
+    }
+
+    u64 dst_va = w64_scratch(0, sizeof(WinOpenFileName));
+    if (!dst_va) {
+        return 0;
+    }
+
+    WinOpenFileName *ofn64 = (WinOpenFileName *)dst_va;
+    memset(ofn64, 0, sizeof *ofn64);
+    ofn64->struct_size = (u32)sizeof(WinOpenFileName);
+    ofn64->hwnd_owner = w64_handle(ofn32.hwnd_owner);
+    ofn64->instance = w64_ptr(ofn32.instance);
+    ofn64->filter = w64_ptr_strict(ofn32.filter);
+    ofn64->custom_filter = w64_ptr_strict(ofn32.custom_filter);
+    ofn64->max_cust_filter = ofn32.max_cust_filter;
+    ofn64->filter_index = ofn32.filter_index;
+    ofn64->file = w64_ptr_strict(ofn32.file);
+    ofn64->max_file = ofn32.max_file;
+    ofn64->file_title = w64_ptr_strict(ofn32.file_title);
+    ofn64->max_file_title = ofn32.max_file_title;
+    ofn64->initial_dir = w64_ptr_strict(ofn32.initial_dir);
+    ofn64->title = w64_ptr_strict(ofn32.title);
+    ofn64->flags = ofn32.flags;
+    ofn64->def_ext = w64_ptr_strict(ofn32.def_ext);
+    ofn64->flags_ex = ofn32.flags_ex;
+
+    u64 args[1] = {dst_va};
+
+    u64 ret = orig(args);
+    if (ret && uok(src_va, copy32, 1)) {
+        WinOpenFileName32 *out32 = (WinOpenFileName32 *)src_va;
+        out32->filter_index = ofn64->filter_index;
+        out32->file_offset = ofn64->file_offset;
+        out32->file_extension = ofn64->file_extension;
+    }
+
+    return ret;
+}
+
+static u64 w64_format_message(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    u32 flags = raw[0];
+
+    if (flags & FORMAT_MESSAGE_ALLOCATE_BUFFER) {
+        u64 out_va = w64_ptr_strict(raw[4]);
+        if (!out_va || !uok(out_va, sizeof(u32), 1)) {
+            return fail(ERROR_NOACCESS);
+        }
+
+        u64 scratch_va = w64_scratch(0, sizeof(u64));
+        if (!scratch_va) {
+            return fail(ERROR_NOACCESS);
+        }
+
+        *(u64 *)scratch_va = 0;
+        u64 args[7] = {(u64)flags, w64_ptr(raw[1]), (u64)raw[2],    (u64)raw[3],
+                       scratch_va, (u64)raw[5],     w64_ptr(raw[6])};
+
+        u64 len = orig(args);
+        if (len && uok(out_va, sizeof(u32), 1)) {
+            *(u32 *)out_va = (u32)(*(const u64 *)scratch_va);
+        }
+
+        return len;
+    }
+
+    u64 args[7] = {(u64)flags,  w64_ptr(raw[1]), (u64)raw[2], (u64)raw[3], w64_ptr_strict(raw[4]),
+                   (u64)raw[5], w64_ptr(raw[6])};
+    return orig(args);
+}
+
 static u64 w64_call_wndproc(const u32 *r, SysFn orig, const char *name)
 {
     (void)name;
     u32 msg = r[2];
     u64 wp = (msg == EM_GETSEL) ? w64_ptr_strict(r[3]) : (u64)r[3];
     u64 lp = w64_msg_lparam_is_ptr(msg) ? w64_ptr_strict(r[4]) : (u64)(i64)(i32)r[4];
-    u64 a[5] = {w64_ptr_strict(r[0]), w64_handle(r[1]), (u64)msg, wp, lp};
+    u64 a[5] = {w64_wndproc_ptr(r[0]), w64_handle(r[1]), (u64)msg, wp, lp};
     return orig(a);
 }
 
@@ -1262,29 +1744,42 @@ static u64 w64_gqcs(const u32 *r, SysFn orig, const char *name)
     return ret;
 }
 
-static u64 w64_open_proc_token(const u32 *r, SysFn orig, const char *name)
+static u64 w64_open_token_common(const u32 *raw, SysFn orig, int is_thread)
 {
-    (void)name;
+    u32 out_idx = is_thread ? 3u : 2u;
+    u64 out_va = w64_ptr_strict(raw[out_idx]);
 
-    u64 out32 = w64_ptr_strict(r[2]);
-    if (!out32 || !uok(out32, 4, 1)) {
+    if (!out_va || !uok(out_va, sizeof(u32), 1)) {
         return fail(ERROR_NOACCESS);
     }
 
-    u64 sc = w64_scratch(0, 8);
-    if (!sc) {
+    u64 scratch_va = w64_scratch(0, sizeof(u64));
+    if (!scratch_va) {
         return fail(ERROR_NOACCESS);
     }
 
-    *(u64 *)sc = 0;
-    u64 a[3] = {w64_handle(r[0]), r[1], sc};
+    *(u64 *)scratch_va = 0;
+    u64 args[4] = {w64_handle(raw[0]), (u64)raw[1], is_thread ? (u64)raw[2] : scratch_va,
+                   is_thread ? scratch_va : 0ull};
 
-    u64 ret = orig(a);
-    if (ret && uok(out32, 4, 1)) {
-        *(u32 *)out32 = (u32) * (const u64 *)sc;
+    u64 ret = orig(args);
+    if (ret && uok(out_va, sizeof(u32), 1)) {
+        *(u32 *)out_va = (u32)(*(const u64 *)scratch_va);
     }
 
     return ret;
+}
+
+static u64 w64_open_proc_token(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_open_token_common(raw, orig, 0);
+}
+
+static u64 w64_open_thread_token(const u32 *raw, SysFn orig, const char *name)
+{
+    (void)name;
+    return w64_open_token_common(raw, orig, 1);
 }
 
 static u64 w64_alloc_sid(const u32 *r, SysFn orig, const char *name)
@@ -1317,7 +1812,7 @@ static u64 w64_class_long(const u32 *r, SysFn orig, const char *name)
 {
     int is_set = (name[0] == 'S');
     i32 idx = (i32)r[1];
-    u64 val = (is_set && idx == GCLP_WNDPROC) ? w64_ptr_strict(r[2]) : (u64)r[2];
+    u64 val = (is_set && idx == GCLP_WNDPROC) ? w64_wndproc_ptr(r[2]) : (u64)r[2];
     u64 a[3] = {w64_handle(r[0]), (u64)(i64)idx, val};
     return orig(a);
 }
@@ -2041,6 +2536,16 @@ static const W64Desc k_w64_descs[] = {
     {"MoveFileW", 2, 0, P0 | P1, 0, NULL},
     {"MoveFileExA", 3, 0, P0 | P1, 0, NULL},
     {"MoveFileExW", 3, 0, P0 | P1, 0, NULL},
+    {"MoveFileWithProgressA", 5, 0, P0 | P1 | P2 | P3, 0, NULL},
+    {"MoveFileWithProgressW", 5, 0, P0 | P1 | P2 | P3, 0, NULL},
+    {"CopyFileExW", 6, 0, P0 | P1 | P2 | P3 | P4, 0, NULL},
+    {"SetFileApisToOEM", 0, 0, 0, 0, NULL},
+    {"SetFileApisToANSI", 0, 0, 0, 0, NULL},
+    {"SetPriorityClass", 2, 0, 0, P0, NULL},
+    {"GetCompressedFileSizeW", 2, 0, P0 | P1, 0, NULL},
+    {"GetVolumeInformationW", 8, 0, P0 | P1 | P3 | P4 | P5 | P6, 0, NULL},
+    {"FileTimeToDosDateTime", 3, 0, P0 | P1 | P2, 0, NULL},
+    {"DosDateTimeToFileTime", 3, 0, P2, 0, NULL},
     {"CopyFileA", 3, 0, P0 | P1, 0, NULL},
     {"CopyFileW", 3, 0, P0 | P1, 0, NULL},
     {"CreateDirectoryA", 2, 0, 0, 0, w64_create_dir},
@@ -2198,8 +2703,8 @@ static const W64Desc k_w64_descs[] = {
     {"GetStringTypeW", 4, 0, P1 | P3, 0, NULL},
     {"GetStringTypeExA", 5, 0, P2 | P4, 0, NULL},
     {"GetStringTypeExW", 5, 0, P2 | P4, 0, NULL},
-    {"FormatMessageA", 7, 0, P1 | P4 | P6, 0, NULL},
-    {"FormatMessageW", 7, 0, P1 | P4 | P6, 0, NULL},
+    {"FormatMessageA", 7, 0, 0, 0, w64_format_message},
+    {"FormatMessageW", 7, 0, 0, 0, w64_format_message},
     {"lstrlenA", 1, 0, P0, 0, NULL},
     {"lstrlenW", 1, 0, P0, 0, NULL},
     {"lstrcpyA", 2, 0, P0 | P1, 0, NULL},
@@ -2214,6 +2719,19 @@ static const W64Desc k_w64_descs[] = {
     {"lstrcmpiW", 2, 0, P0 | P1, 0, NULL},
     {"MulDiv", 3, 0, 0, 0, NULL},
     {"wsprintfA", 0, 0, 0, 0, w64_wsprintf_a}, /* __cdecl! */
+    {"wsprintfW", 0, 0, 0, 0, w64_wsprintf_w}, /* __cdecl! */
+    {"MessageBoxIndirectA", 1, 0, 0, 0, w64_msgbox_indirect},
+    {"MessageBoxIndirectW", 1, 0, 0, 0, w64_msgbox_indirect},
+    {"SendMessageTimeoutA", 7, 0, 0, 0, w64_send_msg_timeout},
+    {"SendMessageTimeoutW", 7, 0, 0, 0, w64_send_msg_timeout},
+    {"GetMessagePos", 0, 0, 0, 0, NULL},
+    {"GetSystemMenu", 2, 0, 0, P0, NULL},
+    {"FindWindowExA", 4, 0, P2 | P3, P0 | P1, NULL},
+    {"FindWindowExW", 4, 0, P2 | P3, P0 | P1, NULL},
+    {"LoadImageW", 6, 0, P0 | P1, 0, NULL},
+    {"CreateBrushIndirect", 1, 0, P0, 0, NULL},
+    {"RegEnumKeyW", 4, 0, P2, P0, NULL},
+    {"IIDFromString", 2, 0, P0 | P1, 0, NULL},
     {"BCryptGenRandom", 4, 0, P1, 0, NULL},
     {"ProcessPrng", 2, 0, P0, 0, NULL},
     {"SystemFunction036", 2, 0, P0, 0, NULL},
@@ -2444,6 +2962,8 @@ static const W64Desc k_w64_descs[] = {
     {"SetSecurityInfo", 7, 0, P3 | P4 | P5 | P6, P0, NULL},
     {"GetTokenInformation", 5, 0, P2 | P4, P0, NULL},
     {"OpenProcessToken", 3, 0, 0, 0, w64_open_proc_token},
+    {"OpenThreadToken", 4, 0, 0, 0, w64_open_thread_token},
+    {"CheckTokenMembership", 3, 0, P1 | P2, P0, NULL},
     {"AllocateAndInitializeSid", 11, 0, 0, 0, w64_alloc_sid},
     {"AllocateLocallyUniqueId", 1, 0, P0, 0, NULL},
     {"RegQueryInfoKeyA", 12, 0, P1 | P2 | P3 | P4 | P5 | P6 | P7 | P8 | P9 | P10 | P11, P0, NULL},
@@ -2463,10 +2983,45 @@ static const W64Desc k_w64_descs[] = {
     {"DeleteMenu", 3, 0, 0, 0, NULL},
     {"GetMenuItemCount", 1, 0, 0, 0, NULL},
     {"GetMenuItemInfoA", 4, 0, P3, 0, NULL},
+    {"GetMenuItemInfoW", 4, 0, P3, 0, NULL},
     {"SetMenuItemInfoA", 4, 0, P3, 0, NULL},
+    {"SetMenuItemInfoW", 4, 0, P3, 0, NULL},
     {"InsertMenuItemA", 4, 0, P3, 0, NULL},
+    {"InsertMenuItemW", 4, 0, P3, 0, NULL},
+    {"AppendMenuA", 4, 0, P3, 0, NULL},
+    {"AppendMenuW", 4, 0, P3, 0, NULL},
+    {"CheckMenuItem", 3, 0, 0, 0, NULL},
+    {"CheckMenuRadioItem", 5, 0, 0, 0, NULL},
+    {"EnableMenuItem", 3, 0, 0, 0, NULL},
+    {"GetSubMenu", 2, 0, 0, 0, NULL},
+    {"RemoveMenu", 3, 0, 0, 0, NULL},
     {"TrackPopupMenu", 7, 0, P6, P4, NULL},
+    {"TrackPopupMenuEx", 6, 0, P5, P3, NULL},
     {"DrawMenuBar", 1, 0, 0, P0, NULL},
+    {"LoadMenuA", 2, 0, P0 | P1, 0, NULL},
+    {"LoadMenuW", 2, 0, P0 | P1, 0, NULL},
+    {"LoadBitmapW", 2, 0, P0 | P1, 0, NULL},
+    {"LoadAcceleratorsA", 2, 0, P0 | P1, 0, NULL},
+    {"LoadAcceleratorsW", 2, 0, P0 | P1, 0, NULL},
+    {"TranslateAcceleratorW", 3, 0, P2, P0, NULL},
+    {"GetDialogBaseUnits", 0, 0, 0, 0, NULL},
+    {"MapDialogRect", 2, 0, P1, P0, NULL},
+    {"CheckDlgButton", 3, 0, 0, P0, NULL},
+    {"IsDlgButtonChecked", 2, 0, 0, P0, NULL},
+    {"CheckRadioButton", 4, 0, 0, P0, NULL},
+    {"SendDlgItemMessageA", 5, 0, 0, 0, w64_send_dlg_item_msg},
+    {"SendDlgItemMessageW", 5, 0, 0, 0, w64_send_dlg_item_msg},
+    {"ChildWindowFromPoint", 3, 0, 0, 0, w64_child_win_from_pt},
+    {"ChildWindowFromPointEx", 4, 0, 0, 0, w64_child_win_from_pt_ex},
+    {"GetClassInfoA", 3, 0, 0, 0, w64_get_class_info},
+    {"GetClassInfoW", 3, 0, 0, 0, w64_get_class_info},
+    {"GetCapture", 0, 0, 0, 0, NULL},
+    {"MapVirtualKeyW", 2, 0, 0, 0, NULL},
+    {"MonitorFromWindow", 2, 0, 0, P0, NULL},
+    {"RegisterClipboardFormatA", 1, 0, P0, 0, NULL},
+    {"RegisterClipboardFormatW", 1, 0, P0, 0, NULL},
+    {"SystemParametersInfoA", 4, 0, P2, 0, NULL},
+    {"SystemParametersInfoW", 4, 0, P2, 0, NULL},
     {"CreateDialogIndirectParamA", 5, 0, P0 | P1 | P3, P2, NULL},
     {"CreateDialogIndirectParamW", 5, 0, P0 | P1 | P3, P2, NULL},
     {"CreateDialogParamA", 5, 0, P0 | P1 | P3, P2, NULL},
@@ -2481,8 +3036,9 @@ static const W64Desc k_w64_descs[] = {
     {"GetDlgItemTextW", 4, 0, P2, P0, NULL},
     {"SetDlgItemTextA", 3, 0, P2, P0, NULL},
     {"SetDlgItemTextW", 3, 0, P2, P0, NULL},
-    {"IsDialogMessageA", 2, 0, P1, P0, NULL},
-    {"IsDialogMessageW", 2, 0, P1, P0, NULL},
+    {"IsDialogMessageA", 2, 0, 0, 0, w64_is_dialog_msg},
+    {"IsDialogMessageW", 2, 0, 0, 0, w64_is_dialog_msg},
+    {"ExitWindowsEx", 2, 0, 0, 0, NULL},
     {"GetWindow", 2, 0, 0, P0, NULL},
     {"GetWindowInfo", 2, 0, P1, P0, NULL},
     {"IsWindowUnicode", 1, 0, 0, P0, NULL},
@@ -2506,7 +3062,13 @@ static const W64Desc k_w64_descs[] = {
     {"LoadStringA", 4, 0, P0 | P2, 0, NULL},
     {"LoadStringW", 4, 0, P0 | P2, 0, NULL},
     {"GetClassLongA", 2, 0, 0, 0, w64_class_long},
+    {"GetClassLongW", 2, 0, 0, 0, w64_class_long},
     {"SetClassLongA", 3, 0, 0, 0, w64_class_long},
+    {"SetClassLongW", 3, 0, 0, 0, w64_class_long},
+    {"GetClassNameA", 3, 0, P1, P0, NULL},
+    {"GetClassNameW", 3, 0, P1, P0, NULL},
+    {"RealGetWindowClassW", 3, 0, P1, P0, NULL},
+    {"PetraUiTreeQuery", 3, 0, P1, 0, NULL},
     {"InvertRect", 2, 0, P1, 0, NULL},
     {"WaitForInputIdle", 2, 0, 0, P0, NULL},
     {"MapWindowPoints", 4, 0, P2, P0 | P1, NULL},
@@ -2535,16 +3097,13 @@ static const W64Desc k_w64_descs[] = {
     {"IsIconic", 1, 0, 0, P0, NULL},
     {"MapVirtualKeyA", 2, 0, 0, 0, NULL},
     {"SendInput", 3, 0, 0, 0, w64_send_input},
-    {"SystemParametersInfoA", 4, 0, P2, 0, NULL},
     {"GetKeyboardLayout", 1, 0, 0, 0, NULL},
     {"SetParent", 2, 0, 0, P0 | P1, NULL},
     {"GetDCEx", 3, 0, 0, P0, NULL},
 
     /* Additional gdi32 */
     {"CombineRgn", 4, 0, 0, 0, NULL},
-    {"CreateRectRgn", 4, 0, 0, 0, NULL},
     {"CreateRectRgnIndirect", 1, 0, P0, 0, NULL},
-    {"SelectClipRgn", 2, 0, 0, 0, NULL},
     {"FillRgn", 3, 0, 0, 0, NULL},
     {"ChoosePixelFormat", 2, 0, P1, 0, NULL},
     {"DescribePixelFormat", 4, 0, P3, 0, NULL},
@@ -2558,7 +3117,6 @@ static const W64Desc k_w64_descs[] = {
     {"CreateBitmap", 5, 0, P4, 0, NULL},
     {"SetMapMode", 2, 0, 0, 0, NULL},
     {"GetBkColor", 1, 0, 0, 0, NULL},
-    {"GdiFlush", 0, 0, 0, 0, NULL},
 
     /* Additional ws2_32 / wsock32 (ordinals resolve automatically via matching fn pointer) */
     {"getpeername", 3, 0, P1 | P2, 0, NULL},
@@ -2569,6 +3127,9 @@ static const W64Desc k_w64_descs[] = {
     {"select", 5, 0, P1 | P2 | P3 | P4, 0, NULL},
     {"__WSAFDIsSet", 2, 0, P1, 0, NULL},
     {"gethostbyname", 1, 0, P0, 0, NULL},
+    {"gethostbyaddr", 3, 0, P0, 0, NULL},
+    {"getservbyname", 2, 0, P0 | P1, 0, NULL},
+    {"getservbyport", 2, 0, P1, 0, NULL},
     {"gethostname", 2, 0, P0, 0, NULL},
 
     /* comctl32, imm32, shell32, winmm, msacm32, wininet, setupapi */
@@ -2600,7 +3161,48 @@ static const W64Desc k_w64_descs[] = {
     {"SHCreateDirectoryExA", 3, 0, P1 | P2, P0, NULL},
     {"SHCreateDirectoryExW", 3, 0, P1 | P2, P0, NULL},
     {"SHGetPathFromIDListW", 2, 0, P0 | P1, 0, NULL},
-    {"SHBrowseForFolderW", 1, 0, P0, 0, NULL},
+    {"SHBrowseForFolderA", 1, 0, 0, 0, w64_browse_for_folder},
+    {"SHBrowseForFolderW", 1, 0, 0, 0, w64_browse_for_folder},
+    {"SHGetSpecialFolderLocation", 3, 0, 0, 0, w64_sh_get_special_folder_loc},
+    {"SHCloneSpecialIDList", 3, 0, 0, P0, NULL},
+    {"SHGetKnownFolderPath", 4, 0, 0, 0, w64_sh_get_known_folder_path},
+    {"SHAutoComplete", 2, 0, 0, P0, NULL},
+    {"RegDeleteKeyExA", 4, 0, P1, P0, NULL},
+    {"RegDeleteKeyExW", 4, 0, P1, P0, NULL},
+    {"SHGetSpecialFolderPathW", 4, 0, P1, P0, NULL},
+    {"SHGetDesktopFolder", 1, 0, 0, 0, w64_sh_get_desktop_folder},
+    {"SHGetFileInfoW", 5, 0, P0 | P2, 0, NULL},
+    {"SHFileOperationW", 1, 0, P0, 0, NULL},
+    {"ShellExecuteW", 6, 0, P1 | P2 | P3 | P4, P0, NULL},
+    {"ExtractIconExA", 5, 0, P0 | P2 | P3, 0, NULL},
+    {"ExtractIconExW", 5, 0, P0 | P2 | P3, 0, NULL},
+    {"GetFileSecurityW", 5, 0, P0 | P2 | P4, 0, NULL},
+    {"SetFileSecurityW", 3, 0, P0 | P2, 0, NULL},
+    {"LookupAccountNameW", 7, 0, P0 | P1 | P2 | P3 | P4 | P5 | P6, 0, NULL},
+    {"LsaOpenPolicy", 4, 0, P0 | P1 | P3, 0, NULL},
+    {"LsaAddAccountRights", 4, 0, P1 | P2, 0, NULL},
+    {"LsaClose", 1, 0, 0, 0, NULL},
+    {"CreateStatusWindowW", 4, 0, P1, P2, NULL},
+    {"CreateToolbarEx", 13, 0, P6, P0, NULL},
+    {"ImageList_AddMasked", 3, 0, 0, 0, NULL},
+    {"ImageList_ReplaceIcon", 3, 0, 0, 0, NULL},
+    {"PropertySheetW", 1, 0, P0, 0, NULL},
+    {"CommDlgExtendedError", 0, 0, 0, 0, NULL},
+    {"GetOpenFileNameA", 1, 0, 0, 0, w64_open_save_file_name},
+    {"GetOpenFileNameW", 1, 0, 0, 0, w64_open_save_file_name},
+    {"GetSaveFileNameA", 1, 0, 0, 0, w64_open_save_file_name},
+    {"GetSaveFileNameW", 1, 0, 0, 0, w64_open_save_file_name},
+    {"OleUninitialize", 0, 0, 0, 0, NULL},
+    {"DoDragDrop", 4, 0, P0 | P1 | P3, 0, NULL},
+    {"RegisterDragDrop", 2, 0, P1, P0, NULL},
+    {"RevokeDragDrop", 1, 0, 0, P0, NULL},
+    {"ReleaseStgMedium", 1, 0, P0, 0, NULL},
+    {"SysAllocStringByteLen", 2, 0, P0, 0, NULL},
+    {"SysStringByteLen", 1, 0, P0, 0, NULL},
+    {"GetErrorInfo", 2, 0, 0, 0, w64_get_error_info},
+    {"LookupPrivilegeValueA", 3, 0, P0 | P1 | P2, 0, NULL},
+    {"LookupPrivilegeValueW", 3, 0, P0 | P1 | P2, 0, NULL},
+    {"AdjustTokenPrivileges", 6, 0, P2 | P4 | P5, P0, NULL},
     {"FindExecutableA", 3, 0, P0 | P1 | P2, 0, NULL},
     {"joyGetNumDevs", 0, 0, 0, 0, NULL},
     {"joyGetDevCapsA", 3, 0, P1, 0, NULL},
@@ -2994,6 +3596,7 @@ static const W64Desc k_w64_descs[] = {
     {"ImpersonateNamedPipeClient", 1, 0, 0, P0, NULL},
     {"AuthzAccessCheck", 9, 0, P2 | P4 | P5 | P7 | P8, 0, NULL},
     {"GetPrivateProfileStringW", 6, 0, P0 | P1 | P2 | P3 | P5, 0, NULL},
+    {"GetPrivateProfileIntW", 4, 0, P0 | P1 | P3, 0, NULL},
     {"WritePrivateProfileStringW", 4, 0, P0 | P1 | P2 | P3, 0, NULL},
     {"GetOverlappedResult", 4, 0, 0, 0, w64_get_overlapped_result},
     {"CancelIo", 1, 0, 0, P0, NULL},
@@ -3003,6 +3606,82 @@ static const W64Desc k_w64_descs[] = {
     {"CryptUnprotectData", 7, 0, 0, 0, w64_crypt_unprotect_data},
     {"CryptProtectMemory", 3, 0, P0, 0, NULL},
     {"CryptUnprotectMemory", 3, 0, P0, 0, NULL},
+};
+
+/* Qualified DLL!#ordinal descriptors for stub ordinals whose handler is shared
+   and cannot be inferred from a unique non-stub function pointer. */
+static const W64Desc k_w64_qual_descs[] = {
+    {"comctl32.dll!#17", 0, 0, 0, 0, NULL},                      /* InitCommonControls */
+    {"comctl32.dll!#410", 4, 0, P1, P0, NULL},                   /* SetWindowSubclass */
+    {"comctl32.dll!#412", 3, 0, P1, P0, NULL},                   /* RemoveWindowSubclass */
+    {"d3d12.dll!#101", 4, 0, P0 | P2 | P3, 0, NULL},             /* D3D12CreateDevice */
+    {"d3d12.dll!#102", 2, 0, P0 | P1, 0, NULL},                  /* D3D12GetDebugInterface */
+    {"mmdevapi.dll!#17", 5, 0, P0 | P1 | P2 | P3 | P4, 0, NULL}, /* ActivateAudioInterfaceAsync */
+    {"msi.dll!#88", 2, 0, P0 | P1, 0, NULL},                     /* MsiInstallProductW */
+    {"msi.dll!#92", 3, 0, P0 | P1 | P2, 0, NULL},                /* MsiOpenDatabaseW */
+    {"msi.dll!#118", 4, 0, P2 | P3, 0, NULL},                    /* MsiRecordGetStringW */
+    {"msi.dll!#137", 3, 0, P0 | P2, 0, NULL},                    /* MsiSetExternalUIW */
+    {"msi.dll!#141", 2, 0, P1, 0, NULL},                         /* MsiSetInternalUI */
+    {"msi.dll!#159", 2, 0, 0, 0, NULL},                          /* MsiViewExecute */
+    {"msi.dll!#160", 2, 0, P1, 0, NULL},                         /* MsiViewFetch */
+    {"oleaut32.dll!#12", 4, 0, P0 | P1, 0, NULL},                /* VariantChangeType */
+    {"oleaut32.dll!#16", 1, 0, P0, 0, NULL},                     /* SafeArrayDestroy */
+    {"oleaut32.dll!#17", 1, 0, P0, 0, NULL},                     /* SafeArrayGetDim */
+    {"oleaut32.dll!#19", 3, 0, P0 | P2, 0, NULL},                /* SafeArrayGetUBound */
+    {"oleaut32.dll!#20", 3, 0, P0 | P2, 0, NULL},                /* SafeArrayGetLBound */
+    {"oleaut32.dll!#23", 2, 0, P0 | P1, 0, NULL},                /* SafeArrayAccessData */
+    {"oleaut32.dll!#24", 1, 0, P0, 0, NULL},                     /* SafeArrayUnaccessData */
+    {"oleaut32.dll!#25", 3, 0, P0 | P1 | P2, 0, NULL},           /* SafeArrayGetElement */
+    {"oleaut32.dll!#26", 3, 0, P0 | P1 | P2, 0, NULL},           /* SafeArrayPutElement */
+    {"oleaut32.dll!#77", 2, 0, P0 | P1, 0, NULL},                /* SafeArrayGetVartype */
+    {"oleaut32.dll!#162", 5, 0, P0 | P4, 0, NULL},               /* LoadRegTypeLib */
+    {"oleaut32.dll!#184", 2, 0, P0 | P1, 0, NULL},               /* SystemTimeToVariantTime */
+    {"oleaut32.dll!#185", 3, 0, P2, 0, NULL},                    /* VariantTimeToSystemTime */
+    {"oleaut32.dll!#200", 2, 0, 0, 0, w64_get_error_info},       /* GetErrorInfo */
+    {"oleaut32.dll!#201", 2, 0, P1, 0, NULL},                    /* SetErrorInfo */
+    {"oleaut32.dll!#314", 4, 0, P0 | P1, 0, NULL},               /* VarBstrCmp */
+    {"oleaut32.dll!#411", 3, 0, 0, 0, NULL},                     /* SafeArrayCreateVector */
+    {"oleaut32.dll!#420", 3, 0, P0 | P1 | P2, 0, NULL},          /* OleCreateFontIndirect */
+    {"shell32.dll!#2", 6, 0, P5, P0, NULL},                      /* SHChangeNotifyRegister */
+    {"shell32.dll!#4", 1, 0, 0, 0, NULL},                        /* SHChangeNotifyDeregister */
+    {"shell32.dll!#6", 6, 0, P0 | P3 | P4, 0, NULL},             /* SHDefExtractIconW */
+    {"shell32.dll!#155", 1, 0, P0, 0, NULL},                     /* ILFree */
+    {"shell32.dll!#190", 1, 0, P0, 0, NULL},                     /* ILCreateFromPathW */
+    {"shell32.dll!#680", 0, 0, 0, 0, NULL},                      /* IsUserAnAdmin */
+    {"shell32.dll!#727", 3, 0, P1 | P2, 0, NULL},                /* SHGetImageList */
+    {"shlwapi.dll!#12", 2, 0, P0, 0, NULL},                      /* SHCreateMemStream */
+    {"shlwapi.dll!#219", 4, 0, P0 | P1 | P2 | P3, 0, NULL},      /* QISearch */
+    {"shlwapi.dll!#437", 1, 0, 0, 0, NULL},                      /* IsOS */
+    {"uxtheme.dll!#47", 6, 0, P3 | P4 | P5, 0, NULL},            /* DrawThemeBackgroundEx */
+    {"winspool.drv!#203", 2, 0, P0 | P1, 0, NULL},               /* GetDefaultPrinterW */
+    /* wldap32.dll exports use __cdecl (LDAPAPI / BERAPI), so callee pops 0 bytes. */
+    {"wldap32.dll!#22", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#26", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#27", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#30", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#32", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#33", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#35", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#41", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#45", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#46", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#50", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#60", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#79", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#143", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#200", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#211", 0, 0, 0, 0, NULL},
+    {"wldap32.dll!#301", 0, 0, 0, 0, NULL},
+    {"ws2_32.dll!#51", 3, 0, P0, 0, NULL},         /* gethostbyaddr */
+    {"ws2_32.dll!#55", 2, 0, P0 | P1, 0, NULL},    /* getservbyname */
+    {"ws2_32.dll!#56", 2, 0, P1, 0, NULL},         /* getservbyport */
+    {"ws2_32.dll!#101", 4, 0, 0, P0, NULL},        /* WSAAsyncSelect */
+    {"wsock32.dll!#51", 3, 0, P0, 0, NULL},        /* gethostbyaddr */
+    {"wsock32.dll!#55", 2, 0, P0 | P1, 0, NULL},   /* getservbyname */
+    {"wsock32.dll!#56", 2, 0, P1, 0, NULL},        /* getservbyport */
+    {"wsock32.dll!#101", 4, 0, 0, P0, NULL},       /* WSAAsyncSelect */
+    {"wsock32.dll!#103", 5, 0, P2 | P3, P0, NULL}, /* WSAAsyncGetHostByName */
+    {"wsock32.dll!#108", 1, 0, 0, 0, NULL},        /* WSACancelAsyncRequest */
 };
 
 static const W64Desc *s_w64_cache[W64_MAX_CACHE];
@@ -3018,24 +3697,40 @@ static void w64_cache_init(void)
     for (u32 n = 0; n < lim; n++) {
         const char *nm = g_syscalls[n].name;
         const W64Desc *hit = NULL;
-        for (usize i = 0; i < ARRAY_LEN(k_w64_descs); i++) {
-            if (!kstrcmp(k_w64_descs[i].name, nm)) {
-                hit = &k_w64_descs[i];
-                break;
+
+        if (nm[0] == '#') {
+            char qualified[96];
+            ksnprintf(qualified, sizeof qualified, "%s!%s", g_syscalls[n].dll, nm);
+            for (usize i = 0; i < ARRAY_LEN(k_w64_qual_descs); i++) {
+                if (!kstricmp(k_w64_qual_descs[i].name, qualified)) {
+                    hit = &k_w64_qual_descs[i];
+                    break;
+                }
+            }
+        } else {
+            for (usize i = 0; i < ARRAY_LEN(k_w64_descs); i++) {
+                if (!kstrcmp(k_w64_descs[i].name, nm)) {
+                    hit = &k_w64_descs[i];
+                    break;
+                }
             }
         }
+
         s_w64_cache[n] = hit;
     }
-    /* Resolve ordinal entries (e.g. wsock32.dll!#1..#151) by matching the same
-       kernel handler function pointer to its named syscall entry. */
+
+    /* Resolve ordinal entries (e.g. wsock32.dll!#1..#151, oleaut32.dll!#2..#150)
+       by matching a unique non-stub kernel handler to its named syscall entry.
+       Never alias shared generic stub handlers across unrelated ordinals. */
     for (u32 n = 0; n < lim; n++) {
-        if (s_w64_cache[n] || g_syscalls[n].name[0] != '#') {
+        if (s_w64_cache[n] || g_syscalls[n].name[0] != '#' || g_syscalls[n].is_stub) {
             continue;
         }
 
         SysFn fn = g_syscalls[n].fn;
         for (u32 m = 0; m < lim; m++) {
-            if (g_syscalls[m].name[0] != '#' && g_syscalls[m].fn == fn && s_w64_cache[m]) {
+            if (g_syscalls[m].name[0] != '#' && !g_syscalls[m].is_stub && g_syscalls[m].fn == fn &&
+                s_w64_cache[m]) {
                 s_w64_cache[n] = s_w64_cache[m];
                 break;
             }

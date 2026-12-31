@@ -14,7 +14,7 @@
  *     at 511 UTF-8 bytes (ASCII case-folding only), and written values at
  *     16 KB UTF-8, while preserving UTF-8 and UTF-16LE BOM encoding;
  *     UTF-16BE BOM files are refused, and GetPrivateProfileStringA,
- *     WritePrivateProfileStringA, and GetPrivateProfileIntW are not exported.
+ *     WritePrivateProfileStringA, and GetPrivateProfileIntA are not exported.
  *   - DPAPI (CryptProtectData/CryptUnprotectData) encrypts blobs with ChaCha20
  *     and HMAC-SHA256 using a per-installation key (C:\PetraOS\dpapi.key, or a
  *     per-boot RAM key when C: is not mounted) and optional caller entropy,
@@ -1375,6 +1375,101 @@ static int ini_buf_append(char *dst, usize *pos, usize cap, const char *src, usi
     return 1;
 }
 
+static int ini_find_entry(const char *file_buffer, usize file_length, const char *app_name,
+                          const char *key_name, const char **value_out, usize *value_length_out)
+{
+    int in_section = 0;
+    usize app_length = kstrlen(app_name);
+    usize key_length = kstrlen(key_name);
+    const char *cursor = file_buffer;
+    const char *file_end = file_buffer + file_length;
+
+    while (cursor < file_end) {
+        const char *line_end = cursor;
+        while (line_end < file_end && *line_end != '\n') {
+            line_end++;
+        }
+
+        usize line_length = (usize)(line_end - cursor);
+        const char *section_name = NULL;
+        const char *entry_key = NULL;
+        const char *entry_value = NULL;
+        usize section_length = 0;
+        usize entry_key_length = 0;
+        usize entry_value_length = 0;
+
+        if (ini_parse_section(cursor, line_length, &section_name, &section_length)) {
+            in_section = ini_ieq(section_name, section_length, app_name, app_length);
+        } else if (in_section && ini_parse_kv(cursor, line_length, &entry_key, &entry_key_length,
+                                              &entry_value, &entry_value_length)) {
+            if (ini_ieq(entry_key, entry_key_length, key_name, key_length)) {
+                if (entry_value_length >= 2 &&
+                    ((entry_value[0] == '"' && entry_value[entry_value_length - 1] == '"') ||
+                     (entry_value[0] == '\'' && entry_value[entry_value_length - 1] == '\''))) {
+                    entry_value++;
+                    entry_value_length -= 2;
+                }
+
+                *value_out = entry_value;
+                *value_length_out = entry_value_length;
+                return 1;
+            }
+        }
+
+        cursor = (line_end < file_end) ? line_end + 1 : file_end;
+    }
+
+    return 0;
+}
+
+static u32 ini_parse_int(const char *text, usize length)
+{
+    usize index = 0;
+    while (index < length && (text[index] == ' ' || text[index] == '\t')) {
+        index++;
+    }
+
+    int is_negative = 0;
+
+    if (index < length && text[index] == '-') {
+        is_negative = 1;
+        index++;
+    } else if (index < length && text[index] == '+') {
+        index++;
+    }
+
+    u32 parsed_value = 0;
+
+    if (index + 1 < length && text[index] == '0' &&
+        (text[index + 1] == 'x' || text[index + 1] == 'X')) {
+        index += 2;
+        while (index < length) {
+            char ch = text[index];
+            u32 digit = 0;
+
+            if (ch >= '0' && ch <= '9') {
+                digit = (u32)(ch - '0');
+            } else if (ch >= 'a' && ch <= 'f') {
+                digit = (u32)(ch - 'a' + 10);
+            } else if (ch >= 'A' && ch <= 'F') {
+                digit = (u32)(ch - 'A' + 10);
+            } else {
+                break;
+            }
+
+            parsed_value = (parsed_value << 4) | digit;
+            index++;
+        }
+    } else {
+        while (index < length && text[index] >= '0' && text[index] <= '9') {
+            parsed_value = parsed_value * 10u + (u32)(text[index] - '0');
+            index++;
+        }
+    }
+
+    return is_negative ? (u32)(0u - parsed_value) : parsed_value;
+}
+
 u64 GetPrivateProfileStringW(u64 *a)
 {
     /* (lpAppName, lpKeyName, lpDefault, lpReturnedString, nSize, lpFileName) */
@@ -1522,36 +1617,7 @@ u64 GetPrivateProfileStringW(u64 *a)
     usize found_len = 0;
 
     if (have_file) {
-        int in_sec = 0;
-        usize app_len = kstrlen(app), key_len = kstrlen(key);
-        const char *p = buf, *end = buf + flen;
-        while (p < end) {
-            const char *nl = p;
-            while (nl < end && *nl != '\n') {
-                nl++;
-            }
-            usize llen = (usize)(nl - p);
-            const char *sn, *kn, *vn;
-            usize slen, klen, vlen;
-
-            if (ini_parse_section(p, llen, &sn, &slen)) {
-                in_sec = ini_ieq(sn, slen, app, app_len);
-            } else if (in_sec && ini_parse_kv(p, llen, &kn, &klen, &vn, &vlen)) {
-                if (ini_ieq(kn, klen, key, key_len)) {
-                    if (vlen >= 2 && ((vn[0] == '"' && vn[vlen - 1] == '"') ||
-                                      (vn[0] == '\'' && vn[vlen - 1] == '\''))) {
-                        vn++;
-                        vlen -= 2;
-                    }
-
-                    found = vn;
-                    found_len = vlen;
-                    break;
-                }
-            }
-
-            p = (nl < end) ? nl + 1 : end;
-        }
+        ini_find_entry(buf, flen, app, key, &found, &found_len);
     }
 
     u32 copy = 0;
@@ -1580,6 +1646,52 @@ u64 GetPrivateProfileStringW(u64 *a)
     out[copy] = 0;
     pages_free(buf, INI_PAGES);
     return copy;
+}
+
+u64 GetPrivateProfileIntW(u64 *a)
+{
+    /* (lpAppName, lpKeyName, nDefault, lpFileName) */
+    u32 default_value = (u32)a[2];
+
+    if (!a[0] || !a[1]) {
+        return default_value;
+    }
+
+    char app_name[512];
+    char key_name[512];
+    char full_path[VFS_PATH];
+    i64 app_copy_len = ini_ucopy_utf8(a[0], app_name, sizeof app_name);
+    i64 key_copy_len = ini_ucopy_utf8(a[1], key_name, sizeof key_name);
+
+    if (app_copy_len < 0 || key_copy_len < 0) {
+        return default_value;
+    }
+
+    if (!ini_resolve_path(a[3], full_path, NULL)) {
+        return default_value;
+    }
+
+    char *file_buffer = (char *)pages_alloc(INI_PAGES, 0);
+    if (!file_buffer) {
+        return default_value;
+    }
+
+    usize file_length = 0;
+    kmutex_lock(&s_ini_mu);
+    int read_error = ini_read_text(full_path, file_buffer, INI_MAX_BYTES, &file_length, NULL);
+    kmutex_unlock(&s_ini_mu);
+
+    u32 result = default_value;
+    const char *found_value = NULL;
+    usize found_length = 0;
+
+    if (read_error == 0 &&
+        ini_find_entry(file_buffer, file_length, app_name, key_name, &found_value, &found_length)) {
+        result = ini_parse_int(found_value, found_length);
+    }
+
+    pages_free(file_buffer, INI_PAGES);
+    return result;
 }
 
 #define INI_VAL_PAGES 4u
@@ -1696,10 +1808,14 @@ u64 WritePrivateProfileStringW(u64 *a)
         const char *next = (nl < end) ? nl + 1 : end;
         usize raw_len = (usize)(next - p);
         usize llen = (usize)(nl - p);
-        const char *sn, *kn, *vn;
-        usize slen, klen, vlen;
+        const char *section_name = NULL;
+        const char *entry_key = NULL;
+        const char *entry_value = NULL;
+        usize section_length = 0;
+        usize entry_key_length = 0;
+        usize entry_value_length = 0;
 
-        if (ini_parse_section(p, llen, &sn, &slen)) {
+        if (ini_parse_section(p, llen, &section_name, &section_length)) {
             if (in_sec && a[1] && a[2] && !key_done) {
                 if (out_pos > 0 && out_buf[out_pos - 1] != '\n') {
                     ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, "\r\n", 2);
@@ -1712,7 +1828,7 @@ u64 WritePrivateProfileStringW(u64 *a)
                 key_done = 1;
             }
 
-            in_sec = ini_ieq(sn, slen, app, app_len);
+            in_sec = ini_ieq(section_name, section_length, app, app_len);
             if (in_sec) {
                 sec_seen = 1;
 
@@ -1726,8 +1842,9 @@ u64 WritePrivateProfileStringW(u64 *a)
         } else if (in_sec) {
             if (!a[1]) {
                 /* Delete section body line. */
-            } else if (ini_parse_kv(p, llen, &kn, &klen, &vn, &vlen) &&
-                       ini_ieq(kn, klen, key, key_len)) {
+            } else if (ini_parse_kv(p, llen, &entry_key, &entry_key_length, &entry_value,
+                                    &entry_value_length) &&
+                       ini_ieq(entry_key, entry_key_length, key, key_len)) {
                 if (!key_done) {
                     if (a[2]) {
                         ok = ini_buf_append(out_buf, &out_pos, INI_MAX_BYTES, key, key_len) &&

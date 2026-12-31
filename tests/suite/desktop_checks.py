@@ -204,6 +204,28 @@ class Gui:
         else:
             self.check("msgbox: Yes/No dialog answered with the keyboard", "exited with code 6 " in out, out)
 
+        # 32-bit WoW64 modal dialog thunks: MessageBoxIndirectW, GetOpenFileNameW,
+        # GetSaveFileNameW, and SHBrowseForFolderW driven by keyboard.
+        ser.send(b"wow64gui --modal\r")
+        ser.read_until("wow64gui --modal\n", 10)
+        time.sleep(1.5)
+        mon.key("y")
+        time.sleep(0.5)
+        mon.key("ret")
+        for _ in range(3):
+            time.sleep(1.5)
+            mon.key("ret")
+        out = ser.read_until(PROMPT, 25)
+        if out is None:
+            stale = ser.buf
+            ser.buf = ""
+            self.check("wow64gui --modal: 32-bit modal dialog thunks", False, "timed out: " + stale)
+            if not self.resync():
+                self.serial_dead = True
+                return self._summary()
+        else:
+            self.check("wow64gui --modal: 32-bit modal dialog thunks", "exited with code 0 " in out, out)
+
         # A GUI program in the background: creation, painting, keyboard, mouse, close.
         out, ok_run = self.run_cmd("gdidemo &") # it may print before or after the shell's next prompt
         if self.serial_dead:

@@ -195,6 +195,8 @@ int tx_format_diff_text(u32 id, char *out, usize cap);
     X(MoveFileW)                     \
     X(MoveFileExA)                   \
     X(MoveFileExW)                   \
+    X(MoveFileWithProgressA)         \
+    X(MoveFileWithProgressW)         \
     X(ReplaceFileW)                  \
     X(CopyFileA)                     \
     X(CopyFileW)                     \

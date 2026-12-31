@@ -17,6 +17,8 @@
  *     scratch (`wow64.c`), so 32-bit `GetOverlappedResult`/`CancelIoEx` match
  *     pending file locks by real 32-bit OVERLAPPED address but not pending pipe
  *     reads.
+ *   - `MoveFileWithProgressA`/`W` and `CopyFileExW` ignore `lpProgressRoutine`
+ *     and `lpData` (no progress callbacks are invoked).
  */
 #include "file32_int.h"
 #include "sync.h"
@@ -5865,6 +5867,10 @@ u64 MoveFileExA(u64 *a) { return move_file(a, 0, (u32)a[2]); }
 
 u64 MoveFileExW(u64 *a) { return move_file(a, 1, (u32)a[2]); }
 
+u64 MoveFileWithProgressA(u64 *a) { return move_file(a, 0, (u32)a[4]); }
+
+u64 MoveFileWithProgressW(u64 *a) { return move_file(a, 1, (u32)a[4]); }
+
 /* ReplaceFileW(lpReplacedFileName, lpReplacementFileName, lpBackupFileName, flags, excl, res) */
 u64 ReplaceFileW(u64 *a)
 {
@@ -6279,40 +6285,91 @@ u64 GetFullPathNameW(u64 *a) { return full_path(a, 1); }
 
 static u32 s_tmp_seq = 1;
 
+enum {
+    TEMP_FILE_PREFIX_LEN = 3,
+    TEMP_FILE_SUFFIX_RESERVE = 14,
+    TEMP_FILE_UNIQUE_MASK = 0xFFFFu,
+    TEMP_FILE_MAX_ATTEMPTS = 4096u,
+};
+
 static u64 get_temp_filename(u64 *a, int wide) /* (path, prefix, unique, out) */
 {
-    char dir[MAX_PATH], pfx[16], full[VFS_PATH];
+    char dir[VFS_PATH];
+    char prefix[16];
+    char full_path[VFS_PATH];
 
-    if (w32_ucopy(a[0], wide, dir, sizeof dir) < 0 || w32_ucopy(a[1], wide, pfx, sizeof pfx) < 0) {
+    if (!upath(a[0], wide, dir)) {
+        return 0;
+    }
+
+    if (w32_ucopy(a[1], wide, prefix, sizeof prefix) < 0) {
         return fail(ERROR_NOACCESS);
     }
 
-    u32 u = (u32)a[2] ? (u32)a[2] : s_tmp_seq++;
-    u &= 0xFFFFu;
+    prefix[TEMP_FILE_PREFIX_LEN] = 0;
 
-    if (!u) {
-        u = 1u;
+    usize dir_len = kstrlen(dir);
+    if (dir_len > MAX_PATH - TEMP_FILE_SUFFIX_RESERVE) {
+        return fail(ERROR_BUFFER_OVERFLOW);
     }
 
-    pfx[3] = 0;
-    usize n = kstrlen(dir);
-    ksnprintf(full, sizeof full, "%s%s%s%04X.tmp", dir, (n && dir[n - 1] == '\\') ? "" : "\\", pfx,
-              u);
+    const char *separator = (dir_len && dir[dir_len - 1] == '\\') ? "" : "\\";
+    u32 unique = (u32)a[2] & TEMP_FILE_UNIQUE_MASK;
+    int created = 0;
 
-    usize len = kstrlen(full);
+    if (unique != 0u) {
+        ksnprintf(full_path, sizeof full_path, "%s%s%s%04X.tmp", dir, separator, prefix, unique);
+    } else {
+        u32 base = (s_tmp_seq++ ^ (u32)g_ticks) & TEMP_FILE_UNIQUE_MASK;
+
+        for (u32 attempt = 0; attempt < TEMP_FILE_MAX_ATTEMPTS; attempt++) {
+            u32 candidate = (base + attempt) & TEMP_FILE_UNIQUE_MASK;
+            if (!candidate) {
+                candidate = 1u;
+            }
+
+            ksnprintf(full_path, sizeof full_path, "%s%s%s%04X.tmp", dir, separator, prefix,
+                      candidate);
+
+            VFile file;
+
+            int err = open_full(full_path, FS_O_CREATE | FS_O_EXCL | FS_O_WRITE, 1, &file);
+            if (err == FS_OK) {
+                vclose(&file);
+                unique = candidate;
+                s_tmp_seq = candidate + 1u;
+                created = 1;
+                break;
+            }
+
+            if (err != FS_EEXIST) {
+                return fail(fs_err(err));
+            }
+        }
+
+        if (!created) {
+            return fail(ERROR_FILE_EXISTS);
+        }
+    }
+
+    usize len = kstrlen(full_path);
     if (len >= MAX_PATH) {
         len = MAX_PATH - 1;
     }
 
     if (!w32_uok(a[3], (len + 1) << wide, 1)) {
+        if (created) {
+            vfs_remove(full_path, 0);
+        }
+
         return fail(ERROR_NOACCESS);
     }
 
     for (usize i = 0; i < len; i++) {
         if (wide) {
-            ((u16 *)a[3])[i] = (u8)full[i];
+            ((u16 *)a[3])[i] = (u8)full_path[i];
         } else {
-            ((char *)a[3])[i] = full[i];
+            ((char *)a[3])[i] = full_path[i];
         }
     }
 
@@ -6322,7 +6379,7 @@ static u64 get_temp_filename(u64 *a, int wide) /* (path, prefix, unique, out) */
         ((char *)a[3])[len] = 0;
     }
 
-    return u;
+    return unique;
 }
 
 u64 GetTempFileNameA(u64 *a) { return get_temp_filename(a, 0); }

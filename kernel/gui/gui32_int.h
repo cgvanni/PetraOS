@@ -40,19 +40,6 @@
 #define MAX_BITMAP    4096  /* largest bitmap or client area side */
 #define MAX_RGN_RECTS 256u  /* 1 page = 256 Rects max for complex regions */
 
-/* Sentinel window procedure addresses for built-in control classes. */
-#define BUILTIN_PROC_BASE 0x000000007FFF0000ull
-enum {
-    CTRL_NONE = 0,
-    CTRL_STATIC,
-    CTRL_BUTTON,
-    CTRL_EDIT,
-    CTRL_LISTBOX,
-    CTRL_SCROLLBAR,
-    CTRL_DIALOG
-};
-#define IS_BUILTIN_PROC(p) ((p) >= BUILTIN_PROC_BASE + 1 && (p) <= BUILTIN_PROC_BASE + CTRL_DIALOG)
-
 #define STOCK(n) (STOCK_BASE + (n)) /* GetStockObject(n) */
 
 /* A decorated window's frame around its client area (see client_local() in wm.c). */
@@ -106,6 +93,7 @@ typedef struct ListState {
     u32 count;
     i32 cursel, top_idx;
     char items[LIST_MAX][64];
+    u64 data[LIST_MAX];
 } ListState;
 
 #define MAX_PROPS 8
@@ -149,7 +137,7 @@ typedef struct Win {
     u64 wndproc, userdata;
     u64 dlg_proc, dlg_user, dlg_msgresult;
     i64 dlg_result;
-    u64 wnd_extra[4];
+    u64 wnd_extra[8];
     Rect child_rc;        /* relative to parent's client area */
     Rect invalid;         /* client coordinates; empty = nothing to paint */
     u64 last_lclick_tick; /* for WM_LBUTTONDBLCLK */
@@ -311,6 +299,8 @@ int win_probe_nccalcsize(Win *w);
 void win_event(Window *wm, const WmEvent *e);
 void win_destroy(Win *w);
 Class *builtin_class_find(const char *name, u64 atom);
+Class *class_find_name(GuiProc *gp, const char *name);
+void win_resolve_combo(const char *cls_name, u32 style, Class **cls_io, i32 *height_io);
 Class *class_find(GuiProc *gp, u64 p, int wide);
 void ctrl_init_state(Win *w, const char *init_text);
 u64 create_window(u64 *a, int wide);
@@ -718,10 +708,28 @@ static inline DC *read_dc(u64 hdc, Target *t) /* the DC, as a read-only source *
     return dc && target_ex(dc, t, 0) ? dc : NULL;
 }
 
+static inline int win_is_combo_class(const Win *w)
+{
+    return !kstricmp(w->class_name, "COMBOBOX") || !kstricmp(w->class_name, "ComboBoxEx32");
+}
+
+static inline int win_is_password_edit(const Win *w)
+{
+    return w != NULL && w->builtin_ctrl == CTRL_EDIT && !win_is_combo_class(w) &&
+           (w->style & ES_PASSWORD) != 0;
+}
+
 static inline u64 win_get_text_len(Win *w)
 {
     if (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages) {
         return ((const EditState *)w->ctrl_pages)->len;
+    }
+
+    if (w->builtin_ctrl == CTRL_LISTBOX && w->ctrl_pages && win_is_combo_class(w)) {
+        const ListState *ls = (const ListState *)w->ctrl_pages;
+        if (ls->cursel >= 0 && (u32)ls->cursel < ls->count) {
+            return kstrlen(ls->items[ls->cursel]);
+        }
     }
 
     return kstrlen(w->wm ? w->wm->title : w->text);

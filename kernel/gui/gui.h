@@ -428,6 +428,19 @@ Window *gui_msgbox_ui(int slot, u32 *serial, UiItemFn item, void *ctx);
 Window *gui_filedlg_ui(int slot, u32 *serial, UiItemFn item, void *ctx);
 extern u32 g_ui_dialog_serial;
 
+/* Sentinel window procedure addresses for built-in control classes. */
+#define BUILTIN_PROC_BASE 0x000000007FFF0000ull
+enum {
+    CTRL_NONE = 0,
+    CTRL_STATIC,
+    CTRL_BUTTON,
+    CTRL_EDIT,
+    CTRL_LISTBOX,
+    CTRL_SCROLLBAR,
+    CTRL_DIALOG
+};
+#define IS_BUILTIN_PROC(p) ((p) >= BUILTIN_PROC_BASE + 1 && (p) <= BUILTIN_PROC_BASE + CTRL_DIALOG)
+
 /* ------------------------------------------------- user32_*.c, gdi32_*.c */
 /* The user32.dll and gdi32.dll exports implemented by these files.
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
@@ -797,7 +810,9 @@ extern u32 g_ui_dialog_serial;
     XSU(LoadKeyboardLayoutA)                \
     XSU(UnloadKeyboardLayout)               \
     X(GetClassLongA)                        \
+    X(GetClassLongW)                        \
     X(SetClassLongA)                        \
+    X(SetClassLongW)                        \
     X(GetWindowInfo)                        \
     XSU(GetWindowRgn)                       \
     XSU(GetWindowRgnBox)                    \
@@ -830,7 +845,8 @@ extern u32 g_ui_dialog_serial;
     X(GetMenuCheckMarkDimensions)           \
     XSU(GrayStringW)                        \
     X(TabbedTextOutW)                       \
-    XSU(WinHelpW)
+    XSU(WinHelpW)                           \
+    XS(CheckMenuRadioItem, "no Win32 menu bar")
 #define GDI32_LIST(X, XS, XSU)   \
     X(GetStockObject)            \
     X(CreateSolidBrush)          \

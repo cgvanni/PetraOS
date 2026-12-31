@@ -2033,6 +2033,11 @@ LONG WINAPI ntdll32_InterlockedCompareExchange(volatile LONG *Destination, LONG 
     return _InterlockedCompareExchange(Destination, Exchange, Comperand);
 }
 
+LONG WINAPI ntdll32_InterlockedExchangeAdd(volatile LONG *Addend, LONG Value)
+{
+    return _InterlockedExchangeAdd(Addend, Value);
+}
+
 BOOL WINAPI IsBadReadPtr(const VOID *lp, UINT_PTR ucb)
 {
     if (ucb == 0) {

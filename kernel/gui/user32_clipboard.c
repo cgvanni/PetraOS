@@ -575,6 +575,12 @@ u64 SetMenuItemInfoW(u64 *a)
     return 1;
 }
 
+u64 CheckMenuRadioItem(u64 *a)
+{
+    (void)a;
+    return fail(ERROR_CALL_NOT_IMPLEMENTED);
+}
+
 u64 TrackPopupMenu(u64 *a)
 {
     (void)a;

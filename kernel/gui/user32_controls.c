@@ -1,5 +1,14 @@
 /* user32_controls.c -- user32.dll: the standard controls (button, static, edit, list box, combo
  * box).
+ *
+ * Known gaps:
+ *   - COMBOBOX / ComboBoxEx32 with CBS_DROPDOWNLIST stores strings, selection,
+ *     and item data via CB_* messages, displays the selected item inline, and
+ *     changes selection via click cycling or Up/Down keys without a popup
+ *     dropdown list.
+ *   - COMBOBOX / ComboBoxEx32 with CBS_DROPDOWN or CBS_SIMPLE (created via
+ *     CreateWindowEx or a dialog template) uses the built-in EDIT control for
+ *     text entry and does not support CB_* list items or a dropdown list.
  */
 #include "gui32_int.h"
 
@@ -191,7 +200,7 @@ static void edit_paint(Win *w, u64 hdc)
     }
 
     const Font *f = &font_mono;
-    int pass = (w->style & ES_PASSWORD) != 0;
+    int pass = win_is_password_edit(w);
     u32 s0 = es->sel_start < es->sel_end ? es->sel_start : es->sel_end;
     u32 s1 = es->sel_start < es->sel_end ? es->sel_end : es->sel_start;
     i32 row = 0, col = 0;
@@ -838,6 +847,29 @@ static u64 ctrl_static_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
     return def_window_proc(da, wide);
 }
 
+enum {
+    LISTBOX_COLOR_BG = 0xFFFFFF,
+    LISTBOX_COLOR_TEXT = 0x000000,
+    LISTBOX_COLOR_SEL_BG = 0x1E66F5,
+    LISTBOX_COLOR_SEL_TEXT = 0xFFFFFF,
+    LISTBOX_BORDER_PAD = 2,
+    LISTBOX_BORDER_VERTICAL = 4,
+    COMBO_COLLAPSED_MIN_ROWS = 2,
+    COMBO_TEXT_PAD_X = 2,
+    COMBO_TEXT_PAD_Y = 1,
+};
+
+static int is_collapsed_combo(Win *w)
+{
+    if (!win_is_combo_class(w)) {
+        return 0;
+    }
+
+    Rect client_rect = win_client(w);
+    i32 collapsed_limit = font_mono.height * COMBO_COLLAPSED_MIN_ROWS + LISTBOX_BORDER_VERTICAL;
+    return (client_rect.y1 - client_rect.y0) < collapsed_limit;
+}
+
 static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 {
     ListState *ls = (ListState *)w->ctrl_pages;
@@ -856,27 +888,43 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
             Target t;
 
             if (draw_dc(hdc, &t)) {
-                Rect cr = win_client(w), r = rect_move(cr, t.ox, t.oy);
-                gfx_fill(&t.s, &t.clip, r, 0xFFFFFF);
-                gfx_frame(&t.s, &t.clip, r, C_OVERLAY0);
-                Rect inner = rect_and(t.clip, rect(r.x0 + 2, r.y0 + 2, r.x1 - 2, r.y1 - 2));
-                const Font *f = &font_mono;
-                for (i32 idx = ls->top_idx; idx < (i32)ls->count; idx++) {
-                    i32 py = inner.y0 + (idx - ls->top_idx) * f->height;
-                    if (py >= inner.y1) {
-                        break;
-                    }
+                Rect client_rect = win_client(w);
+                Rect frame_rect = rect_move(client_rect, t.ox, t.oy);
+                gfx_fill(&t.s, &t.clip, frame_rect, LISTBOX_COLOR_BG);
+                gfx_frame(&t.s, &t.clip, frame_rect, C_OVERLAY0);
+                Rect inner = rect_and(t.clip, rect(frame_rect.x0 + LISTBOX_BORDER_PAD,
+                                                   frame_rect.y0 + LISTBOX_BORDER_PAD,
+                                                   frame_rect.x1 - LISTBOX_BORDER_PAD,
+                                                   frame_rect.y1 - LISTBOX_BORDER_PAD));
+                const Font *font = &font_mono;
 
-                    int sel = (idx == ls->cursel);
-                    if (sel) {
-                        gfx_fill(&t.s, &inner, rect(inner.x0, py, inner.x1, py + f->height),
-                                 0x1E66F5);
+                if (is_collapsed_combo(w)) {
+                    if (ls->cursel >= 0 && (u32)ls->cursel < ls->count) {
+                        gfx_text(&t.s, &inner, inner.x0 + COMBO_TEXT_PAD_X,
+                                 inner.y0 + COMBO_TEXT_PAD_Y, font, ls->items[ls->cursel], -1,
+                                 LISTBOX_COLOR_TEXT, -1);
                     }
+                } else {
+                    for (i32 item_index = ls->top_idx; item_index < (i32)ls->count; item_index++) {
+                        i32 row_y = inner.y0 + (item_index - ls->top_idx) * font->height;
+                        if (row_y >= inner.y1) {
+                            break;
+                        }
 
-                    gfx_text(&t.s, &inner, inner.x0 + 2, py, f, ls->items[idx], -1,
-                             sel ? 0xFFFFFF : 0x000000, -1);
+                        int is_selected = (item_index == ls->cursel);
+                        if (is_selected) {
+                            gfx_fill(&t.s, &inner,
+                                     rect(inner.x0, row_y, inner.x1, row_y + font->height),
+                                     LISTBOX_COLOR_SEL_BG);
+                        }
+
+                        gfx_text(&t.s, &inner, inner.x0 + COMBO_TEXT_PAD_X, row_y, font,
+                                 ls->items[item_index], -1,
+                                 is_selected ? LISTBOX_COLOR_SEL_TEXT : LISTBOX_COLOR_TEXT, -1);
+                    }
                 }
-                damage(&t, r);
+
+                damage(&t, frame_rect);
             }
 
             dc_release(hdc, 0);
@@ -889,6 +937,17 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
     case WM_LBUTTONDBLCLK: {
         u64 sf[1] = {h};
         SetFocus(sf);
+
+        if (is_collapsed_combo(w)) {
+            if (ls->count > 0) {
+                ls->cursel = (ls->cursel < 0) ? 0 : (ls->cursel + 1) % (i32)ls->count;
+                invalidate(w, win_client(w), 1);
+                notify_parent(w, CBN_SELCHANGE);
+            }
+
+            return 0;
+        }
+
         i32 my = (i32)(i16)(lp >> 16);
 
         i32 idx = ls->top_idx + (my > 2 ? (my - 2) / font_mono.height : 0);
@@ -900,7 +959,53 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 
         return 0;
     }
-    case LB_ADDSTRING: {
+    case WM_KEYDOWN: {
+        if ((wp == VK_UP || wp == VK_DOWN) && ls->count > 0) {
+            i32 next = ls->cursel;
+
+            if (wp == VK_UP) {
+                if (next > 0) {
+                    next--;
+                } else {
+                    next = 0;
+                }
+            } else {
+                if (next < 0) {
+                    next = 0;
+                } else if ((u32)(next + 1) < ls->count) {
+                    next++;
+                } else {
+                    next = (i32)ls->count - 1;
+                }
+            }
+
+            if (next != ls->cursel) {
+                ls->cursel = next;
+                Rect client_rect = win_client(w);
+
+                i32 visible_rows =
+                    (client_rect.y1 - client_rect.y0 - LISTBOX_BORDER_VERTICAL) / font_mono.height;
+                if (visible_rows < 1) {
+                    visible_rows = 1;
+                }
+
+                if (ls->cursel < ls->top_idx) {
+                    ls->top_idx = ls->cursel;
+                } else if (ls->cursel >= ls->top_idx + visible_rows) {
+                    ls->top_idx = ls->cursel - visible_rows + 1;
+                }
+
+                invalidate(w, client_rect, 1);
+                notify_parent(w, is_collapsed_combo(w) ? CBN_SELCHANGE : LBN_SELCHANGE);
+            }
+
+            return 0;
+        }
+
+        break;
+    }
+    case LB_ADDSTRING:
+    case CB_ADDSTRING: {
         if (ls->count >= LIST_MAX || !lp) {
             return ~0ull;
         }
@@ -910,10 +1015,12 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         }
 
         u32 idx = ls->count++;
+        ls->data[idx] = 0;
         invalidate(w, win_client(w), 1);
         return idx;
     }
-    case LB_INSERTSTRING: {
+    case LB_INSERTSTRING:
+    case CB_INSERTSTRING: {
         if (ls->count >= LIST_MAX || !lp) {
             return ~0ull;
         }
@@ -926,17 +1033,21 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         if ((u32)idx < ls->count) {
             memmove(ls->items[idx + 1], ls->items[idx],
                     (usize)(ls->count - (u32)idx) * sizeof ls->items[0]);
+            memmove(&ls->data[idx + 1], &ls->data[idx],
+                    (usize)(ls->count - (u32)idx) * sizeof ls->data[0]);
         }
 
         if (w32_ucopy(lp, wide, ls->items[idx], sizeof ls->items[0]) == -1) {
             return ~0ull;
         }
 
+        ls->data[idx] = 0;
         ls->count++;
         invalidate(w, win_client(w), 1);
         return (u64)idx;
     }
-    case LB_DELETESTRING: {
+    case LB_DELETESTRING:
+    case CB_DELETESTRING: {
         u32 idx = (u32)wp;
         if (idx >= ls->count) {
             return ~0ull;
@@ -945,6 +1056,8 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         if (idx + 1 < ls->count) {
             memmove(ls->items[idx], ls->items[idx + 1],
                     (usize)(ls->count - 1 - idx) * sizeof ls->items[0]);
+            memmove(&ls->data[idx], &ls->data[idx + 1],
+                    (usize)(ls->count - 1 - idx) * sizeof ls->data[0]);
         }
 
         ls->count--;
@@ -959,12 +1072,14 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         return ls->count;
     }
     case LB_RESETCONTENT:
+    case CB_RESETCONTENT:
         ls->count = 0;
         ls->cursel = -1;
         ls->top_idx = 0;
         invalidate(w, win_client(w), 1);
         return 0;
-    case LB_SETCURSEL: {
+    case LB_SETCURSEL:
+    case CB_SETCURSEL: {
         i32 idx = (i32)wp;
         if (idx < 0) {
             ls->cursel = -1;
@@ -980,8 +1095,10 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         invalidate(w, win_client(w), 1);
         return (u64)idx;
     }
-    case LB_GETCURSEL: return (u64)(i64)ls->cursel;
-    case LB_GETTEXT: {
+    case LB_GETCURSEL:
+    case CB_GETCURSEL: return (u64)(i64)ls->cursel;
+    case LB_GETTEXT:
+    case CB_GETLBTEXT: {
         u32 idx = (u32)wp;
         if (idx >= ls->count || !lp) {
             return ~0ull;
@@ -1003,8 +1120,52 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 
         return n;
     }
-    case LB_GETTEXTLEN: return (u32)wp < ls->count ? kstrlen(ls->items[(u32)wp]) : ~0ull;
-    case LB_GETCOUNT: return ls->count;
+    case LB_GETTEXTLEN:
+    case CB_GETLBTEXTLEN: return (u32)wp < ls->count ? kstrlen(ls->items[(u32)wp]) : ~0ull;
+    case LB_GETCOUNT:
+    case CB_GETCOUNT: return ls->count;
+    case LB_GETITEMDATA:
+    case CB_GETITEMDATA: return (u32)wp < ls->count ? ls->data[(u32)wp] : ~0ull;
+    case LB_SETITEMDATA:
+    case CB_SETITEMDATA:
+        if ((u32)wp >= ls->count) {
+            return ~0ull;
+        }
+
+        ls->data[(u32)wp] = lp;
+        return 0;
+    case LB_FINDSTRING:
+    case LB_FINDSTRINGEXACT:
+    case CB_FINDSTRING:
+    case CB_FINDSTRINGEXACT:
+    case CB_SELECTSTRING: {
+        char needle[64];
+
+        if (!lp || w32_ucopy(lp, wide, needle, sizeof needle) == -1) {
+            return ~0ull;
+        }
+
+        int exact = (msg == LB_FINDSTRINGEXACT || msg == CB_FINDSTRINGEXACT);
+        usize needle_len = kstrlen(needle);
+        u32 start = ((i32)wp < 0) ? 0u : ((u32)wp + 1u);
+
+        for (u32 step = 0; step < ls->count; step++) {
+            u32 item_index = (start + step) % ls->count;
+
+            int match = exact ? (kstricmp(ls->items[item_index], needle) == 0)
+                              : (kstrnicmp(ls->items[item_index], needle, needle_len) == 0);
+            if (match) {
+                if (msg == CB_SELECTSTRING) {
+                    ls->cursel = (i32)item_index;
+                    invalidate(w, win_client(w), 1);
+                }
+
+                return (u64)item_index;
+            }
+        }
+
+        return ~0ull;
+    }
     case LB_GETTOPINDEX: return (u64)(i64)ls->top_idx;
     case LB_SETTOPINDEX:
         if ((i32)wp >= 0 && (u32)wp < ls->count) {

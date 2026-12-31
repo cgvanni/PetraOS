@@ -1,5 +1,19 @@
 # Changelog
 
+## PetraOS 0.6.2-dev
+
+- Improved 32-bit Windows application and installer compatibility so the 32-bit
+  7-Zip installer runs through setup, 7-Zip command-line archiving and file
+  manager launch cleanly, and the Notepad++ installer wizard completes and
+  installs Notepad++.
+- Fixed 32-bit dialog message dispatch, control subclassing, child dialog
+  layout, dialog extra storage, and several 32-bit Windows API structure and
+  output-pointer mismatches that previously caused hangs or stack corruption.
+- Added combo-box item storage and keyboard/click selection, standard Windows
+  common-control class aliases, unique temporary-file creation, integer `.ini`
+  reads, real token-membership checks for standard user groups, and file-dialog
+  title and filter-index outputs.
+
 ## PetraOS 0.6.1
 
 - Hardened kernel memory below 4 GB so kernel code is read-only and kernel data

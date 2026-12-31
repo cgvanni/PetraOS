@@ -14,6 +14,10 @@
  *   - Multi-item operations (RenameItems/MoveItems/CopyItems/DeleteItems),
  *     NewItem, Advise/Unadvise, progress UI setters, and property setters
  *     return E_NOTIMPL via named STUB entries.
+ *   - GetOpenFileNameA/W and GetSaveFileNameA/W reject custom hook/template
+ *     flags (OFN_ENABLEHOOK, OFN_ENABLETEMPLATE, OFN_ENABLETEMPLATEHANDLE)
+ *     with ERROR_CALL_NOT_IMPLEMENTED and do not filter directory entries by
+ *     lpstrFilter.
  */
 #include "win32_int.h"
 
@@ -1248,8 +1252,8 @@ static u64 common_file_dlg(u64 ofn_va, int wide, int save)
         return 0;
     }
 
-    u8 ofn[152];
-    memset(ofn, 0, sizeof ofn);
+    WinOpenFileName ofn;
+    memset(&ofn, 0, sizeof ofn);
 
     u32 sz = *(const u32 *)ofn_va;
     if (sz < OPENFILENAME_SIZE_VERSION_400W) {
@@ -1261,17 +1265,33 @@ static u64 common_file_dlg(u64 ofn_va, int wide, int save)
         return 0;
     }
 
-    memcpy(ofn, (const void *)ofn_va, cp);
+    memcpy(&ofn, (const void *)ofn_va, cp);
 
-    u64 lpstrFile = *(const u64 *)(ofn + 0x30);
-    u32 nMaxFile = *(const u32 *)(ofn + 0x38);
-    u64 lpInitDir = *(const u64 *)(ofn + 0x50);
-    u64 lpTitle = *(const u64 *)(ofn + 0x58);
-    u32 flags = *(const u32 *)(ofn + 0x60);
-    u64 lpDefExt = *(const u64 *)(ofn + 0x68);
+    u32 filter_idx = ofn.filter_index;
+    u64 lpstrFile = ofn.file;
+    u32 nMaxFile = ofn.max_file;
+    u64 lpFileTitle = ofn.file_title;
+    u32 nMaxFileTitle = ofn.max_file_title;
+    u64 lpInitDir = ofn.initial_dir;
+    u64 lpTitle = ofn.title;
+    u32 flags = ofn.flags;
+    u64 lpDefExt = ofn.def_ext;
 
     if (!lpstrFile || nMaxFile < 2) {
         return 0;
+    }
+
+    if (flags & (OFN_ENABLEHOOK | OFN_ENABLETEMPLATE | OFN_ENABLETEMPLATEHANDLE)) {
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
+    }
+
+    if (!vm_user_fill(lpstrFile, (u64)nMaxFile << wide, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (lpFileTitle && nMaxFileTitle > 0u &&
+        !vm_user_fill(lpFileTitle, (u64)nMaxFileTitle << wide, 1)) {
+        return fail(ERROR_NOACCESS);
     }
 
     char init_file[VFS_PATH], dir[VFS_PATH], name[256], title[128], def_ext[32], out[VFS_PATH];
@@ -1288,6 +1308,10 @@ static u64 common_file_dlg(u64 ofn_va, int wide, int save)
 
     if (lpDefExt) {
         ucopy(lpDefExt, wide, def_ext, sizeof def_ext);
+    }
+
+    if (g_thread->fill_len) {
+        return 0;
     }
 
     if (init_file[0]) {
@@ -1329,13 +1353,8 @@ static u64 common_file_dlg(u64 ofn_va, int wide, int save)
         return 0;
     }
 
-    if (!uok(lpstrFile, (rlen + 1) << wide, 1) || !uok(ofn_va, cp, 1)) {
-        return 0;
-    }
-
-    uwrite_chars(lpstrFile, out, rlen + 1, wide);
-
-    u16 file_off = 0, ext_off = 0;
+    u16 file_off = 0;
+    u16 ext_off = 0;
     for (usize i = 0; i < rlen; i++) {
         if (out[i] == '\\' || out[i] == '/') {
             file_off = (u16)(i + 1);
@@ -1346,8 +1365,42 @@ static u64 common_file_dlg(u64 ofn_va, int wide, int save)
             ext_off = (u16)(i + 1);
         }
     }
-    *(u16 *)(ofn_va + 0x64) = file_off;
-    *(u16 *)(ofn_va + 0x66) = ext_off;
+
+    const char *file_title = out + file_off;
+
+    usize file_title_len = kstrlen(file_title);
+    if (lpFileTitle && nMaxFileTitle > 0u && file_title_len >= (usize)nMaxFileTitle) {
+        file_title_len = (usize)nMaxFileTitle - 1u;
+    }
+
+    if (!vm_user_fill(lpstrFile, (rlen + 1) << wide, 1) || !vm_user_fill(ofn_va, cp, 1) ||
+        (lpFileTitle && nMaxFileTitle > 0u &&
+         !vm_user_fill(lpFileTitle, (file_title_len + 1u) << wide, 1))) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (!uok(lpstrFile, (rlen + 1) << wide, 1) || !uok(ofn_va, cp, 1) ||
+        (lpFileTitle && nMaxFileTitle > 0u &&
+         !uok(lpFileTitle, (file_title_len + 1u) << wide, 1))) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    uwrite_chars(lpstrFile, out, rlen + 1, wide);
+    WinOpenFileName *user_ofn = (WinOpenFileName *)ofn_va;
+    user_ofn->filter_index = filter_idx ? filter_idx : 1u;
+    user_ofn->file_offset = file_off;
+    user_ofn->file_extension = ext_off;
+
+    if (lpFileTitle && nMaxFileTitle > 0u) {
+        uwrite_chars(lpFileTitle, file_title, file_title_len, wide);
+
+        if (wide) {
+            ((u16 *)lpFileTitle)[file_title_len] = 0;
+        } else {
+            ((char *)lpFileTitle)[file_title_len] = 0;
+        }
+    }
+
     return 1;
 }
 

@@ -1,4 +1,15 @@
 /* user32_window.c -- user32.dll: window table, classes, creation, window state.
+ *
+ * Known gaps:
+ *   - Common-control classes (COMBOBOX, ComboBoxEx32, SysListView32,
+ *     SysTreeView32, ToolbarWindow32, ReBarWindow32, msctls_statusbar32,
+ *     msctls_progress32, SysHeader32, SysTabControl32, RichEdit20A/W,
+ *     RICHEDIT50W) alias the closest built-in control so CreateWindowEx
+ *     succeeds, but full comctl32 LVM_*, TVM_*, TB_*, PBM_*, and EM_EX*
+ *     messages are not yet implemented.
+ *   - Per-window extra storage (`Win.wnd_extra`) is fixed at 8 slots (offsets
+ *     0..28 for 32-bit WoW64 windows, 0..56 for 64-bit windows); larger
+ *     cbWndExtra offsets fail with ERROR_INVALID_INDEX.
  */
 #include "gui32_int.h"
 #include "gpudev.h"
@@ -20,8 +31,9 @@
 
 #define EDIT_PAGES 4
 
-#define LIST_PAGES 4
-#define GP_PAGES   ((sizeof(GuiProc) + PAGE_SIZE - 1) / PAGE_SIZE)
+#define LIST_PAGES 5
+typedef char chk_list_state_pages[sizeof(ListState) <= LIST_PAGES * PAGE_SIZE ? 1 : -1];
+#define GP_PAGES ((sizeof(GuiProc) + PAGE_SIZE - 1) / PAGE_SIZE)
 
 Win g_wins[MAX_GUI_WIN];
 u32 g_serial;
@@ -717,7 +729,68 @@ Class *builtin_class_find(const char *name, u64 atom)
             return &s_builtin_cls[i];
         }
     }
+
+    /* Common-control and standard aliases backed by the closest built-in control. */
+    static const struct {
+        const char *alias;
+        int ctrl;
+    } aliases[] = {
+        {"COMBOBOX", CTRL_LISTBOX},          {"ComboBoxEx32", CTRL_LISTBOX},
+        {"SysListView32", CTRL_LISTBOX},     {"SysTreeView32", CTRL_LISTBOX},
+        {"ToolbarWindow32", CTRL_STATIC},    {"ReBarWindow32", CTRL_STATIC},
+        {"msctls_statusbar32", CTRL_STATIC}, {"msctls_progress32", CTRL_STATIC},
+        {"SysHeader32", CTRL_STATIC},        {"SysTabControl32", CTRL_STATIC},
+        {"RichEdit20A", CTRL_EDIT},          {"RichEdit20W", CTRL_EDIT},
+        {"RICHEDIT50W", CTRL_EDIT},
+    };
+    for (usize i = 0; i < ARRAY_LEN(aliases); i++) {
+        if (!kstricmp(aliases[i].alias, name)) {
+            return &s_builtin_cls[aliases[i].ctrl - 1];
+        }
+    }
+
     return NULL;
+}
+
+enum {
+    /* Vertical border and padding added to one text row for a collapsed combo box. */
+    COMBO_COLLAPSED_PAD_Y = 8,
+};
+
+void win_resolve_combo(const char *cls_name, u32 style, Class **cls_io, i32 *height_io)
+{
+    if (!cls_io || !*cls_io || !(*cls_io)->builtin_ctrl || !cls_name ||
+        (kstricmp(cls_name, "COMBOBOX") != 0 && kstricmp(cls_name, "ComboBoxEx32") != 0)) {
+        return;
+    }
+
+    if ((style & CBS_TYPEMASK) != CBS_DROPDOWNLIST) {
+        Class *edit_cls = builtin_class_find("EDIT", 0);
+        if (edit_cls) {
+            *cls_io = edit_cls;
+        }
+    }
+
+    i32 collapsed_height = font_mono.height + COMBO_COLLAPSED_PAD_Y;
+
+    if ((style & CBS_TYPEMASK) != CBS_SIMPLE && height_io && *height_io > collapsed_height) {
+        *height_io = collapsed_height;
+    }
+}
+
+Class *class_find_name(GuiProc *gp, const char *name)
+{
+    if (!name) {
+        return NULL;
+    }
+
+    for (int i = 0; gp && i < MAX_CLASS; i++) {
+        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) {
+            return &gp->classes[i];
+        }
+    }
+
+    return builtin_class_find(name, 0);
 }
 
 Class *class_find(GuiProc *gp, u64 p, int wide) /* p: name or atom */
@@ -737,12 +810,7 @@ Class *class_find(GuiProc *gp, u64 p, int wide) /* p: name or atom */
         return NULL;
     }
 
-    for (int i = 0; gp && i < MAX_CLASS; i++) {
-        if (gp->classes[i].used && !kstricmp(gp->classes[i].name, name)) {
-            return &gp->classes[i];
-        }
-    }
-    return builtin_class_find(name, 0);
+    return class_find_name(gp, name);
 }
 
 /* WNDCLASS (72 bytes) and WNDCLASSEX (80) have the same layout from offset 8:
@@ -815,8 +883,9 @@ void ctrl_init_state(Win *w, const char *init_text)
         if (w->ctrl_pages) {
             w->ctrl_npages = EDIT_PAGES;
             EditState *es = (EditState *)w->ctrl_pages;
-            es->multiline = (w->style & ES_MULTILINE) != 0;
-            es->readonly = (w->style & ES_READONLY) != 0;
+            int is_combo = win_is_combo_class(w);
+            es->multiline = !is_combo && (w->style & ES_MULTILINE) != 0;
+            es->readonly = !is_combo && (w->style & ES_READONLY) != 0;
 
             if (init_text && init_text[0]) {
                 es->len = (u32)kstrlcpy(es->buf, init_text, EDIT_CAP + 1);
@@ -1063,6 +1132,7 @@ u64 create_window(u64 *a, int wide)
     int is_child = (style & WS_CHILD) != 0;
     int decor = !is_child && decorated(style);
     char title[128] = "";
+    char requested_class[256] = "";
     Class *c;
     Win *w = NULL, *par = NULL;
 
@@ -1079,6 +1149,10 @@ u64 create_window(u64 *a, int wide)
 
     if (!(c = class_find(gp, a[1], wide))) {
         return fail(ERROR_CANNOT_FIND_WND_CLASS);
+    }
+
+    if (!IS_INTRESOURCE(a[1])) {
+        w32_ucopy(a[1], wide, requested_class, sizeof requested_class);
     }
 
     if (a[2] && w32_ucopy(a[2], wide, title, sizeof title) == -1) {
@@ -1138,6 +1212,8 @@ u64 create_window(u64 *a, int wide)
         ch = crd(ch) - (decor ? NC_TOP + NC_BOTTOM : 0);
     }
 
+    win_resolve_combo(requested_class[0] ? requested_class : c->name, style, &c, &ch);
+
     memset(w, 0, sizeof *w);
     w->used = 1;
     w->msg_only = msg_only;
@@ -1164,7 +1240,7 @@ u64 create_window(u64 *a, int wide)
     w->bg = c->has_bg ? c->bg : g_syscolor[COLOR_WINDOW];
     w->sb[0].max = 100;
     w->sb[1].max = 100;
-    kstrlcpy(w->class_name, c->name, sizeof w->class_name);
+    kstrlcpy(w->class_name, requested_class[0] ? requested_class : c->name, sizeof w->class_name);
     kstrlcpy(w->text, title, sizeof w->text);
     ctrl_init_state(w, title);
 
@@ -1656,13 +1732,23 @@ u64 win_get_text_buf(Win *w, u64 dst, i32 cap, int wide)
         return 0;
     }
 
-    const char *src = (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages)
-                          ? ((const EditState *)w->ctrl_pages)->buf
-                          : (w->wm ? w->wm->title : w->text);
+    const char *src = w->wm ? w->wm->title : w->text;
+    u64 n = 0;
 
-    u64 n = (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages)
-                ? (u64)((const EditState *)w->ctrl_pages)->len
-                : kstrlen(src);
+    if (w->builtin_ctrl == CTRL_EDIT && w->ctrl_pages) {
+        src = ((const EditState *)w->ctrl_pages)->buf;
+        n = (u64)((const EditState *)w->ctrl_pages)->len;
+    } else if (w->builtin_ctrl == CTRL_LISTBOX && w->ctrl_pages && win_is_combo_class(w)) {
+        const ListState *ls = (const ListState *)w->ctrl_pages;
+        if (ls->cursel >= 0 && (u32)ls->cursel < ls->count) {
+            src = ls->items[ls->cursel];
+        }
+
+        n = kstrlen(src);
+    } else {
+        n = kstrlen(src);
+    }
+
     if (n > (u64)cap - 1) {
         n = (u64)cap - 1;
     }
@@ -1719,7 +1805,12 @@ static u64 window_long(u64 *a, int set)
     }
 
     if (idx >= 0) {
+        int wow64 = (g_proc != NULL && g_proc->is_wow64);
+
         if (w->is_dlg) {
+            i32 dlgproc_idx = wow64 ? DWL_DLGPROC : DWLP_DLGPROC;
+            i32 dlguser_idx = wow64 ? DWL_USER : (i32)DWLP_USER;
+
             if (idx == DWLP_MSGRESULT) {
                 old = w->dlg_msgresult;
 
@@ -1730,17 +1821,24 @@ static u64 window_long(u64 *a, int set)
                 return old;
             }
 
-            if (idx == DWLP_DLGPROC) {
+            if (idx == dlgproc_idx) {
                 old = w->dlg_proc;
 
                 if (set) {
+                    if (wow64 && v && !IS_BUILTIN_PROC(v) && v < WOW64_BASE) {
+                        v = (v >= (WOW64_USER_MIN - WOW64_BASE) &&
+                             v < (WOW64_USER_MAX - WOW64_BASE))
+                                ? (WOW64_BASE + v)
+                                : ~0ull;
+                    }
+
                     w->dlg_proc = v;
                 }
 
                 return old;
             }
 
-            if (idx == (i32)DWLP_USER) {
+            if (idx == dlguser_idx) {
                 old = w->dlg_user;
 
                 if (set) {
@@ -1751,7 +1849,17 @@ static u64 window_long(u64 *a, int set)
             }
         }
 
-        if ((idx & 7) == 0 && idx < 32) {
+        if (wow64 && (idx & 3) == 0 && idx < (i32)(ARRAY_LEN(w->wnd_extra) * 4u)) {
+            old = w->wnd_extra[idx / 4];
+
+            if (set) {
+                w->wnd_extra[idx / 4] = v;
+            }
+
+            return old;
+        }
+
+        if (!wow64 && (idx & 7) == 0 && idx < (i32)(ARRAY_LEN(w->wnd_extra) * 8u)) {
             old = w->wnd_extra[idx / 8];
 
             if (set) {

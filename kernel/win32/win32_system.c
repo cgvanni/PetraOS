@@ -438,10 +438,10 @@ u64 VariantCopy(u64 *a) /* (pvargDest, pvargSrc) */
             }
 
             u64 la[1] = {src};
-            u32 len = (u32)SysStringLen(la);
-            u64 sa[2] = {src, len};
+            u32 byte_len = (u32)SysStringByteLen(la);
+            u64 sa[2] = {src, byte_len};
 
-            u64 dup = SysAllocStringLen(sa);
+            u64 dup = SysAllocStringByteLen(sa);
             if (!dup) {
                 memset((void *)a[0], 0, sz);
                 return (u64)(u32)E_OUTOFMEMORY;

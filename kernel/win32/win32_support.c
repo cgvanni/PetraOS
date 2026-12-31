@@ -8,6 +8,8 @@
  *   - PetraOS has no Windows token privilege model or Authz DACL evaluation:
  *     PrivilegeCheck reports FALSE when any privilege is required, and
  *     AuthzAccessCheck fails with ERROR_CALL_NOT_IMPLEMENTED.
+ *   - SHBrowseForFolderA/W rejects non-NULL lpfn callbacks with
+ *     ERROR_CALL_NOT_IMPLEMENTED and ignores ulFlags beyond folder selection.
  */
 #include "win32_int.h"
 #include "file32.h"
@@ -886,6 +888,45 @@ u64 SysAllocStringLen(u64 *a) /* (psz, ui) */
     return p + 4;
 }
 
+enum {
+    BSTR_MAX_BYTE_LEN = 0x10000000u,
+    BSTR_LEN_PREFIX_BYTES = 4,
+    BSTR_NUL_TERMINATOR_BYTES = 2,
+};
+
+u64 SysAllocStringByteLen(u64 *a) /* (psz, len) */
+{
+    u32 byte_len = (u32)a[1];
+
+    if (byte_len > BSTR_MAX_BYTE_LEN) {
+        return 0;
+    }
+
+    if (a[0] && byte_len && !uok(a[0], (u64)byte_len, 0)) {
+        return 0;
+    }
+
+    u64 block =
+        heap_alloc((u64)BSTR_LEN_PREFIX_BYTES + (u64)byte_len + (u64)BSTR_NUL_TERMINATOR_BYTES,
+                   HEAP_ZERO_MEMORY);
+    if (!block) {
+        return 0;
+    }
+
+    *(u32 *)block = byte_len;
+
+    if (a[0] && byte_len) {
+        if (!uok(a[0], (u64)byte_len, 0)) {
+            heap_free(block);
+            return 0;
+        }
+
+        memcpy((void *)(block + BSTR_LEN_PREFIX_BYTES), (const void *)a[0], (usize)byte_len);
+    }
+
+    return block + BSTR_LEN_PREFIX_BYTES;
+}
+
 u64 SysStringLen(u64 *a)
 {
     if (!a[0] || !uok(a[0] - 4, 4, 0)) {
@@ -893,6 +934,16 @@ u64 SysStringLen(u64 *a)
     }
 
     return *(const u32 *)(a[0] - 4) / 2u;
+}
+
+u64 SysStringByteLen(u64 *a)
+{
+    if (!a[0] || a[0] < BSTR_LEN_PREFIX_BYTES ||
+        !uok(a[0] - BSTR_LEN_PREFIX_BYTES, sizeof(u32), 0)) {
+        return 0;
+    }
+
+    return *(const u32 *)(a[0] - BSTR_LEN_PREFIX_BYTES);
 }
 
 u64 SysFreeString(u64 *a)
@@ -1530,11 +1581,77 @@ u64 GetSidIdentifierAuthority(u64 *a)
 
 u64 CheckTokenMembership(u64 *a)
 {
-    if (!a[2] || !uok(a[2], 4, 1)) {
+    enum {
+        DEFAULT_USER_SID_SUB_AUTHS = 5,
+        DEFAULT_USER_SID_BYTES =
+            WIN_OFF(WinSid, sub_auth) + DEFAULT_USER_SID_SUB_AUTHS * sizeof(u32),
+    };
+
+    if (!a[2] || !uok(a[2], sizeof(u32), 1)) {
         return fail(ERROR_NOACCESS);
     }
 
-    *(u32 *)a[2] = 0;
+    if (a[0] && !token_handle_valid(a[0])) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+
+    WinSid sid_header;
+
+    if (!a[1] || !uok(a[1], WIN_OFF(WinSid, sub_auth), 0)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    memcpy(&sid_header, (const void *)a[1], WIN_OFF(WinSid, sub_auth));
+
+    if (sid_header.revision != SID_REVISION ||
+        sid_header.sub_auth_count > SID_MAX_SUB_AUTHORITIES) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    u32 sub_authorities[SID_MAX_SUB_AUTHORITIES];
+    memset(sub_authorities, 0, sizeof sub_authorities);
+
+    u32 sub_bytes = (u32)sid_header.sub_auth_count * (u32)sizeof(u32);
+    if (sub_bytes > 0u) {
+        if (!uok(a[1] + WIN_OFF(WinSid, sub_auth), sub_bytes, 0)) {
+            return fail(ERROR_INVALID_PARAMETER);
+        }
+
+        memcpy(sub_authorities, (const void *)(a[1] + WIN_OFF(WinSid, sub_auth)), sub_bytes);
+    }
+
+    int authority_high_zero = (sid_header.authority[0] == 0 && sid_header.authority[1] == 0 &&
+                               sid_header.authority[2] == 0 && sid_header.authority[3] == 0 &&
+                               sid_header.authority[4] == 0);
+    u8 authority_id = sid_header.authority[5];
+    u8 sub_auth_count = sid_header.sub_auth_count;
+    int is_member = 0;
+
+    if (authority_high_zero) {
+        if (authority_id == SECURITY_WORLD_SID_AUTHORITY_ID && sub_auth_count == 1 &&
+            sub_authorities[0] == SECURITY_WORLD_RID) {
+            is_member = 1;
+        } else if (authority_id == SECURITY_NT_AUTHORITY_ID) {
+            if (sub_auth_count == 1 && (sub_authorities[0] == SECURITY_AUTHENTICATED_USER_RID ||
+                                        sub_authorities[0] == SECURITY_INTERACTIVE_RID)) {
+                is_member = 1;
+            } else if (sub_auth_count == 2 && sub_authorities[0] == SECURITY_BUILTIN_DOMAIN_RID &&
+                       sub_authorities[1] == DOMAIN_ALIAS_RID_USERS) {
+                is_member = 1;
+            } else if (sub_auth_count == DEFAULT_USER_SID_SUB_AUTHS) {
+                u8 default_user_sid[DEFAULT_USER_SID_BYTES];
+                fill_default_user_sid(default_user_sid);
+
+                if (memcmp(&sid_header, default_user_sid, WIN_OFF(WinSid, sub_auth)) == 0 &&
+                    memcmp(sub_authorities, default_user_sid + WIN_OFF(WinSid, sub_auth),
+                           DEFAULT_USER_SID_SUB_AUTHS * sizeof(u32)) == 0) {
+                    is_member = 1;
+                }
+            }
+        }
+    }
+
+    *(u32 *)a[2] = is_member ? 1u : 0u;
     return 1;
 }
 
@@ -2488,6 +2605,24 @@ static u64 sh_alloc_pidl(u32 csidl, u64 ppidl)
 
 u64 SHGetSpecialFolderLocation(u64 *a) { return sh_alloc_pidl((u32)a[1], a[2]); }
 
+enum {
+    CSIDL_FOLDER_ID_MASK = 0xFFu,
+};
+
+u64 SHCloneSpecialIDList(u64 *a) /* (hwnd, csidl, fCreate) */
+{
+    u32 csidl = (u32)a[1];
+    u32 folder_id = csidl & CSIDL_FOLDER_ID_MASK;
+    const char *path =
+        (folder_id == CSIDL_DESKTOP || folder_id == CSIDL_DRIVES) ? "" : win32_csidl_path(csidl);
+
+    if (a[2] && path[0]) {
+        vfs_mkdir(path);
+    }
+
+    return sh_make_pidl(path);
+}
+
 u64 SHGetFolderLocation(u64 *a) { return sh_alloc_pidl((u32)a[1], a[4]); }
 
 u64 SHGetPathFromIDListW(u64 *a) /* (pidl, pszPath) */
@@ -2536,15 +2671,20 @@ u64 SHGetPathFromIDListA(u64 *a) /* (pidl, pszPath) */
 
 static u64 browse_for_folder(u64 bi_va, int wide)
 {
-    /* MSVC x64 BROWSEINFOA/W (64 bytes):
-       +0x08 pidlRoot, +0x10 pszDisplayName, +0x18 lpszTitle */
     if (!bi_va || !uok(bi_va, sizeof(WinBrowseInfoW), 0)) {
         return 0;
     }
 
-    u64 pidl_root = *(const u64 *)(bi_va + 0x08);
-    u64 disp_va = *(const u64 *)(bi_va + 0x10);
-    u64 title_va = *(const u64 *)(bi_va + 0x18);
+    WinBrowseInfoW browse_info;
+    memcpy(&browse_info, (const void *)bi_va, sizeof browse_info);
+
+    if (browse_info.callback != 0) {
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
+    }
+
+    u64 pidl_root = browse_info.pidl_root;
+    u64 disp_va = browse_info.display_name;
+    u64 title_va = browse_info.title;
 
     char dir[VFS_PATH], title[128], out[VFS_PATH];
     dir[0] = title[0] = out[0] = 0;

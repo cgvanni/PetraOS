@@ -979,6 +979,18 @@ typedef struct WinBrowseInfoW {
 } WinBrowseInfoW;
 WIN_CHECK_SIZE(WinBrowseInfoW, 64);
 
+typedef struct WinBrowseInfo32 {
+    u32 hwnd_owner;
+    u32 pidl_root;
+    u32 display_name;
+    u32 title;
+    u32 flags;
+    u32 callback;
+    u32 lparam;
+    i32 image;
+} WinBrowseInfo32;
+WIN_CHECK_SIZE(WinBrowseInfo32, 32);
+
 typedef struct WinHttpIeProxyConfig {
     i32 auto_detect;
     u32 pad;
@@ -1706,6 +1718,20 @@ typedef struct WinMsgBoxParams {
     u32 pad2;
 } WinMsgBoxParams;
 WIN_CHECK_SIZE(WinMsgBoxParams, 80);
+
+typedef struct WinMsgBoxParams32 {
+    u32 cb_size;
+    u32 hwnd_owner;
+    u32 hinstance;
+    u32 text;
+    u32 caption;
+    u32 style;
+    u32 icon;
+    u32 context_help_id;
+    u32 msg_box_callback;
+    u32 language_id;
+} WinMsgBoxParams32;
+WIN_CHECK_SIZE(WinMsgBoxParams32, 40);
 WIN_CHECK_OFF(WinMsgBoxParams, text, 24);
 WIN_CHECK_OFF(WinMsgBoxParams, style, 40);
 
@@ -1752,6 +1778,83 @@ typedef struct WinWndClass {
 } WinWndClass;
 WIN_CHECK_SIZE(WinWndClass, 72);
 WIN_CHECK_OFF(WinWndClass, class_name, 64);
+
+typedef struct WinWndClass32 {
+    u32 style;
+    u32 wnd_proc;
+    i32 cls_extra;
+    i32 wnd_extra;
+    u32 instance;
+    u32 icon;
+    u32 cursor;
+    u32 background;
+    u32 menu_name;
+    u32 class_name;
+} WinWndClass32;
+WIN_CHECK_SIZE(WinWndClass32, 40);
+
+typedef struct WinOpenFileName {
+    u32 struct_size;
+    u32 pad0;
+    u64 hwnd_owner;
+    u64 instance;
+    u64 filter;
+    u64 custom_filter;
+    u32 max_cust_filter;
+    u32 filter_index;
+    u64 file;
+    u32 max_file;
+    u32 pad1;
+    u64 file_title;
+    u32 max_file_title;
+    u32 pad2;
+    u64 initial_dir;
+    u64 title;
+    u32 flags;
+    u16 file_offset;
+    u16 file_extension;
+    u64 def_ext;
+    u64 cust_data;
+    u64 hook;
+    u64 template_name;
+    u64 pv_reserved;
+    u32 dw_reserved;
+    u32 flags_ex;
+} WinOpenFileName;
+WIN_CHECK_SIZE(WinOpenFileName, 152);
+WIN_CHECK_OFF(WinOpenFileName, file, 0x30);
+WIN_CHECK_OFF(WinOpenFileName, initial_dir, 0x50);
+WIN_CHECK_OFF(WinOpenFileName, file_offset, 0x64);
+WIN_CHECK_OFF(WinOpenFileName, def_ext, 0x68);
+
+typedef struct WinOpenFileName32 {
+    u32 struct_size;
+    u32 hwnd_owner;
+    u32 instance;
+    u32 filter;
+    u32 custom_filter;
+    u32 max_cust_filter;
+    u32 filter_index;
+    u32 file;
+    u32 max_file;
+    u32 file_title;
+    u32 max_file_title;
+    u32 initial_dir;
+    u32 title;
+    u32 flags;
+    u16 file_offset;
+    u16 file_extension;
+    u32 def_ext;
+    u32 cust_data;
+    u32 hook;
+    u32 template_name;
+    u32 pv_reserved;
+    u32 dw_reserved;
+    u32 flags_ex;
+} WinOpenFileName32;
+WIN_CHECK_SIZE(WinOpenFileName32, 88);
+WIN_CHECK_OFF(WinOpenFileName32, file, 0x1C);
+WIN_CHECK_OFF(WinOpenFileName32, file_offset, 0x38);
 
 typedef struct WinScrollInfo {
     u32 cb_size;
