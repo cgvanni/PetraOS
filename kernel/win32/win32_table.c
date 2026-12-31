@@ -27,6 +27,25 @@
  *   - Ring-3 DLL stubs under `user/` and partially implemented handlers that mostly do
  *     real work (e.g. `GetFileTime`, `CreateBitmap`, `EnumThreadWindows`, `RedrawWindow`,
  *     `GetNumberFormatW`) are not included.
+ *   - Placeholder groups that are not implemented:
+ *       * Win32 menus (CreateMenu, CreatePopupMenu, SetMenu, AppendMenuA/W, InsertMenu*,
+ *         ModifyMenuW, DeleteMenu, RemoveMenu, Get/SetMenuItemInfoW, SetMenuItemBitmaps,
+ *         DrawMenuBar, DestroyMenu, LoadMenuW, GetMenu, GetSubMenu, GetMenuItemCount,
+ *         GetMenuItemID, GetMenuState, GetMenuStringW, GetMenuBarInfo, CheckMenuItem,
+ *         EnableMenuItem, CheckMenuRadioItem, TrackPopupMenu*).
+ *       * comctl32 image lists (ImageList_*) and common-control window classes
+ *         (ToolbarWindow32, SysTabControl32, msctls_statusbar32, ReBarWindow32,
+ *         SysListView32, SysTreeView32), which currently alias built-in controls.
+ *       * Icons, bitmaps, carets, and mouse tracking (LoadBitmapW, LoadIconW,
+ *         CreateIconIndirect, DrawIconEx, LoadIconWithScaleDown, TrackMouseEvent,
+ *         CreateCaret, SetCaretPos, ShowCaret, HideCaret, DestroyCaret).
+ *       * Shell execution, color picker, and OLE drag-and-drop (ChooseColorW,
+ *         ShellExecuteA/W, ShellExecuteExW, SHFileOperationW, RegisterDragDrop,
+ *         RevokeDragDrop, DoDragDrop, DragQueryFileW).
+ *       * Unsupported platform features returning documented errors: printing
+ *         (PrintDlgW), IME (imm32), uxtheme buffered animations, NTFS alternate
+ *         data streams (FindFirstStreamW), Application Restart registration queries,
+ *         DwmGetColorizationColor, LockWindowUpdate, and mouse_event.
  */
 #include "win32_int.h"
 #include "nvgpu.h"
@@ -120,10 +139,11 @@ static u64 stub_joy_unplugged(u64 *a)
     (void)a;
     return JOYERR_UNPLUGGED;
 }
-static u64 stub_dummy_accel(u64 *a)
+static u64 stub_unimplemented_invalid_handle(u64 *a)
 {
     (void)a;
-    return 0x61001ull;
+    fail(ERROR_CALL_NOT_IMPLEMENTED);
+    return INVALID_HANDLE_VAL;
 }
 static u64 RegOpenKeyA_w(u64 *a)
 {
@@ -652,6 +672,12 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("kernel32.dll", "InitializeContext", stub_unimpl_fail),
     STUB_UNREVIEWED("kernel32.dll", "LocateXStateFeature", stub_unimpl_fail),
     STUB_UNREVIEWED("kernel32.dll", "SetXStateFeaturesMask", stub_unimpl_fail),
+    STUB("kernel32.dll", "FindFirstStreamW", stub_unimplemented_invalid_handle,
+         "exFAT has no alternate data streams"),
+    STUB("kernel32.dll", "GetApplicationRestartSettings", stub_e_notimpl,
+         "no application restart manager"),
+    STUB("kernel32.dll", "UnregisterApplicationRestart", stub_e_notimpl,
+         "no application restart manager"),
     {"kernel32.dll", "OpenFile", OpenFile_w},
     FILE32_LIST(KE, KES, KES_UNREVIEWED) SYNC32_LIST(SK, SKS, SKS_UNREVIEWED) NLS32_LIST(KE)
         U(wsprintfA),
@@ -721,8 +747,11 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("user32.dll", "SetMenuItemInfoA", stub_one),
     STUB_UNREVIEWED("user32.dll", "InsertMenuItemA", stub_one),
     STUB_UNREVIEWED("user32.dll", "LoadImageA", LoadImageW),
-    STUB_UNREVIEWED("user32.dll", "CreateAcceleratorTableA", stub_dummy_accel),
-    STUB_UNREVIEWED("user32.dll", "DestroyAcceleratorTable", stub_one),
+    STUB("user32.dll", "AppendMenuA", stub_unimpl_fail, "no Win32 menu implementation yet"),
+    STUB("user32.dll", "GetMenuStringW", stub_unimpl_fail, "no Win32 menu implementation yet"),
+    STUB("user32.dll", "GetMenuBarInfo", stub_unimpl_fail, "no Win32 menu implementation yet"),
+    STUB("user32.dll", "LockWindowUpdate", stub_unimpl_fail, "window update locking not supported"),
+    STUB("user32.dll", "mouse_event", stub_unimpl_fail, "legacy mouse_event not implemented"),
     STUB_UNREVIEWED("user32.dll", "ChangeDisplaySettingsExA", ChangeDisplaySettingsExW),
     STUB_UNREVIEWED("user32.dll", "DdeClientTransaction", stub_zero),
     STUB_UNREVIEWED("user32.dll", "DdeConnect", stub_zero),
@@ -988,6 +1017,7 @@ const SysEntry g_syscalls[] = {
     {"shell32.dll", "SHCreateDirectoryExW", SHCreateDirectoryExW},
     {"shell32.dll", "SHCreateDirectoryExA", SHCreateDirectoryExA},
     {"shell32.dll", "SHCreateDirectory", SHCreateDirectory},
+    {"shell32.dll", "#165", SHCreateDirectory},
     STUB_UNREVIEWED("shell32.dll", "#155", stub_zero),
     STUB_UNREVIEWED("shell32.dll", "#680", stub_zero),
     {"shfolder.dll", "SHGetFolderPathW", SHGetFolderPathW},
@@ -1239,6 +1269,8 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("dwmapi.dll", "DwmInvalidateIconicBitmaps", stub_s_ok), /* Pale Moon */
     STUB_UNREVIEWED("dwmapi.dll", "DwmSetIconicThumbnail", stub_e_notimpl),
     STUB_UNREVIEWED("dwmapi.dll", "DwmSetIconicLivePreviewBitmap", stub_e_notimpl),
+    STUB("dwmapi.dll", "DwmGetColorizationColor", stub_e_notimpl,
+         "no DWM colorization accent service"),
     STUB_UNREVIEWED("uxtheme.dll", "SetWindowTheme", stub_s_ok),
     STUB_UNREVIEWED("uxtheme.dll", "IsThemeActive", stub_zero),
     STUB_UNREVIEWED("uxtheme.dll", "OpenThemeData", stub_unimpl_fail),
@@ -1267,6 +1299,16 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("uxtheme.dll", "GetThemeTransitionDuration", stub_e_notimpl),
     STUB_UNREVIEWED("uxtheme.dll", "GetThemePropertyOrigin", stub_e_notimpl),
     STUB_UNREVIEWED("uxtheme.dll", "GetThemeEnumValue", stub_e_notimpl),
+    STUB("uxtheme.dll", "BeginBufferedAnimation", stub_unimpl_fail,
+         "buffered theme animations not supported"),
+    STUB("uxtheme.dll", "EndBufferedAnimation", stub_e_notimpl,
+         "buffered theme animations not supported"),
+    STUB("uxtheme.dll", "BufferedPaintRenderAnimation", stub_unimpl_fail,
+         "buffered theme animations not supported"),
+    STUB("uxtheme.dll", "BufferedPaintStopAllAnimations", stub_e_notimpl,
+         "buffered theme animations not supported"),
+    STUB("uxtheme.dll", "DrawThemeParentBackground", stub_e_notimpl,
+         "visual style parent background painting not supported"),
     STUB_UNREVIEWED("imm32.dll", "ImmGetContext", stub_zero),
     STUB_UNREVIEWED("imm32.dll", "ImmReleaseContext", stub_one),
     STUB_UNREVIEWED("imm32.dll", "ImmAssociateContext", stub_zero),
@@ -1288,6 +1330,8 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("imm32.dll", "ImmSetConversionStatus", stub_one),
     STUB_UNREVIEWED("imm32.dll", "ImmGetConversionStatus", stub_zero),
     STUB_UNREVIEWED("imm32.dll", "ImmGetCandidateListA", stub_zero),
+    STUB("imm32.dll", "ImmSetCompositionStringW", stub_unimpl_fail, "no IME support"),
+    STUB("imm32.dll", "ImmEscapeW", stub_unimpl_fail, "no IME support"),
     {"psapi.dll", "GetProcessMemoryInfo", GetProcessMemoryInfo},
     {"psapi.dll", "GetModuleBaseNameA", GetModuleBaseNameA},
     {"psapi.dll", "GetModuleBaseNameW", GetModuleBaseNameW},
@@ -1471,6 +1515,7 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("netapi32.dll", "NetUserGetInfo", stub_err_not_supported),
     STUB_UNREVIEWED("comdlg32.dll", "PageSetupDlgW", stub_unimpl_fail),
     STUB_UNREVIEWED("comdlg32.dll", "PrintDlgExW", stub_e_notimpl),
+    STUB("comdlg32.dll", "PrintDlgW", stub_unimpl_fail, "no printing subsystem"),
     {"comdlg32.dll", "GetOpenFileNameW", GetOpenFileNameW},
     {"comdlg32.dll", "GetOpenFileNameA", GetOpenFileNameA},
     {"comdlg32.dll", "GetSaveFileNameW", GetSaveFileNameW},
@@ -1715,12 +1760,7 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("comctl32.dll", "_TrackMouseEvent", TrackMouseEvent),
     {"comctl32.dll", "TaskDialogIndirect", TaskDialogIndirect},
     {"comctl32.dll", "#345", TaskDialogIndirect},
-    STUB_UNREVIEWED("comctl32.dll", "SetWindowSubclass", stub_zero),
-    STUB_UNREVIEWED("comctl32.dll", "#410", stub_zero),
-    STUB_UNREVIEWED("comctl32.dll", "RemoveWindowSubclass", stub_one),
-    STUB_UNREVIEWED("comctl32.dll", "#412", stub_one),
-    {"comctl32.dll", "DefSubclassProc", DefWindowProcW},
-    {"comctl32.dll", "#413", DefWindowProcW},
+    STUB("comctl32.dll", "#381", stub_e_notimpl, "LoadIconWithScaleDown not implemented yet"),
     STUB_UNREVIEWED("comctl32.dll", "CreateStatusWindowW", stub_unimpl_fail),
     STUB_UNREVIEWED("comctl32.dll", "CreateToolbarEx", stub_unimpl_fail),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_Create", stub_unimpl_fail),
@@ -1728,6 +1768,12 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("comctl32.dll", "ImageList_Add", stub_neg1),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_AddMasked", stub_neg1),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_ReplaceIcon", stub_neg1),
+    STUB("comctl32.dll", "ImageList_Remove", stub_unimpl_fail, "image lists not implemented yet"),
+    STUB("comctl32.dll", "ImageList_SetIconSize", stub_unimpl_fail,
+         "image lists not implemented yet"),
+    STUB("comctl32.dll", "ImageList_GetIcon", stub_unimpl_fail, "image lists not implemented yet"),
+    STUB("comctl32.dll", "ImageList_GetImageInfo", stub_unimpl_fail,
+         "image lists not implemented yet"),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_GetIconSize", stub_unimpl_fail),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_SetBkColor", stub_clr_none),
     STUB_UNREVIEWED("comctl32.dll", "ImageList_Draw", stub_unimpl_fail),
@@ -1964,7 +2010,6 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("wininet.dll", "InternetReadFileExA", stub_zero),
     STUB_UNREVIEWED("wininet.dll", "InternetSetOptionA", stub_zero),
     STUB_UNREVIEWED("wininet.dll", "InternetSetStatusCallback", stub_zero),
-    STUB_UNREVIEWED("wininet.dll", "InternetCrackUrlA", stub_zero),
     STUB_UNREVIEWED("wininet.dll", "InternetCloseHandle", stub_one),
     STUB_UNREVIEWED("winusb.dll", "WinUsb_ControlTransfer", stub_zero),
     STUB_UNREVIEWED("winusb.dll", "WinUsb_Free", stub_one),

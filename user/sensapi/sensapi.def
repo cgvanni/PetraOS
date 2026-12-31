@@ -1,0 +1,5 @@
+LIBRARY sensapi
+EXPORTS
+    IsNetworkAlive
+    IsDestinationReachableA
+    IsDestinationReachableW

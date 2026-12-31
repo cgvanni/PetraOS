@@ -7,6 +7,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "compat_ordinals.h"
 
 #define MAGIC_CREATE_PARAM ((LPVOID)0x13572468u)
 #define PAINT_TIMER_ID     1u
@@ -18,7 +19,14 @@
 
 #define WM_TEST_DIALOG_HOOK    (WM_USER + 7u)
 #define WM_TEST_CUSTOM_CONTROL (WM_USER + 9u)
+#define WM_TEST_SUBCLASS_PING  (WM_USER + 11u)
 #define CUSTOM_CONTROL_REPLY   77
+#define TEST_ACCEL_COMMAND_32  41001
+#define TEST_KEY_DOWN_MASK     0x80
+#define TEST_KEY_STATE_BYTES   256
+#define TEST_SUBCLASS_ID_32    55u
+#define TEST_SUBCLASS_REF_32   0x40u
+#define TEST_SUBCLASS_BASE_32  12
 
 #define CTRL_ID_DIALOG_COMBO_LIST  101
 #define CTRL_ID_DIALOG_EDIT        102
@@ -889,9 +897,105 @@ static int run_wow64_modal_dialogs(HINSTANCE instance)
     return check_modal_browse_folder_dialog();
 }
 
+static WORD g_accel_command_seen = 0;
+typedef LRESULT(CALLBACK *w64_subclass_proc_function)(HWND, UINT, WPARAM, LPARAM, UINT_PTR,
+                                                      DWORD_PTR);
+typedef BOOL(WINAPI *w64_set_subclass_function)(HWND, w64_subclass_proc_function, UINT_PTR,
+                                                DWORD_PTR);
+typedef BOOL(WINAPI *w64_get_subclass_function)(HWND, w64_subclass_proc_function, UINT_PTR,
+                                                DWORD_PTR *);
+typedef BOOL(WINAPI *w64_remove_subclass_function)(HWND, w64_subclass_proc_function, UINT_PTR);
+typedef LRESULT(WINAPI *w64_def_subclass_function)(HWND, UINT, WPARAM, LPARAM);
+static w64_def_subclass_function g_w64_def_subclass = NULL;
+
+static LRESULT CALLBACK wow64_subclass_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+                                            UINT_PTR subclass_id, DWORD_PTR ref_data)
+{
+    (void)subclass_id;
+
+    if (message == WM_TEST_SUBCLASS_PING) {
+        return g_w64_def_subclass(hwnd, message, wparam, lparam) + (LRESULT)ref_data;
+    }
+
+    return g_w64_def_subclass(hwnd, message, wparam, lparam);
+}
+
+static int check_wow64_accelerators(HWND main_hwnd)
+{
+    ACCEL entries[1];
+    entries[0].fVirt = FVIRTKEY | FCONTROL;
+    entries[0].key = 'S';
+    entries[0].cmd = TEST_ACCEL_COMMAND_32;
+
+    HACCEL accel = CreateAcceleratorTableW(entries, 1);
+    if (!accel) {
+        return 0;
+    }
+
+    BYTE key_state[TEST_KEY_STATE_BYTES];
+    memset(key_state, 0, sizeof key_state);
+    key_state[VK_CONTROL] = TEST_KEY_DOWN_MASK;
+    SetKeyboardState(key_state);
+
+    g_accel_command_seen = 0;
+    MSG msg;
+    memset(&msg, 0, sizeof msg);
+    msg.hwnd = main_hwnd;
+    msg.message = WM_KEYDOWN;
+    msg.wParam = 'S';
+    int translated = TranslateAcceleratorW(main_hwnd, accel, &msg) != 0 &&
+                     g_accel_command_seen == TEST_ACCEL_COMMAND_32;
+
+    memset(key_state, 0, sizeof key_state);
+    SetKeyboardState(key_state);
+    int destroyed = DestroyAcceleratorTable(accel) != 0;
+    return translated && destroyed;
+}
+
+static int check_wow64_comctl_subclassing(HWND main_hwnd)
+{
+    HMODULE comctl_module = LoadLibraryA("comctl32.dll");
+    if (!comctl_module) {
+        return 0;
+    }
+
+    w64_set_subclass_function set_subclass = (w64_set_subclass_function)GetProcAddress(
+        comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_SET_SUBCLASS));
+    w64_get_subclass_function get_subclass = (w64_get_subclass_function)GetProcAddress(
+        comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_GET_SUBCLASS));
+    w64_remove_subclass_function remove_subclass = (w64_remove_subclass_function)GetProcAddress(
+        comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_REMOVE_SUBCLASS));
+    g_w64_def_subclass = (w64_def_subclass_function)GetProcAddress(
+        comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_DEF_SUBCLASS));
+
+    int ok = 0;
+
+    if (set_subclass && get_subclass && remove_subclass && g_w64_def_subclass) {
+        DWORD_PTR ref_out = 0;
+        if (set_subclass(main_hwnd, wow64_subclass_proc, TEST_SUBCLASS_ID_32,
+                         TEST_SUBCLASS_REF_32) &&
+            get_subclass(main_hwnd, wow64_subclass_proc, TEST_SUBCLASS_ID_32, &ref_out) &&
+            ref_out == TEST_SUBCLASS_REF_32) {
+            LRESULT reply = SendMessageW(main_hwnd, WM_TEST_SUBCLASS_PING, 0, 0);
+            ok = (reply == (LRESULT)(TEST_SUBCLASS_BASE_32 + TEST_SUBCLASS_REF_32)) &&
+                 remove_subclass(main_hwnd, wow64_subclass_proc, TEST_SUBCLASS_ID_32);
+        }
+    }
+
+    FreeLibrary(comctl_module);
+    return ok;
+}
+
 static LRESULT CALLBACK main_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     switch (message) {
+    case WM_COMMAND: {
+        g_accel_command_seen = LOWORD(wparam);
+        return 0;
+    }
+    case WM_TEST_SUBCLASS_PING: {
+        return TEST_SUBCLASS_BASE_32;
+    }
     case WM_NCCREATE: {
         CREATESTRUCTW *create_info = (CREATESTRUCTW *)lparam;
         g_saw_nccreate = 1;
@@ -1010,7 +1114,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance, LPSTR comman
         g_window_text_ok = 1;
     }
 
-    g_dialog_checks_ok = run_wow64_dialog_and_subclass_checks(instance, main_hwnd);
+    g_dialog_checks_ok = run_wow64_dialog_and_subclass_checks(instance, main_hwnd) &&
+                         check_wow64_accelerators(main_hwnd) &&
+                         check_wow64_comctl_subclassing(main_hwnd);
 
     MSG message;
     while (GetMessageW(&message, NULL, 0, 0) > 0) {

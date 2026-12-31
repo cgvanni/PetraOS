@@ -147,7 +147,7 @@ def test_only_files():
 # The DLLs of the system. base: preferred load address; the four must not overlap.
 SYSTEM_DLLS = [
     dict(name="ntdll", sources=["ntdll.c", "ntdll_thread.c", "ntdll_sync.c", "ntdll_heap.c", "ntdll_rtl.c", "ntdll_nt.c",
-                                 "ntdll_path.c", "ntdll_sec.c",
+                                 "ntdll_path.c", "ntdll_compat.c", "ntdll_subclass.c", "ntdll_sec.c",
                                  "ntdll_asm.asm"], base=0x1E0000000, crt=False),
     dict(name="vcruntime140",
          sources=["vcruntime_eh.c", "vcruntime_rtti.c", "vcruntime_mem.c",
@@ -160,13 +160,15 @@ SYSTEM_DLLS = [
     dict(name="dwrite", sources=["dwrite.cpp"], base=0x1E4000000, crt=False),
     dict(name="vulkan-1", sources=["vulkan_loader.c"], base=0x1E5000000, crt=False, libs=["advapi32.lib"]),
     dict(name="glu32", sources=["glu32.c"], base=0x1E6000000, crt=False),
+    dict(name="sensapi", sources=["sensapi.c"], base=0x1E7000000, crt=False),
 ]
 
 # 32-bit SysWOW64 system DLLs (staged to build/esp/SysWOW64/).
 # Preferred bases live inside [WOW64_IMAGE_AREA, WOW64_HEAP_BASE) = [0x10000000, 0x1C000000).
 SYSTEM_DLLS_32 = [
     dict(name="ntdll", definition="ntdll32.def",
-         sources=["ntdll32.c", "ntdll_sec.c", "crt32_helpers.c"],
+         sources=["ntdll32.c", "ntdll_sec.c", "ntdll_compat.c", "ntdll_subclass.c",
+                  "crt32_helpers.c"],
          base=0x1A000000, crt=False),
     dict(name="vcruntime140", definition="vcruntime32.def",
          sources=["vcruntime32.c", "vcruntime_mem.c", "crt32_helpers.c"],
@@ -184,6 +186,9 @@ SYSTEM_DLLS_32 = [
     dict(name="glu32", definition="glu32.def",
          sources=["glu32.c", "crt32_helpers.c"],
          base=0x19800000, crt=False),
+    dict(name="sensapi", definition="sensapi.def",
+         sources=["sensapi.c", "crt32_helpers.c"],
+         base=0x19C00000, crt=False),
 ]
 
 # Compiler flags. Errors instead of warnings: a function without a declaration (C4013), sizeof of

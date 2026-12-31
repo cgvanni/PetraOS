@@ -3,10 +3,10 @@
  * Known gaps:
  *   - Common-control classes (COMBOBOX, ComboBoxEx32, SysListView32,
  *     SysTreeView32, ToolbarWindow32, ReBarWindow32, msctls_statusbar32,
- *     msctls_progress32, SysHeader32, SysTabControl32, RichEdit20A/W,
- *     RICHEDIT50W) alias the closest built-in control so CreateWindowEx
- *     succeeds, but full comctl32 LVM_*, TVM_*, TB_*, PBM_*, and EM_EX*
- *     messages are not yet implemented.
+ *     msctls_progress32, SysHeader32, SysTabControl32, tooltips_class32,
+ *     RichEdit20A/W, RICHEDIT50W) alias the closest built-in control so
+ *     CreateWindowEx succeeds, but full comctl32 LVM_*, TVM_*, TB_*, PBM_*,
+ *     TCM_*, TTM_*, and EM_EX* messages are not yet implemented.
  *   - Per-window extra storage (`Win.wnd_extra`) is fixed at 8 slots (offsets
  *     0..28 for 32-bit WoW64 windows, 0..56 for 64-bit windows); larger
  *     cbWndExtra offsets fail with ERROR_INVALID_INDEX.
@@ -687,6 +687,8 @@ void gui_proc_exit(struct Process *p)
     for (int i = 0; i < MAX_BMP_LOG; i++) {
         text_log_free(&gp->bmp_log[i].log);
     }
+    accel_cleanup(gp);
+    dwp_cleanup(gp);
     p->gui_state = NULL;
     pages_free(gp, GP_PAGES);
 }
@@ -740,8 +742,8 @@ Class *builtin_class_find(const char *name, u64 atom)
         {"ToolbarWindow32", CTRL_STATIC},    {"ReBarWindow32", CTRL_STATIC},
         {"msctls_statusbar32", CTRL_STATIC}, {"msctls_progress32", CTRL_STATIC},
         {"SysHeader32", CTRL_STATIC},        {"SysTabControl32", CTRL_STATIC},
-        {"RichEdit20A", CTRL_EDIT},          {"RichEdit20W", CTRL_EDIT},
-        {"RICHEDIT50W", CTRL_EDIT},
+        {"tooltips_class32", CTRL_STATIC},   {"RichEdit20A", CTRL_EDIT},
+        {"RichEdit20W", CTRL_EDIT},          {"RICHEDIT50W", CTRL_EDIT},
     };
     for (usize i = 0; i < ARRAY_LEN(aliases); i++) {
         if (!kstricmp(aliases[i].alias, name)) {
@@ -1238,6 +1240,7 @@ u64 create_window(u64 *a, int wide)
     w->cls_style = c->style;
     w->has_bg = c->has_bg;
     w->bg = c->has_bg ? c->bg : g_syscolor[COLOR_WINDOW];
+    w->background_brush = c->hbr;
     w->sb[0].max = 100;
     w->sb[1].max = 100;
     kstrlcpy(w->class_name, requested_class[0] ? requested_class : c->name, sizeof w->class_name);

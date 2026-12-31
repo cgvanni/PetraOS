@@ -707,6 +707,116 @@ u64 text_extent(u64 *a, int wide)
 
 u64 GetTextExtentPoint32A(u64 *a) { return text_extent(a, 0); }
 
+enum {
+    TEXT_EXTENT_EX_MAX_CHARS = 65536,
+};
+
+static i32 measure_narrow_text_extents(const Font *font, const char *text, i32 char_count,
+                                       i32 max_extent, i32 *partial_dx, i32 *fit_count_out)
+{
+    i32 total_width = 0;
+    i32 fit_count = 0;
+    int still_fits = 1;
+
+    for (i32 i = 0; i < char_count; i++) {
+        total_width += gfx_char_w(font, text[i]);
+
+        if (partial_dx) {
+            partial_dx[i] = total_width;
+        }
+
+        if (still_fits && total_width <= max_extent) {
+            fit_count = i + 1;
+        } else {
+            still_fits = 0;
+        }
+    }
+
+    *fit_count_out = fit_count;
+    return total_width;
+}
+
+static i32 measure_wide_text_extents(const Font *font, const u16 *wide_text, i32 char_count,
+                                     i32 max_extent, i32 *partial_dx, i32 *fit_count_out)
+{
+    i32 total_width = 0;
+    i32 fit_count = 0;
+    int still_fits = 1;
+    i32 i = 0;
+
+    while (i < char_count) {
+        i32 next_index = i;
+        u32 codepoint = utf16_next(wide_text, char_count, &next_index);
+        total_width += gfx_cp_w(font, codepoint);
+
+        if (partial_dx) {
+            for (i32 slot = i; slot < next_index; slot++) {
+                partial_dx[slot] = total_width;
+            }
+        }
+
+        if (still_fits && total_width <= max_extent) {
+            fit_count = next_index;
+        } else {
+            still_fits = 0;
+        }
+
+        i = next_index;
+    }
+
+    *fit_count_out = fit_count;
+    return total_width;
+}
+
+static u64 text_extent_ex_point(u64 *a, int wide)
+{
+    /* GetTextExtentExPointA/W(hdc, lpString, cchString, nMaxExtent, lpnFit, alpDx, lpSize) */
+    DC *dc = dc_get(a[0]);
+    i32 char_count = (i32)a[2];
+    i32 max_extent = (i32)a[3];
+    u64 fit_va = a[4];
+    u64 partial_dx_va = a[5];
+    u64 size_va = a[6];
+
+    if (!dc || char_count < 0 || char_count > TEXT_EXTENT_EX_MAX_CHARS ||
+        !uok(size_va, sizeof(WinSize), 1)) {
+        return 0;
+    }
+
+    if (char_count > 0 && (!a[1] || !uok(a[1], (u64)char_count << wide, 0))) {
+        return 0;
+    }
+
+    if (fit_va && !uok(fit_va, sizeof(i32), 1)) {
+        return 0;
+    }
+
+    if (partial_dx_va && char_count > 0 && !uok(partial_dx_va, (u64)char_count * sizeof(i32), 1)) {
+        return 0;
+    }
+
+    const Font *font = font_of(dc->font);
+    i32 *partial_dx = (i32 *)partial_dx_va;
+    i32 fit_count = 0;
+    i32 total_width = wide ? measure_wide_text_extents(font, (const u16 *)a[1], char_count,
+                                                       max_extent, partial_dx, &fit_count)
+                           : measure_narrow_text_extents(font, (const char *)a[1], char_count,
+                                                         max_extent, partial_dx, &fit_count);
+
+    if (fit_va) {
+        *(i32 *)fit_va = fit_count;
+    }
+
+    WinSize *size_out = (WinSize *)size_va;
+    size_out->cx = total_width;
+    size_out->cy = font->height;
+    return 1;
+}
+
+u64 GetTextExtentExPointA(u64 *a) { return text_extent_ex_point(a, 0); }
+
+u64 GetTextExtentExPointW(u64 *a) { return text_extent_ex_point(a, 1); }
+
 /* TEXTMETRICA (56 bytes): tmHeight 0, tmAscent 4, tmDescent 8, tmAveCharWidth 20,
    tmMaxCharWidth 24, tmWeight 28. */
 u64 GetTextMetricsA(u64 *a)

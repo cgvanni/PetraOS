@@ -556,6 +556,70 @@ u64 GetUpdateRect(u64 *a)
     return dirty ? 1 : 0;
 }
 
+static void erase_update_background(u64 hwnd)
+{
+    Win *window = win_mine(hwnd);
+    if (!window) {
+        return;
+    }
+
+    DC *dc = NULL;
+    u64 hdc = dc_alloc(DC_WINDOW, window, &dc);
+
+    if (!hdc) {
+        return;
+    }
+
+    Rect clip = rect_and(window->invalid, win_client(window));
+    dc->clip = rect_empty(clip) ? rect(0, 0, 0, 0) : clip;
+    dc->has_clip = 1;
+
+    u64 erased = win_call_proc(window, WM_ERASEBKGND, hdc, 0, 1);
+    dc_release(hdc, 0);
+
+    if (erased) {
+        Win *live_window = win_mine(hwnd);
+        if (live_window) {
+            live_window->erase = 0;
+        }
+    }
+}
+
+u64 GetUpdateRgn(u64 *a)
+{
+    u64 hwnd = a[0];
+    u64 region_handle = a[1];
+    Win *window = win_mine(hwnd);
+    Obj *region = obj_get(region_handle, GOBJ_RGN);
+
+    if (!window || !region) {
+        return RGN_ERROR;
+    }
+
+    if (rect_empty(window->invalid)) {
+        rgn_set_rect(region, rect(0, 0, 0, 0));
+        return NULLREGION;
+    }
+
+    if (a[2] && window->erase) {
+        erase_update_background(hwnd);
+        window = win_mine(hwnd);
+        region = obj_get(region_handle, GOBJ_RGN);
+
+        if (!window || !region) {
+            return RGN_ERROR;
+        }
+
+        if (rect_empty(window->invalid)) {
+            rgn_set_rect(region, rect(0, 0, 0, 0));
+            return NULLREGION;
+        }
+    }
+
+    rgn_set_rect(region, window->invalid);
+    return SIMPLEREGION;
+}
+
 /* The window stays rectangular. Pale Moon and DB Browser for SQLite shape their tooltips and
  * popups. */
 u64 SetWindowRgn(u64 *a)

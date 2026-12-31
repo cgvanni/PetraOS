@@ -10,6 +10,7 @@
  * A pointer that is neither NULL nor valid causes an access violation, as in Windows.
  */
 #include "ntdll_int.h"
+#include "ntdll_text.h"
 
 #define S_OK_              0L
 #define S_FALSE_           1L
@@ -20,32 +21,20 @@
 
 static __forceinline WCHAR ch(const void *s, INT64 i, int wide)
 {
-    return wide ? ((const WCHAR *)s)[i] : ((const BYTE *)s)[i];
+    return nt_read_char(s, (SIZE_T)i, wide);
 }
 
 static __forceinline void put(void *s, INT64 i, int wide, WCHAR c)
 {
-    if (wide) {
-        ((WCHAR *)s)[i] = c;
-    } else {
-        ((BYTE *)s)[i] = (BYTE)c;
-    }
+    nt_write_char(s, (SIZE_T)i, wide, c);
 }
 
 static __forceinline void *at(const void *s, INT64 i, int wide) { return (BYTE *)s + (i << wide); }
 
 /* Length in characters, -1 if the text does not end within max characters. */
-static INT64 text_len(const void *s, int wide, INT64 max)
-{
-    for (INT64 i = 0; i <= max; i++) {
-        if (!ch(s, i, wide)) {
-            return i;
-        }
-    }
-    return -1;
-}
+static INT64 text_len(const void *s, int wide, INT64 max) { return nt_text_length(s, wide, max); }
 
-static int is_letter(WCHAR c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+static int is_letter(WCHAR c) { return nt_is_ascii_letter(c); }
 
 static WCHAR lower(WCHAR c) { return c >= 'A' && c <= 'Z' ? (WCHAR)(c + 32) : c; }
 
@@ -60,20 +49,16 @@ static void move_text(WCHAR *dst, const WCHAR *src, SIZE_T n) /* dst is before s
 
 static void *find_file_name(const void *path, int wide)
 {
-    INT64 n, best = 0;
-
     if (!path) {
         return NULL;
     }
 
-    n = text_len(path, wide, MAX_TEXT);
-    for (INT64 i = 0; i < n; i++) {
-        WCHAR c = ch(path, i, wide);
-        if ((c == '\\' || c == '/' || c == ':') && i + 1 < n) {
-            best = i + 1;
-        }
+    INT64 n = text_len(path, wide, MAX_TEXT);
+    if (n <= 0) {
+        return at(path, 0, wide);
     }
-    return at(path, best, wide);
+
+    return at(path, (INT64)nt_find_file_name_offset(path, (SIZE_T)n, wide), wide);
 }
 
 LPSTR WINAPI PathFindFileNameA(LPCSTR path) { return find_file_name(path, 0); }

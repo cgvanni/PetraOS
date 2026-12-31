@@ -59,9 +59,16 @@
 #define H_PIPE0    0xD0000ull
 #define H_PIPE_END 0xD1000ull
 
-/* user32_misc.c: PackDDElParam / UnpackDDElParam slots (H_DDE0 + i: 0xE0000..0xE001F) */
-#define H_DDE0    0xE0000ull
-#define H_DDE_END 0xE1000ull
+/* user32_misc.c: PackDDElParam / UnpackDDElParam slots (H_DDE0 + i: 0xE0000..0xE001F),
+ * accelerator tables (H_ACCEL0 + 4*i: 0xE1000..0xE107C),
+ * DeferWindowPos batches (H_DWP0 + 4*i: 0xE2000..0xE203C). */
+#define GUI_HANDLE_STEP 4ull
+#define H_DDE0          0xE0000ull
+#define H_DDE_END       0xE1000ull
+#define H_ACCEL0        0xE1000ull
+#define H_ACCEL_END     0xE2000ull
+#define H_DWP0          0xE2000ull
+#define H_DWP_END       0xE3000ull
 
 /* 16-bit window class atom space (ATOM, not a kernel HANDLE) */
 #define ATOM_BASE 0xC000ull

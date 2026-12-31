@@ -220,6 +220,17 @@ int ks_set(const u8 *state)
     return ks_cur(gp) != NULL;
 }
 
+int key_state_is_down(GuiProc *gui_process, u8 vk)
+{
+    u8 *key_state = gui_process ? ks_cur(gui_process) : NULL;
+
+    if (key_state) {
+        return (key_state[vk] & KEY_STATE_DOWN_MASK) != 0;
+    }
+
+    return g_keydown[vk] != 0;
+}
+
 /* The current thread took m from its queue: input from the keyboard or a
    mouse button sets the key's held bit; a press that finds it up flips the
    toggle bit. */
@@ -1115,7 +1126,7 @@ u64 def_window_proc(u64 *a, int wide)
             break;
         }
 
-        gfx_fill(&t.s, &t.clip, t.clip, w->bg);
+        gdi_fill_brush_rect(t.dc, &t, t.clip, w->background_brush, w->bg);
         damage(&t, t.clip);
         return 1;
     case WM_PAINT: /* BeginPaint + EndPaint: erase and validate */

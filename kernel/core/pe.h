@@ -445,6 +445,7 @@ u64 pe_export(const Module *m, const char *name, u32 ordinal);
 u64 pe_ntdll_export(const char *name);
 int pe_ntdll_fallback(
     const char *dll); /* 1: unimplemented exports of this built-in DLL are ntdll's */
+const char *pe_ntdll_ordinal_name(const char *dll, const char *ordinal_symbol);
 int pe_dll_disk_override(
     const char *dll); /* 1: real on-disk/ramdisk DLL overrides stub-only built-in  */
 int pe_override_allowed(
@@ -572,6 +573,7 @@ u64 builtin_fn(int dll, const char *fn); /* thunk address or 0; dll -1 = any */
     X(GetStringTypeW)                  \
     X(GetStringTypeExW)                \
     X(GetStringTypeA)                  \
+    X(GetStringTypeExA)                \
     X(CompareStringW)                  \
     X(CompareStringEx)                 \
     X(CompareStringA)                  \

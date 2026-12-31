@@ -82,13 +82,47 @@ static Module *pe_load_on_demand(const char *name)
 
 /* Built-in DLLs whose names the kernel does not implement are looked up in
    ntdll.dll: kernel32 (time, TLS, locks, PathCch), user32 (key and cursor
-   state, rectangles), shlwapi (paths, text), usp10, and advapi32 (in-memory
-   security descriptors and ACLs). */
+   state, rectangles, character classification), shlwapi (paths, text, HLS color),
+   usp10, advapi32 (in-memory security descriptors and ACLs), comctl32 (window
+   subclassing), dbghelp (ImageNtHeader), and wininet (InternetCrackUrl). */
 int pe_ntdll_fallback(const char *dll)
 {
     return !kstricmp(dll, "kernel32.dll") || !kstricmp(dll, "user32.dll") ||
            !kstricmp(dll, "shlwapi.dll") || !kstricmp(dll, "usp10.dll") ||
-           !kstricmp(dll, "advapi32.dll");
+           !kstricmp(dll, "advapi32.dll") || !kstricmp(dll, "comctl32.dll") ||
+           !kstricmp(dll, "dbghelp.dll") || !kstricmp(dll, "wininet.dll");
+}
+
+typedef struct NtdllOrdinalAlias {
+    const char *dll;
+    const char *ordinal_symbol;
+    const char *ntdll_name;
+} NtdllOrdinalAlias;
+
+static const NtdllOrdinalAlias k_ntdll_ordinal_aliases[] = {
+    {"comctl32.dll", "#410", "SetWindowSubclass"},
+    {"comctl32.dll", "#411", "GetWindowSubclass"},
+    {"comctl32.dll", "#412", "RemoveWindowSubclass"},
+    {"comctl32.dll", "#413", "DefSubclassProc"},
+};
+
+/* Maps ordinal-only imports of built-in DLLs whose implementations live in ring-3
+   ntdll.dll to their exported ntdll symbol names. */
+const char *pe_ntdll_ordinal_name(const char *dll, const char *ordinal_symbol)
+{
+    if (!dll || !ordinal_symbol || ordinal_symbol[0] != '#') {
+        return NULL;
+    }
+
+    usize count = sizeof k_ntdll_ordinal_aliases / sizeof k_ntdll_ordinal_aliases[0];
+    for (usize i = 0; i < count; i++) {
+        if (!kstricmp(dll, k_ntdll_ordinal_aliases[i].dll) &&
+            !kstrcmp(ordinal_symbol, k_ntdll_ordinal_aliases[i].ordinal_symbol)) {
+            return k_ntdll_ordinal_aliases[i].ntdll_name;
+        }
+    }
+
+    return NULL;
 }
 
 /* Stub-only graphics built-in DLLs that may be overridden by real Ring-3 PE DLLs
@@ -647,14 +681,19 @@ static u64 pe_export_depth(const Module *m, const char *name, u32 ordinal, int d
 
         if (bi >= 0) {
             u64 addr = builtin_fn(bi, sym);
-            if (!addr && sym[0] != '#' && pe_ntdll_fallback(norm)) {
-                Module *nm = pe_find_mod("ntdll.dll");
-                if (!nm || (!nm->ready && (!g_proc || g_proc->loader_mtx.owner != g_thread))) {
-                    nm = pe_load_on_demand("ntdll.dll");
-                }
+            if (!addr && pe_ntdll_fallback(norm)) {
+                const char *ntdll_symbol = (sym[0] == '#') ? pe_ntdll_ordinal_name(norm, sym) : sym;
 
-                if (nm) {
-                    addr = pe_export_depth(nm, sym, 0, depth + 1);
+                if (ntdll_symbol) {
+                    Module *ntdll_module = pe_find_mod("ntdll.dll");
+                    if (!ntdll_module || (!ntdll_module->ready &&
+                                          (!g_proc || g_proc->loader_mtx.owner != g_thread))) {
+                        ntdll_module = pe_load_on_demand("ntdll.dll");
+                    }
+
+                    if (ntdll_module) {
+                        addr = pe_export_depth(ntdll_module, ntdll_symbol, 0, depth + 1);
+                    }
                 }
             }
 
@@ -796,6 +835,22 @@ static u64 unimpl_thunk(const char *dll, const char *fn)
 
 static Module *pe_load_ex(const char *name, int as_exe, int strict);
 
+static u64 bind_ntdll_export(Module **ntdll_module, const char *symbol)
+{
+    if (!symbol) {
+        return 0;
+    }
+
+    if (!*ntdll_module) {
+        *ntdll_module = pe_find_mod("ntdll.dll");
+        if (!*ntdll_module && fs_find("ntdll.dll")) {
+            *ntdll_module = pe_load_runtime("ntdll.dll");
+        }
+    }
+
+    return *ntdll_module ? pe_export(*ntdll_module, symbol, 0) : 0;
+}
+
 static int bind_imports(Module *m, u64 irva, int strict, int is_pe32)
 {
     char fn[256];
@@ -902,9 +957,14 @@ static int bind_imports(Module *m, u64 irva, int strict, int is_pe32)
                 is_pe32 ? ((e & IMAGE_ORDINAL_FLAG32) != 0) : ((e & IMAGE_ORDINAL_FLAG64) != 0);
             if (by_ord) {
                 ksnprintf(fn, sizeof fn, "#%u", (u32)(e & 0xFFFF));
+
                 addr = bi >= 0 ? builtin_fn(bi, fn)
                        : dm    ? pe_export(dm, NULL, (u32)(e & 0xFFFF))
                                : 0;
+                if (!addr && ntdll_fb) {
+                    const char *ntdll_symbol = pe_ntdll_ordinal_name(norm, fn);
+                    addr = bind_ntdll_export(&ntdll_mod, ntdll_symbol);
+                }
             } else {
                 if (!img_str(m, (e & 0x7FFFFFFF) + 2, fn, sizeof fn)) {
                     return bind_fail(m->name, "bad or too long import name");
@@ -914,16 +974,7 @@ static int bind_imports(Module *m, u64 irva, int strict, int is_pe32)
                        : dm    ? pe_export(dm, fn, 0)
                                : builtin_fn(-1, fn);
                 if (!addr && ntdll_fb) {
-                    if (!ntdll_mod) {
-                        ntdll_mod = pe_find_mod("ntdll.dll");
-                        if (!ntdll_mod && fs_find("ntdll.dll")) {
-                            ntdll_mod = pe_load_runtime("ntdll.dll");
-                        }
-                    }
-
-                    if (ntdll_mod) {
-                        addr = pe_export(ntdll_mod, fn, 0);
-                    }
+                    addr = bind_ntdll_export(&ntdll_mod, fn);
                 }
             }
 
@@ -1681,10 +1732,20 @@ static void dump_imports(const PeFile *p)
                            : ((v & IMAGE_ORDINAL_FLAG64) != 0)) {
                 char ord[16];
                 ksnprintf(ord, sizeof ord, "#%u", (u32)(v & 0xFFFF));
-                kprintf("      %-32s %s\n", ord,
-                        disk                             ? "file"
-                        : bi >= 0 && builtin_fn(bi, ord) ? "builtin"
-                                                         : "MISSING");
+                const char *ntdll_symbol = (bi >= 0 && have_ntdll && pe_ntdll_fallback(norm))
+                                               ? pe_ntdll_ordinal_name(norm, ord)
+                                               : NULL;
+                const char *status = "MISSING";
+
+                if (disk) {
+                    status = "file";
+                } else if (bi >= 0 && builtin_fn(bi, ord)) {
+                    status = "builtin";
+                } else if (ntdll_symbol && exports_name(&ntdll, ntdll_symbol)) {
+                    status = "ntdll.dll";
+                }
+
+                kprintf("      %-32s %s\n", ord, status);
                 continue;
             }
 

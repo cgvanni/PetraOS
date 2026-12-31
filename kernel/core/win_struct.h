@@ -1867,6 +1867,27 @@ typedef struct WinScrollInfo {
 } WinScrollInfo;
 WIN_CHECK_SIZE(WinScrollInfo, 28);
 
+typedef struct WinScrollBarInfo {
+    u32 cb_size;
+    WinRect rc_scroll_bar;
+    i32 dxy_line_button;
+    i32 xy_thumb_top;
+    i32 xy_thumb_bottom;
+    i32 reserved;
+    u32 rgstate[CCHILDREN_SCROLLBAR + 1];
+} WinScrollBarInfo;
+WIN_CHECK_SIZE(WinScrollBarInfo, 60);
+
+#pragma pack(push, 2)
+typedef struct WinAccel {
+    u8 fvirt;
+    u8 pad;
+    u16 key;
+    u16 cmd;
+} WinAccel;
+#pragma pack(pop)
+WIN_CHECK_SIZE(WinAccel, 6);
+
 typedef struct WinLastInputInfo {
     u32 cb_size;
     u32 time;

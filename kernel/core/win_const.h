@@ -416,6 +416,7 @@
 #define WM_SETTEXT                      0x0C
 #define WM_SIZE                         0x05
 #define WM_SYSCOMMAND                   0x0112
+#define WM_SYSCHAR                      0x0106
 #define WM_SYSKEYDOWN                   0x0104
 #define WM_WINDOWPOSCHANGED             0x47
 #define WM_WINDOWPOSCHANGING            0x46
@@ -436,14 +437,34 @@
 #define WS_POPUP                        0x80000000u
 #define WS_VISIBLE                      0x10000000u
 #define WS_VSCROLL                      0x200000u
+#define CCHILDREN_SCROLLBAR             5
+#define FALT                            0x10u
+#define FCONTROL                        0x08u
+#define FSHIFT                          0x04u
+#define FVIRTKEY                        0x01u
+#define KEY_STATE_DOWN_MASK             0x80u
+#define OBJID_CLIENT                    0xFFFFFFFCu
+#define OBJID_HSCROLL                   0xFFFFFFFAu
+#define OBJID_VSCROLL                   0xFFFFFFFBu
+#define STATE_SYSTEM_INVISIBLE          0x00008000u
+#define SW_ERASE                        0x0004u
+#define SW_INVALIDATE                   0x0002u
 
 /* ------------------------------------------------------------------ */
 /* GDI32 drawing, font, bitmap and region constants */
 /* ------------------------------------------------------------------ */
 #define BLACK_PEN      7
 #define CLR_INVALID    0xFFFFFFFFu
+#define ETO_CLIPPED    4u
 #define ETO_OPAQUE     2
 #define ETO_PDY        0x2000u
+#define HS_HORIZONTAL  0
+#define HS_VERTICAL    1
+#define HS_FDIAGONAL   2
+#define HS_BDIAGONAL   3
+#define HS_CROSS       4
+#define HS_DIAGCROSS   5
+#define RGN_ERROR      0
 #define RGN_AND        1
 #define RGN_COPY       5
 #define RGN_DIFF       4
@@ -1049,7 +1070,9 @@
 #define PS_NULL                                     5
 #define PS_STYLE_MASK                               15
 #define QUNS_ACCEPTS_NOTIFICATIONS                  5u
+#define R2_BLACK                                    1
 #define R2_COPYPEN                                  13
+#define R2_WHITE                                    16
 #define RASTERCAPS                                  38
 #define RC_BIGFONT                                  0x400u
 #define RC_BITBLT                                   1

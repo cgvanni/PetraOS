@@ -2,6 +2,14 @@
 
 ## PetraOS 0.6.2-dev
 
+- Added support for Windows path, URL, color, network-status (`sensapi.dll`),
+  and PE header helpers, ring-3 common-control window subclassing, keyboard
+  accelerator tables, deferred multi-window positioning, window scrolling and
+  scroll-bar queries, hatched brushes, and ANSI/wide text measurement and
+  drawing across both 64-bit and 32-bit Windows programs.
+- Added documented failure responses for unimplemented printing, IME, buffered
+  theme-animation, file-stream, menu, and image-list APIs so Windows programs
+  that import them can start and fall back cleanly instead of failing to load.
 - Improved 32-bit Windows application and installer compatibility so the 32-bit
   7-Zip installer runs through setup, 7-Zip command-line archiving and file
   manager launch cleanly, and the Notepad++ installer wizard completes and

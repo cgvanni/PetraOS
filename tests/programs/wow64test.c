@@ -8,6 +8,8 @@
 #include <shlobj.h>
 #include <oleauto.h>
 #include <wincrypt.h>
+#include <wininet.h>
+#include <sensapi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -794,6 +796,189 @@ static void test_wow64_common_dialog_rejections(void)
     }
 }
 
+enum {
+    W64_TEXT_BUF_CHARS = 64,
+    W64_HLS_HALF = 120,
+    W64_HLS_MAX = 240,
+    W64_RGB_RED_CHANNEL = 255,
+    W64_COMPACT_BUDGET = 15,
+};
+
+static void test_wow64_wininet(void)
+{
+    HMODULE wininet_module = LoadLibraryA("wininet.dll");
+    typedef BOOL(WINAPI * crack_url_a_function)(LPCSTR, DWORD, DWORD, LPURL_COMPONENTSA);
+    typedef BOOL(WINAPI * crack_url_w_function)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTSW);
+    crack_url_a_function crack_url_a =
+        wininet_module ? (crack_url_a_function)GetProcAddress(wininet_module, "InternetCrackUrlA")
+                       : NULL;
+    crack_url_w_function crack_url_w =
+        wininet_module ? (crack_url_w_function)GetProcAddress(wininet_module, "InternetCrackUrlW")
+                       : NULL;
+    CHECK(crack_url_a && crack_url_w, "32-bit InternetCrackUrlA/W exports missing");
+
+    if (crack_url_a && crack_url_w) {
+        char host_a[W64_TEXT_BUF_CHARS] = {0};
+        char path_a[W64_TEXT_BUF_CHARS] = {0};
+        URL_COMPONENTSA parts_a;
+        memset(&parts_a, 0, sizeof parts_a);
+        parts_a.dwStructSize = sizeof parts_a;
+        parts_a.lpszHostName = host_a;
+        parts_a.dwHostNameLength = W64_TEXT_BUF_CHARS;
+        parts_a.lpszUrlPath = path_a;
+        parts_a.dwUrlPathLength = W64_TEXT_BUF_CHARS;
+        CHECK(crack_url_a("https://petra32.test/a%20b", 0, ICU_DECODE, &parts_a) &&
+                  parts_a.nScheme == INTERNET_SCHEME_HTTPS &&
+                  parts_a.nPort == INTERNET_DEFAULT_HTTPS_PORT &&
+                  strcmp(host_a, "petra32.test") == 0 && strcmp(path_a, "/a b") == 0,
+              "32-bit InternetCrackUrlA failed");
+
+        WCHAR host_w[W64_TEXT_BUF_CHARS] = {0};
+        URL_COMPONENTSW parts_w;
+        memset(&parts_w, 0, sizeof parts_w);
+        parts_w.dwStructSize = sizeof parts_w;
+        parts_w.lpszHostName = host_w;
+        parts_w.dwHostNameLength = W64_TEXT_BUF_CHARS;
+        CHECK(crack_url_w(L"https://petra32.test/ok", 0, 0, &parts_w) &&
+                  wcscmp(host_w, L"petra32.test") == 0,
+              "32-bit InternetCrackUrlW failed");
+    }
+
+    if (wininet_module) {
+        FreeLibrary(wininet_module);
+    }
+}
+
+static void test_wow64_dbghelp(void)
+{
+    HMODULE dbghelp_module = LoadLibraryA("dbghelp.dll");
+    typedef PIMAGE_NT_HEADERS(WINAPI * image_nt_header_function)(PVOID);
+    image_nt_header_function image_nt_header =
+        dbghelp_module ? (image_nt_header_function)GetProcAddress(dbghelp_module, "ImageNtHeader")
+                       : NULL;
+    CHECK(image_nt_header != NULL, "32-bit ImageNtHeader export missing");
+
+    if (image_nt_header) {
+        PIMAGE_NT_HEADERS nt_headers = image_nt_header(GetModuleHandleW(NULL));
+        CHECK(nt_headers != NULL && nt_headers->Signature == IMAGE_NT_SIGNATURE &&
+                  nt_headers->FileHeader.Machine == IMAGE_FILE_MACHINE_I386,
+              "32-bit ImageNtHeader did not parse PE32");
+    }
+
+    if (dbghelp_module) {
+        FreeLibrary(dbghelp_module);
+    }
+}
+
+static void test_wow64_shlwapi(void)
+{
+    HMODULE shlwapi_module = LoadLibraryA("shlwapi.dll");
+    typedef BOOL(WINAPI * path_is_network_a_function)(LPCSTR);
+    typedef VOID(WINAPI * path_strip_w_function)(LPWSTR);
+    typedef BOOL(WINAPI * path_compact_w_function)(LPWSTR, LPCWSTR, UINT, DWORD);
+    typedef HRESULT(WINAPI * path_from_url_w_function)(LPCWSTR, LPWSTR, DWORD *, DWORD);
+    typedef VOID(WINAPI * rgb_to_hls_function)(COLORREF, WORD *, WORD *, WORD *);
+    typedef COLORREF(WINAPI * hls_to_rgb_function)(WORD, WORD, WORD);
+
+    path_is_network_a_function path_is_network_a =
+        shlwapi_module
+            ? (path_is_network_a_function)GetProcAddress(shlwapi_module, "PathIsNetworkPathA")
+            : NULL;
+    path_strip_w_function path_strip_w =
+        shlwapi_module ? (path_strip_w_function)GetProcAddress(shlwapi_module, "PathStripPathW")
+                       : NULL;
+    path_compact_w_function path_compact_w =
+        shlwapi_module
+            ? (path_compact_w_function)GetProcAddress(shlwapi_module, "PathCompactPathExW")
+            : NULL;
+    path_from_url_w_function path_from_url_w =
+        shlwapi_module
+            ? (path_from_url_w_function)GetProcAddress(shlwapi_module, "PathCreateFromUrlW")
+            : NULL;
+    rgb_to_hls_function rgb_to_hls =
+        shlwapi_module ? (rgb_to_hls_function)GetProcAddress(shlwapi_module, "ColorRGBToHLS")
+                       : NULL;
+    hls_to_rgb_function hls_to_rgb =
+        shlwapi_module ? (hls_to_rgb_function)GetProcAddress(shlwapi_module, "ColorHLSToRGB")
+                       : NULL;
+    CHECK(path_is_network_a && path_strip_w && path_compact_w && path_from_url_w && rgb_to_hls &&
+              hls_to_rgb,
+          "32-bit shlwapi ring-3 exports missing");
+
+    if (path_is_network_a && path_strip_w && path_compact_w && path_from_url_w && rgb_to_hls &&
+        hls_to_rgb) {
+        CHECK(path_is_network_a("\\\\srv\\share") == TRUE &&
+                  path_is_network_a("C:\\a.txt") == FALSE,
+              "32-bit PathIsNetworkPathA failed");
+
+        WCHAR strip_buf[W64_TEXT_BUF_CHARS] = L"C:\\Dir\\file.txt";
+        path_strip_w(strip_buf);
+        CHECK(wcscmp(strip_buf, L"file.txt") == 0, "32-bit PathStripPathW failed");
+
+        WCHAR compact_buf[W64_TEXT_BUF_CHARS] = {0};
+        CHECK(path_compact_w(compact_buf, L"C:\\Dir\\VeryLongFilenameExceedingBudget.txt",
+                             W64_COMPACT_BUDGET, 0) &&
+                  wcscmp(compact_buf, L"...\\VeryLon...") == 0,
+              "32-bit PathCompactPathExW failed");
+
+        WCHAR url_path[MAX_PATH] = {0};
+        DWORD url_chars = MAX_PATH;
+        CHECK(path_from_url_w(L"file://C:/dir/a.txt", url_path, &url_chars, 0) == S_OK &&
+                  wcscmp(url_path, L"C:\\dir\\a.txt") == 0,
+              "32-bit PathCreateFromUrlW failed");
+
+        WORD hue = 0;
+        WORD luminance = 0;
+        WORD saturation = 0;
+        COLORREF red = RGB(W64_RGB_RED_CHANNEL, 0, 0);
+        rgb_to_hls(red, &hue, &luminance, &saturation);
+        CHECK(hue == 0 && luminance == W64_HLS_HALF && saturation == W64_HLS_MAX &&
+                  hls_to_rgb(hue, luminance, saturation) == red,
+              "32-bit ColorRGBToHLS/ColorHLSToRGB failed");
+    }
+
+    if (shlwapi_module) {
+        FreeLibrary(shlwapi_module);
+    }
+}
+
+static void test_wow64_char_lower(void)
+{
+    CHECK(IsCharLowerA('a') == TRUE && IsCharLowerA('A') == FALSE && IsCharLowerW(L'z') == TRUE &&
+              IsCharLowerW(L'Z') == FALSE,
+          "32-bit IsCharLowerA/W failed");
+}
+
+static void test_wow64_sensapi(void)
+{
+    HMODULE sensapi_module = LoadLibraryA("sensapi.dll");
+    typedef BOOL(WINAPI * is_network_alive_function)(LPDWORD);
+    typedef BOOL(WINAPI * is_destination_reachable_a_function)(LPCSTR, LPQOCINFO);
+    is_network_alive_function is_network_alive =
+        sensapi_module ? (is_network_alive_function)GetProcAddress(sensapi_module, "IsNetworkAlive")
+                       : NULL;
+    is_destination_reachable_a_function is_destination_reachable_a =
+        sensapi_module ? (is_destination_reachable_a_function)GetProcAddress(
+                             sensapi_module, "IsDestinationReachableA")
+                       : NULL;
+    CHECK(is_network_alive && is_destination_reachable_a, "32-bit sensapi.dll exports missing");
+
+    if (is_network_alive && is_destination_reachable_a) {
+        DWORD flags = 0;
+        QOCINFO qoc;
+        memset(&qoc, 0, sizeof qoc);
+        qoc.dwSize = sizeof qoc;
+        CHECK(is_network_alive(&flags) && (flags & NETWORK_ALIVE_LAN) != 0 &&
+                  is_destination_reachable_a("localhost", &qoc) &&
+                  (qoc.dwFlags & NETWORK_ALIVE_LAN) != 0,
+              "32-bit sensapi.dll IsNetworkAlive/IsDestinationReachableA failed");
+    }
+
+    if (sensapi_module) {
+        FreeLibrary(sensapi_module);
+    }
+}
+
 /* --------------------------------------------------- Main */
 
 int main(int argc, char **argv)
@@ -1371,6 +1556,12 @@ int main(int argc, char **argv)
             FreeLibrary(hcr);
         }
     }
+
+    test_wow64_wininet();
+    test_wow64_dbghelp();
+    test_wow64_shlwapi();
+    test_wow64_char_lower();
+    test_wow64_sensapi();
 
     /* Call a shared stub (Beep), a named placeholder (GetConsoleWindow),
        a marked stub without a WoW64 descriptor (SetFileApisToOEM), and real

@@ -27,18 +27,20 @@
 #include "handles.h"
 #include "win_struct.h"
 
-#define MAX_GUI_WIN   256
-#define MAX_MSG       2048
-#define MAX_CLASS     64
-#define MAX_TIMER     128
-#define MAX_DC        256
-#define MAX_DC_SAVE   8
-#define MAX_OBJ       2048
-#define MAX_RAW       128
-#define MAX_QUIT      32
-#define MAX_COORD     32767 /* user coordinates are clamped to +-this */
-#define MAX_BITMAP    4096  /* largest bitmap or client area side */
-#define MAX_RGN_RECTS 256u  /* 1 page = 256 Rects max for complex regions */
+#define MAX_GUI_WIN      256
+#define MAX_MSG          2048
+#define MAX_CLASS        64
+#define MAX_TIMER        128
+#define MAX_DC           256
+#define MAX_DC_SAVE      8
+#define MAX_OBJ          2048
+#define MAX_RAW          128
+#define MAX_QUIT         32
+#define MAX_ACCEL_TABLES 32
+#define MAX_DWP_BATCHES  16
+#define MAX_COORD        32767 /* user coordinates are clamped to +-this */
+#define MAX_BITMAP       4096  /* largest bitmap or client area side */
+#define MAX_RGN_RECTS    256u  /* 1 page = 256 Rects max for complex regions */
 
 #define STOCK(n) (STOCK_BASE + (n)) /* GetStockObject(n) */
 
@@ -129,6 +131,7 @@ typedef struct Win {
     u8 pos_dirty;    /* bit 0: moved, bit 1: resized (pending WM_WINDOWPOSCHANGED) */
     u32 serial, tid; /* serial: recycled slot guard; tid: owning thread */
     u32 style, exstyle, cls_style, bg;
+    u64 background_brush;
     u32 btn_check;
     int btn_pressed;
     Window *wm; /* NULL for WS_CHILD or once WM destroyed it */
@@ -155,6 +158,7 @@ typedef struct DCState {
     u64 pen, brush, font;
     u32 text, bk, text_align, poly_fill_mode;
     int opaque, map_mode;
+    i32 rop2;
     i32 x, y;
     i32 vp_ox, vp_oy, vp_ex, vp_ey;
     i32 win_ox, win_oy, win_ex, win_ey;
@@ -166,6 +170,7 @@ enum { DC_FREE, DC_WINDOW, DC_MEMORY, DC_NULL }; /* DC_NULL: GetDC(NULL), draws 
 typedef struct DC {
     int kind, has_clip, has_user_clip, opaque, in_paint;
     int map_mode, save_depth;
+    i32 rop2;
     Win *win;         /* DC_WINDOW */
     u32 win_serial;   /* matches win->serial to guard recycled slots */
     Window *batch_wm; /* BeginPaint batched damage target */
@@ -181,10 +186,12 @@ typedef struct DC {
 } DC;
 
 enum { GOBJ_FREE, GOBJ_PEN, GOBJ_BRUSH, GOBJ_FONT, GOBJ_BITMAP, GOBJ_RGN, GOBJ_PALETTE };
+enum { HATCH_STYLE_NONE = -1 };
 typedef struct Obj {
     int type, null, rgn_empty; /* null: PS_NULL pen */
     u32 color;
     i32 width;
+    i32 hatch_style; /* HATCH_STYLE_NONE (-1) for solid/pattern, or HS_* (0..5) */
     const Font *font;
     char face[32];
     Surface surf;
@@ -202,6 +209,32 @@ typedef struct Obj {
     u8 dib_bpp; /* 8 or 32 */
     u8 dib_ro;  /* 1 if mapped from read-only hSection */
 } Obj;
+
+typedef struct AccelTable {
+    int used;
+    u32 count;
+    u32 page_count;
+    WinAccel *entries;
+} AccelTable;
+
+typedef struct DwpEntry {
+    u64 hwnd;
+    u64 insert_after;
+    i32 x;
+    i32 y;
+    i32 width;
+    i32 height;
+    u32 flags;
+} DwpEntry;
+
+typedef struct DwpBatch {
+    int used;
+    int committing;
+    u32 count;
+    u32 capacity;
+    u32 page_count;
+    DwpEntry *entries;
+} DwpBatch;
 
 typedef struct RawEv {
     u32 seq;
@@ -244,6 +277,8 @@ typedef struct GuiProc {
     char cap[128];
     BmpLog bmp_log[MAX_BMP_LOG];
     u32 bmp_log_next; /* the one to give up when all are in use */
+    AccelTable accel_tables[MAX_ACCEL_TABLES];
+    DwpBatch dwp_batches[MAX_DWP_BATCHES];
 } GuiProc;
 
 #define uok    w32_uok
@@ -279,6 +314,8 @@ void text_log_begin_paint(TextLog *l, Rect r); /* BeginPaint: mark runs in r sta
 void text_log_end_paint(TextLog *l, Rect r);   /* EndPaint: drop runs still marked stale */
 void text_log_blit(DC *dst, const Target *d, i32 x, i32 y, i32 w, i32 h, const DC *src, i32 sx,
                    i32 sy);
+void gdi_fill_brush_rect(const DC *dc, Target *target, Rect destination, u64 brush_handle,
+                         u32 fallback_color);
 
 /* user32_window.c */
 extern Win g_wins[MAX_GUI_WIN];
@@ -297,6 +334,9 @@ int gp_flush_pos(GuiProc *gp);
 void win_flush_pos_now(Win *w);
 int win_probe_nccalcsize(Win *w);
 void win_event(Window *wm, const WmEvent *e);
+int key_state_is_down(GuiProc *gui_process, u8 vk);
+void accel_cleanup(GuiProc *gui_process);
+void dwp_cleanup(GuiProc *gui_process);
 void win_destroy(Win *w);
 Class *builtin_class_find(const char *name, u64 atom);
 Class *class_find_name(GuiProc *gp, const char *name);
@@ -328,7 +368,11 @@ u64 TranslateMessage(u64 *a);
 u64 dispatch_message(u64 *a, int wide);
 u64 PostQuitMessage(u64 *a);
 u64 send_message(u64 *a, int wide);
+u64 SendMessageA(u64 *a);
 u64 SendMessageW(u64 *a);
+u64 GetDC(u64 *a);
+u64 ReleaseDC(u64 *a);
+u64 SetWindowPos(u64 *a);
 u64 paint_begin(Win *w, Rect *rc, int *not_erased);
 u64 CreateCompatibleDC(u64 *a);
 u64 InvalidateRect(u64 *a);

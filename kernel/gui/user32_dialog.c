@@ -641,6 +641,7 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         cw->exstyle = iex;
         cw->has_bg = ctrl_class->has_bg;
         cw->bg = ctrl_class->bg;
+        cw->background_brush = ctrl_class->hbr;
         cw->child_rc = rect_wh((i32)ix * bx / 4, (i32)iy * by / 8, (i32)icx * bx / 4, ctrl_height);
         kstrlcpy(cw->class_name, class_known ? cname : ctrl_class->name, sizeof cw->class_name);
         kstrlcpy(cw->text, ititle, sizeof cw->text);

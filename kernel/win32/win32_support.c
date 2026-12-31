@@ -3560,6 +3560,10 @@ u64 GetAdaptersAddresses(u64 *a)
         return ERROR_BUFFER_OVERFLOW;
     }
 
+    if (IS_WOW64) {
+        return ERROR_CALL_NOT_IMPLEMENTED;
+    }
+
     if (!uok(buf_va, need, 1)) {
         return ERROR_NOACCESS;
     }

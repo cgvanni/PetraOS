@@ -1272,6 +1272,156 @@ u64 GetScrollInfo(u64 *a)
     return 1;
 }
 
+enum {
+    SCROLLBAR_DEFAULT_THICKNESS = 16,
+    SCROLLBAR_MIN_THUMB_SIZE = 8,
+    ACCEL_MAX_ENTRIES = 4096,
+    ACCEL_NOTIFICATION_SHIFT = 16,
+    ACCEL_NOTIFICATION_CODE = 1,
+    DWP_MAX_ENTRIES = 1024,
+    TABLE_FULL_LOG_INTERVAL_MS = 5000,
+};
+
+typedef char accel_handles_fit[(H_ACCEL0 >= H_DDE_END &&
+                                H_ACCEL0 + GUI_HANDLE_STEP * MAX_ACCEL_TABLES <= H_ACCEL_END)
+                                   ? 1
+                                   : -1];
+typedef char dwp_handles_fit
+    [(H_DWP0 >= H_ACCEL_END && H_DWP0 + GUI_HANDLE_STEP * MAX_DWP_BATCHES <= H_DWP_END) ? 1 : -1];
+
+static WinRect scroll_bar_rect(const Win *window, u32 object_id, int is_horizontal,
+                               i32 *bar_length_out)
+{
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    win_screen_origin(window, &origin_x, &origin_y);
+    Rect client_rect = win_client(window);
+    i32 client_width = client_rect.x1 - client_rect.x0;
+    i32 client_height = client_rect.y1 - client_rect.y0;
+    WinRect bar_rect;
+
+    if (object_id == OBJID_CLIENT) {
+        bar_rect.left = origin_x;
+        bar_rect.right = origin_x + client_width;
+        bar_rect.top = origin_y;
+        bar_rect.bottom = origin_y + client_height;
+        *bar_length_out = is_horizontal ? client_width : client_height;
+    } else if (is_horizontal) {
+        bar_rect.left = origin_x;
+        bar_rect.right = origin_x + client_width;
+        bar_rect.top = origin_y + client_height;
+        bar_rect.bottom = origin_y + client_height + SCROLLBAR_DEFAULT_THICKNESS;
+        *bar_length_out = client_width;
+    } else {
+        bar_rect.left = origin_x + client_width;
+        bar_rect.right = origin_x + client_width + SCROLLBAR_DEFAULT_THICKNESS;
+        bar_rect.top = origin_y;
+        bar_rect.bottom = origin_y + client_height;
+        *bar_length_out = client_height;
+    }
+
+    return bar_rect;
+}
+
+static void scroll_thumb_bounds(const ScrollState *scroll_state, i32 bar_length, i32 *thumb_top_out,
+                                i32 *thumb_bottom_out)
+{
+    i32 track_length = bar_length - 2 * SCROLLBAR_DEFAULT_THICKNESS;
+
+    if (track_length < SCROLLBAR_MIN_THUMB_SIZE) {
+        track_length = SCROLLBAR_MIN_THUMB_SIZE;
+    }
+
+    i32 span = scroll_state->max - scroll_state->min + 1;
+    i32 thumb_size = track_length;
+    i32 thumb_offset = 0;
+
+    if (span > 0) {
+        i32 max_scroll = 0;
+
+        if (scroll_state->page > 0 && scroll_state->page < span) {
+            thumb_size = (i32)((i64)track_length * scroll_state->page / span);
+            if (thumb_size < SCROLLBAR_MIN_THUMB_SIZE) {
+                thumb_size = SCROLLBAR_MIN_THUMB_SIZE;
+            }
+
+            max_scroll = span - scroll_state->page;
+        } else if (scroll_state->page == 0) {
+            thumb_size = SCROLLBAR_DEFAULT_THICKNESS < track_length ? SCROLLBAR_DEFAULT_THICKNESS
+                                                                    : track_length;
+            max_scroll = scroll_state->max - scroll_state->min;
+        }
+
+        if (max_scroll > 0) {
+            i32 clamped_position = scroll_state->pos - scroll_state->min;
+            if (clamped_position < 0) {
+                clamped_position = 0;
+            }
+
+            if (clamped_position > max_scroll) {
+                clamped_position = max_scroll;
+            }
+
+            thumb_offset = (i32)((i64)(track_length - thumb_size) * clamped_position / max_scroll);
+        }
+    }
+
+    *thumb_top_out = SCROLLBAR_DEFAULT_THICKNESS + thumb_offset;
+    *thumb_bottom_out = *thumb_top_out + thumb_size;
+}
+
+u64 GetScrollBarInfo(u64 *a)
+{
+    Win *window = win_mine(a[0]);
+    u32 object_id = (u32)a[1];
+    u64 info_va = a[2];
+
+    if (!window || !uok(info_va, sizeof(WinScrollBarInfo), 1)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    WinScrollBarInfo info;
+    memcpy(&info, (const void *)info_va, sizeof info);
+
+    if (info.cb_size != sizeof(WinScrollBarInfo)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    int is_horizontal = 0;
+    int is_visible = 0;
+    ScrollState *scroll_state = NULL;
+
+    if (object_id == OBJID_HSCROLL) {
+        is_horizontal = 1;
+        scroll_state = &window->sb[0];
+        is_visible = ((window->style & WS_HSCROLL) != 0) && scroll_state->visible;
+    } else if (object_id == OBJID_VSCROLL) {
+        scroll_state = &window->sb[1];
+        is_visible = ((window->style & WS_VSCROLL) != 0) && scroll_state->visible;
+    } else if (object_id == OBJID_CLIENT) {
+        is_horizontal = (window->style & SBS_VERT) == 0;
+        scroll_state = &window->sb[is_horizontal ? 0 : 1];
+        is_visible = window->visible;
+    } else {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    memset(&info, 0, sizeof info);
+    info.cb_size = (u32)sizeof(WinScrollBarInfo);
+    info.dxy_line_button = SCROLLBAR_DEFAULT_THICKNESS;
+
+    i32 bar_length = 0;
+    info.rc_scroll_bar = scroll_bar_rect(window, object_id, is_horizontal, &bar_length);
+    scroll_thumb_bounds(scroll_state, bar_length, &info.xy_thumb_top, &info.xy_thumb_bottom);
+
+    if (!is_visible) {
+        info.rgstate[0] = STATE_SYSTEM_INVISIBLE;
+    }
+
+    memcpy((void *)info_va, &info, sizeof info);
+    return 1;
+}
+
 u64 SetScrollPos(u64 *a)
 {
     Win *w = win_mine(a[0]);
@@ -1733,6 +1883,123 @@ u64 DrawFrameControl(u64 *a)
     return 1;
 }
 
+typedef struct TableFullLogState {
+    int logged;
+    u64 last_tick;
+    u32 suppressed;
+} TableFullLogState;
+
+static void log_table_full(const char *table_name, u32 limit, TableFullLogState *state)
+{
+    if (!state->logged || g_ticks - state->last_tick >= TABLE_FULL_LOG_INTERVAL_MS) {
+        kprintf("user32: %s table full (%u)%s\n", table_name, limit,
+                state->suppressed ? " (rate-limited)" : "");
+        state->logged = 1;
+        state->last_tick = g_ticks;
+        state->suppressed = 0;
+    } else {
+        state->suppressed++;
+    }
+}
+
+static int gui_handle_slot(u64 handle, u64 base, u32 slot_count, u32 *slot_out)
+{
+    if (handle < base || handle >= base + GUI_HANDLE_STEP * (u64)slot_count) {
+        return 0;
+    }
+
+    u64 offset = handle - base;
+    if ((offset % GUI_HANDLE_STEP) != 0) {
+        return 0;
+    }
+
+    *slot_out = (u32)(offset / GUI_HANDLE_STEP);
+    return 1;
+}
+
+static AccelTable *accel_find(GuiProc *gui_process, u64 handle)
+{
+    u32 slot = 0;
+
+    if (!gui_process || !gui_handle_slot(handle, H_ACCEL0, MAX_ACCEL_TABLES, &slot)) {
+        return NULL;
+    }
+
+    if (!gui_process->accel_tables[slot].used) {
+        return NULL;
+    }
+
+    return &gui_process->accel_tables[slot];
+}
+
+static int accel_find_free_slot(const GuiProc *gui_process, u32 *slot_out)
+{
+    for (u32 slot = 0; slot < MAX_ACCEL_TABLES; slot++) {
+        if (!gui_process->accel_tables[slot].used) {
+            *slot_out = slot;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+static u64 create_accel_table(u64 entries_va, i32 entry_count)
+{
+    GuiProc *gui_process = gp_get();
+
+    if (!gui_process || entry_count <= 0 || entry_count > ACCEL_MAX_ENTRIES) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    usize byte_size = (usize)entry_count * sizeof(WinAccel);
+    if (!entries_va || !uok(entries_va, (u64)byte_size, 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    u32 slot = 0;
+    if (!accel_find_free_slot(gui_process, &slot)) {
+        static TableFullLogState s_accel_full_log;
+        log_table_full("accelerator", MAX_ACCEL_TABLES, &s_accel_full_log);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    u32 page_count = (u32)((byte_size + PAGE_SIZE - 1u) / PAGE_SIZE);
+    WinAccel *entries = (WinAccel *)pages_alloc(page_count, 1);
+
+    if (!entries) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    memcpy(entries, (const void *)entries_va, byte_size);
+    gui_process->accel_tables[slot].used = 1;
+    gui_process->accel_tables[slot].count = (u32)entry_count;
+    gui_process->accel_tables[slot].page_count = page_count;
+    gui_process->accel_tables[slot].entries = entries;
+    return H_ACCEL0 + GUI_HANDLE_STEP * (u64)slot;
+}
+
+u64 CreateAcceleratorTableA(u64 *a) { return create_accel_table(a[0], (i32)a[1]); }
+
+u64 CreateAcceleratorTableW(u64 *a) { return create_accel_table(a[0], (i32)a[1]); }
+
+u64 DestroyAcceleratorTable(u64 *a)
+{
+    GuiProc *gui_process = gp_cur();
+    AccelTable *table = accel_find(gui_process, a[0]);
+
+    if (!table) {
+        return 0;
+    }
+
+    if (table->entries) {
+        pages_free(table->entries, table->page_count);
+    }
+
+    memset(table, 0, sizeof *table);
+    return 1;
+}
+
 u64 LoadAcceleratorsA(u64 *a)
 {
     (void)a;
@@ -1745,16 +2012,266 @@ u64 LoadAcceleratorsW(u64 *a)
     return 0;
 }
 
-u64 TranslateAcceleratorA(u64 *a)
+static int accel_entry_matches(const WinAccel *entry, const WinMsg *message, int ctrl_down,
+                               int shift_down, int alt_down)
 {
-    (void)a;
+    int is_virtual_key = (entry->fvirt & FVIRTKEY) != 0;
+    int want_ctrl = (entry->fvirt & FCONTROL) != 0;
+    int want_shift = (entry->fvirt & FSHIFT) != 0;
+    int want_alt = (entry->fvirt & FALT) != 0;
+
+    if (is_virtual_key) {
+        if (message->message != WM_KEYDOWN && message->message != WM_SYSKEYDOWN) {
+            return 0;
+        }
+
+        if ((u16)message->wparam != entry->key) {
+            return 0;
+        }
+
+        return (want_ctrl == ctrl_down) && (want_shift == shift_down) && (want_alt == alt_down);
+    }
+
+    if (message->message != WM_CHAR && message->message != WM_SYSCHAR) {
+        return 0;
+    }
+
+    return ((u16)message->wparam == entry->key) && (want_alt == alt_down);
+}
+
+static u64 translate_accelerator(u64 *a, int wide)
+{
+    GuiProc *gui_process = gp_cur();
+    Win *window = win_mine(a[0]);
+    AccelTable *table = accel_find(gui_process, a[1]);
+
+    if (!window || !table || !a[2] || !uok(a[2], sizeof(WinMsg), 0)) {
+        return 0;
+    }
+
+    WinMsg message;
+    memcpy(&message, (const void *)a[2], sizeof message);
+
+    if (message.message != WM_KEYDOWN && message.message != WM_SYSKEYDOWN &&
+        message.message != WM_CHAR && message.message != WM_SYSCHAR) {
+        return 0;
+    }
+
+    int ctrl_down = key_state_is_down(gui_process, VK_CONTROL);
+    int shift_down = key_state_is_down(gui_process, VK_SHIFT);
+    int alt_down = key_state_is_down(gui_process, VK_MENU);
+
+    for (u32 i = 0; i < table->count; i++) {
+        if (!accel_entry_matches(&table->entries[i], &message, ctrl_down, shift_down, alt_down)) {
+            continue;
+        }
+
+        u16 command_id = table->entries[i].cmd;
+        u64 wparam = ((u64)ACCEL_NOTIFICATION_CODE << ACCEL_NOTIFICATION_SHIFT) | (u64)command_id;
+        u64 send_args[4] = {a[0], WM_COMMAND, wparam, 0};
+
+        if (wide) {
+            SendMessageW(send_args);
+        } else {
+            SendMessageA(send_args);
+        }
+
+        return 1;
+    }
+
     return 0;
 }
 
-u64 TranslateAcceleratorW(u64 *a)
+u64 TranslateAcceleratorA(u64 *a) { return translate_accelerator(a, 0); }
+
+u64 TranslateAcceleratorW(u64 *a) { return translate_accelerator(a, 1); }
+
+static DwpBatch *dwp_find(GuiProc *gui_process, u64 handle)
 {
-    (void)a;
+    u32 slot = 0;
+
+    if (!gui_process || !gui_handle_slot(handle, H_DWP0, MAX_DWP_BATCHES, &slot)) {
+        return NULL;
+    }
+
+    if (!gui_process->dwp_batches[slot].used || gui_process->dwp_batches[slot].committing) {
+        return NULL;
+    }
+
+    return &gui_process->dwp_batches[slot];
+}
+
+static int dwp_find_free_slot(const GuiProc *gui_process, u32 *slot_out)
+{
+    for (u32 slot = 0; slot < MAX_DWP_BATCHES; slot++) {
+        if (!gui_process->dwp_batches[slot].used) {
+            *slot_out = slot;
+            return 1;
+        }
+    }
+
     return 0;
+}
+
+static u32 dwp_capacity(u32 page_count)
+{
+    return (u32)(((usize)page_count * PAGE_SIZE) / sizeof(DwpEntry));
+}
+
+static void dwp_release_batch(DwpBatch *batch)
+{
+    if (batch->entries) {
+        pages_free(batch->entries, batch->page_count);
+    }
+
+    memset(batch, 0, sizeof *batch);
+}
+
+static int dwp_grow_batch(DwpBatch *batch)
+{
+    if (batch->count >= DWP_MAX_ENTRIES) {
+        return 0;
+    }
+
+    u32 new_page_count = batch->page_count * 2u;
+    DwpEntry *new_entries = (DwpEntry *)pages_alloc(new_page_count, 1);
+
+    if (!new_entries) {
+        return 0;
+    }
+
+    memcpy(new_entries, batch->entries, (usize)batch->count * sizeof(DwpEntry));
+    pages_free(batch->entries, batch->page_count);
+    batch->entries = new_entries;
+    batch->page_count = new_page_count;
+    batch->capacity = dwp_capacity(new_page_count);
+    return 1;
+}
+
+u64 BeginDeferWindowPos(u64 *a)
+{
+    GuiProc *gui_process = gp_get();
+    i32 requested_count = (i32)a[0];
+
+    if (!gui_process || requested_count < 0 || requested_count > DWP_MAX_ENTRIES) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    u32 slot = 0;
+    if (!dwp_find_free_slot(gui_process, &slot)) {
+        static TableFullLogState s_dwp_full_log;
+        log_table_full("DeferWindowPos", MAX_DWP_BATCHES, &s_dwp_full_log);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    usize min_bytes = (usize)(requested_count > 0 ? requested_count : 1) * sizeof(DwpEntry);
+    u32 page_count = (u32)((min_bytes + PAGE_SIZE - 1u) / PAGE_SIZE);
+    DwpEntry *entries = (DwpEntry *)pages_alloc(page_count, 1);
+
+    if (!entries) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    gui_process->dwp_batches[slot].used = 1;
+    gui_process->dwp_batches[slot].count = 0;
+    gui_process->dwp_batches[slot].page_count = page_count;
+    gui_process->dwp_batches[slot].capacity = dwp_capacity(page_count);
+    gui_process->dwp_batches[slot].entries = entries;
+    return H_DWP0 + GUI_HANDLE_STEP * (u64)slot;
+}
+
+u64 DeferWindowPos(u64 *a)
+{
+    GuiProc *gui_process = gp_cur();
+    DwpBatch *batch = dwp_find(gui_process, a[0]);
+
+    if (!batch) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+
+    if (!win_live(a[1])) {
+        dwp_release_batch(batch);
+        return fail(ERROR_INVALID_WINDOW_HANDLE);
+    }
+
+    if (batch->count >= batch->capacity && !dwp_grow_batch(batch)) {
+        dwp_release_batch(batch);
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    DwpEntry *entry = &batch->entries[batch->count++];
+    entry->hwnd = a[1];
+    entry->insert_after = a[2];
+    entry->x = A32(3);
+    entry->y = A32(4);
+    entry->width = A32(5);
+    entry->height = A32(6);
+    entry->flags = (u32)a[7];
+    return a[0];
+}
+
+u64 EndDeferWindowPos(u64 *a)
+{
+    GuiProc *gui_process = gp_cur();
+    DwpBatch *batch = dwp_find(gui_process, a[0]);
+
+    if (!batch) {
+        return fail(ERROR_INVALID_HANDLE);
+    }
+
+    /* Keep entries attached to the slot while SetWindowPos callbacks run so
+       process exit (dwp_cleanup) still frees the pages if a callback exits. */
+    batch->committing = 1;
+    DwpEntry *entries = batch->entries;
+    u32 count = batch->count;
+    u64 all_ok = 1;
+
+    for (u32 i = 0; i < count; i++) {
+        if (!win_live(entries[i].hwnd)) {
+            all_ok = 0;
+            continue;
+        }
+
+        u64 swp_args[7] = {
+            entries[i].hwnd,        entries[i].insert_after,    (u64)(i64)entries[i].x,
+            (u64)(i64)entries[i].y, (u64)(i64)entries[i].width, (u64)(i64)entries[i].height,
+            (u64)entries[i].flags};
+
+        if (!SetWindowPos(swp_args)) {
+            all_ok = 0;
+        }
+    }
+
+    dwp_release_batch(batch);
+    return all_ok;
+}
+
+void accel_cleanup(GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    for (u32 slot = 0; slot < MAX_ACCEL_TABLES; slot++) {
+        if (gui_process->accel_tables[slot].used && gui_process->accel_tables[slot].entries) {
+            pages_free(gui_process->accel_tables[slot].entries,
+                       gui_process->accel_tables[slot].page_count);
+            memset(&gui_process->accel_tables[slot], 0, sizeof gui_process->accel_tables[slot]);
+        }
+    }
+}
+
+void dwp_cleanup(GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    for (u32 slot = 0; slot < MAX_DWP_BATCHES; slot++) {
+        if (gui_process->dwp_batches[slot].used) {
+            dwp_release_batch(&gui_process->dwp_batches[slot]);
+        }
+    }
 }
 
 u64 SetActiveWindow(u64 *a)
@@ -1922,6 +2439,33 @@ u64 ScrollWindowEx(u64 *a)
     }
 
     return SIMPLEREGION;
+}
+
+u64 ScrollWindow(u64 *a)
+{
+    Win *window = win_mine(a[0]);
+    if (!window) {
+        return 0;
+    }
+
+    if ((a[3] && !uok(a[3], sizeof(WinRect), 0)) || (a[4] && !uok(a[4], sizeof(WinRect), 0))) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    i32 delta_x = A32(1);
+    i32 delta_y = A32(2);
+
+    if (!a[3] && (delta_x || delta_y)) {
+        for (int i = 0; i < MAX_GUI_WIN; i++) {
+            Win *child = &g_wins[i];
+            if (child->used && child->is_child && child->parent == a[0]) {
+                child->child_rc = rect_move(child->child_rc, delta_x, delta_y);
+            }
+        }
+    }
+
+    u64 scroll_args[8] = {a[0], a[1], a[2], a[3], a[4], 0, 0, SW_INVALIDATE | SW_ERASE};
+    return ScrollWindowEx(scroll_args) != 0 ? 1 : 0;
 }
 
 static u64 vk_key_scan(u32 ch)
@@ -3521,8 +4065,31 @@ u64 GetNextDlgGroupItem(u64 *a) { return GetNextDlgTabItem(a); }
 
 u64 CopyAcceleratorTableW(u64 *a)
 {
-    (void)a;
-    return 0;
+    GuiProc *gui_process = gp_cur();
+    AccelTable *table = accel_find(gui_process, a[0]);
+
+    if (!table) {
+        return 0;
+    }
+
+    if (!a[1]) {
+        return table->count;
+    }
+
+    i32 max_entries = (i32)a[2];
+    if (max_entries <= 0) {
+        return 0;
+    }
+
+    u32 to_copy = table->count < (u32)max_entries ? table->count : (u32)max_entries;
+    usize byte_size = (usize)to_copy * sizeof(WinAccel);
+
+    if (!uok(a[1], (u64)byte_size, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    memcpy((void *)a[1], table->entries, byte_size);
+    return to_copy;
 }
 
 u64 SetWindowContextHelpId(u64 *a)

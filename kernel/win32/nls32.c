@@ -336,6 +336,9 @@ u64 GetStringTypeA(u64 *a)
     return 1;
 }
 
+/* GetStringTypeExA(lcid, dwInfoType, lpSrcStr, cchSrc, lpCharType) */
+u64 GetStringTypeExA(u64 *a) { return GetStringTypeA(a); }
+
 /* -------------------------------------------- CompareString / LCMapString */
 
 /* CompareStringW(lcid, flags, s1, c1, s2, c2) & CompareStringEx(locale, flags, s1, c1, s2, c2, ...)

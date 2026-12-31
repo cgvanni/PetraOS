@@ -746,8 +746,8 @@ enum {
     X(DrawFrameControl)                     \
     XSU(LoadAcceleratorsA)                  \
     XSU(LoadAcceleratorsW)                  \
-    XSU(TranslateAcceleratorA)              \
-    XSU(TranslateAcceleratorW)              \
+    X(TranslateAcceleratorA)                \
+    X(TranslateAcceleratorW)                \
     X(SetActiveWindow)                      \
     XSU(SetThreadDpiAwarenessContext)       \
     X(SystemParametersInfoForDpi)           \
@@ -839,7 +839,16 @@ enum {
     X(PetraUiSendInput)                     \
     X(MapDialogRect)                        \
     X(GetNextDlgGroupItem)                  \
-    XSU(CopyAcceleratorTableW)              \
+    X(CopyAcceleratorTableW)                \
+    X(CreateAcceleratorTableA)              \
+    X(CreateAcceleratorTableW)              \
+    X(DestroyAcceleratorTable)              \
+    X(ScrollWindow)                         \
+    X(BeginDeferWindowPos)                  \
+    X(DeferWindowPos)                       \
+    X(EndDeferWindowPos)                    \
+    X(GetUpdateRgn)                         \
+    X(GetScrollBarInfo)                     \
     XSU(SetWindowContextHelpId)             \
     XSU(SetMenuItemBitmaps)                 \
     X(GetMenuCheckMarkDimensions)           \
@@ -850,6 +859,7 @@ enum {
 #define GDI32_LIST(X, XS, XSU)   \
     X(GetStockObject)            \
     X(CreateSolidBrush)          \
+    X(CreateHatchBrush)          \
     X(CreatePatternBrush)        \
     X(CreatePen)                 \
     X(ExtCreatePen)              \
@@ -866,9 +876,12 @@ enum {
     X(GetBkMode)                 \
     X(TextOutA)                  \
     X(TextOutW)                  \
+    X(ExtTextOutA)               \
     X(ExtTextOutW)               \
     X(GetTextExtentPoint32A)     \
     X(GetTextExtentPoint32W)     \
+    X(GetTextExtentExPointA)     \
+    X(GetTextExtentExPointW)     \
     X(GetTextMetricsA)           \
     X(GetTextMetricsW)           \
     X(GetOutlineTextMetricsW)    \
@@ -926,6 +939,7 @@ enum {
     X(SetViewportExtEx)          \
     X(GetViewportExtEx)          \
     X(SetWindowOrgEx)            \
+    X(OffsetWindowOrgEx)         \
     X(GetWindowOrgEx)            \
     X(SetWindowExtEx)            \
     X(GetWindowExtEx)            \
@@ -997,7 +1011,8 @@ enum {
     X(OffsetClipRgn)             \
     X(RectInRegion)              \
     XSU(SetBrushOrgEx)           \
-    XSU(SetROP2)                 \
+    X(SetROP2)                   \
+    X(GetROP2)                   \
     XSU(StrokeAndFillPath)       \
     X(TranslateCharsetInfo)      \
     X(GetCurrentObject)          \

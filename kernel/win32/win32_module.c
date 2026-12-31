@@ -714,7 +714,14 @@ u64 GetProcAddress(u64 *a)
     if ((bi = builtin_handle(h, &bname)) >= 0) {
         if (by_ord) {
             ksnprintf(fn, sizeof fn, "#%u", (u32)p);
+
             addr = builtin_fn(bi, fn);
+            if (!addr && bname && pe_ntdll_fallback(bname)) {
+                const char *ntdll_symbol = pe_ntdll_ordinal_name(bname, fn);
+                if (ntdll_symbol) {
+                    addr = pe_ntdll_export(ntdll_symbol);
+                }
+            }
         } else {
             addr = builtin_fn(bi, fn);
             if (!addr && bname && pe_ntdll_fallback(bname)) {

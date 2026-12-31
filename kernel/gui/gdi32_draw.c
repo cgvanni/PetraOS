@@ -1,6 +1,18 @@
 /* gdi32_draw.c -- gdi32.dll: lines, shapes, copies, device-independent bitmaps.
+ *
+ * Known gaps:
+ *   - SetROP2 / GetROP2 track the per-DC foreground mix mode (and SaveDC /
+ *     RestoreDC preserve it), but shape rasterization currently draws using
+ *     R2_COPYPEN rather than bitwise ROP2 mixing.
  */
 #include "gui32_int.h"
+
+enum {
+    HATCH_PATTERN_PERIOD = 8,
+    HATCH_PATTERN_MASK = HATCH_PATTERN_PERIOD - 1,
+    HATCH_LINE_OFFSET = 4,
+    BITS_PER_PIXEL_8 = 8,
+};
 
 #define SRCCOPY   0x00CC0020u
 #define PATCOPY   0x00F00021u
@@ -24,6 +36,121 @@ static void fill_target_8(Target *t, Rect r, u32 col)
     }
 }
 
+static int is_hatch_style(i32 hatch_style)
+{
+    return hatch_style >= HS_HORIZONTAL && hatch_style <= HS_DIAGCROSS;
+}
+
+static int hatch_pixel_on(i32 hatch_style, i32 pattern_x, i32 pattern_y)
+{
+    switch (hatch_style) {
+    case HS_HORIZONTAL: return pattern_y == HATCH_LINE_OFFSET;
+    case HS_VERTICAL: return pattern_x == HATCH_LINE_OFFSET;
+    case HS_FDIAGONAL: return pattern_x == pattern_y;
+    case HS_BDIAGONAL: return ((pattern_x + pattern_y) & HATCH_PATTERN_MASK) == HATCH_PATTERN_MASK;
+    case HS_CROSS: return pattern_x == HATCH_LINE_OFFSET || pattern_y == HATCH_LINE_OFFSET;
+    case HS_DIAGCROSS:
+        return pattern_x == pattern_y ||
+               ((pattern_x + pattern_y) & HATCH_PATTERN_MASK) == HATCH_PATTERN_MASK;
+    default: return 1;
+    }
+}
+
+static i32 target_memory_y(const Target *target, i32 y)
+{
+    return target->bottom_up ? (target->s.h - 1 - y) : y;
+}
+
+static int hatch_pixel_color(const DC *dc, const Target *target, i32 x, i32 memory_y,
+                             u32 foreground, i32 hatch_style, u32 *color_out)
+{
+    i32 logical_y = target_memory_y(target, memory_y);
+    i32 pattern_x = (x - target->ox) & HATCH_PATTERN_MASK;
+    i32 pattern_y = (logical_y - target->oy) & HATCH_PATTERN_MASK;
+
+    if (hatch_pixel_on(hatch_style, pattern_x, pattern_y)) {
+        *color_out = foreground;
+        return 1;
+    }
+
+    if (dc->opaque) {
+        *color_out = dc->bk;
+        return 1;
+    }
+
+    return 0;
+}
+
+static void write_hatch_pixel(const DC *dc, const Target *target, u32 *row, i32 x, i32 memory_y,
+                              u32 foreground, i32 hatch_style)
+{
+    u32 pixel_color = 0;
+    if (hatch_pixel_color(dc, target, x, memory_y, foreground, hatch_style, &pixel_color)) {
+        row[x] = pixel_color;
+    }
+}
+
+static void draw_target_line(Target *target, i32 x0, i32 y0, i32 x1, i32 y1, i32 width, u32 color)
+{
+    Rect draw_clip = flip_bu_rect(target, target->clip);
+    i32 draw_y0 = target_memory_y(target, y0);
+    i32 draw_y1 = target_memory_y(target, y1);
+    gfx_line(&target->s, &draw_clip, x0, draw_y0, x1, draw_y1, width, color);
+}
+
+static void fill_hatch_rect(const DC *dc, Target *target, const Rect *clip, Rect destination,
+                            u32 foreground, i32 hatch_style)
+{
+    Rect clipped = rect_and(*clip, destination);
+    if (rect_empty(clipped)) {
+        return;
+    }
+
+    for (i32 y = clipped.y0; y < clipped.y1; y++) {
+        u32 *row = target->s.px + (i64)y * target->s.pitch;
+
+        for (i32 x = clipped.x0; x < clipped.x1; x++) {
+            write_hatch_pixel(dc, target, row, x, y, foreground, hatch_style);
+        }
+    }
+}
+
+static i32 brush_hatch_style(u64 brush_handle)
+{
+    Obj *brush = obj_get(brush_handle, GOBJ_BRUSH);
+    if (!brush) {
+        return HATCH_STYLE_NONE;
+    }
+
+    return brush->hatch_style;
+}
+
+static void fill_rect_with_hatch(const DC *dc, Target *target, Rect destination, u32 color,
+                                 i32 hatch_style)
+{
+    Rect draw_rect = flip_bu_rect(target, destination);
+    Rect draw_clip = flip_bu_rect(target, target->clip);
+
+    if (is_hatch_style(hatch_style)) {
+        fill_hatch_rect(dc, target, &draw_clip, draw_rect, color, hatch_style);
+    } else {
+        gfx_fill(&target->s, &draw_clip, draw_rect, color);
+    }
+}
+
+void gdi_fill_brush_rect(const DC *dc, Target *target, Rect destination, u64 brush_handle,
+                         u32 fallback_color)
+{
+    u32 color = fallback_color;
+    i32 hatch_style = HATCH_STYLE_NONE;
+
+    if (brush_handle && brush_of(brush_handle, &color)) {
+        hatch_style = brush_hatch_style(brush_handle);
+    }
+
+    fill_rect_with_hatch(dc, target, destination, color, hatch_style);
+}
+
 /* FillRect(hdc, rect, brush) and FrameRect(hdc, rect, brush) */
 static u64 fill_rect(u64 *a, int frame)
 {
@@ -38,7 +165,7 @@ static u64 fill_rect(u64 *a, int frame)
 
     r = trect_of(dc, &t, r);
 
-    if (t.bpp == 8) {
+    if (t.bpp == BITS_PER_PIXEL_8) {
         if (frame) {
             return 0;
         }
@@ -48,12 +175,12 @@ static u64 fill_rect(u64 *a, int frame)
         return 1;
     }
 
-    Rect dr = flip_bu_rect(&t, r), dc_clip = flip_bu_rect(&t, t.clip);
-
     if (frame) {
-        gfx_frame(&t.s, &dc_clip, dr, c);
+        Rect frame_rect = flip_bu_rect(&t, r);
+        Rect dc_clip = flip_bu_rect(&t, t.clip);
+        gfx_frame(&t.s, &dc_clip, frame_rect, c);
     } else {
-        gfx_fill(&t.s, &dc_clip, dr, c);
+        fill_rect_with_hatch(dc, &t, r, c, brush_hatch_style(a[2]));
         text_log_erase(dc, &t, r);
     }
 
@@ -82,14 +209,15 @@ static u64 pat_blt(u64 hdc, i32 x, i32 y, i32 w, i32 h, u32 rop)
 
     Rect r = trect_of(dc, &t, sorted(x, y, x + w, y + h));
 
-    if (t.bpp == 8) {
+    if (t.bpp == BITS_PER_PIXEL_8) {
         fill_target_8(&t, r, c);
         damage(&t, r);
         return 1;
     }
 
-    Rect dr = flip_bu_rect(&t, r), dc_clip = flip_bu_rect(&t, t.clip);
-    gfx_fill(&t.s, &dc_clip, dr, c);
+    i32 hatch_style = (rop == PATCOPY) ? brush_hatch_style(dc->brush) : HATCH_STYLE_NONE;
+    fill_rect_with_hatch(dc, &t, r, c, hatch_style);
+
     text_log_erase(dc, &t, r);
     damage(&t, r);
     return 1;
@@ -479,6 +607,41 @@ u64 AlphaBlend(u64 *a)
     return 1;
 }
 
+static void fill_ellipse_with_hatch(const DC *dc, Target *target, Rect bounds, u32 foreground,
+                                    i32 hatch_style)
+{
+    Rect clipped = rect_and(bounds, target->clip);
+    i32 width = bounds.x1 - bounds.x0;
+    i32 height = bounds.y1 - bounds.y0;
+
+    if (rect_empty(clipped) || width <= 0 || height <= 0) {
+        return;
+    }
+
+    i64 center_x2 = (i64)bounds.x0 + bounds.x1;
+    i64 center_y2 = (i64)bounds.y0 + bounds.y1;
+    i64 width_squared = (i64)width * width;
+    i64 height_squared = (i64)height * height;
+    i64 limit = width_squared * height_squared;
+
+    for (i32 y = clipped.y0; y < clipped.y1; y++) {
+        i64 doubled_delta_y = 2 * (i64)y + 1 - center_y2;
+        i32 memory_y = target_memory_y(target, y);
+        u32 *row = target->s.px + (i64)memory_y * target->s.pitch;
+
+        for (i32 x = clipped.x0; x < clipped.x1; x++) {
+            i64 doubled_delta_x = 2 * (i64)x + 1 - center_x2;
+            if (doubled_delta_x * doubled_delta_x * height_squared +
+                    doubled_delta_y * doubled_delta_y * width_squared >
+                limit) {
+                continue;
+            }
+
+            write_hatch_pixel(dc, target, row, x, memory_y, foreground, hatch_style);
+        }
+    }
+}
+
 /* Rectangle/Ellipse(hdc, left, top, right, bottom): filled with the brush,
    outlined with the pen, which is drawn inside the rectangle. */
 static u64 shape(u64 *a, int ellipse)
@@ -488,26 +651,38 @@ static u64 shape(u64 *a, int ellipse)
     u32 fill = 0, line = 0;
     i32 lw = 0;
 
-    if (!dc || t.bpp == 8) {
+    if (!dc || t.bpp == BITS_PER_PIXEL_8) {
         return 0;
     }
 
     Rect r = trect_of(dc, &t, sorted(A32(1), A32(2), A32(3), A32(4)));
     int do_fill = brush_of(dc->brush, &fill);
+    i32 hatch_style = do_fill ? brush_hatch_style(dc->brush) : HATCH_STYLE_NONE;
 
     if (!pen_of(dc->pen, &line, &lw)) {
         lw = 0;
     }
 
+    Rect draw_rect = flip_bu_rect(&t, r);
+    Rect draw_clip = flip_bu_rect(&t, t.clip);
+
     if (ellipse) {
-        gfx_ellipse(&t.s, &t.clip, r, fill, do_fill, line, lw);
+        if (do_fill && is_hatch_style(hatch_style)) {
+            fill_ellipse_with_hatch(dc, &t, r, fill, hatch_style);
+
+            if (lw > 0) {
+                gfx_ellipse(&t.s, &draw_clip, draw_rect, fill, 0, line, lw);
+            }
+        } else {
+            gfx_ellipse(&t.s, &draw_clip, draw_rect, fill, do_fill, line, lw);
+        }
     } else {
         if (do_fill) {
-            gfx_fill(&t.s, &t.clip, r, fill);
+            fill_rect_with_hatch(dc, &t, r, fill, hatch_style);
         }
 
-        for (i32 i = 0; i < lw && !rect_empty(rect_grow(r, -i)); i++) {
-            gfx_frame(&t.s, &t.clip, rect_grow(r, -i), line);
+        for (i32 i = 0; i < lw && !rect_empty(rect_grow(draw_rect, -i)); i++) {
+            gfx_frame(&t.s, &draw_clip, rect_grow(draw_rect, -i), line);
         }
     }
 
@@ -888,47 +1063,49 @@ u64 GetBkMode(u64 *a)
     return dc ? (dc->opaque ? OPAQUE : TRANSPARENT) : 0;
 }
 
-u64 ExtTextOutW(u64 *a)
+static void fill_text_background(const DC *dc, Target *target, Rect clip_rect)
 {
-    /* ExtTextOutW(hdc, x, y, options, lprc, lpString, c, lpDx) */
-    Target t;
+    Rect destination_rect = trect_of(dc, target, clip_rect);
 
-    DC *dc = draw_dc(a[0], &t);
+    if (target->bpp == BITS_PER_PIXEL_8) {
+        fill_target_8(target, destination_rect, dc->bk);
+    } else {
+        fill_rect_with_hatch(dc, target, destination_rect, dc->bk, HATCH_STYLE_NONE);
+    }
+
+    damage(target, destination_rect);
+}
+
+static u64 ext_text_out(u64 *a, int wide)
+{
+    /* ExtTextOutA/W(hdc, x, y, options, lprc, lpString, c, lpDx) */
+    Target target_surface;
+    DC *dc = draw_dc(a[0], &target_surface);
+
     if (!dc) {
         return 0;
     }
 
-    u32 opts = (u32)a[3];
-    Rect rc;
+    u32 options = (u32)a[3];
+    Rect clip_rect;
+    int has_rect = (a[4] && get_rect(a[4], &clip_rect));
 
-    int has_rc = (a[4] && get_rect(a[4], &rc));
-    if ((opts & ETO_OPAQUE) && has_rc) {
-        Rect drc = trect_of(dc, &t, rc);
-
-        if (t.bpp == 8) {
-            fill_target_8(&t, drc, dc->bk);
-        } else if (t.bottom_up) {
-            Rect c = rect_and(t.clip, drc);
-            for (i32 py = c.y0; py < c.y1; py++) {
-                u32 *p = t.s.px + (i64)(t.s.h - 1 - py) * t.s.pitch + c.x0;
-                for (i32 k = 0; k < c.x1 - c.x0; k++) {
-                    p[k] = dc->bk;
-                }
-            }
-        } else {
-            gfx_fill(&t.s, &t.clip, drc, dc->bk);
-        }
-
-        damage(&t, drc);
+    if ((options & ETO_OPAQUE) && has_rect) {
+        fill_text_background(dc, &target_surface, clip_rect);
     }
 
     if (a[5] && (i32)a[6] > 0) {
-        return text_out_ex(a[0], A32(1), A32(2), a[5], (i32)a[6], 1,
-                           ((opts & 4u) && has_rc) ? &rc : NULL, a[7], opts);
+        return text_out_ex(a[0], A32(1), A32(2), a[5], (i32)a[6], wide,
+                           ((options & ETO_CLIPPED) && has_rect) ? &clip_rect : NULL, a[7],
+                           options);
     }
 
     return 1;
 }
+
+u64 ExtTextOutA(u64 *a) { return ext_text_out(a, 0); }
+
+u64 ExtTextOutW(u64 *a) { return ext_text_out(a, 1); }
 
 u64 GetTextExtentPoint32W(u64 *a) { return text_extent(a, 1); }
 
@@ -1432,6 +1609,20 @@ u64 PolyPolyline(u64 *a)
     return 1;
 }
 
+static void fill_polygon_span(const DC *dc, Target *target, i32 memory_y, i32 x_start, i32 x_end,
+                              u32 fill, i32 hatch_style)
+{
+    u32 *row = target->s.px + (i64)memory_y * target->s.pitch;
+
+    if (is_hatch_style(hatch_style)) {
+        for (i32 x = x_start; x < x_end; x++) {
+            write_hatch_pixel(dc, target, row, x, memory_y, fill, hatch_style);
+        }
+    } else {
+        __stosd((unsigned long *)(row + x_start), fill, (usize)(x_end - x_start));
+    }
+}
+
 u64 Polygon(u64 *a)
 {
     Target t;
@@ -1473,6 +1664,7 @@ u64 Polygon(u64 *a)
     i32 lw = 0;
 
     if (n >= 3 && brush_of(dc->brush, &fill)) {
+        i32 hatch_style = brush_hatch_style(dc->brush);
         i32 y0 = min_y > t.clip.y0 ? min_y : t.clip.y0;
         i32 y1 = (max_y + 1) < t.clip.y1 ? (max_y + 1) : t.clip.y1;
         for (i32 y = y0; y < y1; y++) {
@@ -1497,13 +1689,14 @@ u64 Polygon(u64 *a)
                 }
                 s_poly_ix[k + 1] = v;
             }
+
+            i32 memory_y = target_memory_y(&t, y);
             for (i32 i = 0; i + 1 < ni; i += 2) {
                 i32 xa = s_poly_ix[i] > t.clip.x0 ? s_poly_ix[i] : t.clip.x0;
-
                 i32 xb = s_poly_ix[i + 1] < t.clip.x1 ? s_poly_ix[i + 1] : t.clip.x1;
+
                 if (xa < xb) {
-                    u32 *row = t.s.px + (i64)y * t.s.pitch + xa;
-                    __stosd((unsigned long *)row, fill, (usize)(xb - xa));
+                    fill_polygon_span(dc, &t, memory_y, xa, xb, fill, hatch_style);
                 }
             }
         }
@@ -1512,7 +1705,7 @@ u64 Polygon(u64 *a)
     if (pen_of(dc->pen, &line, &lw)) {
         for (i32 i = 0; i < n; i++) {
             i32 j = (i + 1) % n;
-            gfx_line(&t.s, &t.clip, s_poly_x[i], s_poly_y[i], s_poly_x[j], s_poly_y[j], lw, line);
+            draw_target_line(&t, s_poly_x[i], s_poly_y[i], s_poly_x[j], s_poly_y[j], lw, line);
         }
     }
 
@@ -1520,12 +1713,65 @@ u64 Polygon(u64 *a)
     return 1;
 }
 
+static void fill_round_rect_with_hatch(const DC *dc, Target *target, Rect bounds, i32 radius,
+                                       u32 foreground, i32 hatch_style)
+{
+    Rect clipped = rect_and(bounds, target->clip);
+    if (rect_empty(clipped)) {
+        return;
+    }
+
+    i32 max_radius = (bounds.x1 - bounds.x0) < (bounds.y1 - bounds.y0)
+                         ? (bounds.x1 - bounds.x0) / 2
+                         : (bounds.y1 - bounds.y0) / 2;
+    if (radius > max_radius) {
+        radius = max_radius;
+    }
+
+    if (radius <= 0) {
+        fill_rect_with_hatch(dc, target, bounds, foreground, hatch_style);
+        return;
+    }
+
+    i64 radius_squared = (i64)radius * radius;
+
+    for (i32 y = clipped.y0; y < clipped.y1; y++) {
+        i32 delta_y = 0;
+
+        if (y < bounds.y0 + radius) {
+            delta_y = (bounds.y0 + radius) - y - 1;
+        } else if (y >= bounds.y1 - radius) {
+            delta_y = y - (bounds.y1 - radius);
+        }
+
+        i32 memory_y = target_memory_y(target, y);
+        u32 *row = target->s.px + (i64)memory_y * target->s.pitch;
+
+        for (i32 x = clipped.x0; x < clipped.x1; x++) {
+            i32 delta_x = 0;
+
+            if (x < bounds.x0 + radius) {
+                delta_x = (bounds.x0 + radius) - x - 1;
+            } else if (x >= bounds.x1 - radius) {
+                delta_x = x - (bounds.x1 - radius);
+            }
+
+            if (delta_x > 0 && delta_y > 0 &&
+                (i64)delta_x * delta_x + (i64)delta_y * delta_y > radius_squared) {
+                continue;
+            }
+
+            write_hatch_pixel(dc, target, row, x, memory_y, foreground, hatch_style);
+        }
+    }
+}
+
 u64 RoundRect(u64 *a)
 {
     Target t;
 
     DC *dc = draw_dc(a[0], &t);
-    if (!dc || t.bpp == 8) {
+    if (!dc || t.bpp == BITS_PER_PIXEL_8) {
         return 0;
     }
 
@@ -1540,23 +1786,38 @@ u64 RoundRect(u64 *a)
     u32 fill = 0, line = 0;
     i32 lw = 0;
     int do_fill = brush_of(dc->brush, &fill);
+    i32 hatch_style = do_fill ? brush_hatch_style(dc->brush) : HATCH_STYLE_NONE;
 
     if (!pen_of(dc->pen, &line, &lw)) {
         lw = 0;
     }
 
-    if (do_fill && lw > 0) {
-        gfx_round(&t.s, &t.clip, r, rad, line);
+    Rect draw_rect = flip_bu_rect(&t, r);
+    Rect draw_clip = flip_bu_rect(&t, t.clip);
 
-        Rect in = rect_grow(r, -lw);
+    if (do_fill && is_hatch_style(hatch_style)) {
+        Rect inner = lw > 0 ? rect_grow(r, -lw) : r;
+        i32 inner_radius = rad > lw ? rad - lw : 0;
+
+        if (!rect_empty(inner)) {
+            fill_round_rect_with_hatch(dc, &t, inner, inner_radius, fill, hatch_style);
+        }
+
+        if (lw > 0) {
+            gfx_round_frame(&t.s, &draw_clip, draw_rect, rad, line);
+        }
+    } else if (do_fill && lw > 0) {
+        gfx_round(&t.s, &draw_clip, draw_rect, rad, line);
+
+        Rect in = rect_grow(draw_rect, -lw);
         if (!rect_empty(in)) {
-            gfx_round(&t.s, &t.clip, in, rad > lw ? rad - lw : 0, fill);
+            gfx_round(&t.s, &draw_clip, in, rad > lw ? rad - lw : 0, fill);
         }
     } else if (do_fill) {
-        gfx_round(&t.s, &t.clip, r, rad, fill);
+        gfx_round(&t.s, &draw_clip, draw_rect, rad, fill);
     } else if (lw > 0) {
-        for (i32 i = 0; i < lw && !rect_empty(rect_grow(r, -i)); i++) {
-            gfx_frame(&t.s, &t.clip, rect_grow(r, -i), line);
+        for (i32 i = 0; i < lw && !rect_empty(rect_grow(draw_rect, -i)); i++) {
+            gfx_frame(&t.s, &draw_clip, rect_grow(draw_rect, -i), line);
         }
     }
 
@@ -1610,6 +1871,7 @@ static u64 draw_arc_shape(u64 *a, int mode)
     u32 fill = 0, line = 0;
     i32 lw = 0;
     int do_fill = (mode != 0) && brush_of(dc->brush, &fill);
+    i32 hatch_style = do_fill ? brush_hatch_style(dc->brush) : HATCH_STYLE_NONE;
 
     if (!pen_of(dc->pen, &line, &lw)) {
         lw = 0;
@@ -1621,7 +1883,8 @@ static u64 draw_arc_shape(u64 *a, int mode)
     i64 irx2 = in_rx * in_rx, iry2 = in_ry * in_ry, irhs = irx2 * iry2;
     for (i32 y = c.y0; y < c.y1; y++) {
         i64 dy = (i64)y - cy;
-        u32 *row = t.s.px + (i64)y * t.s.pitch;
+        i32 memory_y = target_memory_y(&t, y);
+        u32 *row = t.s.px + (i64)memory_y * t.s.pitch;
         for (i32 x = c.x0; x < c.x1; x++) {
             i64 dx = (i64)x - cx;
             if (dx * dx * ry2 + dy * dy * rx2 > rhs) {
@@ -1636,17 +1899,21 @@ static u64 draw_arc_shape(u64 *a, int mode)
             if (on_edge) {
                 row[x] = line;
             } else if (do_fill) {
-                row[x] = fill;
+                if (is_hatch_style(hatch_style)) {
+                    write_hatch_pixel(dc, &t, row, x, memory_y, fill, hatch_style);
+                } else {
+                    row[x] = fill;
+                }
             }
         }
     }
 
     if (mode == 2 && lw > 0) { /* Pie radii */
-        gfx_line(&t.s, &t.clip, cx, cy, tx_of(dc, &t, A32(5)), ty_of(dc, &t, A32(6)), lw, line);
-        gfx_line(&t.s, &t.clip, cx, cy, tx_of(dc, &t, A32(7)), ty_of(dc, &t, A32(8)), lw, line);
+        draw_target_line(&t, cx, cy, tx_of(dc, &t, A32(5)), ty_of(dc, &t, A32(6)), lw, line);
+        draw_target_line(&t, cx, cy, tx_of(dc, &t, A32(7)), ty_of(dc, &t, A32(8)), lw, line);
     } else if (mode == 1 && lw > 0) { /* Chord closing line */
-        gfx_line(&t.s, &t.clip, tx_of(dc, &t, A32(5)), ty_of(dc, &t, A32(6)), tx_of(dc, &t, A32(7)),
-                 ty_of(dc, &t, A32(8)), lw, line);
+        draw_target_line(&t, tx_of(dc, &t, A32(5)), ty_of(dc, &t, A32(6)), tx_of(dc, &t, A32(7)),
+                         ty_of(dc, &t, A32(8)), lw, line);
     }
 
     damage(&t, c);
@@ -1669,6 +1936,7 @@ u64 CreatePatternBrush(u64 *a)
     }
 
     o->color = 0x808080;
+    o->hatch_style = HATCH_STYLE_NONE;
 
     Obj *bm = obj_get(a[0], GOBJ_BITMAP);
     if (bm && bm->surf.px && bm->surf.w > 0 && bm->surf.h > 0) {
@@ -2122,7 +2390,25 @@ u64 SetBrushOrgEx(u64 *a)
     return 1;
 }
 
-u64 SetROP2(u64 *a) { return dc_get(a[0]) ? R2_COPYPEN : 0; }
+u64 SetROP2(u64 *a)
+{
+    DC *dc = dc_get(a[0]);
+    i32 mode = (i32)a[1];
+
+    if (!dc || mode < R2_BLACK || mode > R2_WHITE) {
+        return 0;
+    }
+
+    i32 previous = dc->rop2;
+    dc->rop2 = mode;
+    return (u64)previous;
+}
+
+u64 GetROP2(u64 *a)
+{
+    DC *dc = dc_get(a[0]);
+    return dc ? (u64)dc->rop2 : 0;
+}
 
 u64 StrokeAndFillPath(u64 *a)
 {

@@ -807,12 +807,10 @@ static u64 w64_trans_dispatch_msg(const u32 *r, SysFn orig, const char *name)
     return orig(a);
 }
 
-static u64 w64_is_dialog_msg(const u32 *raw, SysFn orig, const char *name)
+static u64 w64_stage_msg32(u32 message32_address)
 {
-    (void)name;
-
-    u64 src_va = w64_ptr_strict(raw[1]);
-    if (!uok(src_va, sizeof(WinMsg32), 0)) {
+    u64 source_address = w64_ptr_strict(message32_address);
+    if (!uok(source_address, sizeof(WinMsg32), 0)) {
         return 0;
     }
 
@@ -822,7 +820,7 @@ static u64 w64_is_dialog_msg(const u32 *raw, SysFn orig, const char *name)
     }
 
     WinMsg32 msg32;
-    memcpy(&msg32, (const void *)src_va, sizeof msg32);
+    memcpy(&msg32, (const void *)source_address, sizeof msg32);
 
     WinMsg *msg64 = (WinMsg *)msg_va;
     memset(msg64, 0, sizeof *msg64);
@@ -832,9 +830,33 @@ static u64 w64_is_dialog_msg(const u32 *raw, SysFn orig, const char *name)
     msg64->lparam = (u64)msg32.lparam;
     msg64->time = msg32.time;
     msg64->pt = msg32.pt;
+    return msg_va;
+}
+
+static u64 w64_is_dialog_message(const u32 *raw, SysFn original, const char *name)
+{
+    (void)name;
+
+    u64 msg_va = w64_stage_msg32(raw[1]);
+    if (!msg_va) {
+        return 0;
+    }
 
     u64 args[2] = {w64_handle(raw[0]), msg_va};
-    return orig(args);
+    return original(args);
+}
+
+static u64 w64_translate_accelerator(const u32 *raw, SysFn original, const char *name)
+{
+    (void)name;
+
+    u64 msg_va = w64_stage_msg32(raw[2]);
+    if (!msg_va) {
+        return 0;
+    }
+
+    u64 args[3] = {w64_handle(raw[0]), (u64)raw[1], msg_va};
+    return original(args);
 }
 
 static u64 w64_browse_for_folder(const u32 *raw, SysFn orig, const char *name)
@@ -2855,6 +2877,7 @@ static const W64Desc k_w64_descs[] = {
     {"GetKeyState", 1, 0, 0, 0, NULL},
     {"GetAsyncKeyState", 1, 0, 0, 0, NULL},
     {"GetKeyboardState", 1, 0, P0, 0, NULL},
+    {"SetKeyboardState", 1, 0, P0, 0, NULL},
     {"EnumWindows", 2, 0, 0, 0, w64_enum_windows},
     {"WaitMessage", 0, 0, 0, 0, NULL},
     {"MsgWaitForMultipleObjects", 5, 0, 0, 0, w64_wait_multiple},
@@ -3003,7 +3026,7 @@ static const W64Desc k_w64_descs[] = {
     {"LoadBitmapW", 2, 0, P0 | P1, 0, NULL},
     {"LoadAcceleratorsA", 2, 0, P0 | P1, 0, NULL},
     {"LoadAcceleratorsW", 2, 0, P0 | P1, 0, NULL},
-    {"TranslateAcceleratorW", 3, 0, P2, P0, NULL},
+    {"TranslateAcceleratorW", 3, 0, 0, 0, w64_translate_accelerator},
     {"GetDialogBaseUnits", 0, 0, 0, 0, NULL},
     {"MapDialogRect", 2, 0, P1, P0, NULL},
     {"CheckDlgButton", 3, 0, 0, P0, NULL},
@@ -3036,8 +3059,8 @@ static const W64Desc k_w64_descs[] = {
     {"GetDlgItemTextW", 4, 0, P2, P0, NULL},
     {"SetDlgItemTextA", 3, 0, P2, P0, NULL},
     {"SetDlgItemTextW", 3, 0, P2, P0, NULL},
-    {"IsDialogMessageA", 2, 0, 0, 0, w64_is_dialog_msg},
-    {"IsDialogMessageW", 2, 0, 0, 0, w64_is_dialog_msg},
+    {"IsDialogMessageA", 2, 0, 0, 0, w64_is_dialog_message},
+    {"IsDialogMessageW", 2, 0, 0, 0, w64_is_dialog_message},
     {"ExitWindowsEx", 2, 0, 0, 0, NULL},
     {"GetWindow", 2, 0, 0, P0, NULL},
     {"GetWindowInfo", 2, 0, P1, P0, NULL},
@@ -3091,8 +3114,42 @@ static const W64Desc k_w64_descs[] = {
     {"GetWindowPlacement", 2, 0, P1, P0, NULL},
     {"BringWindowToTop", 1, 0, 0, P0, NULL},
     {"CreateAcceleratorTableA", 2, 0, P0, 0, NULL},
+    {"CreateAcceleratorTableW", 2, 0, P0, 0, NULL},
+    {"CopyAcceleratorTableW", 3, 0, P1, 0, NULL},
     {"DestroyAcceleratorTable", 1, 0, 0, 0, NULL},
-    {"TranslateAcceleratorA", 3, 0, P2, P0, NULL},
+    {"TranslateAcceleratorA", 3, 0, 0, 0, w64_translate_accelerator},
+    {"ScrollWindow", 5, 0, P3 | P4, P0, NULL},
+    {"BeginDeferWindowPos", 1, 0, 0, 0, NULL},
+    {"DeferWindowPos", 8, 0, 0, P1 | P2, NULL},
+    {"EndDeferWindowPos", 1, 0, 0, 0, NULL},
+    {"GetUpdateRgn", 3, 0, 0, P0, NULL},
+    {"GetScrollBarInfo", 3, 0, P2, P0, NULL},
+    {"GetMenuStringW", 5, 0, P2, 0, NULL},
+    {"GetMenuBarInfo", 4, 0, P3, P0, NULL},
+    {"LockWindowUpdate", 1, 0, 0, P0, NULL},
+    {"mouse_event", 5, 0, 0, 0, NULL},
+    {"OffsetWindowOrgEx", 4, 0, P3, 0, NULL},
+    {"CreateHatchBrush", 2, 0, 0, 0, NULL},
+    {"GetTextExtentExPointA", 7, 0, P1 | P4 | P5 | P6, 0, NULL},
+    {"GetTextExtentExPointW", 7, 0, P1 | P4 | P5 | P6, 0, NULL},
+    {"GetROP2", 1, 0, 0, 0, NULL},
+    {"ImageList_Remove", 2, 0, 0, 0, NULL},
+    {"ImageList_SetIconSize", 3, 0, 0, 0, NULL},
+    {"ImageList_GetIcon", 3, 0, 0, 0, NULL},
+    {"ImageList_GetImageInfo", 3, 0, P2, 0, NULL},
+    {"BeginBufferedAnimation", 8, 0, P2 | P4 | P5 | P6 | P7, P0, NULL},
+    {"EndBufferedAnimation", 2, 0, 0, 0, NULL},
+    {"BufferedPaintRenderAnimation", 2, 0, 0, P0, NULL},
+    {"BufferedPaintStopAllAnimations", 1, 0, 0, P0, NULL},
+    {"DrawThemeParentBackground", 3, 0, P2, P0, NULL},
+    {"ImmSetCompositionStringW", 6, 0, P2 | P4, 0, NULL},
+    {"ImmEscapeW", 4, 0, P3, 0, NULL},
+    {"FindFirstStreamW", 4, 0, P0 | P2, 0, NULL},
+    {"GetApplicationRestartSettings", 4, 0, P1 | P2 | P3, P0, NULL},
+    {"UnregisterApplicationRestart", 0, 0, 0, 0, NULL},
+    {"DwmGetColorizationColor", 2, 0, P0 | P1, 0, NULL},
+    {"PrintDlgW", 1, 0, P0, 0, NULL},
+    {"GetAdaptersAddresses", 5, 0, P2 | P3 | P4, 0, NULL},
     {"IsZoomed", 1, 0, 0, P0, NULL},
     {"IsIconic", 1, 0, 0, P0, NULL},
     {"MapVirtualKeyA", 2, 0, 0, 0, NULL},
@@ -3612,8 +3669,7 @@ static const W64Desc k_w64_descs[] = {
    and cannot be inferred from a unique non-stub function pointer. */
 static const W64Desc k_w64_qual_descs[] = {
     {"comctl32.dll!#17", 0, 0, 0, 0, NULL},                      /* InitCommonControls */
-    {"comctl32.dll!#410", 4, 0, P1, P0, NULL},                   /* SetWindowSubclass */
-    {"comctl32.dll!#412", 3, 0, P1, P0, NULL},                   /* RemoveWindowSubclass */
+    {"comctl32.dll!#381", 5, 0, P1 | P4, 0, NULL},               /* LoadIconWithScaleDown */
     {"d3d12.dll!#101", 4, 0, P0 | P2 | P3, 0, NULL},             /* D3D12CreateDevice */
     {"d3d12.dll!#102", 2, 0, P0 | P1, 0, NULL},                  /* D3D12GetDebugInterface */
     {"mmdevapi.dll!#17", 5, 0, P0 | P1 | P2 | P3 | P4, 0, NULL}, /* ActivateAudioInterfaceAsync */

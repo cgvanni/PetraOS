@@ -5,9 +5,12 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <bcrypt.h>
+#include <wininet.h>
+#include <sensapi.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include "compat_ordinals.h"
 #include "devcompat.h"
 
 static int g_fail = 0;
@@ -3611,6 +3614,1665 @@ static void test_pipe_net_gui_regressions(void)
     printf("compattest: pipe/net/gui regressions ok\n");
 }
 
+enum {
+    TEST_HLS_MAX = 240,
+    TEST_HLS_HALF = 120,
+    TEST_LUMA_STEP_UP = 500,
+    TEST_LUMA_STEP_DOWN = -500,
+    TEST_COMPACT_BUDGET = 20,
+    TEST_URL_SMALL_BUFFER = 4,
+    TEST_URL_PORT_CUSTOM = 8443,
+    TEST_COMPACT_LONG_BUDGET = 15,
+    TEST_CP1252_S_CARON = 0x9A,
+    TEST_CP1252_OE_LIGATURE = 0x9C,
+    TEST_CP1252_Z_CARON = 0x9E,
+    TEST_HATCH_SAMPLE_COORD = 4,
+    TEST_HATCH_BDIAGONAL_X = 3,
+    TEST_HATCH_BDIAGONAL_Y = 4,
+    TEST_SCROLLBAR_CONTROL_WIDTH = 160,
+    TEST_SCROLLBAR_CONTROL_HEIGHT = 20,
+    TEST_SCROLLBAR_POS_LOW = 10,
+    TEST_SCROLLBAR_POS_HIGH = 80,
+    TEST_ERASE_INVALID_SIZE = 20,
+    TEST_WRAPPER_BONUS = 100,
+    TEST_POLYGON_VERTEX_COUNT = 3,
+    TEST_ROUND_CORNER_SIZE = 10,
+    TEST_POLYGON_BOTTOM_UP_TOP_Y = 4,
+    TEST_POLYGON_BOTTOM_UP_BOTTOM_Y = 20,
+    TEST_POLYGON_BOTTOM_UP_X1 = 4,
+    TEST_POLYGON_BOTTOM_UP_X2 = 30,
+    TEST_POLYGON_EDGE_SAMPLE_OFFSET = 4,
+    TEST_PIXEL_BLUE = 0x000000FFu,
+    TEST_DWP_EXIT_WAIT_MS = 5000,
+    TEST_SUBCLASS_THREAD_WAIT_MS = 5000,
+    TEST_ORDINAL_SH_CREATE_DIRECTORY = 165,
+    TEST_ORDINAL_LOAD_ICON_SCALED = 381,
+    TEST_DIB_SIDE = 64,
+    TEST_DIB_BPP = 32,
+    TEST_ORIGIN_DX1 = 10,
+    TEST_ORIGIN_DY1 = 20,
+    TEST_ORIGIN_DX2 = -3,
+    TEST_ORIGIN_DY2 = 5,
+    TEST_INVALID_HATCH = 99,
+    TEST_ACCEL_COMMAND_SAVE = 42001,
+    TEST_SCROLL_MAX = 100,
+    TEST_SCROLL_PAGE = 20,
+    TEST_SCROLL_POSITION = 40,
+    TEST_SCROLL_DX = 10,
+    TEST_SCROLL_DY = 15,
+    TEST_SUBCLASS_ID_ONE = 101,
+    TEST_SUBCLASS_ID_TWO = 202,
+    TEST_SUBCLASS_REF_ONE = 0x1111,
+    TEST_SUBCLASS_REF_TWO = 0x2222,
+    TEST_SUBCLASS_REF_UPDATED = 0x3333,
+    TEST_SUBCLASS_BASE_RESULT = 7,
+    TEST_SUBCLASS_MSG = WM_USER + 0x55,
+    TEST_SUBCLASS_TRACE_CAPACITY = 8,
+    TEST_SUBCLASS_FULL_CHAIN_LENGTH = 3,
+    TEST_SUBCLASS_REMAINING_CHAIN_LENGTH = 2,
+    TEST_DWP_CHILD1_X = 12,
+    TEST_DWP_CHILD1_Y = 18,
+    TEST_DWP_CHILD1_WIDTH = 80,
+    TEST_DWP_CHILD1_HEIGHT = 28,
+    TEST_DWP_CHILD2_X = 104,
+    TEST_DWP_CHILD2_Y = 22,
+    TEST_DWP_CHILD2_WIDTH = 90,
+    TEST_DWP_CHILD2_HEIGHT = 34,
+    TEST_HOST_X = 40,
+    TEST_HOST_Y = 40,
+    TEST_HOST_WIDTH = 320,
+    TEST_HOST_HEIGHT = 220,
+    TEST_CHILD_INITIAL_SIDE = 20,
+    TEST_STRIP_BUFFER_CHARS = 64,
+    TEST_COMPACT_BUFFER_CHARS = 32,
+    TEST_BAD_PE_BUFFER_BYTES = 64,
+    TEST_URL_SCHEME_CHARS = 16,
+    TEST_URL_HOST_CHARS = 64,
+    TEST_URL_CREDENTIAL_CHARS = 32,
+    TEST_URL_PATH_CHARS = 64,
+    TEST_URL_EXTRA_CHARS = 32,
+    TEST_NLS_SAMPLE_LENGTH = 3,
+    TEST_EXTENT_SAMPLE_LENGTH = 6,
+    TEST_EXTENT_LAST_INDEX = 5,
+    TEST_EXTENT_CUTOFF_INDEX = 2,
+    TEST_EXTENT_CUTOFF_COUNT = 3,
+    TEST_EXTENT_MAX_WIDTH = 1000,
+    TEST_TEXT_DRAW_X = 2,
+    TEST_TEXT_DRAW_Y = 2,
+    TEST_TEXT_DRAW_LENGTH = 2,
+    TEST_KEY_STATE_SIZE = 256,
+    TEST_KEY_DOWN = 0x80,
+    TEST_ICON_SIZE = 16,
+    TEST_STUB_INFO_BYTES = 64,
+    TEST_MENU_TEXT_CHARS = 16,
+    TEST_PRINT_DIALOG_BYTES = 128,
+    TEST_PIXEL_RGB_MASK = 0x00FFFFFFu,
+    TEST_PIXEL_RED = 0x00FF0000u,
+    TEST_PIXEL_WHITE = 0x00FFFFFFu,
+    TEST_COLOR_CHANNEL_MAX = 255,
+    TEST_COLOR_BASE_RED = 80,
+    TEST_COLOR_BASE_GREEN = 100,
+    TEST_COLOR_BASE_BLUE = 120,
+};
+
+static void test_shlwapi_paths(HMODULE shlwapi_module)
+{
+    typedef BOOL(WINAPI * path_is_network_a_function)(LPCSTR);
+    typedef BOOL(WINAPI * path_is_network_function)(LPCWSTR);
+    typedef VOID(WINAPI * path_strip_a_function)(LPSTR);
+    typedef VOID(WINAPI * path_strip_function)(LPWSTR);
+    typedef BOOL(WINAPI * path_compact_ex_a_function)(LPSTR, LPCSTR, UINT, DWORD);
+    typedef BOOL(WINAPI * path_compact_ex_function)(LPWSTR, LPCWSTR, UINT, DWORD);
+
+    path_is_network_a_function path_is_network_a =
+        (path_is_network_a_function)GetProcAddress(shlwapi_module, "PathIsNetworkPathA");
+    path_is_network_function path_is_network =
+        (path_is_network_function)GetProcAddress(shlwapi_module, "PathIsNetworkPathW");
+    path_strip_a_function path_strip_a =
+        (path_strip_a_function)GetProcAddress(shlwapi_module, "PathStripPathA");
+    path_strip_function path_strip =
+        (path_strip_function)GetProcAddress(shlwapi_module, "PathStripPathW");
+    path_compact_ex_a_function path_compact_ex_a =
+        (path_compact_ex_a_function)GetProcAddress(shlwapi_module, "PathCompactPathExA");
+    path_compact_ex_function path_compact_ex =
+        (path_compact_ex_function)GetProcAddress(shlwapi_module, "PathCompactPathExW");
+    check(path_is_network_a && path_is_network && path_strip_a && path_strip && path_compact_ex_a &&
+              path_compact_ex,
+          "shlwapi: path exports resolved");
+
+    if (path_is_network && path_is_network_a) {
+        check(path_is_network(L"\\\\fileserver\\share") == TRUE, "shlwapi: PathIsNetworkPathW UNC");
+        check(path_is_network(L"\\\\?\\UNC\\srv\\share") == TRUE,
+              "shlwapi: PathIsNetworkPathW extended UNC");
+        check(path_is_network(L"C:\\Temp\\note.txt") == FALSE,
+              "shlwapi: PathIsNetworkPathW local drive");
+        check(path_is_network(L"\\\\?\\C:\\Temp\\note.txt") == FALSE,
+              "shlwapi: PathIsNetworkPathW extended local drive");
+        check(path_is_network_a("\\\\fileserver\\share") == TRUE &&
+                  path_is_network_a("C:\\Temp\\note.txt") == FALSE,
+              "shlwapi: PathIsNetworkPathA classifies UNC and local");
+    }
+
+    if (path_strip && path_strip_a) {
+        WCHAR strip_buffer[TEST_STRIP_BUFFER_CHARS] = L"C:\\Alpha\\Beta\\note.txt";
+        path_strip(strip_buffer);
+        check(wcscmp(strip_buffer, L"note.txt") == 0, "shlwapi: PathStripPathW removes dir");
+
+        char strip_ansi[TEST_STRIP_BUFFER_CHARS] = "C:\\Alpha\\Beta\\note.txt";
+        path_strip_a(strip_ansi);
+        check(strcmp(strip_ansi, "note.txt") == 0, "shlwapi: PathStripPathA removes dir");
+    }
+
+    if (path_compact_ex && path_compact_ex_a) {
+        WCHAR compact_out[TEST_COMPACT_BUFFER_CHARS] = {0};
+        BOOL compacted = path_compact_ex(compact_out, L"C:\\VeryLongFolder\\SubFolder\\readme.txt",
+                                         TEST_COMPACT_BUDGET, 0);
+        size_t compact_length = wcslen(compact_out);
+        check(compacted && compact_length > 0 && compact_length < TEST_COMPACT_BUDGET &&
+                  wcsstr(compact_out, L"...") != NULL && wcsstr(compact_out, L"readme.txt") != NULL,
+              "shlwapi: PathCompactPathExW keeps ellipsis and filename");
+
+        check(path_compact_ex(compact_out, L"C:\\Dir\\VeryLongFilenameExceedingBudget.txt",
+                              TEST_COMPACT_LONG_BUDGET, 0) &&
+                  wcscmp(compact_out, L"...\\VeryLon...") == 0,
+              "shlwapi: PathCompactPathExW compacts overlong filename keeping start");
+
+        check(path_compact_ex(compact_out, L"C:\\Dir\\readme.txt", TEST_COMPACT_LONG_BUDGET, 0) &&
+                  wcscmp(compact_out, L"...\\readme.txt") == 0,
+              "shlwapi: PathCompactPathExW preserves exact-fit filename");
+
+        char compact_ansi[TEST_COMPACT_BUFFER_CHARS] = {0};
+        check(path_compact_ex_a(compact_ansi, "VeryLongFilenameWithoutSlash.txt",
+                                TEST_COMPACT_LONG_BUDGET, 0) &&
+                  strcmp(compact_ansi, "VeryLongFil...") == 0,
+              "shlwapi: PathCompactPathExA compacts bare overlong filename");
+    }
+}
+
+static void test_shlwapi_url_conversion(HMODULE shlwapi_module)
+{
+    typedef HRESULT(WINAPI * path_from_url_a_function)(LPCSTR, LPSTR, DWORD *, DWORD);
+    typedef HRESULT(WINAPI * path_from_url_function)(LPCWSTR, LPWSTR, DWORD *, DWORD);
+    path_from_url_a_function path_from_url_a =
+        (path_from_url_a_function)GetProcAddress(shlwapi_module, "PathCreateFromUrlA");
+    path_from_url_function path_from_url =
+        (path_from_url_function)GetProcAddress(shlwapi_module, "PathCreateFromUrlW");
+    check(path_from_url_a != NULL && path_from_url != NULL,
+          "shlwapi: PathCreateFromUrlA/W resolved");
+
+    if (!path_from_url || !path_from_url_a) {
+        return;
+    }
+
+    WCHAR url_path[MAX_PATH] = {0};
+    DWORD url_chars = MAX_PATH;
+    HRESULT hr_ok = path_from_url(L"file:///C:/Temp/my%20note.txt", url_path, &url_chars, 0);
+    check(hr_ok == S_OK && wcscmp(url_path, L"C:\\Temp\\my note.txt") == 0 &&
+              url_chars == wcslen(url_path),
+          "shlwapi: PathCreateFromUrlW decodes file URL");
+
+    url_chars = MAX_PATH;
+    check(path_from_url(L"file://C:/dir/a.txt", url_path, &url_chars, 0) == S_OK &&
+              wcscmp(url_path, L"C:\\dir\\a.txt") == 0,
+          "shlwapi: PathCreateFromUrlW handles file://C:/ form");
+
+    url_chars = MAX_PATH;
+    check(path_from_url(L"file:////server/share/a.txt", url_path, &url_chars, 0) == S_OK &&
+              wcscmp(url_path, L"\\\\server\\share\\a.txt") == 0,
+          "shlwapi: PathCreateFromUrlW handles file:////server/share form");
+
+    url_chars = MAX_PATH;
+    check(path_from_url(L"file:////C:/dir/a.txt", url_path, &url_chars, 0) == S_OK &&
+              wcscmp(url_path, L"C:\\dir\\a.txt") == 0,
+          "shlwapi: PathCreateFromUrlW handles file:////C:/ local drive form");
+
+    url_chars = MAX_PATH;
+    check(path_from_url(L"file://C|/dir/a.txt", url_path, &url_chars, 0) == S_OK &&
+              wcscmp(url_path, L"C:\\dir\\a.txt") == 0,
+          "shlwapi: PathCreateFromUrlW converts C| drive pipe (2-slash)");
+
+    url_chars = MAX_PATH;
+    check(path_from_url(L"file:///C|/dir/a.txt", url_path, &url_chars, 0) == S_OK &&
+              wcscmp(url_path, L"C:\\dir\\a.txt") == 0,
+          "shlwapi: PathCreateFromUrlW converts C| drive pipe (3-slash)");
+
+    char ansi_path[MAX_PATH] = {0};
+    DWORD ansi_chars = MAX_PATH;
+    check(path_from_url_a("file:///C:/Temp/my%20note.txt", ansi_path, &ansi_chars, 0) == S_OK &&
+              strcmp(ansi_path, "C:\\Temp\\my note.txt") == 0,
+          "shlwapi: PathCreateFromUrlA decodes file URL");
+
+    DWORD tiny_chars = TEST_URL_SMALL_BUFFER;
+    HRESULT hr_small = path_from_url(L"file:///C:/Temp/longname.txt", url_path, &tiny_chars, 0);
+    check(hr_small == E_POINTER && tiny_chars > TEST_URL_SMALL_BUFFER,
+          "shlwapi: PathCreateFromUrlW reports needed size on small buffer");
+
+    DWORD bad_chars = MAX_PATH;
+    check(path_from_url(L"https://example.com/a", url_path, &bad_chars, 0) == E_INVALIDARG,
+          "shlwapi: PathCreateFromUrlW rejects non-file scheme");
+}
+
+static void test_shlwapi_colors(HMODULE shlwapi_module)
+{
+    typedef VOID(WINAPI * rgb_to_hls_fn)(COLORREF, WORD *, WORD *, WORD *);
+    typedef COLORREF(WINAPI * hls_to_rgb_fn)(WORD, WORD, WORD);
+    typedef COLORREF(WINAPI * adjust_luma_fn)(COLORREF, int, BOOL);
+
+    rgb_to_hls_fn rgb_to_hls = (rgb_to_hls_fn)GetProcAddress(shlwapi_module, "ColorRGBToHLS");
+    hls_to_rgb_fn hls_to_rgb = (hls_to_rgb_fn)GetProcAddress(shlwapi_module, "ColorHLSToRGB");
+    adjust_luma_fn adjust_luma = (adjust_luma_fn)GetProcAddress(shlwapi_module, "ColorAdjustLuma");
+    check(rgb_to_hls && hls_to_rgb && adjust_luma, "shlwapi: color exports resolved");
+
+    if (!rgb_to_hls || !hls_to_rgb || !adjust_luma) {
+        return;
+    }
+
+    WORD hue = 0;
+    WORD luminance = 0;
+    WORD saturation = 0;
+    COLORREF pure_red = RGB(TEST_COLOR_CHANNEL_MAX, 0, 0);
+    rgb_to_hls(pure_red, &hue, &luminance, &saturation);
+    check(hue == 0 && luminance == TEST_HLS_HALF && saturation == TEST_HLS_MAX,
+          "shlwapi: ColorRGBToHLS pure red");
+    check(hls_to_rgb(hue, luminance, saturation) == pure_red,
+          "shlwapi: ColorHLSToRGB round-trip red");
+
+    COLORREF base_color = RGB(TEST_COLOR_BASE_RED, TEST_COLOR_BASE_GREEN, TEST_COLOR_BASE_BLUE);
+    WORD base_luminance = 0;
+    WORD lighter_luminance = 0;
+    WORD darker_luminance = 0;
+    rgb_to_hls(base_color, NULL, &base_luminance, NULL);
+    COLORREF lighter = adjust_luma(base_color, TEST_LUMA_STEP_UP, TRUE);
+    COLORREF darker = adjust_luma(base_color, TEST_LUMA_STEP_DOWN, TRUE);
+    rgb_to_hls(lighter, NULL, &lighter_luminance, NULL);
+    rgb_to_hls(darker, NULL, &darker_luminance, NULL);
+    check(lighter_luminance > base_luminance && darker_luminance < base_luminance,
+          "shlwapi: ColorAdjustLuma raises and lowers luminance");
+}
+
+static void test_shlwapi_helpers(void)
+{
+    HMODULE shlwapi_module = LoadLibraryA("shlwapi.dll");
+    check(shlwapi_module != NULL, "shlwapi: load shlwapi.dll");
+
+    if (!shlwapi_module) {
+        return;
+    }
+
+    test_shlwapi_paths(shlwapi_module);
+    test_shlwapi_url_conversion(shlwapi_module);
+    test_shlwapi_colors(shlwapi_module);
+    FreeLibrary(shlwapi_module);
+}
+
+static void test_dbghelp_image_nt_header(void)
+{
+    HMODULE dbghelp_module = LoadLibraryA("dbghelp.dll");
+    typedef PIMAGE_NT_HEADERS(WINAPI * image_nt_header_fn)(PVOID);
+    image_nt_header_fn image_nt_header =
+        dbghelp_module ? (image_nt_header_fn)GetProcAddress(dbghelp_module, "ImageNtHeader") : NULL;
+    check(image_nt_header != NULL, "dbghelp: ImageNtHeader resolved");
+
+    if (image_nt_header) {
+        PIMAGE_NT_HEADERS nt_headers = image_nt_header(GetModuleHandleW(NULL));
+        check(nt_headers != NULL && nt_headers->Signature == IMAGE_NT_SIGNATURE &&
+                  nt_headers->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64,
+              "dbghelp: ImageNtHeader parses current PE64");
+
+        BYTE bad_image[TEST_BAD_PE_BUFFER_BYTES] = {0};
+        SetLastError(0);
+        check(image_nt_header(bad_image) == NULL && GetLastError() == ERROR_BAD_EXE_FORMAT,
+              "dbghelp: ImageNtHeader rejects non-PE buffer");
+    }
+
+    if (dbghelp_module) {
+        FreeLibrary(dbghelp_module);
+    }
+}
+
+static void test_wininet_crack_url(void)
+{
+    HMODULE wininet_module = LoadLibraryA("wininet.dll");
+    typedef BOOL(WINAPI * crack_url_a_function)(LPCSTR, DWORD, DWORD, LPURL_COMPONENTSA);
+    typedef BOOL(WINAPI * crack_url_w_function)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTSW);
+    crack_url_a_function crack_url_a =
+        wininet_module ? (crack_url_a_function)GetProcAddress(wininet_module, "InternetCrackUrlA")
+                       : NULL;
+    crack_url_w_function crack_url_w =
+        wininet_module ? (crack_url_w_function)GetProcAddress(wininet_module, "InternetCrackUrlW")
+                       : NULL;
+    check(crack_url_a != NULL && crack_url_w != NULL, "wininet: InternetCrackUrlA/W resolved");
+
+    if (crack_url_w && crack_url_a) {
+        WCHAR scheme_buffer[TEST_URL_SCHEME_CHARS] = {0};
+        WCHAR host_buffer[TEST_URL_HOST_CHARS] = {0};
+        WCHAR user_buffer[TEST_URL_CREDENTIAL_CHARS] = {0};
+        WCHAR password_buffer[TEST_URL_CREDENTIAL_CHARS] = {0};
+        WCHAR path_buffer[TEST_URL_PATH_CHARS] = {0};
+        WCHAR extra_buffer[TEST_URL_EXTRA_CHARS] = {0};
+        URL_COMPONENTSW parts;
+        memset(&parts, 0, sizeof parts);
+        parts.dwStructSize = sizeof parts;
+        parts.lpszScheme = scheme_buffer;
+        parts.dwSchemeLength = ARRAYSIZE(scheme_buffer);
+        parts.lpszHostName = host_buffer;
+        parts.dwHostNameLength = ARRAYSIZE(host_buffer);
+        parts.lpszUserName = user_buffer;
+        parts.dwUserNameLength = ARRAYSIZE(user_buffer);
+        parts.lpszPassword = password_buffer;
+        parts.dwPasswordLength = ARRAYSIZE(password_buffer);
+        parts.lpszUrlPath = path_buffer;
+        parts.dwUrlPathLength = ARRAYSIZE(path_buffer);
+        parts.lpszExtraInfo = extra_buffer;
+        parts.dwExtraInfoLength = ARRAYSIZE(extra_buffer);
+
+        BOOL cracked =
+            crack_url_w(L"https://alice:secret@example.com:8443/dir/doc.txt?k=1", 0, 0, &parts);
+        check(cracked && parts.nScheme == INTERNET_SCHEME_HTTPS &&
+                  wcscmp(scheme_buffer, L"https") == 0 &&
+                  wcscmp(host_buffer, L"example.com") == 0 && parts.nPort == TEST_URL_PORT_CUSTOM &&
+                  wcscmp(user_buffer, L"alice") == 0 && wcscmp(password_buffer, L"secret") == 0 &&
+                  wcscmp(path_buffer, L"/dir/doc.txt") == 0 && wcscmp(extra_buffer, L"?k=1") == 0,
+              "wininet: InternetCrackUrlW extracts full URL parts");
+
+        URL_COMPONENTSW default_parts;
+        memset(&default_parts, 0, sizeof default_parts);
+        default_parts.dwStructSize = sizeof default_parts;
+        default_parts.lpszHostName = host_buffer;
+        default_parts.dwHostNameLength = ARRAYSIZE(host_buffer);
+        default_parts.lpszUrlPath = path_buffer;
+        default_parts.dwUrlPathLength = ARRAYSIZE(path_buffer);
+        check(crack_url_w(L"https://petra.test/path?q=1", 0, 0, &default_parts) &&
+                  default_parts.nPort == INTERNET_DEFAULT_HTTPS_PORT &&
+                  wcscmp(host_buffer, L"petra.test") == 0 && wcscmp(path_buffer, L"/path?q=1") == 0,
+              "wininet: InternetCrackUrlW keeps query in path when extra_info omitted");
+
+        URL_COMPONENTSW decode_parts;
+        memset(&decode_parts, 0, sizeof decode_parts);
+        decode_parts.dwStructSize = sizeof decode_parts;
+        decode_parts.lpszUrlPath = path_buffer;
+        decode_parts.dwUrlPathLength = ARRAYSIZE(path_buffer);
+        check(crack_url_w(L"https://petra.test/my%20doc.txt", 0, ICU_DECODE, &decode_parts) &&
+                  wcscmp(path_buffer, L"/my doc.txt") == 0,
+              "wininet: InternetCrackUrlW ICU_DECODE decodes path");
+
+        decode_parts.lpszUrlPath = path_buffer;
+        decode_parts.dwUrlPathLength = ARRAYSIZE(path_buffer);
+        check(crack_url_w(L"https://petra.test/my%20doc.txt", 0, ICU_ESCAPE, &decode_parts) &&
+                  wcscmp(path_buffer, L"/my doc.txt") == 0,
+              "wininet: InternetCrackUrlW ICU_ESCAPE decodes path");
+
+        URL_COMPONENTSW pointer_decode;
+        memset(&pointer_decode, 0, sizeof pointer_decode);
+        pointer_decode.dwStructSize = sizeof pointer_decode;
+        pointer_decode.dwUrlPathLength = 1;
+        SetLastError(0);
+        check(!crack_url_w(L"https://petra.test/a%20b", 0, ICU_DECODE, &pointer_decode) &&
+                  GetLastError() == ERROR_INVALID_PARAMETER,
+              "wininet: InternetCrackUrlW rejects ICU_DECODE in pointer mode");
+
+        URL_COMPONENTSW file_parts;
+        memset(&file_parts, 0, sizeof file_parts);
+        file_parts.dwStructSize = sizeof file_parts;
+        file_parts.lpszUrlPath = path_buffer;
+        file_parts.dwUrlPathLength = ARRAYSIZE(path_buffer);
+        check(crack_url_w(L"file:///C:/Temp/note.txt", 0, 0, &file_parts) &&
+                  file_parts.nScheme == INTERNET_SCHEME_FILE &&
+                  wcscmp(path_buffer, L"/C:/Temp/note.txt") == 0,
+              "wininet: InternetCrackUrlW parses file scheme");
+
+        char host_ansi[TEST_URL_HOST_CHARS] = {0};
+        char path_ansi[TEST_URL_PATH_CHARS] = {0};
+        URL_COMPONENTSA ansi_parts;
+        memset(&ansi_parts, 0, sizeof ansi_parts);
+        ansi_parts.dwStructSize = sizeof ansi_parts;
+        ansi_parts.lpszHostName = host_ansi;
+        ansi_parts.dwHostNameLength = ARRAYSIZE(host_ansi);
+        ansi_parts.lpszUrlPath = path_ansi;
+        ansi_parts.dwUrlPathLength = ARRAYSIZE(path_ansi);
+        check(crack_url_a("https://example.org/a%20b", 0, ICU_DECODE, &ansi_parts) &&
+                  strcmp(host_ansi, "example.org") == 0 && strcmp(path_ansi, "/a b") == 0,
+              "wininet: InternetCrackUrlA decodes host and path");
+    }
+
+    if (wininet_module) {
+        FreeLibrary(wininet_module);
+    }
+}
+
+static void test_sensapi_network(void)
+{
+    HMODULE sensapi_module = LoadLibraryA("sensapi.dll");
+    typedef BOOL(WINAPI * is_network_alive_function)(LPDWORD);
+    typedef BOOL(WINAPI * is_destination_reachable_a_function)(LPCSTR, LPQOCINFO);
+    typedef BOOL(WINAPI * is_destination_reachable_w_function)(LPCWSTR, LPQOCINFO);
+    is_network_alive_function is_network_alive =
+        sensapi_module ? (is_network_alive_function)GetProcAddress(sensapi_module, "IsNetworkAlive")
+                       : NULL;
+    is_destination_reachable_a_function is_destination_reachable_a =
+        sensapi_module ? (is_destination_reachable_a_function)GetProcAddress(
+                             sensapi_module, "IsDestinationReachableA")
+                       : NULL;
+    is_destination_reachable_w_function is_destination_reachable_w =
+        sensapi_module ? (is_destination_reachable_w_function)GetProcAddress(
+                             sensapi_module, "IsDestinationReachableW")
+                       : NULL;
+    check(is_network_alive != NULL && is_destination_reachable_a != NULL &&
+              is_destination_reachable_w != NULL,
+          "sensapi: ring-3 DLL exports resolved");
+
+    if (is_network_alive && is_destination_reachable_a && is_destination_reachable_w) {
+        SetLastError(0);
+        check(!is_network_alive(NULL) && GetLastError() == ERROR_INVALID_PARAMETER,
+              "sensapi: IsNetworkAlive rejects NULL");
+
+        DWORD alive_flags = 0;
+        BOOL alive = is_network_alive(&alive_flags);
+        check(alive && (alive_flags & NETWORK_ALIVE_LAN) != 0,
+              "sensapi: IsNetworkAlive reports LAN up");
+
+        QOCINFO qoc;
+        memset(&qoc, 0, sizeof qoc);
+        qoc.dwSize = sizeof qoc;
+        check(is_destination_reachable_w(L"localhost", &qoc) &&
+                  (qoc.dwFlags & NETWORK_ALIVE_LAN) != 0 && qoc.dwInSpeed > 0 && qoc.dwOutSpeed > 0,
+              "sensapi: IsDestinationReachableW resolves localhost and fills QOCINFO");
+        check(is_destination_reachable_a("localhost", &qoc) && qoc.dwInSpeed > 0,
+              "sensapi: IsDestinationReachableA resolves localhost");
+
+        QOCINFO bad_qoc;
+        memset(&bad_qoc, 0, sizeof bad_qoc);
+        bad_qoc.dwSize = sizeof(DWORD);
+        SetLastError(0);
+        check(!is_destination_reachable_w(L"localhost", &bad_qoc) &&
+                  GetLastError() == ERROR_INVALID_PARAMETER,
+              "sensapi: IsDestinationReachableW rejects undersized QOCINFO");
+    }
+
+    if (sensapi_module) {
+        FreeLibrary(sensapi_module);
+    }
+}
+
+static void test_nls_string_type_ex(void)
+{
+    WORD ansi_types[TEST_NLS_SAMPLE_LENGTH] = {0};
+    check(GetStringTypeExA(LOCALE_USER_DEFAULT, CT_CTYPE1, "A1 ", TEST_NLS_SAMPLE_LENGTH,
+                           ansi_types) &&
+              (ansi_types[0] & C1_UPPER) != 0 && (ansi_types[1] & C1_DIGIT) != 0 &&
+              (ansi_types[2] & C1_SPACE) != 0,
+          "kernel32: GetStringTypeExA classifies ANSI characters");
+}
+
+static void test_shell32_create_directory(void)
+{
+    HMODULE shell32_module = LoadLibraryA("shell32.dll");
+    typedef int(WINAPI * shell_create_directory_fn)(HWND, LPCWSTR);
+    shell_create_directory_fn shell_create_directory =
+        shell32_module ? (shell_create_directory_fn)GetProcAddress(
+                             shell32_module, MAKEINTRESOURCEA(TEST_ORDINAL_SH_CREATE_DIRECTORY))
+                       : NULL;
+    check(shell_create_directory != NULL, "shell32: ordinal #165 (SHCreateDirectory) resolved");
+
+    if (shell_create_directory) {
+        CreateDirectoryW(L"C:\\Temp", NULL);
+        RemoveDirectoryW(L"C:\\Temp\\compat_dir_a\\sub_b");
+        RemoveDirectoryW(L"C:\\Temp\\compat_dir_a");
+
+        int create_status = shell_create_directory(NULL, L"C:\\Temp\\compat_dir_a\\sub_b");
+        DWORD attributes = GetFileAttributesW(L"C:\\Temp\\compat_dir_a\\sub_b");
+        check(create_status == ERROR_SUCCESS && attributes != INVALID_FILE_ATTRIBUTES &&
+                  (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+              "shell32: #165 creates nested directory");
+        check(shell_create_directory(NULL, L"C:\\Temp\\compat_dir_a\\sub_b") ==
+                  ERROR_ALREADY_EXISTS,
+              "shell32: #165 reports ERROR_ALREADY_EXISTS on repeat");
+
+        RemoveDirectoryW(L"C:\\Temp\\compat_dir_a\\sub_b");
+        RemoveDirectoryW(L"C:\\Temp\\compat_dir_a");
+    }
+
+    if (shell32_module) {
+        FreeLibrary(shell32_module);
+    }
+}
+
+static void test_gdi_window_origin(HDC memory_dc)
+{
+    POINT previous_origin = {0, 0};
+    POINT current_origin = {0, 0};
+    check(OffsetWindowOrgEx(memory_dc, TEST_ORIGIN_DX1, TEST_ORIGIN_DY1, &previous_origin) &&
+              previous_origin.x == 0 && previous_origin.y == 0,
+          "gdi32: OffsetWindowOrgEx first shift");
+    check(OffsetWindowOrgEx(memory_dc, TEST_ORIGIN_DX2, TEST_ORIGIN_DY2, &previous_origin) &&
+              previous_origin.x == TEST_ORIGIN_DX1 && previous_origin.y == TEST_ORIGIN_DY1 &&
+              GetWindowOrgEx(memory_dc, &current_origin) &&
+              current_origin.x == TEST_ORIGIN_DX1 + TEST_ORIGIN_DX2 &&
+              current_origin.y == TEST_ORIGIN_DY1 + TEST_ORIGIN_DY2,
+          "gdi32: OffsetWindowOrgEx accumulates origin");
+    SetWindowOrgEx(memory_dc, 0, 0, NULL);
+}
+
+static void test_gdi_rop2(HDC memory_dc)
+{
+    check(GetROP2(memory_dc) == R2_COPYPEN, "gdi32: default GetROP2 is R2_COPYPEN");
+    check(SetROP2(memory_dc, R2_XORPEN) == R2_COPYPEN && GetROP2(memory_dc) == R2_XORPEN,
+          "gdi32: SetROP2/GetROP2 tracks mode");
+
+    int saved_id = SaveDC(memory_dc);
+    SetROP2(memory_dc, R2_NOT);
+    check(GetROP2(memory_dc) == R2_NOT && RestoreDC(memory_dc, saved_id) &&
+              GetROP2(memory_dc) == R2_XORPEN,
+          "gdi32: SaveDC/RestoreDC preserves ROP2");
+    SetROP2(memory_dc, R2_COPYPEN);
+}
+
+static void count_red_white_pixels(const DWORD *pixels, int *red_out, int *white_out)
+{
+    int red_count = 0;
+    int white_count = 0;
+
+    for (int i = 0; i < TEST_DIB_SIDE * TEST_DIB_SIDE; i++) {
+        DWORD pixel_color = pixels[i] & TEST_PIXEL_RGB_MASK;
+        if (pixel_color == TEST_PIXEL_RED) {
+            red_count++;
+        } else if (pixel_color == TEST_PIXEL_WHITE) {
+            white_count++;
+        }
+    }
+
+    *red_out = red_count;
+    *white_out = white_count;
+}
+
+static HBITMAP create_test_dib(HDC memory_dc, int height, DWORD **pixels_out)
+{
+    BITMAPINFO bitmap_info;
+    memset(&bitmap_info, 0, sizeof bitmap_info);
+    bitmap_info.bmiHeader.biSize = sizeof bitmap_info.bmiHeader;
+    bitmap_info.bmiHeader.biWidth = TEST_DIB_SIDE;
+    bitmap_info.bmiHeader.biHeight = height;
+    bitmap_info.bmiHeader.biPlanes = 1;
+    bitmap_info.bmiHeader.biBitCount = TEST_DIB_BPP;
+    bitmap_info.bmiHeader.biCompression = BI_RGB;
+
+    *pixels_out = NULL;
+    return CreateDIBSection(memory_dc, &bitmap_info, DIB_RGB_COLORS, (void **)pixels_out, NULL, 0);
+}
+
+static void test_gdi_bottom_up_hatch(HDC memory_dc)
+{
+    DWORD *bottom_up_pixels = NULL;
+    HBITMAP bottom_up_dib = create_test_dib(memory_dc, TEST_DIB_SIDE, &bottom_up_pixels);
+    check(bottom_up_dib != NULL && bottom_up_pixels != NULL,
+          "gdi32: create bottom-up DIB for hatch");
+
+    if (!bottom_up_dib || !bottom_up_pixels) {
+        return;
+    }
+
+    COLORREF red_color = RGB(TEST_COLOR_CHANNEL_MAX, 0, 0);
+    COLORREF white_color =
+        RGB(TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX);
+    RECT fill_box = {0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE};
+
+    HGDIOBJ saved_bitmap = SelectObject(memory_dc, bottom_up_dib);
+    SetBkMode(memory_dc, OPAQUE);
+    SetBkColor(memory_dc, white_color);
+    HBRUSH forward_diagonal = CreateHatchBrush(HS_FDIAGONAL, red_color);
+    HBRUSH backward_diagonal = CreateHatchBrush(HS_BDIAGONAL, red_color);
+    check(forward_diagonal != NULL && backward_diagonal != NULL,
+          "gdi32: create diagonal hatch brushes");
+
+    if (forward_diagonal && backward_diagonal) {
+        FillRect(memory_dc, &fill_box, forward_diagonal);
+        int top_memory_row = TEST_DIB_SIDE - 1 - TEST_HATCH_SAMPLE_COORD;
+        DWORD forward_diagonal_on =
+            bottom_up_pixels[top_memory_row * TEST_DIB_SIDE + TEST_HATCH_SAMPLE_COORD] &
+            TEST_PIXEL_RGB_MASK;
+        DWORD forward_diagonal_off =
+            bottom_up_pixels[top_memory_row * TEST_DIB_SIDE + TEST_HATCH_BDIAGONAL_X] &
+            TEST_PIXEL_RGB_MASK;
+
+        FillRect(memory_dc, &fill_box, backward_diagonal);
+        int backward_diagonal_memory_row = TEST_DIB_SIDE - 1 - TEST_HATCH_BDIAGONAL_Y;
+        DWORD backward_diagonal_on = bottom_up_pixels[backward_diagonal_memory_row * TEST_DIB_SIDE +
+                                                      TEST_HATCH_BDIAGONAL_X] &
+                                     TEST_PIXEL_RGB_MASK;
+        DWORD backward_diagonal_off =
+            bottom_up_pixels[backward_diagonal_memory_row * TEST_DIB_SIDE +
+                             TEST_HATCH_SAMPLE_COORD] &
+            TEST_PIXEL_RGB_MASK;
+
+        check(forward_diagonal_on == TEST_PIXEL_RED && forward_diagonal_off == TEST_PIXEL_WHITE &&
+                  backward_diagonal_on == TEST_PIXEL_RED &&
+                  backward_diagonal_off == TEST_PIXEL_WHITE,
+              "gdi32: bottom-up DIB keeps logical HS_FDIAGONAL and HS_BDIAGONAL slopes");
+    }
+
+    if (forward_diagonal) {
+        DeleteObject(forward_diagonal);
+    }
+
+    if (backward_diagonal) {
+        DeleteObject(backward_diagonal);
+    }
+
+    SelectObject(memory_dc, saved_bitmap);
+    DeleteObject(bottom_up_dib);
+}
+
+static void test_gdi_bottom_up_polygon_outline(HDC memory_dc)
+{
+    DWORD *bottom_up_pixels = NULL;
+    HBITMAP bottom_up_dib = create_test_dib(memory_dc, TEST_DIB_SIDE, &bottom_up_pixels);
+    check(bottom_up_dib != NULL && bottom_up_pixels != NULL,
+          "gdi32: create bottom-up DIB for polygon");
+
+    if (!bottom_up_dib || !bottom_up_pixels) {
+        return;
+    }
+
+    COLORREF red_color = RGB(TEST_COLOR_CHANNEL_MAX, 0, 0);
+    COLORREF blue_color = RGB(0, 0, TEST_COLOR_CHANNEL_MAX);
+    HGDIOBJ saved_bitmap = SelectObject(memory_dc, bottom_up_dib);
+    memset(bottom_up_pixels, 0, TEST_DIB_SIDE * TEST_DIB_SIDE * sizeof(DWORD));
+    HPEN blue_pen = CreatePen(PS_SOLID, 1, blue_color);
+    HBRUSH red_brush = CreateSolidBrush(red_color);
+    check(blue_pen != NULL && red_brush != NULL, "gdi32: create polygon pen and brush");
+
+    if (blue_pen && red_brush) {
+        HGDIOBJ old_pen = SelectObject(memory_dc, blue_pen);
+        HGDIOBJ old_brush = SelectObject(memory_dc, red_brush);
+        POINT top_triangle[TEST_POLYGON_VERTEX_COUNT] = {
+            {TEST_POLYGON_BOTTOM_UP_X1, TEST_POLYGON_BOTTOM_UP_TOP_Y},
+            {TEST_POLYGON_BOTTOM_UP_X2, TEST_POLYGON_BOTTOM_UP_TOP_Y},
+            {TEST_POLYGON_BOTTOM_UP_X1, TEST_POLYGON_BOTTOM_UP_BOTTOM_Y},
+        };
+
+        Polygon(memory_dc, top_triangle, TEST_POLYGON_VERTEX_COUNT);
+
+        int top_edge_memory_y = TEST_DIB_SIDE - 1 - TEST_POLYGON_BOTTOM_UP_TOP_Y;
+        int mirrored_memory_y = TEST_POLYGON_BOTTOM_UP_TOP_Y;
+        int sample_x = TEST_POLYGON_BOTTOM_UP_X1 + TEST_POLYGON_EDGE_SAMPLE_OFFSET;
+        DWORD top_edge_pixel =
+            bottom_up_pixels[top_edge_memory_y * TEST_DIB_SIDE + sample_x] & TEST_PIXEL_RGB_MASK;
+        DWORD mirrored_pixel =
+            bottom_up_pixels[mirrored_memory_y * TEST_DIB_SIDE + sample_x] & TEST_PIXEL_RGB_MASK;
+        check(top_edge_pixel == TEST_PIXEL_BLUE && mirrored_pixel == 0,
+              "gdi32: bottom-up Polygon outline aligns with logical top edge");
+
+        SelectObject(memory_dc, old_pen);
+        SelectObject(memory_dc, old_brush);
+    }
+
+    if (blue_pen) {
+        DeleteObject(blue_pen);
+    }
+
+    if (red_brush) {
+        DeleteObject(red_brush);
+    }
+
+    SelectObject(memory_dc, saved_bitmap);
+    DeleteObject(bottom_up_dib);
+}
+
+static void test_gdi_hatch_brush(HDC memory_dc, DWORD *pixels)
+{
+    COLORREF red_color = RGB(TEST_COLOR_CHANNEL_MAX, 0, 0);
+    COLORREF white_color =
+        RGB(TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX);
+
+    check(CreateHatchBrush(TEST_INVALID_HATCH, red_color) == NULL,
+          "gdi32: CreateHatchBrush rejects invalid style");
+    HBRUSH hatch = CreateHatchBrush(HS_CROSS, red_color);
+    check(hatch != NULL, "gdi32: CreateHatchBrush(HS_CROSS) creates brush");
+
+    if (!hatch) {
+        return;
+    }
+
+    SetBkMode(memory_dc, OPAQUE);
+    SetBkColor(memory_dc, white_color);
+    RECT fill_box = {0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE};
+    FillRect(memory_dc, &fill_box, hatch);
+
+    int red_count = 0;
+    int white_count = 0;
+    count_red_white_pixels(pixels, &red_count, &white_count);
+    check(red_count > 0 && white_count > 0,
+          "gdi32: CreateHatchBrush draws distinct hatch and background pixels");
+
+    HGDIOBJ previous_brush = SelectObject(memory_dc, hatch);
+    HGDIOBJ previous_pen = SelectObject(memory_dc, GetStockObject(NULL_PEN));
+
+    memset(pixels, 0, TEST_DIB_SIDE * TEST_DIB_SIDE * sizeof(DWORD));
+    Rectangle(memory_dc, 0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE);
+    count_red_white_pixels(pixels, &red_count, &white_count);
+    check(red_count > 0 && white_count > 0, "gdi32: Rectangle honors hatch brush");
+
+    memset(pixels, 0, TEST_DIB_SIDE * TEST_DIB_SIDE * sizeof(DWORD));
+    POINT triangle[TEST_POLYGON_VERTEX_COUNT] = {
+        {0, 0},
+        {TEST_DIB_SIDE - 1, 0},
+        {0, TEST_DIB_SIDE - 1},
+    };
+    Polygon(memory_dc, triangle, TEST_POLYGON_VERTEX_COUNT);
+    count_red_white_pixels(pixels, &red_count, &white_count);
+    check(red_count > 0 && white_count > 0, "gdi32: Polygon honors hatch brush");
+
+    memset(pixels, 0, TEST_DIB_SIDE * TEST_DIB_SIDE * sizeof(DWORD));
+    Ellipse(memory_dc, 0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE);
+    count_red_white_pixels(pixels, &red_count, &white_count);
+    check(red_count > 0 && white_count > 0, "gdi32: Ellipse honors hatch brush");
+
+    memset(pixels, 0, TEST_DIB_SIDE * TEST_DIB_SIDE * sizeof(DWORD));
+    RoundRect(memory_dc, 0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE, TEST_ROUND_CORNER_SIZE,
+              TEST_ROUND_CORNER_SIZE);
+    count_red_white_pixels(pixels, &red_count, &white_count);
+    check(red_count > 0 && white_count > 0, "gdi32: RoundRect honors hatch brush");
+
+    SelectObject(memory_dc, previous_pen);
+    SelectObject(memory_dc, previous_brush);
+    DeleteObject(hatch);
+}
+
+static void test_gdi_text_extents(HDC memory_dc)
+{
+    INT partial_dx_a[TEST_EXTENT_SAMPLE_LENGTH] = {0};
+    INT fit_a = 0;
+    SIZE extent_a = {0, 0};
+    check(GetTextExtentExPointA(memory_dc, "ABCDEF", TEST_EXTENT_SAMPLE_LENGTH,
+                                TEST_EXTENT_MAX_WIDTH, &fit_a, partial_dx_a, &extent_a) &&
+              fit_a == TEST_EXTENT_SAMPLE_LENGTH &&
+              extent_a.cx == partial_dx_a[TEST_EXTENT_LAST_INDEX] && extent_a.cy > 0 &&
+              partial_dx_a[0] > 0 && partial_dx_a[TEST_EXTENT_CUTOFF_INDEX] > partial_dx_a[0],
+          "gdi32: GetTextExtentExPointA measures full string and partial widths");
+
+    INT fit_cut_a = 0;
+    check(GetTextExtentExPointA(memory_dc, "ABCDEF", TEST_EXTENT_SAMPLE_LENGTH,
+                                partial_dx_a[TEST_EXTENT_CUTOFF_INDEX], &fit_cut_a, NULL,
+                                &extent_a) &&
+              fit_cut_a == TEST_EXTENT_CUTOFF_COUNT,
+          "gdi32: GetTextExtentExPointA computes exact nFit cutoff");
+
+    INT partial_dx_w[TEST_EXTENT_SAMPLE_LENGTH] = {0};
+    INT fit_w = 0;
+    SIZE extent_w = {0, 0};
+    check(GetTextExtentExPointW(memory_dc, L"ABCDEF", TEST_EXTENT_SAMPLE_LENGTH,
+                                partial_dx_a[TEST_EXTENT_CUTOFF_INDEX], &fit_w, partial_dx_w,
+                                &extent_w) &&
+              fit_w == TEST_EXTENT_CUTOFF_COUNT &&
+              extent_w.cx == partial_dx_w[TEST_EXTENT_LAST_INDEX] && extent_w.cy > 0,
+          "gdi32: GetTextExtentExPointW computes exact nFit and alpDx");
+}
+
+static void test_gdi_ext_text_out(HDC memory_dc, DWORD *pixels)
+{
+    for (int i = 0; i < TEST_DIB_SIDE * TEST_DIB_SIDE; i++) {
+        pixels[i] = TEST_PIXEL_WHITE;
+    }
+
+    COLORREF black_color = RGB(0, 0, 0);
+    COLORREF white_color =
+        RGB(TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX);
+    SetTextColor(memory_dc, black_color);
+    SetBkColor(memory_dc, white_color);
+    RECT text_box = {0, 0, TEST_DIB_SIDE, TEST_DIB_SIDE};
+    check(ExtTextOutA(memory_dc, TEST_TEXT_DRAW_X, TEST_TEXT_DRAW_Y, ETO_OPAQUE | ETO_CLIPPED,
+                      &text_box, "Hi", TEST_TEXT_DRAW_LENGTH, NULL),
+          "gdi32: ExtTextOutA draws ANSI text");
+
+    int ink_pixels = 0;
+    for (int i = 0; i < TEST_DIB_SIDE * TEST_DIB_SIDE; i++) {
+        if ((pixels[i] & TEST_PIXEL_RGB_MASK) != TEST_PIXEL_WHITE) {
+            ink_pixels++;
+        }
+    }
+
+    check(ink_pixels > 0, "gdi32: ExtTextOutA rendered visible glyph pixels");
+}
+
+static void test_gdi_drawing_helpers(void)
+{
+    HDC memory_dc = CreateCompatibleDC(NULL);
+    check(memory_dc != NULL, "gdi32: CreateCompatibleDC");
+
+    if (!memory_dc) {
+        return;
+    }
+
+    DWORD *pixels = NULL;
+    HBITMAP dib = create_test_dib(memory_dc, -TEST_DIB_SIDE, &pixels);
+    check(dib != NULL && pixels != NULL, "gdi32: CreateDIBSection 64x64");
+
+    if (dib && pixels) {
+        HGDIOBJ previous_bitmap = SelectObject(memory_dc, dib);
+        test_gdi_window_origin(memory_dc);
+        test_gdi_rop2(memory_dc);
+        test_gdi_hatch_brush(memory_dc, pixels);
+        test_gdi_bottom_up_hatch(memory_dc);
+        test_gdi_bottom_up_polygon_outline(memory_dc);
+        test_gdi_text_extents(memory_dc);
+        test_gdi_ext_text_out(memory_dc, pixels);
+        SelectObject(memory_dc, previous_bitmap);
+        DeleteObject(dib);
+    }
+
+    DeleteDC(memory_dc);
+}
+
+static WORD g_accel_seen_command = 0;
+static WORD g_accel_seen_high_word = 0;
+static int g_subclass_trace[TEST_SUBCLASS_TRACE_CAPACITY];
+static int g_subclass_trace_length = 0;
+static HRGN g_erase_delete_region = NULL;
+static int g_erase_return_zero = 0;
+static int g_capture_erase_clip = 0;
+static RECT g_captured_erase_clip = {0, 0, 0, 0};
+static WNDPROC g_wrapper_previous_proc = NULL;
+
+typedef LRESULT(CALLBACK *test_subclass_proc_fn)(HWND, UINT, WPARAM, LPARAM, UINT_PTR, DWORD_PTR);
+typedef BOOL(WINAPI *set_window_subclass_fn)(HWND, test_subclass_proc_fn, UINT_PTR, DWORD_PTR);
+typedef BOOL(WINAPI *get_window_subclass_fn)(HWND, test_subclass_proc_fn, UINT_PTR, DWORD_PTR *);
+typedef BOOL(WINAPI *remove_window_subclass_fn)(HWND, test_subclass_proc_fn, UINT_PTR);
+typedef LRESULT(WINAPI *def_subclass_proc_fn)(HWND, UINT, WPARAM, LPARAM);
+
+static def_subclass_proc_fn g_def_subclass_proc = NULL;
+static remove_window_subclass_fn g_remove_window_subclass = NULL;
+
+static void subclass_trace_append(int value)
+{
+    if (g_subclass_trace_length < ARRAYSIZE(g_subclass_trace)) {
+        g_subclass_trace[g_subclass_trace_length++] = value;
+    }
+}
+
+static LRESULT CALLBACK test_host_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+{
+    if (message == WM_COMMAND) {
+        g_accel_seen_command = LOWORD(wparam);
+        g_accel_seen_high_word = HIWORD(wparam);
+        return 0;
+    }
+
+    if (message == WM_ERASEBKGND) {
+        if (g_capture_erase_clip) {
+            GetClipBox((HDC)wparam, &g_captured_erase_clip);
+            g_capture_erase_clip = 0;
+        }
+
+        if (g_erase_delete_region) {
+            DeleteObject(g_erase_delete_region);
+            g_erase_delete_region = NULL;
+            return 1;
+        }
+
+        if (g_erase_return_zero) {
+            return 0;
+        }
+    }
+
+    if (message == TEST_SUBCLASS_MSG) {
+        subclass_trace_append(TEST_SUBCLASS_BASE_RESULT);
+        return TEST_SUBCLASS_BASE_RESULT;
+    }
+
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static LRESULT CALLBACK test_subclass_one(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR subclass_id, DWORD_PTR ref_data)
+{
+    if (message == TEST_SUBCLASS_MSG) {
+        subclass_trace_append((int)subclass_id);
+
+        if (wparam == 1 && g_remove_window_subclass) {
+            g_remove_window_subclass(hwnd, test_subclass_one, subclass_id);
+        }
+
+        return g_def_subclass_proc(hwnd, message, wparam, lparam) + (LRESULT)ref_data;
+    }
+
+    return g_def_subclass_proc(hwnd, message, wparam, lparam);
+}
+
+static LRESULT CALLBACK test_subclass_two(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR subclass_id, DWORD_PTR ref_data)
+{
+    if (message == TEST_SUBCLASS_MSG) {
+        subclass_trace_append((int)subclass_id);
+        return g_def_subclass_proc(hwnd, message, wparam, lparam) + (LRESULT)ref_data;
+    }
+
+    return g_def_subclass_proc(hwnd, message, wparam, lparam);
+}
+
+static LRESULT CALLBACK test_outer_wrapper_proc(HWND hwnd, UINT message, WPARAM wparam,
+                                                LPARAM lparam)
+{
+    if (message == TEST_SUBCLASS_MSG) {
+        return CallWindowProcW(g_wrapper_previous_proc, hwnd, message, wparam, lparam) +
+               TEST_WRAPPER_BONUS;
+    }
+
+    return CallWindowProcW(g_wrapper_previous_proc, hwnd, message, wparam, lparam);
+}
+
+static void test_user32_char_lower(void)
+{
+    check(IsCharLowerW(L'a') == TRUE && IsCharLowerW(L'z') == TRUE && IsCharLowerW(L'A') == FALSE &&
+              IsCharLowerW(L'5') == FALSE,
+          "user32: IsCharLowerW classifies characters");
+    check(IsCharLowerA('a') == TRUE && IsCharLowerA('A') == FALSE &&
+              IsCharLowerA((CHAR)TEST_CP1252_S_CARON) == TRUE &&
+              IsCharLowerA((CHAR)TEST_CP1252_OE_LIGATURE) == TRUE &&
+              IsCharLowerA((CHAR)TEST_CP1252_Z_CARON) == TRUE,
+          "user32: IsCharLowerA classifies ASCII and CP1252 lowercase");
+}
+
+static void test_user32_dwp(HWND child_one, HWND child_two)
+{
+    HDWP dwp = BeginDeferWindowPos(2);
+    check(dwp != NULL, "user32: BeginDeferWindowPos");
+
+    if (!dwp || !child_one || !child_two) {
+        return;
+    }
+
+    dwp = DeferWindowPos(dwp, child_one, NULL, TEST_DWP_CHILD1_X, TEST_DWP_CHILD1_Y,
+                         TEST_DWP_CHILD1_WIDTH, TEST_DWP_CHILD1_HEIGHT, SWP_NOZORDER);
+    dwp = DeferWindowPos(dwp, child_two, NULL, TEST_DWP_CHILD2_X, TEST_DWP_CHILD2_Y,
+                         TEST_DWP_CHILD2_WIDTH, TEST_DWP_CHILD2_HEIGHT, SWP_NOZORDER);
+    check(dwp != NULL && EndDeferWindowPos(dwp), "user32: DeferWindowPos + EndDeferWindowPos");
+
+    RECT rect_one = {0};
+    RECT rect_two = {0};
+    GetWindowRect(child_one, &rect_one);
+    GetWindowRect(child_two, &rect_two);
+    check((rect_one.right - rect_one.left) == TEST_DWP_CHILD1_WIDTH &&
+              (rect_one.bottom - rect_one.top) == TEST_DWP_CHILD1_HEIGHT &&
+              (rect_two.right - rect_two.left) == TEST_DWP_CHILD2_WIDTH &&
+              (rect_two.bottom - rect_two.top) == TEST_DWP_CHILD2_HEIGHT,
+          "user32: EndDeferWindowPos applied child sizes");
+}
+
+static void test_user32_dwp_destroyed_child(HWND host)
+{
+    HWND doomed_child =
+        CreateWindowExW(0, L"STATIC", L"T", WS_CHILD, 0, 0, TEST_CHILD_INITIAL_SIDE,
+                        TEST_CHILD_INITIAL_SIDE, host, NULL, GetModuleHandleW(NULL), NULL);
+    check(doomed_child != NULL, "user32: create temporary child for DWP destroy test");
+
+    if (!doomed_child) {
+        return;
+    }
+
+    HDWP doomed_dwp = BeginDeferWindowPos(1);
+    check(doomed_dwp != NULL, "user32: BeginDeferWindowPos for destroyed child");
+
+    if (doomed_dwp) {
+        doomed_dwp = DeferWindowPos(doomed_dwp, doomed_child, NULL, 0, 0, TEST_DWP_CHILD1_WIDTH,
+                                    TEST_DWP_CHILD1_HEIGHT, SWP_NOZORDER);
+        DestroyWindow(doomed_child);
+        check(doomed_dwp != NULL && !EndDeferWindowPos(doomed_dwp),
+              "user32: EndDeferWindowPos returns 0 when a deferred window was destroyed");
+    } else {
+        DestroyWindow(doomed_child);
+    }
+}
+
+static void test_user32_dwp_exit_process(void)
+{
+    STARTUPINFOA startup_info;
+    PROCESS_INFORMATION process_info;
+    memset(&startup_info, 0, sizeof startup_info);
+    memset(&process_info, 0, sizeof process_info);
+    startup_info.cb = sizeof startup_info;
+    char command_line[] = "compattest.exe --dwp-exit";
+
+    BOOL spawned = CreateProcessA(NULL, command_line, NULL, NULL, FALSE, 0, NULL, NULL,
+                                  &startup_info, &process_info);
+    check(spawned != FALSE, "user32: spawn --dwp-exit child");
+
+    if (spawned) {
+        DWORD wait_status = WaitForSingleObject(process_info.hProcess, TEST_DWP_EXIT_WAIT_MS);
+        DWORD exit_code = 1;
+        GetExitCodeProcess(process_info.hProcess, &exit_code);
+        check(wait_status == WAIT_OBJECT_0 && exit_code == 0,
+              "user32: --dwp-exit child exited cleanly during EndDeferWindowPos");
+        CloseHandle(process_info.hThread);
+        CloseHandle(process_info.hProcess);
+    }
+}
+
+static void test_user32_scroll_window(HWND host, HWND child_one)
+{
+    if (!child_one) {
+        return;
+    }
+
+    RECT before_scroll = {0};
+    RECT after_scroll = {0};
+    GetWindowRect(child_one, &before_scroll);
+    check(ScrollWindow(host, TEST_SCROLL_DX, TEST_SCROLL_DY, NULL, NULL),
+          "user32: ScrollWindow shifts children");
+    GetWindowRect(child_one, &after_scroll);
+    check(after_scroll.left == before_scroll.left + TEST_SCROLL_DX &&
+              after_scroll.top == before_scroll.top + TEST_SCROLL_DY,
+          "user32: ScrollWindow moved child origin");
+}
+
+static void test_user32_update_region(HWND host)
+{
+    HRGN update_region = CreateRectRgn(0, 0, 0, 0);
+    int region_kind = GetUpdateRgn(host, update_region, FALSE);
+    RECT update_box = {0};
+    GetRgnBox(update_region, &update_box);
+    check(region_kind == SIMPLEREGION && update_box.right > update_box.left &&
+              update_box.bottom > update_box.top,
+          "user32: GetUpdateRgn returns non-empty SIMPLEREGION after scroll");
+    DeleteObject(update_region);
+
+    InvalidateRect(host, NULL, TRUE);
+    HRGN doomed_region = CreateRectRgn(0, 0, 0, 0);
+    g_erase_delete_region = doomed_region;
+    check(GetUpdateRgn(host, doomed_region, TRUE) == ERROR && g_erase_delete_region == NULL,
+          "user32: GetUpdateRgn handles region deleted during WM_ERASEBKGND");
+}
+
+static void test_user32_update_region_erase_clip(HWND host)
+{
+    /* When WM_ERASEBKGND returns 0, BeginPaint must still see fErase != 0 and DC must be clipped.
+     */
+    ValidateRect(host, NULL);
+    RECT partial_invalid = {0, 0, TEST_ERASE_INVALID_SIZE, TEST_ERASE_INVALID_SIZE};
+    InvalidateRect(host, &partial_invalid, TRUE);
+    HRGN keep_region = CreateRectRgn(0, 0, 0, 0);
+    memset(&g_captured_erase_clip, 0, sizeof g_captured_erase_clip);
+    g_capture_erase_clip = 1;
+    g_erase_return_zero = 1;
+
+    check(GetUpdateRgn(host, keep_region, TRUE) == SIMPLEREGION,
+          "user32: GetUpdateRgn returns SIMPLEREGION when WM_ERASEBKGND returns 0");
+    g_erase_return_zero = 0;
+    check(g_capture_erase_clip == 0 && g_captured_erase_clip.left == 0 &&
+              g_captured_erase_clip.top == 0 &&
+              g_captured_erase_clip.right == TEST_ERASE_INVALID_SIZE &&
+              g_captured_erase_clip.bottom == TEST_ERASE_INVALID_SIZE,
+          "user32: GetUpdateRgn clips WM_ERASEBKGND DC to invalid rectangle");
+
+    PAINTSTRUCT paint_state;
+    memset(&paint_state, 0, sizeof paint_state);
+    HDC paint_dc = BeginPaint(host, &paint_state);
+    check(paint_dc != NULL && paint_state.fErase != 0,
+          "user32: BeginPaint still reports fErase=1 when GetUpdateRgn erase returned 0");
+
+    if (paint_dc) {
+        EndPaint(host, &paint_state);
+    }
+
+    DeleteObject(keep_region);
+}
+
+static void test_user32_scrollbar_info(HWND host)
+{
+    SCROLLINFO scroll_info;
+    memset(&scroll_info, 0, sizeof scroll_info);
+    scroll_info.cbSize = sizeof scroll_info;
+    scroll_info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    scroll_info.nMin = 0;
+    scroll_info.nMax = TEST_SCROLL_MAX;
+    scroll_info.nPage = TEST_SCROLL_PAGE;
+    scroll_info.nPos = TEST_SCROLL_POSITION;
+    SetScrollInfo(host, SB_VERT, &scroll_info, FALSE);
+
+    SCROLLBARINFO bar_info;
+    memset(&bar_info, 0, sizeof bar_info);
+    bar_info.cbSize = sizeof bar_info;
+    check(GetScrollBarInfo(host, OBJID_VSCROLL, &bar_info) && bar_info.dxyLineButton > 0 &&
+              bar_info.xyThumbBottom > bar_info.xyThumbTop &&
+              bar_info.rcScrollBar.right > bar_info.rcScrollBar.left,
+          "user32: GetScrollBarInfo fills rect and thumb bounds");
+}
+
+static void test_user32_scrollbar_control(HWND host, HINSTANCE instance)
+{
+    /* OBJID_CLIENT horizontal scroll bar control with page == 0. */
+    HWND horizontal_scroll_bar = CreateWindowExW(
+        0, L"SCROLLBAR", L"", WS_CHILD | WS_VISIBLE | SBS_HORZ, 0, 0, TEST_SCROLLBAR_CONTROL_WIDTH,
+        TEST_SCROLLBAR_CONTROL_HEIGHT, host, NULL, instance, NULL);
+    check(horizontal_scroll_bar != NULL, "user32: create horizontal SCROLLBAR control");
+
+    if (!horizontal_scroll_bar) {
+        return;
+    }
+
+    SetScrollRange(horizontal_scroll_bar, SB_CTL, 0, TEST_SCROLL_MAX, FALSE);
+    SetScrollPos(horizontal_scroll_bar, SB_CTL, TEST_SCROLLBAR_POS_LOW, FALSE);
+
+    SCROLLBARINFO low_info;
+    memset(&low_info, 0, sizeof low_info);
+    low_info.cbSize = sizeof low_info;
+    BOOL low_ok = GetScrollBarInfo(horizontal_scroll_bar, OBJID_CLIENT, &low_info);
+
+    SetScrollPos(horizontal_scroll_bar, SB_CTL, TEST_SCROLLBAR_POS_HIGH, FALSE);
+    SCROLLBARINFO high_info;
+    memset(&high_info, 0, sizeof high_info);
+    high_info.cbSize = sizeof high_info;
+    BOOL high_ok = GetScrollBarInfo(horizontal_scroll_bar, OBJID_CLIENT, &high_info);
+
+    check(low_ok && high_ok &&
+              (low_info.rcScrollBar.right - low_info.rcScrollBar.left) ==
+                  TEST_SCROLLBAR_CONTROL_WIDTH &&
+              (low_info.rcScrollBar.bottom - low_info.rcScrollBar.top) ==
+                  TEST_SCROLLBAR_CONTROL_HEIGHT &&
+              high_info.xyThumbTop > low_info.xyThumbTop,
+          "user32: GetScrollBarInfo OBJID_CLIENT uses control rect and moves thumb with page=0");
+
+    DestroyWindow(horizontal_scroll_bar);
+}
+
+static void test_user32_tooltip_class(HWND host, HINSTANCE instance)
+{
+    HWND tooltip_hwnd =
+        CreateWindowExW(0, L"tooltips_class32", L"", WS_POPUP, 0, 0, TEST_CHILD_INITIAL_SIDE,
+                        TEST_CHILD_INITIAL_SIDE, host, NULL, instance, NULL);
+    check(tooltip_hwnd != NULL, "user32: tooltips_class32 window created");
+
+    if (tooltip_hwnd) {
+        DestroyWindow(tooltip_hwnd);
+    }
+}
+
+static void test_user32_accelerators(HWND host)
+{
+    ACCEL accel_entries[1];
+    accel_entries[0].fVirt = FVIRTKEY | FCONTROL;
+    accel_entries[0].key = 'S';
+    accel_entries[0].cmd = TEST_ACCEL_COMMAND_SAVE;
+    HACCEL accel = CreateAcceleratorTableW(accel_entries, 1);
+    check(accel != NULL, "user32: CreateAcceleratorTableW");
+
+    if (!accel) {
+        return;
+    }
+
+    ACCEL copied[1];
+    memset(copied, 0, sizeof copied);
+    check(CopyAcceleratorTableW(accel, copied, 1) == 1 &&
+              copied[0].cmd == TEST_ACCEL_COMMAND_SAVE && copied[0].key == 'S',
+          "user32: CopyAcceleratorTableW round-trips entry");
+
+    BYTE key_state[TEST_KEY_STATE_SIZE];
+    memset(key_state, 0, sizeof key_state);
+    key_state[VK_CONTROL] = TEST_KEY_DOWN;
+    SetKeyboardState(key_state);
+
+    g_accel_seen_command = 0;
+    g_accel_seen_high_word = 0;
+    MSG key_msg;
+    memset(&key_msg, 0, sizeof key_msg);
+    key_msg.hwnd = host;
+    key_msg.message = WM_KEYDOWN;
+    key_msg.wParam = 'S';
+    check(TranslateAcceleratorW(host, accel, &key_msg) != 0 &&
+              g_accel_seen_command == TEST_ACCEL_COMMAND_SAVE && g_accel_seen_high_word == 1,
+          "user32: TranslateAcceleratorW dispatches Ctrl+S WM_COMMAND");
+
+    memset(key_state, 0, sizeof key_state);
+    SetKeyboardState(key_state);
+    check(TranslateAcceleratorW(host, accel, &key_msg) == 0,
+          "user32: TranslateAcceleratorW ignores unmodified S");
+
+    check(DestroyAcceleratorTable(accel), "user32: DestroyAcceleratorTable");
+    check(TranslateAcceleratorW(host, accel, &key_msg) == 0,
+          "user32: destroyed accelerator table no longer translates");
+
+    HACCEL accel_a = CreateAcceleratorTableA(accel_entries, 1);
+    check(accel_a != NULL, "user32: CreateAcceleratorTableA");
+
+    if (accel_a) {
+        memset(key_state, 0, sizeof key_state);
+        key_state[VK_CONTROL] = TEST_KEY_DOWN;
+        SetKeyboardState(key_state);
+        g_accel_seen_command = 0;
+
+        check(TranslateAcceleratorA(host, accel_a, &key_msg) != 0 &&
+                  g_accel_seen_command == TEST_ACCEL_COMMAND_SAVE,
+              "user32: TranslateAcceleratorA dispatches Ctrl+S WM_COMMAND");
+
+        memset(key_state, 0, sizeof key_state);
+        SetKeyboardState(key_state);
+        DestroyAcceleratorTable(accel_a);
+    }
+}
+
+typedef struct CrossThreadSubclassArgs {
+    HWND host;
+    set_window_subclass_fn set_subclass;
+    get_window_subclass_fn get_subclass;
+    remove_window_subclass_fn remove_subclass;
+    int all_rejected;
+} CrossThreadSubclassArgs;
+
+static DWORD WINAPI cross_thread_subclass_worker(LPVOID parameter)
+{
+    CrossThreadSubclassArgs *args = (CrossThreadSubclassArgs *)parameter;
+    DWORD_PTR fetched = 0;
+    BOOL set_ok = args->set_subclass(args->host, test_subclass_two, TEST_SUBCLASS_ID_TWO,
+                                     TEST_SUBCLASS_REF_TWO);
+    BOOL get_ok = args->get_subclass(args->host, test_subclass_one, TEST_SUBCLASS_ID_ONE, &fetched);
+    BOOL remove_ok = args->remove_subclass(args->host, test_subclass_one, TEST_SUBCLASS_ID_ONE);
+    args->all_rejected = (!set_ok && !get_ok && !remove_ok);
+    return 0;
+}
+
+static LRESULT CALLBACK dwp_exit_child_wndproc(HWND hwnd, UINT message, WPARAM wparam,
+                                               LPARAM lparam)
+{
+    if (message == WM_SIZE) {
+        ExitProcess(0);
+    }
+
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static int run_dwp_exit_mode(void)
+{
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = dwp_exit_child_wndproc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.lpszClassName = L"PetraDwpExitChild";
+    RegisterClassW(&window_class);
+
+    HWND host = CreateWindowExW(0, L"STATIC", L"DwpHost", WS_OVERLAPPEDWINDOW, TEST_HOST_X,
+                                TEST_HOST_Y, TEST_HOST_WIDTH, TEST_HOST_HEIGHT, NULL, NULL,
+                                window_class.hInstance, NULL);
+    HWND child = CreateWindowExW(0, window_class.lpszClassName, L"C", WS_CHILD | WS_VISIBLE, 0, 0,
+                                 TEST_CHILD_INITIAL_SIDE, TEST_CHILD_INITIAL_SIDE, host, NULL,
+                                 window_class.hInstance, NULL);
+
+    HDWP dwp = BeginDeferWindowPos(1);
+    if (dwp && child) {
+        dwp = DeferWindowPos(dwp, child, NULL, TEST_DWP_CHILD1_X, TEST_DWP_CHILD1_Y,
+                             TEST_DWP_CHILD1_WIDTH, TEST_DWP_CHILD1_HEIGHT, SWP_NOZORDER);
+        if (dwp) {
+            EndDeferWindowPos(dwp);
+        }
+    }
+
+    return 1;
+}
+
+static void test_comctl32_subclass_cross_thread(HWND host, set_window_subclass_fn set_subclass,
+                                                get_window_subclass_fn get_subclass,
+                                                remove_window_subclass_fn remove_subclass)
+{
+    static CrossThreadSubclassArgs thread_args;
+    thread_args.host = host;
+    thread_args.set_subclass = set_subclass;
+    thread_args.get_subclass = get_subclass;
+    thread_args.remove_subclass = remove_subclass;
+    thread_args.all_rejected = 0;
+
+    HANDLE worker = CreateThread(NULL, 0, cross_thread_subclass_worker, &thread_args, 0, NULL);
+    DWORD wait_status = WAIT_FAILED;
+
+    if (worker) {
+        wait_status = WaitForSingleObject(worker, TEST_SUBCLASS_THREAD_WAIT_MS);
+        CloseHandle(worker);
+    }
+
+    check(wait_status == WAIT_OBJECT_0 && thread_args.all_rejected != 0,
+          "comctl32: cross-thread Set/Get/RemoveWindowSubclass rejected");
+}
+
+static void test_comctl32_subclass_outer_wrapper(HWND host, set_window_subclass_fn set_subclass,
+                                                 remove_window_subclass_fn remove_subclass)
+{
+    /* Removing last subclass while another WndProc sits above master must keep chaining. */
+    check(set_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE, TEST_SUBCLASS_REF_ONE),
+          "comctl32: SetWindowSubclass before outer WndProc wrap");
+
+    g_wrapper_previous_proc =
+        (WNDPROC)SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)test_outer_wrapper_proc);
+    check(remove_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE),
+          "comctl32: RemoveWindowSubclass under outer WndProc");
+
+    LRESULT wrapped_result = SendMessageW(host, TEST_SUBCLASS_MSG, 0, 0);
+    check(wrapped_result == (LRESULT)(TEST_SUBCLASS_BASE_RESULT + TEST_WRAPPER_BONUS),
+          "comctl32: outer WndProc still reaches original WndProc after last subclass removed");
+
+    SetWindowLongPtrW(host, GWLP_WNDPROC, (LONG_PTR)g_wrapper_previous_proc);
+    SendMessageW(host, TEST_SUBCLASS_MSG, 0, 0);
+}
+
+static void test_comctl32_subclassing(HWND host)
+{
+    HMODULE comctl_module = LoadLibraryA("comctl32.dll");
+    set_window_subclass_fn set_subclass =
+        comctl_module ? (set_window_subclass_fn)GetProcAddress(
+                            comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_SET_SUBCLASS))
+                      : NULL;
+    get_window_subclass_fn get_subclass =
+        comctl_module ? (get_window_subclass_fn)GetProcAddress(
+                            comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_GET_SUBCLASS))
+                      : NULL;
+    g_remove_window_subclass =
+        comctl_module ? (remove_window_subclass_fn)GetProcAddress(
+                            comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_REMOVE_SUBCLASS))
+                      : NULL;
+    g_def_subclass_proc = comctl_module
+                              ? (def_subclass_proc_fn)GetProcAddress(
+                                    comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_DEF_SUBCLASS))
+                              : NULL;
+    check(set_subclass && get_subclass && g_remove_window_subclass && g_def_subclass_proc,
+          "comctl32: ring-3 subclassing ordinals #410..#413 resolved");
+
+    if (set_subclass && get_subclass && g_remove_window_subclass && g_def_subclass_proc) {
+        check(set_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE, TEST_SUBCLASS_REF_ONE),
+              "comctl32: SetWindowSubclass first");
+        check(set_subclass(host, test_subclass_two, TEST_SUBCLASS_ID_TWO, TEST_SUBCLASS_REF_TWO),
+              "comctl32: SetWindowSubclass second");
+
+        DWORD_PTR fetched_ref = 0;
+        check(get_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE, &fetched_ref) &&
+                  fetched_ref == TEST_SUBCLASS_REF_ONE,
+              "comctl32: GetWindowSubclass reads ref data");
+
+        check(set_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE,
+                           TEST_SUBCLASS_REF_UPDATED) &&
+                  get_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE, &fetched_ref) &&
+                  fetched_ref == TEST_SUBCLASS_REF_UPDATED,
+              "comctl32: SetWindowSubclass updates existing ref data in place");
+
+        g_subclass_trace_length = 0;
+        LRESULT chain_sum = SendMessageW(host, TEST_SUBCLASS_MSG, 0, 0);
+        check(chain_sum == (LRESULT)(TEST_SUBCLASS_BASE_RESULT + TEST_SUBCLASS_REF_UPDATED +
+                                     TEST_SUBCLASS_REF_TWO) &&
+                  g_subclass_trace_length == TEST_SUBCLASS_FULL_CHAIN_LENGTH &&
+                  g_subclass_trace[0] == TEST_SUBCLASS_ID_TWO &&
+                  g_subclass_trace[1] == TEST_SUBCLASS_ID_ONE &&
+                  g_subclass_trace[2] == TEST_SUBCLASS_BASE_RESULT,
+              "comctl32: DefSubclassProc invokes chain in LIFO order");
+
+        test_comctl32_subclass_cross_thread(host, set_subclass, get_subclass,
+                                            g_remove_window_subclass);
+
+        /* Self-removal of subclass_one during dispatch, then verify only subclass_two remains. */
+        g_subclass_trace_length = 0;
+        SendMessageW(host, TEST_SUBCLASS_MSG, 1, 0);
+        check(!get_subclass(host, test_subclass_one, TEST_SUBCLASS_ID_ONE, &fetched_ref),
+              "comctl32: re-entrant RemoveWindowSubclass detaches entry");
+
+        g_subclass_trace_length = 0;
+        LRESULT remaining_sum = SendMessageW(host, TEST_SUBCLASS_MSG, 0, 0);
+        check(remaining_sum == (LRESULT)(TEST_SUBCLASS_BASE_RESULT + TEST_SUBCLASS_REF_TWO) &&
+                  g_subclass_trace_length == TEST_SUBCLASS_REMAINING_CHAIN_LENGTH &&
+                  g_subclass_trace[0] == TEST_SUBCLASS_ID_TWO &&
+                  g_subclass_trace[1] == TEST_SUBCLASS_BASE_RESULT,
+              "comctl32: remaining subclass still chains to original WndProc");
+
+        check(g_remove_window_subclass(host, test_subclass_two, TEST_SUBCLASS_ID_TWO) &&
+                  !get_subclass(host, test_subclass_two, TEST_SUBCLASS_ID_TWO, &fetched_ref),
+              "comctl32: RemoveWindowSubclass detaches final entry");
+
+        test_comctl32_subclass_outer_wrapper(host, set_subclass, g_remove_window_subclass);
+    }
+
+    if (comctl_module) {
+        FreeLibrary(comctl_module);
+    }
+}
+
+static void test_user32_window_and_subclass(void)
+{
+    test_user32_char_lower();
+
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = test_host_window_proc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.lpszClassName = L"PetraCompatHost";
+    RegisterClassW(&window_class);
+
+    HWND host = CreateWindowExW(
+        0, window_class.lpszClassName, L"Host", WS_OVERLAPPEDWINDOW | WS_VSCROLL, TEST_HOST_X,
+        TEST_HOST_Y, TEST_HOST_WIDTH, TEST_HOST_HEIGHT, NULL, NULL, window_class.hInstance, NULL);
+    check(host != NULL, "user32: create host window for DWP/scroll/accel/subclass");
+
+    if (!host) {
+        return;
+    }
+
+    HWND child_one =
+        CreateWindowExW(0, L"STATIC", L"C1", WS_CHILD | WS_VISIBLE, 0, 0, TEST_CHILD_INITIAL_SIDE,
+                        TEST_CHILD_INITIAL_SIDE, host, NULL, window_class.hInstance, NULL);
+    HWND child_two =
+        CreateWindowExW(0, L"STATIC", L"C2", WS_CHILD | WS_VISIBLE, 0, 0, TEST_CHILD_INITIAL_SIDE,
+                        TEST_CHILD_INITIAL_SIDE, host, NULL, window_class.hInstance, NULL);
+    check(child_one != NULL && child_two != NULL, "user32: create child windows");
+
+    test_user32_dwp(child_one, child_two);
+    test_user32_dwp_destroyed_child(host);
+    test_user32_dwp_exit_process();
+    test_user32_scroll_window(host, child_one);
+    test_user32_update_region(host);
+    test_user32_update_region_erase_clip(host);
+    test_user32_scrollbar_info(host);
+    test_user32_scrollbar_control(host, window_class.hInstance);
+    test_user32_tooltip_class(host, window_class.hInstance);
+    test_user32_accelerators(host);
+    test_comctl32_subclassing(host);
+    DestroyWindow(host);
+}
+
+static void test_comctl32_failure_stubs(void)
+{
+    HMODULE comctl_module = LoadLibraryA("comctl32.dll");
+    if (!comctl_module) {
+        return;
+    }
+
+    typedef BOOL(WINAPI * image_list_remove_fn)(void *, int);
+    typedef BOOL(WINAPI * image_list_set_icon_size_fn)(void *, int, int);
+    typedef HICON(WINAPI * image_list_get_icon_fn)(void *, int, UINT);
+    typedef BOOL(WINAPI * image_list_get_info_fn)(void *, int, void *);
+    typedef HRESULT(WINAPI * load_icon_scaled_fn)(HINSTANCE, PCWSTR, int, int, HICON *);
+
+    image_list_remove_fn image_list_remove =
+        (image_list_remove_fn)GetProcAddress(comctl_module, "ImageList_Remove");
+    image_list_set_icon_size_fn image_list_set_icon_size =
+        (image_list_set_icon_size_fn)GetProcAddress(comctl_module, "ImageList_SetIconSize");
+    image_list_get_icon_fn image_list_get_icon =
+        (image_list_get_icon_fn)GetProcAddress(comctl_module, "ImageList_GetIcon");
+    image_list_get_info_fn image_list_get_info =
+        (image_list_get_info_fn)GetProcAddress(comctl_module, "ImageList_GetImageInfo");
+    load_icon_scaled_fn load_icon_scaled = (load_icon_scaled_fn)GetProcAddress(
+        comctl_module, MAKEINTRESOURCEA(TEST_ORDINAL_LOAD_ICON_SCALED));
+
+    check(image_list_remove && !image_list_remove(NULL, 0) &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: ImageList_Remove fails with ERROR_CALL_NOT_IMPLEMENTED");
+    check(image_list_set_icon_size &&
+              !image_list_set_icon_size(NULL, TEST_ICON_SIZE, TEST_ICON_SIZE) &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: ImageList_SetIconSize fails");
+    check(image_list_get_icon && image_list_get_icon(NULL, 0, 0) == NULL &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: ImageList_GetIcon fails");
+    BYTE info_buffer[TEST_STUB_INFO_BYTES] = {0};
+    check(image_list_get_info && !image_list_get_info(NULL, 0, info_buffer) &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: ImageList_GetImageInfo fails");
+    HICON out_icon = NULL;
+    check(load_icon_scaled && load_icon_scaled(NULL, L"IDI_TEST", TEST_ICON_SIZE, TEST_ICON_SIZE,
+                                               &out_icon) == E_NOTIMPL,
+          "stub-fail: comctl32!#381 returns E_NOTIMPL");
+    FreeLibrary(comctl_module);
+}
+
+static void test_user32_failure_stubs(void)
+{
+    SetLastError(0);
+    check(!AppendMenuA(NULL, 0, 0, "Item") && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: AppendMenuA fails");
+    WCHAR menu_text[TEST_MENU_TEXT_CHARS] = {0};
+    SetLastError(0);
+    check(GetMenuStringW(NULL, 0, menu_text, ARRAYSIZE(menu_text), MF_BYPOSITION) == 0 &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: GetMenuStringW fails");
+    MENUBARINFO menu_bar_info;
+    memset(&menu_bar_info, 0, sizeof menu_bar_info);
+    menu_bar_info.cbSize = sizeof menu_bar_info;
+    SetLastError(0);
+    check(!GetMenuBarInfo(NULL, OBJID_MENU, 0, &menu_bar_info) &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: GetMenuBarInfo fails");
+    SetLastError(0);
+    check(!LockWindowUpdate(NULL) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: LockWindowUpdate fails");
+    SetLastError(0);
+    mouse_event(0, 0, 0, 0, 0);
+    check(GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: mouse_event sets ERROR_CALL_NOT_IMPLEMENTED");
+}
+
+static void test_uxtheme_failure_stubs(void)
+{
+    HMODULE uxtheme_module = LoadLibraryA("uxtheme.dll");
+    if (!uxtheme_module) {
+        return;
+    }
+
+    typedef HANDLE(WINAPI * begin_animation_fn)(HWND, HDC, const RECT *, int, void *, void *, HDC *,
+                                                HDC *);
+    typedef HRESULT(WINAPI * end_animation_fn)(HANDLE, BOOL);
+    typedef BOOL(WINAPI * render_animation_fn)(HWND, HDC);
+    typedef HRESULT(WINAPI * stop_animation_fn)(HWND);
+    typedef HRESULT(WINAPI * draw_parent_background_fn)(HWND, HDC, const RECT *);
+
+    begin_animation_fn begin_animation =
+        (begin_animation_fn)GetProcAddress(uxtheme_module, "BeginBufferedAnimation");
+    end_animation_fn end_animation =
+        (end_animation_fn)GetProcAddress(uxtheme_module, "EndBufferedAnimation");
+    render_animation_fn render_animation =
+        (render_animation_fn)GetProcAddress(uxtheme_module, "BufferedPaintRenderAnimation");
+    stop_animation_fn stop_animation =
+        (stop_animation_fn)GetProcAddress(uxtheme_module, "BufferedPaintStopAllAnimations");
+    draw_parent_background_fn draw_parent_background =
+        (draw_parent_background_fn)GetProcAddress(uxtheme_module, "DrawThemeParentBackground");
+
+    check(begin_animation && begin_animation(NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL) == NULL,
+          "stub-fail: BeginBufferedAnimation fails");
+    check(end_animation && end_animation(NULL, FALSE) == E_NOTIMPL,
+          "stub-fail: EndBufferedAnimation returns E_NOTIMPL");
+    check(render_animation && !render_animation(NULL, NULL),
+          "stub-fail: BufferedPaintRenderAnimation fails");
+    check(stop_animation && stop_animation(NULL) == E_NOTIMPL,
+          "stub-fail: BufferedPaintStopAllAnimations returns E_NOTIMPL");
+    check(draw_parent_background && draw_parent_background(NULL, NULL, NULL) == E_NOTIMPL,
+          "stub-fail: DrawThemeParentBackground returns E_NOTIMPL");
+    FreeLibrary(uxtheme_module);
+}
+
+static void test_imm32_failure_stubs(void)
+{
+    HMODULE imm32_module = LoadLibraryA("imm32.dll");
+    if (!imm32_module) {
+        return;
+    }
+
+    typedef BOOL(WINAPI * imm_set_composition_fn)(HANDLE, DWORD, const void *, DWORD, const void *,
+                                                  DWORD);
+    typedef LRESULT(WINAPI * imm_escape_fn)(HKL, HANDLE, UINT, void *);
+    imm_set_composition_fn imm_set_composition =
+        (imm_set_composition_fn)GetProcAddress(imm32_module, "ImmSetCompositionStringW");
+    imm_escape_fn imm_escape = (imm_escape_fn)GetProcAddress(imm32_module, "ImmEscapeW");
+    check(imm_set_composition && !imm_set_composition(NULL, 0, NULL, 0, NULL, 0),
+          "stub-fail: ImmSetCompositionStringW fails");
+    check(imm_escape && imm_escape(NULL, NULL, 0, NULL) == 0, "stub-fail: ImmEscapeW fails");
+    FreeLibrary(imm32_module);
+}
+
+static void test_kernel32_failure_stubs(void)
+{
+    HMODULE kernel32_module = GetModuleHandleA("kernel32.dll");
+    if (!kernel32_module) {
+        return;
+    }
+
+    typedef HANDLE(WINAPI * find_first_stream_fn)(LPCWSTR, int, void *, DWORD);
+    typedef HRESULT(WINAPI * get_restart_fn)(HANDLE, PWSTR, PDWORD, PDWORD);
+    typedef HRESULT(WINAPI * unregister_restart_fn)(void);
+    find_first_stream_fn find_stream =
+        (find_first_stream_fn)GetProcAddress(kernel32_module, "FindFirstStreamW");
+    get_restart_fn get_restart =
+        (get_restart_fn)GetProcAddress(kernel32_module, "GetApplicationRestartSettings");
+    unregister_restart_fn unregister_restart =
+        (unregister_restart_fn)GetProcAddress(kernel32_module, "UnregisterApplicationRestart");
+
+    BYTE stream_buffer[TEST_STUB_INFO_BYTES] = {0};
+    SetLastError(0);
+    check(find_stream && find_stream(L"C:\\Temp", 0, stream_buffer, 0) == INVALID_HANDLE_VALUE &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: FindFirstStreamW returns INVALID_HANDLE_VALUE");
+    DWORD chars = 0;
+    DWORD flags = 0;
+    check(get_restart && get_restart(GetCurrentProcess(), NULL, &chars, &flags) == E_NOTIMPL,
+          "stub-fail: GetApplicationRestartSettings returns E_NOTIMPL");
+    check(unregister_restart && unregister_restart() == E_NOTIMPL,
+          "stub-fail: UnregisterApplicationRestart returns E_NOTIMPL");
+}
+
+static void test_dwmapi_failure_stubs(void)
+{
+    HMODULE dwmapi_module = LoadLibraryA("dwmapi.dll");
+    if (!dwmapi_module) {
+        return;
+    }
+
+    typedef HRESULT(WINAPI * dwm_color_fn)(DWORD *, BOOL *);
+    dwm_color_fn dwm_color = (dwm_color_fn)GetProcAddress(dwmapi_module, "DwmGetColorizationColor");
+    DWORD color = 0;
+    BOOL opaque = FALSE;
+    check(dwm_color && dwm_color(&color, &opaque) == E_NOTIMPL,
+          "stub-fail: DwmGetColorizationColor returns E_NOTIMPL");
+    FreeLibrary(dwmapi_module);
+}
+
+static void test_comdlg32_failure_stubs(void)
+{
+    HMODULE comdlg32_module = LoadLibraryA("comdlg32.dll");
+    if (!comdlg32_module) {
+        return;
+    }
+
+    typedef BOOL(WINAPI * print_dialog_w_fn)(void *);
+    print_dialog_w_fn print_dialog_w =
+        (print_dialog_w_fn)GetProcAddress(comdlg32_module, "PrintDlgW");
+    BYTE print_buffer[TEST_PRINT_DIALOG_BYTES] = {0};
+    SetLastError(0);
+    check(print_dialog_w && !print_dialog_w(print_buffer) &&
+              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "stub-fail: PrintDlgW fails");
+    FreeLibrary(comdlg32_module);
+}
+
+static void test_documented_failure_stubs(void)
+{
+    test_comctl32_failure_stubs();
+    test_user32_failure_stubs();
+    test_uxtheme_failure_stubs();
+    test_imm32_failure_stubs();
+    test_kernel32_failure_stubs();
+    test_dwmapi_failure_stubs();
+    test_comdlg32_failure_stubs();
+}
+
 static void test_stub_logging(void)
 {
     /* Call a shared stub (stub_one via RevertToSelf), a named placeholder
@@ -3635,6 +5297,10 @@ int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0) {
         return run_child_hwnd_mode(argv[2]);
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--dwp-exit") == 0) {
+        return run_dwp_exit_mode();
     }
 
     if (argc >= 2 && strcmp(argv[1], "--fill-dmesg") == 0) {
@@ -3668,6 +5334,15 @@ int main(int argc, char **argv)
     test_vscode_conpty_and_watch();
     test_audit_regressions();
     test_pipe_net_gui_regressions();
+    test_shlwapi_helpers();
+    test_dbghelp_image_nt_header();
+    test_wininet_crack_url();
+    test_sensapi_network();
+    test_nls_string_type_ex();
+    test_shell32_create_directory();
+    test_gdi_drawing_helpers();
+    test_user32_window_and_subclass();
+    test_documented_failure_stubs();
     test_stub_logging();
     dc_run_all(check);
     printf("compattest: timerqueue/dinput8/xaudio ok\n");

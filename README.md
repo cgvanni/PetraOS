@@ -170,7 +170,7 @@ More in [Petra AI](docs/AI.md).
 
 PetraOS started as a private, personal project. I wanted to see if I could make a Windows-compatible OS that runs local AI models while using as few resources as possible.
 
-I direct the development of PetraOS and set the standards for its code. Gemini wrote most of that code, and Claude checks changes against those standards.
+I direct the development of PetraOS and set the standards for its code. Gemini writes most of the code, and Claude checks changes against those standards.
 
 - **Direction:** I decide what gets built, set the architecture, and debug problems.
 - **Process:** I outlined the steps that changes go through: implement, test on hardware, review, fix, and run the test suite.

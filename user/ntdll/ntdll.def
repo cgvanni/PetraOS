@@ -356,3 +356,26 @@ EXPORTS
     SetEntriesInAclA
     BuildSecurityDescriptorW
     ConvertStringSecurityDescriptorToSecurityDescriptorW
+
+    ; shlwapi.dll additional paths & HLS color, user32 IsCharLower, dbghelp ImageNtHeader,
+    ; wininet InternetCrackUrl, comctl32 subclassing (ntdll_path.c, ntdll_compat.c, ntdll_subclass.c)
+    PathIsNetworkPathA
+    PathIsNetworkPathW
+    PathStripPathA
+    PathStripPathW
+    PathCompactPathExA
+    PathCompactPathExW
+    PathCreateFromUrlA
+    PathCreateFromUrlW
+    ColorRGBToHLS
+    ColorHLSToRGB
+    ColorAdjustLuma
+    IsCharLowerA
+    IsCharLowerW
+    ImageNtHeader
+    InternetCrackUrlA
+    InternetCrackUrlW
+    SetWindowSubclass
+    GetWindowSubclass
+    RemoveWindowSubclass
+    DefSubclassProc

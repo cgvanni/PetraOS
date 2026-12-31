@@ -103,6 +103,7 @@ u64 dc_alloc(int kind, Win *w, DC **out)
         dc->opaque = 1;
         dc->map_mode = MM_TEXT;
         dc->poly_fill_mode = ALTERNATE;
+        dc->rop2 = R2_COPYPEN;
         dc->vp_ex = dc->vp_ey = 1;
         dc->win_ex = dc->win_ey = 1;
         dc->pen = STOCK(BLACK_PEN);
@@ -239,14 +240,35 @@ u64 GetStockObject(u64 *a)
 
 u64 CreateSolidBrush(u64 *a)
 {
-    u64 h = 0;
+    u64 handle = 0;
+    Obj *obj = obj_alloc(GOBJ_BRUSH, &handle);
 
-    Obj *o = obj_alloc(GOBJ_BRUSH, &h);
-    if (o) {
-        o->color = rgb(a[0]);
+    if (obj) {
+        obj->color = rgb(a[0]);
+        obj->hatch_style = HATCH_STYLE_NONE;
     }
 
-    return h;
+    return handle;
+}
+
+u64 CreateHatchBrush(u64 *a)
+{
+    i32 hatch_style = (i32)a[0];
+
+    if (hatch_style < HS_HORIZONTAL || hatch_style > HS_DIAGCROSS) {
+        return 0;
+    }
+
+    u64 handle = 0;
+    Obj *obj = obj_alloc(GOBJ_BRUSH, &handle);
+
+    if (!obj) {
+        return 0;
+    }
+
+    obj->color = rgb(a[1]);
+    obj->hatch_style = hatch_style;
+    return handle;
 }
 
 /* CreatePen(style, width, color): every style but PS_NULL (5) is solid */
@@ -954,6 +976,7 @@ u64 SaveDC(u64 *a)
     st->poly_fill_mode = dc->poly_fill_mode;
     st->opaque = dc->opaque;
     st->map_mode = dc->map_mode;
+    st->rop2 = dc->rop2;
     st->x = dc->x;
     st->y = dc->y;
     st->vp_ox = dc->vp_ox;
@@ -993,6 +1016,7 @@ u64 RestoreDC(u64 *a)
     dc->poly_fill_mode = st->poly_fill_mode;
     dc->opaque = st->opaque;
     dc->map_mode = st->map_mode;
+    dc->rop2 = st->rop2;
     dc->x = st->x;
     dc->y = st->y;
     dc->vp_ox = st->vp_ox;
@@ -1196,6 +1220,14 @@ u64 SetWindowOrgEx(u64 *a)
 {
     DC *dc = dc_get(a[0]);
     return dc ? set_pair(a[0], &dc->win_ox, &dc->win_oy, A32(1), A32(2), a[3], 0) : 0;
+}
+
+u64 OffsetWindowOrgEx(u64 *a)
+{
+    DC *dc = dc_get(a[0]);
+    return dc ? set_pair(a[0], &dc->win_ox, &dc->win_oy, dc->win_ox + A32(1), dc->win_oy + A32(2),
+                         a[3], 0)
+              : 0;
 }
 
 u64 GetWindowOrgEx(u64 *a)

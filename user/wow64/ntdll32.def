@@ -218,3 +218,27 @@ EXPORTS
     SetEntriesInAclA
     BuildSecurityDescriptorW
     ConvertStringSecurityDescriptorToSecurityDescriptorW
+
+    ; comctl32.dll ring-3 window subclassing (ntdll_subclass.c)
+    SetWindowSubclass
+    GetWindowSubclass
+    RemoveWindowSubclass
+    DefSubclassProc
+
+    ; shlwapi/user32/dbghelp/wininet pure ring-3 helpers (ntdll_compat.c)
+    PathIsNetworkPathA
+    PathIsNetworkPathW
+    PathStripPathA
+    PathStripPathW
+    PathCompactPathExA
+    PathCompactPathExW
+    PathCreateFromUrlA
+    PathCreateFromUrlW
+    ColorRGBToHLS
+    ColorHLSToRGB
+    ColorAdjustLuma
+    IsCharLowerA
+    IsCharLowerW
+    ImageNtHeader
+    InternetCrackUrlA
+    InternetCrackUrlW
