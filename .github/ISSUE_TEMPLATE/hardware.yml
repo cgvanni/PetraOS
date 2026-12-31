@@ -1,0 +1,100 @@
+name: Hardware report
+description: PetraOS does not start, or a device does not work. Reports from PCs where everything works help too.
+title: "[Hardware] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing PetraOS. Please check the [hardware list](https://github.com/cgvanni/PetraOS/blob/main/docs/HARDWARE.md) first. **Secure Boot and IOMMU (Intel VT-d or AMD-Vi) must be turned off** in your PC's UEFI settings.
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far does it get?
+      options:
+        - Nothing from PetraOS appears on screen
+        - The PetraOS boot screen appears, then it stops
+        - It shows an error or "KERNEL PANIC"
+        - The desktop appears, but a device does not work
+        - It works at first, then freezes or crashes
+        - Everything I tried works
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: PetraOS version
+      description: It is in the name of the file you downloaded.
+      placeholder: 0.6.1 live
+    validations:
+      required: true
+
+  - type: input
+    id: pc
+    attributes:
+      label: PC, laptop or motherboard model
+      placeholder: ASUS ROG Strix B650E-F
+    validations:
+      required: true
+
+  - type: input
+    id: cpu
+    attributes:
+      label: Processor
+      placeholder: AMD Ryzen 7 7700X
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics
+      description: If your PC has more than one, say which one the monitor is connected to.
+      placeholder: NVIDIA GeForce RTX 3080 Ti
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happens?
+      description: Name the device that does not work, and say how it is connected (for example, a mouse on a USB hub). If PetraOS does not start, add a photo of the screen. If the boot screen appears, press Esc to show more text before you take it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: devices
+    attributes:
+      label: Device list
+      description: |
+        This tells us exactly which chips your PC has. If you have Windows on the same PC, open PowerShell, paste this command, and copy the result here:
+
+        `Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -in 'Display','Net','HDC','SCSIAdapter','USB','MEDIA' -and $_.DeviceID -match '^(PCI|HDAUDIO)' } | ForEach-Object { "$($_.Name): $($_.HardwareID[0])" }`
+
+        On Linux, use `lspci -nn` instead. If you add a PetraOS log below, you can skip this.
+      render: text
+
+  - type: textarea
+    id: log
+    attributes:
+      label: PetraOS log
+      description: |
+        If you can reach the desktop, open Terminal and run these commands, one at a time:
+
+        `lspci`, then `usb`, then `dmesg save`
+
+        This saves `boot.log` to the main folder of the PetraOS drive. In Windows, that is the USB drive partition named `PETRAOS`. Drag the file into this box.
+
+        **Issues are public.** Before you attach the log, open it in a text editor and remove anything private, such as Wi-Fi names and MAC addresses.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send this
+      options:
+        - label: Secure Boot and IOMMU are turned off.
+          required: true
+        - label: I removed private information, such as Wi-Fi names, MAC addresses and serial numbers.
+          required: true
+        - label: I can test a new version on this PC if you need me to.

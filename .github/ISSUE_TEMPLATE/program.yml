@@ -1,0 +1,90 @@
+name: Program report
+description: A Windows program or game does not install, start or work correctly on PetraOS.
+title: "[Program] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. PetraOS does not support Direct3D 12 or Windows kernel drivers yet, so games with kernel anti-cheat will not work. Please report one program per issue.
+
+  - type: input
+    id: program
+    attributes:
+      label: Program and version
+      placeholder: 7-Zip 26.06, 64-bit
+    validations:
+      required: true
+
+  - type: input
+    id: download
+    attributes:
+      label: Official download page
+      description: If the program is free, this helps the most, because we can run it ourselves. If it is not free, link to its official page. Do not attach the program or link to pirated copies.
+      placeholder: https://www.7-zip.org/
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far does it get?
+      options:
+        - The installer fails
+        - Nothing happens when I start it
+        - It shows an error message
+        - It starts, then closes or crashes
+        - It freezes
+        - It runs, but something looks or works wrong
+        - PetraOS itself freezes or crashes
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, and what happened?
+      description: List the steps so that someone else can repeat them. Copy any error message exactly. A screenshot helps too.
+      placeholder: |
+        1. Opened the installer from Downloads
+        2. Clicked Install
+        3. The window closed with no message
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: PetraOS version
+      description: Open Settings > Updates, or look at the name of the file you downloaded.
+      placeholder: 0.6.1
+    validations:
+      required: true
+
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics
+      placeholder: AMD Radeon RX 6900 XT
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: PetraOS log
+      description: |
+        Right after the problem happens, open Terminal and run this command:
+
+        `dmesg save`
+
+        PetraOS writes down which Windows functions a program needed and did not get. This saves that list and any crash details as `boot.log` in the main folder of the PetraOS drive. In Windows, that is the USB drive partition named `PETRAOS`. Drag the file into this box.
+
+        **Issues are public.** Before you attach the log, open it in a text editor and remove anything private, such as Wi-Fi names, MAC addresses and personal file names.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send this
+      options:
+        - label: I removed private information, such as Wi-Fi names, MAC addresses and personal file names.
+          required: true
