@@ -2,12 +2,10 @@
 
 # PetraOS
 
-**Windows programs. No Windows. No bloat.**
+**An operating system that runs Windows programs**
 
 ![Version 0.6.1](https://img.shields.io/badge/version-0.6.1-blue)
 ![Status: Experimental](https://img.shields.io/badge/status-experimental-orange)
-![Platform: x86-64 UEFI](https://img.shields.io/badge/platform-x86--64%20UEFI-lightgrey)
-![Written in C, C++ and MASM64](https://img.shields.io/badge/written%20in-C%20%7C%20C%2B%2B%20%7C%20MASM64-informational)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-green)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-cgvanni-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/cgvanni)
 
@@ -15,20 +13,20 @@
 
 </div>
 
-PetraOS is an x86-64 UEFI operating system written from scratch in C, C++, and assembly. It runs unmodified Windows programs natively, on its own kernel and its own implementation of the Windows API. There is no Windows, Linux, or Wine underneath, and no virtual machine or emulation.
+PetraOS is an x86-64 UEFI operating system written in C, C++, and assembly. It runs unmodified Windows programs using its own kernel and its own implementation of the Windows API, without Windows, Linux, Wine, or a virtual machine. 3D graphics use Mesa and DXVK.
 
 > [!WARNING]
 > **Experimental software.** Many Windows programs still do not work, and only some hardware is supported. Do not use PetraOS for important or confidential data.
 
-## At a Glance
+## Overview
 
-- **Windows programs:** 64-bit and 32-bit (WoW64) `.exe` and `.dll` files run directly on the CPU. The Win32 API, the C/C++ runtime, and core DLLs such as `ntdll` were written for PetraOS.
+- **Windows programs:** runs 64-bit and 32-bit (WoW64) `.exe` and `.dll` files. The Win32 API, the C/C++ runtime, and core DLLs such as `ntdll` were written for PetraOS.
 - **GPU drivers:** PetraOS has its own kernel drivers for AMD and NVIDIA cards. Vulkan comes from Mesa (RADV and NVK), and Direct3D 8–11 from DXVK.
 - **Desktop:** a GPU-composited window manager, a `Super+Space` command palette, and more than 15 built-in apps, including a file manager, web browser, media player, and screen recorder.
 - **AI:** run GGUF models locally with PetraLLM, or use an API you choose. With your permission, the AI can also operate your programs.
 - **Networking and audio:** a TCP/IP stack with Gigabit Ethernet and Wi-Fi 6 (WPA2), plus USB, HD Audio, and HDMI/DisplayPort sound.
 - **Storage:** NVMe, SATA, and USB drives. PetraOS runs on exFAT, mounts other exFAT drives read-only, and can read NTFS drives if you turn that on.
-- **Run from USB or install:** try it from a USB drive without changing your PC, or optionally install it on a spare PC. Installed systems get signed updates, and can return to the previous version if a new one fails to start.
+- **Run from USB or install:** run it from a USB drive without installing it, or install it on a spare PC. Installed systems get signed updates, and can return to the previous version if a new one fails to start.
 
 See the [full feature list](docs/FEATURES.md) for more.
 
