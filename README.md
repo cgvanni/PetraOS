@@ -9,7 +9,7 @@
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-green)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-cgvanni-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/cgvanni)
 
-[Run from USB](#run-from-usb) · [Install (Optional)](#optional-install-on-an-internal-drive) · [How It Works](#how-it-works) · [Windows Programs](#windows-program-compatibility) · [Hardware](#hardware-support) · [AI](#petra-ai) · [Build](#build-from-source) · [All Features](docs/FEATURES.md)
+[Run from USB](#run-from-usb) · [Try It in QEMU](#try-it-in-qemu) · [Install (Optional)](#optional-install-on-an-internal-drive) · [How It Works](#how-it-works) · [Windows Programs](#windows-program-compatibility) · [Hardware](#hardware-support) · [AI](#petra-ai) · [Build](#build-from-source) · [Built with AI](#built-with-ai) · [All Features](docs/FEATURES.md)
 
 </div>
 
@@ -64,6 +64,29 @@ python tools\prep_baremetal.py --data-drive E: --brave --vscode
 ```
 
 To start Brave or VS Code, open Terminal in PetraOS and type `brave` or `vscode`.
+
+## Try It in QEMU
+
+You can also run the live image in [QEMU](https://www.qemu.org/).
+
+Since QEMU is an emulator, it will run much slower than on hardware, and there is no GPU acceleration, so games and Vulkan programs will not run properly. It is enough to look around the desktop and try the built-in apps.
+
+1. Install QEMU for Windows: `winget install SoftwareFreedomConservancy.QEMU`
+2. Download and extract the live image, as in step 1 of [Run from USB](#run-from-usb).
+3. Open Command Prompt in the folder with the `.img` file and run:
+
+```bat
+set "QEMU=C:\Program Files\qemu"
+copy "%QEMU%\share\edk2-i386-vars.fd" petra-vars.fd
+
+"%QEMU%\qemu-system-x86_64.exe" -machine q35 -cpu max -smp 4 -m 4G -vga none -device VGA,vgamem_mb=16 ^
+  -drive if=pflash,format=raw,readonly=on,file="%QEMU%\share\edk2-x86_64-code.fd" ^
+  -drive if=pflash,format=raw,file=petra-vars.fd ^
+  -drive file=PetraOS-0.6.1-live.img,format=raw,if=none,id=live -device nvme,drive=live,serial=petra ^
+  -netdev user,id=n0 -device e1000e,netdev=n0
+```
+
+Files you save in PetraOS are kept in the `.img` file.
 
 ## Optional: Install on an Internal Drive
 
@@ -142,6 +165,18 @@ More in [Petra AI](docs/AI.md).
 - **Audio:** Playback only (no microphone recording).
 - **Memory:** No swap/page file.
 - **Filesystem:** exFAT has no journal; unexpected power loss can corrupt recent writes.
+
+## Built with AI
+
+I direct the development of PetraOS and set the standards for its code. Gemini wrote most of that code, and Claude checks changes against those standards.
+
+- **Direction:** I decide what gets built, set the architecture, and debug problems.
+- **Process:** I outlined the steps that changes go through: implement, test on hardware, review, fix, and run the test suite.
+- **Coding style:** I set the style guidelines. How closely the code follows them still varies across the project.
+- **Code review:** Claude checks changes for bugs, security, performance, architecture, and missing behavior, often over several rounds. I have the final say on what it finds. I also review as much of the code as I can myself, but not every line.
+- **Testing:** I test on my own PCs, which are the ones listed as tested under [Hardware Support](#hardware-support). An automated test suite also runs PetraOS in QEMU before every commit.
+
+There has been no independent audit. If you find a bug or code that looks wrong, please [open an issue](https://github.com/cgvanni/PetraOS/issues).
 
 ## Documentation
 
