@@ -80,7 +80,10 @@ static __declspec(noinline) int spin_check(const __m256 *pat, const __m256 *ref,
         CHK(0)
         CHK(1)
         CHK(2)
-        CHK(3) CHK(4) CHK(5) CHK(6) CHK(7) CHK(8) CHK(9) CHK(10) CHK(11) CHK(12) CHK(13)
+        CHK(3)
+        CHK(4)
+        CHK(5)
+        CHK(6) CHK(7) CHK(8) CHK(9) CHK(10) CHK(11) CHK(12) CHK(13)
             CHK(14) if ((g0 ^ gref[0]) | (g1 ^ gref[1]) | (g2 ^ gref[2]) | (g3 ^ gref[3]) |
                         (g4 ^ gref[4]) | (g5 ^ gref[5]))
         {
@@ -159,8 +162,7 @@ static DWORD WINAPI worker(void *p)
         XCHK(2)
         XCHK(3)
 #undef XCHK
-            for (j = 0; j < 2; j++)
-        {
+        for (j = 0; j < 2; j++) {
             float *a = (float *)&spill[j], *b = (float *)&g_ref[id][4 + j];
             int w;
             for (w = 0; w < 8; w++) {

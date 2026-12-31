@@ -431,144 +431,585 @@ extern u32 g_ui_dialog_serial;
 /* ------------------------------------------------- user32_*.c, gdi32_*.c */
 /* The user32.dll and gdi32.dll exports implemented by these files.
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
-#define USER32_LIST(X, XS, XSU)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        \
-    X(RegisterClassA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-    X(RegisterClassExA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-    X(RegisterClassW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-    X(RegisterClassExW) X(CreateWindowExA) X(CreateWindowExW) X(DestroyWindow) X(ShowWindow) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        \
-        UpdateWindow) X(GetMessageA) X(GetMessageW) X(PeekMessageA) X(PeekMessageW) X(WaitMessage)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-        X(TranslateMessage) X(DispatchMessageA) X(DispatchMessageW) X(DefWindowProcA) X(DefWindowProcW) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             \
-            CallWindowProcA) X(CallWindowProcW) X(PostQuitMessage) X(PostMessageA) X(PostMessageW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-            X(SendMessageA) X(SendMessageW) X(BeginPaint) X(EndPaint) X(GetDC) X(ReleaseDC) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
-                InvalidateRect) X(ValidateRect) X(InvalidateRgn) X(RedrawWindow) X(GetClientRect)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      \
-                X(GetWindowRect) X(SetWindowTextA) X(SetWindowTextW) X(GetWindowTextA) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
-                    GetWindowTextW) X(GetWindowTextLengthA) X(GetWindowTextLengthW) X(EnableWindow) X(BringWindowToTop) X(GetWindowPlacement)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
-                    X(SetWindowPlacement) X(GetPropW) X(SetPropW) X(RemovePropW) X(SetTimer) X(KillTimer) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
-                        LoadCursorA) XSU(LoadCursorW) XSU(LoadIconA) XSU(LoadIconW) XSU(LoadImageW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                        XSU(SetCursor) XSU(GetCursor) X(GetCursorInfo) XSU(CreateCursor) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                            GetIconInfo) XSU(DrawIconEx) X(SetCursorPos) X(ShowCursor)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 \
-                            X(ClipCursor) X(GetClipCursor) XSU(DestroyCursor) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                DestroyIcon) XSU(CreateIconIndirect) XSU(TrackMouseEvent) X(GetSystemMetrics)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
-                                X(GetSystemMetricsForDpi) X(GetDpiForWindow) X(IsProcessDPIAware) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   \
-                                    GetSysColor) X(GetSysColorBrush) X(FillRect) X(FrameRect) X(DrawTextA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             \
-                                    X(DrawTextW) X(GetWindowLongPtrA) X(SetWindowLongPtrA) X(GetWindowLongPtrW) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                        SetWindowLongPtrW) X(GetWindowLongA) X(SetWindowLongA) X(GetWindowLongW) X(SetWindowLongW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                        X(MoveWindow) X(SetWindowPos) X(GetKeyboardLayout) X(GetKeyboardLayoutList) X(ToUnicodeEx) X(ToUnicode) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                            ToAscii) X(MapVirtualKeyA) X(MapVirtualKeyW) X(MapVirtualKeyExA) X(MapVirtualKeyExW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       \
-                                            X(CharNextExA) X(CharUpperA) X(CharUpperW) X(CharLowerA) X(CharLowerW) X(CharUpperBuffA) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                CharUpperBuffW) X(CharLowerBuffA) X(CharLowerBuffW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                                                X(LoadStringA) X(LoadStringW) X(wsprintfW) X(wvsprintfW) X(SetCapture) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
-                                                    GetCapture) X(ReleaseCapture) X(ScreenToClient)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                                                    X(ClientToScreen) X(MapWindowPoints) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                                                        ChildWindowFromPoint) X(GetTopWindow)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
-                                                        X(GetNextWindow) X(SetScrollInfo) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           \
-                                                            GetScrollInfo) X(SetScrollPos) X(GetScrollPos) X(SetScrollRange)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           \
-                                                            X(GetScrollRange) X(ShowScrollBar) X(AdjustWindowRect) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-                                                                AdjustWindowRectEx) X(MessageBoxA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                                                X(MessageBoxW) X(SetFocus) X(GetFocus) X(IsWindow) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-                                                                    IsWindowVisible) X(IsWindowEnabled) X(IsIconic) X(IsZoomed) X(IsChild) XSU(IsHungAppWindow) X(IsWindowUnicode) X(GetForegroundWindow) X(SetForegroundWindow) X(GetActiveWindow) X(GetDesktopWindow) X(GetParent) X(SetParent) X(GetAncestor) X(GetWindow) X(GetWindowThreadProcessId) X(WindowFromPoint) X(ChildWindowFromPointEx) X(FindWindowA) X(EnumWindows) X(EnumChildWindows) X(RealGetWindowClassW) X(GetClassNameA) X(GetClassNameW) X(GetClassLongPtrA) X(GetClassLongPtrW) X(SetClassLongPtrA) X(SetClassLongPtrW) X(GetClassInfoW) X(GetClassInfoExW) X(UnregisterClassW) X(GetUpdateRect) XSU(SetWindowRgn) X(SetLayeredWindowAttributes) X(UpdateLayeredWindow) X(UpdateLayeredWindowIndirect) XSU(FlashWindowEx) XSU(AttachThreadInput) X(GetQueueStatus) XSU(GetMessageExtraInfo) X(PostThreadMessageW) XSU(ChangeWindowMessageFilterEx) X(GetDoubleClickTime) X(GetCaretBlinkTime) XSU(CreateCaret) XSU(DestroyCaret) XSU(ShowCaret) XSU(HideCaret) XSU(SetCaretPos) X(OpenClipboard) X(CloseClipboard) X(EmptyClipboard) X(GetClipboardData) X(SetClipboardData) \
-                                                                    X(IsClipboardFormatAvailable) X(EnumClipboardFormats) X(CountClipboardFormats) X(GetClipboardOwner) X(RegisterClipboardFormatA) X(RegisterClipboardFormatW) X(GetClipboardFormatNameA) X(GetClipboardFormatNameW) XSU(SetClipboardViewer) XSU(ChangeClipboardChain) X(GetDlgCtrlID) X(GetDlgItem) X(SetDlgItemTextA) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                                                                        SetDlgItemTextW) X(GetDlgItemTextA) X(GetDlgItemTextW) X(SetDlgItemInt) X(GetDlgItemInt) X(SendDlgItemMessageA) X(SendDlgItemMessageW) X(CheckDlgButton) X(IsDlgButtonChecked) X(GetNextDlgTabItem) X(IsDialogMessageA) X(IsDialogMessageW) X(DefDlgProcA) X(DefDlgProcW) X(DialogBoxParamA) X(DialogBoxParamW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                        X(DialogBoxIndirectParamA) X(DialogBoxIndirectParamW) X(CreateDialogParamA) X(CreateDialogParamW) X(CreateDialogIndirectParamA) X(CreateDialogIndirectParamW) X(EndDialog) X(GetDialogBaseUnits) XSU(GetMenu) XSU(SetMenu) XSU(CreateMenu) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                            CreatePopupMenu) XSU(DestroyMenu) XSU(DrawMenuBar) XSU(GetSystemMenu) XSU(EnableMenuItem)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-                                                                            XSU(AppendMenuW) XSU(InsertMenuW) XSU(ModifyMenuW) XSU(RemoveMenu) XSU(GetMenuItemInfoW) XSU(SetMenuItemInfoW) XSU(TrackPopupMenu) XSU(TrackPopupMenuEx) XSU(SetWindowDisplayAffinity) X(RegisterWindowMessageA) X(RegisterWindowMessageW) X(MonitorFromWindow) X(MonitorFromPoint) X(MonitorFromRect) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-                                                                                GetMonitorInfoA) X(GetMonitorInfoW) X(EnumDisplayMonitors) X(EnumDisplayDevicesW) X(EnumDisplaySettingsExW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                                                                                XSU(ChangeDisplaySettingsExW) X(SystemParametersInfoA) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
-                                                                                    SystemParametersInfoW) XSU(SendInput) X(RegisterRawInputDevices)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   \
-                                                                                    X(GetRawInputData) X(GetRawInputDeviceList) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     \
-                                                                                        GetRawInputDeviceInfoW) XSU(RegisterTouchWindow)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
-                                                                                        XSU(UnregisterTouchWindow) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                                            IsTouchWindow) XSU(CloseTouchInputHandle)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  \
-                                                                                            XSU(GetTouchInputInfo) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                                                GetProcessWindowStation)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
-                                                                                                XSU(GetUserObjectInformationW) XSU(SetWindowsHookExW) XSU(UnhookWindowsHookEx) XSU(CallNextHookEx) XSU(RegisterDeviceNotificationW) XSU(UnregisterDeviceNotification) XSU(RegisterPowerSettingNotification) XSU(UnregisterPowerSettingNotification) X(MsgWaitForMultipleObjects) X(MsgWaitForMultipleObjectsEx) XSU(MessageBeep) X(CharToOemA) X(CharToOemW) X(OemToCharA) X(OemToCharW) X(CharToOemBuffA) X(CharToOemBuffW) X(OemToCharBuffA) X(OemToCharBuffW) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                                                                                                    CharNextA) X(CharNextW) X(CharPrevA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               \
-                                                                                                    X(CharPrevW) XSU(CheckMenuItem) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 \
-                                                                                                        CheckRadioButton) XSU(GetSubMenu)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
-                                                                                                        XSU(GetMenuItemCount)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          \
-                                                                                                            X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
-                                                                                                                DrawFocusRect) X(DrawTextExA) X(DrawTextExW) X(DrawEdge) X(DrawFrameControl) XSU(LoadAcceleratorsA) XSU(LoadAcceleratorsW) XSU(TranslateAcceleratorA) XSU(TranslateAcceleratorW) X(SetActiveWindow) XSU(SetThreadDpiAwarenessContext) X(SystemParametersInfoForDpi) XSU(NotifyWinEvent) XSU(SetWinEventHook) XSU(UnhookWinEvent) XSU(CreateIconFromResource) XSU(CreateIconFromResourceEx)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             \
-                                                                                                                XSU(LoadBitmapA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       \
-                                                                                                                    XSU(LoadBitmapW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   \
-                                                                                                                        XSU(LoadCursorFromFileA)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       \
-                                                                                                                            XSU(LoadCursorFromFileW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   \
-                                                                                                                                X(GetLastInputInfo)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                                                                                                                                    X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 \
-                                                                                                                                        GetMessagePos) X(ScrollWindowEx) X(VkKeyScanA) X(VkKeyScanW) X(GetIconInfoExA) X(GetIconInfoExW) XSU(CreateIcon) X(CopyImage) XSU(ExitWindowsEx) X(IsCharAlphaA) X(IsCharAlphaW) X(IsCharAlphaNumericA) X(IsCharAlphaNumericW) X(FindWindowW) X(FindWindowExA) X(FindWindowExW) XSU(FlashWindow) XSU(GetLastActivePopup) XSU(GetComboBoxInfo) XSU(LoadMenuA) XSU(LoadMenuW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    \
-                                                                                                                                        XSU(DeleteMenu)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                                                                                            XSU(GetMenuItemID)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
-                                                                                                                                                XSU(GetMenuState) XSU(InsertMenuItemW) X(MessageBoxIndirectA) X(MessageBoxIndirectW) XSU(SetProcessDefaultLayout) XSU(WaitForInputIdle) XSU(keybd_event) X(GetMessageTime) XSU(InSendMessage) XSU(InSendMessageEx) XSU(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                                                                                                    ReplyMessage)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      \
-                                                                                                                                                    X(SendNotifyMessageW)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              \
-                                                                                                                                                        X(WindowFromDC)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                \
-                                                                                                                                                            X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         \
-                                                                                                                                                                EnumThreadWindows) X(EnumDisplayDevicesA) X(EnumDisplaySettingsA) X(DwmGetCompositionTimingInfo) X(GetGUIThreadInfo) X(GetKeyboardLayoutNameW) X(GetKeyboardLayoutNameA) XSU(CopyIcon) X(SetKeyboardState) XSU(ActivateKeyboardLayout) XSU(LoadKeyboardLayoutA) XSU(UnloadKeyboardLayout) X(GetClassLongA) X(SetClassLongA) X(GetWindowInfo) XSU(GetWindowRgn) XSU(GetWindowRgnBox) XSU(AnimateWindow) XSU(SetSysColors) X(GetPropA) X(SetPropA) X(RemovePropA) XSU(DdeInitializeW) XSU(DdeUninitialize) XSU(DdeCreateStringHandleA) XSU(DdeFreeStringHandle) XSU(DdeCmpStringHandles) XSU(DdeNameService) XSU(DdeQueryStringW) XSU(DdeCreateDataHandle)                                                                                                                                                                                                                                                                                                                               \
-                                                                                                                                                                XSU(DdeAccessData) XSU(DdeUnaccessData) X(PackDDElParam) X(                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                                                                                                                                                                    UnpackDDElParam) X(ReuseDDElParam)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 \
-                                                                                                                                                                    X(FreeDDElParam)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   \
-                                                                                                                                                                        X(PetraUiTreeQuery)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            \
-                                                                                                                                                                            X(PetraUiSendInput) \
-    X(MapDialogRect) X(GetNextDlgGroupItem) XSU(CopyAcceleratorTableW) XSU(SetWindowContextHelpId) \
-    XSU(SetMenuItemBitmaps) X(GetMenuCheckMarkDimensions) XSU(GrayStringW) X(TabbedTextOutW) \
+#define USER32_LIST(X, XS, XSU)             \
+    X(RegisterClassA)                       \
+    X(RegisterClassExA)                     \
+    X(RegisterClassW)                       \
+    X(RegisterClassExW)                     \
+    X(CreateWindowExA)                      \
+    X(CreateWindowExW)                      \
+    X(DestroyWindow)                        \
+    X(ShowWindow)                           \
+    X(UpdateWindow)                         \
+    X(GetMessageA)                          \
+    X(GetMessageW)                          \
+    X(PeekMessageA)                         \
+    X(PeekMessageW)                         \
+    X(WaitMessage)                          \
+    X(TranslateMessage)                     \
+    X(DispatchMessageA)                     \
+    X(DispatchMessageW)                     \
+    X(DefWindowProcA)                       \
+    X(DefWindowProcW)                       \
+    X(CallWindowProcA)                      \
+    X(CallWindowProcW)                      \
+    X(PostQuitMessage)                      \
+    X(PostMessageA)                         \
+    X(PostMessageW)                         \
+    X(SendMessageA)                         \
+    X(SendMessageW)                         \
+    X(BeginPaint)                           \
+    X(EndPaint)                             \
+    X(GetDC)                                \
+    X(ReleaseDC)                            \
+    X(InvalidateRect)                       \
+    X(ValidateRect)                         \
+    X(InvalidateRgn)                        \
+    X(RedrawWindow)                         \
+    X(GetClientRect)                        \
+    X(GetWindowRect)                        \
+    X(SetWindowTextA)                       \
+    X(SetWindowTextW)                       \
+    X(GetWindowTextA)                       \
+    X(GetWindowTextW)                       \
+    X(GetWindowTextLengthA)                 \
+    X(GetWindowTextLengthW)                 \
+    X(EnableWindow)                         \
+    X(BringWindowToTop)                     \
+    X(GetWindowPlacement)                   \
+    X(SetWindowPlacement)                   \
+    X(GetPropW)                             \
+    X(SetPropW)                             \
+    X(RemovePropW)                          \
+    X(SetTimer)                             \
+    X(KillTimer)                            \
+    XSU(LoadCursorA)                        \
+    XSU(LoadCursorW)                        \
+    XSU(LoadIconA)                          \
+    XSU(LoadIconW)                          \
+    XSU(LoadImageW)                         \
+    XSU(SetCursor)                          \
+    XSU(GetCursor)                          \
+    X(GetCursorInfo)                        \
+    XSU(CreateCursor)                       \
+    X(GetIconInfo)                          \
+    XSU(DrawIconEx)                         \
+    X(SetCursorPos)                         \
+    X(ShowCursor)                           \
+    X(ClipCursor)                           \
+    X(GetClipCursor)                        \
+    XSU(DestroyCursor)                      \
+    XSU(DestroyIcon)                        \
+    XSU(CreateIconIndirect)                 \
+    XSU(TrackMouseEvent)                    \
+    X(GetSystemMetrics)                     \
+    X(GetSystemMetricsForDpi)               \
+    X(GetDpiForWindow)                      \
+    X(IsProcessDPIAware)                    \
+    X(GetSysColor)                          \
+    X(GetSysColorBrush)                     \
+    X(FillRect)                             \
+    X(FrameRect)                            \
+    X(DrawTextA)                            \
+    X(DrawTextW)                            \
+    X(GetWindowLongPtrA)                    \
+    X(SetWindowLongPtrA)                    \
+    X(GetWindowLongPtrW)                    \
+    X(SetWindowLongPtrW)                    \
+    X(GetWindowLongA)                       \
+    X(SetWindowLongA)                       \
+    X(GetWindowLongW)                       \
+    X(SetWindowLongW)                       \
+    X(MoveWindow)                           \
+    X(SetWindowPos)                         \
+    X(GetKeyboardLayout)                    \
+    X(GetKeyboardLayoutList)                \
+    X(ToUnicodeEx)                          \
+    X(ToUnicode)                            \
+    X(ToAscii)                              \
+    X(MapVirtualKeyA)                       \
+    X(MapVirtualKeyW)                       \
+    X(MapVirtualKeyExA)                     \
+    X(MapVirtualKeyExW)                     \
+    X(CharNextExA)                          \
+    X(CharUpperA)                           \
+    X(CharUpperW)                           \
+    X(CharLowerA)                           \
+    X(CharLowerW)                           \
+    X(CharUpperBuffA)                       \
+    X(CharUpperBuffW)                       \
+    X(CharLowerBuffA)                       \
+    X(CharLowerBuffW)                       \
+    X(LoadStringA)                          \
+    X(LoadStringW)                          \
+    X(wsprintfW)                            \
+    X(wvsprintfW)                           \
+    X(SetCapture)                           \
+    X(GetCapture)                           \
+    X(ReleaseCapture)                       \
+    X(ScreenToClient)                       \
+    X(ClientToScreen)                       \
+    X(MapWindowPoints)                      \
+    X(ChildWindowFromPoint)                 \
+    X(GetTopWindow)                         \
+    X(GetNextWindow)                        \
+    X(SetScrollInfo)                        \
+    X(GetScrollInfo)                        \
+    X(SetScrollPos)                         \
+    X(GetScrollPos)                         \
+    X(SetScrollRange)                       \
+    X(GetScrollRange)                       \
+    X(ShowScrollBar)                        \
+    X(AdjustWindowRect)                     \
+    X(AdjustWindowRectEx)                   \
+    X(MessageBoxA)                          \
+    X(MessageBoxW)                          \
+    X(SetFocus)                             \
+    X(GetFocus)                             \
+    X(IsWindow)                             \
+    X(IsWindowVisible)                      \
+    X(IsWindowEnabled)                      \
+    X(IsIconic)                             \
+    X(IsZoomed)                             \
+    X(IsChild)                              \
+    XSU(IsHungAppWindow)                    \
+    X(IsWindowUnicode)                      \
+    X(GetForegroundWindow)                  \
+    X(SetForegroundWindow)                  \
+    X(GetActiveWindow)                      \
+    X(GetDesktopWindow)                     \
+    X(GetParent)                            \
+    X(SetParent)                            \
+    X(GetAncestor)                          \
+    X(GetWindow)                            \
+    X(GetWindowThreadProcessId)             \
+    X(WindowFromPoint)                      \
+    X(ChildWindowFromPointEx)               \
+    X(FindWindowA)                          \
+    X(EnumWindows)                          \
+    X(EnumChildWindows)                     \
+    X(RealGetWindowClassW)                  \
+    X(GetClassNameA)                        \
+    X(GetClassNameW)                        \
+    X(GetClassLongPtrA)                     \
+    X(GetClassLongPtrW)                     \
+    X(SetClassLongPtrA)                     \
+    X(SetClassLongPtrW)                     \
+    X(GetClassInfoW)                        \
+    X(GetClassInfoExW)                      \
+    X(UnregisterClassW)                     \
+    X(GetUpdateRect)                        \
+    XSU(SetWindowRgn)                       \
+    X(SetLayeredWindowAttributes)           \
+    X(UpdateLayeredWindow)                  \
+    X(UpdateLayeredWindowIndirect)          \
+    XSU(FlashWindowEx)                      \
+    XSU(AttachThreadInput)                  \
+    X(GetQueueStatus)                       \
+    XSU(GetMessageExtraInfo)                \
+    X(PostThreadMessageW)                   \
+    XSU(ChangeWindowMessageFilterEx)        \
+    X(GetDoubleClickTime)                   \
+    X(GetCaretBlinkTime)                    \
+    XSU(CreateCaret)                        \
+    XSU(DestroyCaret)                       \
+    XSU(ShowCaret)                          \
+    XSU(HideCaret)                          \
+    XSU(SetCaretPos)                        \
+    X(OpenClipboard)                        \
+    X(CloseClipboard)                       \
+    X(EmptyClipboard)                       \
+    X(GetClipboardData)                     \
+    X(SetClipboardData)                     \
+    X(IsClipboardFormatAvailable)           \
+    X(EnumClipboardFormats)                 \
+    X(CountClipboardFormats)                \
+    X(GetClipboardOwner)                    \
+    X(RegisterClipboardFormatA)             \
+    X(RegisterClipboardFormatW)             \
+    X(GetClipboardFormatNameA)              \
+    X(GetClipboardFormatNameW)              \
+    XSU(SetClipboardViewer)                 \
+    XSU(ChangeClipboardChain)               \
+    X(GetDlgCtrlID)                         \
+    X(GetDlgItem)                           \
+    X(SetDlgItemTextA)                      \
+    X(SetDlgItemTextW)                      \
+    X(GetDlgItemTextA)                      \
+    X(GetDlgItemTextW)                      \
+    X(SetDlgItemInt)                        \
+    X(GetDlgItemInt)                        \
+    X(SendDlgItemMessageA)                  \
+    X(SendDlgItemMessageW)                  \
+    X(CheckDlgButton)                       \
+    X(IsDlgButtonChecked)                   \
+    X(GetNextDlgTabItem)                    \
+    X(IsDialogMessageA)                     \
+    X(IsDialogMessageW)                     \
+    X(DefDlgProcA)                          \
+    X(DefDlgProcW)                          \
+    X(DialogBoxParamA)                      \
+    X(DialogBoxParamW)                      \
+    X(DialogBoxIndirectParamA)              \
+    X(DialogBoxIndirectParamW)              \
+    X(CreateDialogParamA)                   \
+    X(CreateDialogParamW)                   \
+    X(CreateDialogIndirectParamA)           \
+    X(CreateDialogIndirectParamW)           \
+    X(EndDialog)                            \
+    X(GetDialogBaseUnits)                   \
+    XSU(GetMenu)                            \
+    XSU(SetMenu)                            \
+    XSU(CreateMenu)                         \
+    XSU(CreatePopupMenu)                    \
+    XSU(DestroyMenu)                        \
+    XSU(DrawMenuBar)                        \
+    XSU(GetSystemMenu)                      \
+    XSU(EnableMenuItem)                     \
+    XSU(AppendMenuW)                        \
+    XSU(InsertMenuW)                        \
+    XSU(ModifyMenuW)                        \
+    XSU(RemoveMenu)                         \
+    XSU(GetMenuItemInfoW)                   \
+    XSU(SetMenuItemInfoW)                   \
+    XSU(TrackPopupMenu)                     \
+    XSU(TrackPopupMenuEx)                   \
+    XSU(SetWindowDisplayAffinity)           \
+    X(RegisterWindowMessageA)               \
+    X(RegisterWindowMessageW)               \
+    X(MonitorFromWindow)                    \
+    X(MonitorFromPoint)                     \
+    X(MonitorFromRect)                      \
+    X(GetMonitorInfoA)                      \
+    X(GetMonitorInfoW)                      \
+    X(EnumDisplayMonitors)                  \
+    X(EnumDisplayDevicesW)                  \
+    X(EnumDisplaySettingsExW)               \
+    XSU(ChangeDisplaySettingsExW)           \
+    X(SystemParametersInfoA)                \
+    X(SystemParametersInfoW)                \
+    XSU(SendInput)                          \
+    X(RegisterRawInputDevices)              \
+    X(GetRawInputData)                      \
+    X(GetRawInputDeviceList)                \
+    X(GetRawInputDeviceInfoW)               \
+    XSU(RegisterTouchWindow)                \
+    XSU(UnregisterTouchWindow)              \
+    XSU(IsTouchWindow)                      \
+    XSU(CloseTouchInputHandle)              \
+    XSU(GetTouchInputInfo)                  \
+    XSU(GetProcessWindowStation)            \
+    XSU(GetUserObjectInformationW)          \
+    XSU(SetWindowsHookExW)                  \
+    XSU(UnhookWindowsHookEx)                \
+    XSU(CallNextHookEx)                     \
+    XSU(RegisterDeviceNotificationW)        \
+    XSU(UnregisterDeviceNotification)       \
+    XSU(RegisterPowerSettingNotification)   \
+    XSU(UnregisterPowerSettingNotification) \
+    X(MsgWaitForMultipleObjects)            \
+    X(MsgWaitForMultipleObjectsEx)          \
+    XSU(MessageBeep)                        \
+    X(CharToOemA)                           \
+    X(CharToOemW)                           \
+    X(OemToCharA)                           \
+    X(OemToCharW)                           \
+    X(CharToOemBuffA)                       \
+    X(CharToOemBuffW)                       \
+    X(OemToCharBuffA)                       \
+    X(OemToCharBuffW)                       \
+    X(CharNextA)                            \
+    X(CharNextW)                            \
+    X(CharPrevA)                            \
+    X(CharPrevW)                            \
+    XSU(CheckMenuItem)                      \
+    X(CheckRadioButton)                     \
+    XSU(GetSubMenu)                         \
+    XSU(GetMenuItemCount)                   \
+    X(DrawFocusRect)                        \
+    X(DrawTextExA)                          \
+    X(DrawTextExW)                          \
+    X(DrawEdge)                             \
+    X(DrawFrameControl)                     \
+    XSU(LoadAcceleratorsA)                  \
+    XSU(LoadAcceleratorsW)                  \
+    XSU(TranslateAcceleratorA)              \
+    XSU(TranslateAcceleratorW)              \
+    X(SetActiveWindow)                      \
+    XSU(SetThreadDpiAwarenessContext)       \
+    X(SystemParametersInfoForDpi)           \
+    XSU(NotifyWinEvent)                     \
+    XSU(SetWinEventHook)                    \
+    XSU(UnhookWinEvent)                     \
+    XSU(CreateIconFromResource)             \
+    XSU(CreateIconFromResourceEx)           \
+    XSU(LoadBitmapA)                        \
+    XSU(LoadBitmapW)                        \
+    XSU(LoadCursorFromFileA)                \
+    XSU(LoadCursorFromFileW)                \
+    X(GetLastInputInfo)                     \
+    X(GetMessagePos)                        \
+    X(ScrollWindowEx)                       \
+    X(VkKeyScanA)                           \
+    X(VkKeyScanW)                           \
+    X(GetIconInfoExA)                       \
+    X(GetIconInfoExW)                       \
+    XSU(CreateIcon)                         \
+    X(CopyImage)                            \
+    XSU(ExitWindowsEx)                      \
+    X(IsCharAlphaA)                         \
+    X(IsCharAlphaW)                         \
+    X(IsCharAlphaNumericA)                  \
+    X(IsCharAlphaNumericW)                  \
+    X(FindWindowW)                          \
+    X(FindWindowExA)                        \
+    X(FindWindowExW)                        \
+    XSU(FlashWindow)                        \
+    XSU(GetLastActivePopup)                 \
+    XSU(GetComboBoxInfo)                    \
+    XSU(LoadMenuA)                          \
+    XSU(LoadMenuW)                          \
+    XSU(DeleteMenu)                         \
+    XSU(GetMenuItemID)                      \
+    XSU(GetMenuState)                       \
+    XSU(InsertMenuItemW)                    \
+    X(MessageBoxIndirectA)                  \
+    X(MessageBoxIndirectW)                  \
+    XSU(SetProcessDefaultLayout)            \
+    XSU(WaitForInputIdle)                   \
+    XSU(keybd_event)                        \
+    X(GetMessageTime)                       \
+    XSU(InSendMessage)                      \
+    XSU(InSendMessageEx)                    \
+    XSU(ReplyMessage)                       \
+    X(SendNotifyMessageW)                   \
+    X(WindowFromDC)                         \
+    X(EnumThreadWindows)                    \
+    X(EnumDisplayDevicesA)                  \
+    X(EnumDisplaySettingsA)                 \
+    X(DwmGetCompositionTimingInfo)          \
+    X(GetGUIThreadInfo)                     \
+    X(GetKeyboardLayoutNameW)               \
+    X(GetKeyboardLayoutNameA)               \
+    XSU(CopyIcon)                           \
+    X(SetKeyboardState)                     \
+    XSU(ActivateKeyboardLayout)             \
+    XSU(LoadKeyboardLayoutA)                \
+    XSU(UnloadKeyboardLayout)               \
+    X(GetClassLongA)                        \
+    X(SetClassLongA)                        \
+    X(GetWindowInfo)                        \
+    XSU(GetWindowRgn)                       \
+    XSU(GetWindowRgnBox)                    \
+    XSU(AnimateWindow)                      \
+    XSU(SetSysColors)                       \
+    X(GetPropA)                             \
+    X(SetPropA)                             \
+    X(RemovePropA)                          \
+    XSU(DdeInitializeW)                     \
+    XSU(DdeUninitialize)                    \
+    XSU(DdeCreateStringHandleA)             \
+    XSU(DdeFreeStringHandle)                \
+    XSU(DdeCmpStringHandles)                \
+    XSU(DdeNameService)                     \
+    XSU(DdeQueryStringW)                    \
+    XSU(DdeCreateDataHandle)                \
+    XSU(DdeAccessData)                      \
+    XSU(DdeUnaccessData)                    \
+    X(PackDDElParam)                        \
+    X(UnpackDDElParam)                      \
+    X(ReuseDDElParam)                       \
+    X(FreeDDElParam)                        \
+    X(PetraUiTreeQuery)                     \
+    X(PetraUiSendInput)                     \
+    X(MapDialogRect)                        \
+    X(GetNextDlgGroupItem)                  \
+    XSU(CopyAcceleratorTableW)              \
+    XSU(SetWindowContextHelpId)             \
+    XSU(SetMenuItemBitmaps)                 \
+    X(GetMenuCheckMarkDimensions)           \
+    XSU(GrayStringW)                        \
+    X(TabbedTextOutW)                       \
     XSU(WinHelpW)
-#define GDI32_LIST(X, XS, XSU)                                                                                                               \
-    X(GetStockObject)                                                                                                                        \
-    X(CreateSolidBrush)                                                                                                                      \
-    X(CreatePatternBrush)                                                                                                                    \
-    X(CreatePen) X(ExtCreatePen) X(CreateFontA) X(CreateFontW) X(CreateFontIndirectA) X(                                                     \
-        CreateFontIndirectW) X(SelectObject) X(DeleteObject) X(SetTextColor) X(SetBkColor)                                                   \
-        X(GetBkColor) X(SetBkMode) X(GetBkMode) X(TextOutA) X(TextOutW) X(ExtTextOutW) X(                                                    \
-            GetTextExtentPoint32A) X(GetTextExtentPoint32W) X(GetTextMetricsA) X(GetTextMetricsW)                                            \
-            X(GetOutlineTextMetricsW) X(GetTextFaceA) X(GetTextFaceW) X(EnumFontsA) X(EnumFontsW) X(                                         \
-                EnumFontFamiliesExA) X(EnumFontFamiliesExW) X(GetCharABCWidthsW) X(GetCharABCWidthsI)                                        \
-                X(GetCharABCWidthsFloatW) X(GetGlyphOutlineW) XSU(GetFontData) XSU(                                                          \
-                    AddFontMemResourceEx) XSU(RemoveFontMemResourceEx) XSU(AddFontResourceExW)                                               \
-                    XSU(RemoveFontResourceExW) X(MoveToEx) X(LineTo) X(Rectangle) X(RoundRect) X(                                            \
-                        Ellipse) X(Polygon) X(Polyline) X(PolyPolyline) X(Arc) X(Chord) X(Pie) XSU(PolyBezierTo) XSU(BeginPath) XSU(EndPath) \
-                        XSU(CloseFigure) XSU(FillPath) XSU(StrokePath) XSU(SelectClipPath) X(SetPixel) X(                                    \
-                            SetPixelV) X(GetPixel) X(CreateCompatibleDC) X(CreateDCW) XSU(ResetDCW) X(DeleteDC)                              \
-                            X(SaveDC) X(RestoreDC) X(GdiFlush) X(SetMapMode) X(GetMapMode) X(SetViewportOrgEx) X(                            \
-                                OffsetViewportOrgEx) X(GetViewportOrgEx) X(GetDeviceGammaRamp) XSU(SetDeviceGammaRamp)                       \
-                                XSU(FillRgn) X(SetViewportExtEx) X(GetViewportExtEx) X(SetWindowOrgEx) X(GetWindowOrgEx) X(                  \
-                                    SetWindowExtEx) X(GetWindowExtEx) X(LPtoDP)                                                              \
-                                    X(DPtoLP) X(SetTextAlign) XSU(SetGraphicsMode) XSU(SetLayout) X(                                         \
-                                        SetPolyFillMode) XSU(SetWorldTransform) X(CreateCompatibleBitmap) X(CreateBitmap)                    \
-                                        X(CreateDIBitmap) XSU(SetBitmapBits) X(GetBitmapBits) X(CreatePalette) X(                            \
-                                            SelectPalette) XSU(RealizePalette) X(GetSystemPaletteEntries)                                    \
-                                            X(GetDeviceCaps) X(CreateRectRgn) X(CreateRectRgnIndirect) X(                                    \
-                                                SetRectRgn) X(SelectClipRgn) X(CombineRgn) X(IntersectClipRect)                              \
-                                                X(ExcludeClipRect) X(GetClipBox) X(OffsetRgn) X(                                             \
-                                                    PtInRegion) X(EqualRgn) X(GetRgnBox) X(CreateDIBSection)                                 \
-                                                    X(GetDIBits) X(StretchBlt) X(GetObjectA) X(GetObjectW) X(BitBlt) X(                      \
-                                                        PatBlt) X(StretchDIBits) X(SetDIBitsToDevice) XSU(ChoosePixelFormat)                 \
-                                                        XSU(DescribePixelFormat) XSU(GetPixelFormat) XSU(SetPixelFormat) XSU(                \
-                                                            SwapBuffers) XSU(SetAbortProc) XSU(StartDocW) XSU(EndDoc) XSU(StartPage)         \
-                                                            XSU(EndPage) XSU(AbortDoc) XSU(ExtEscape) X(EnumFontFamiliesA) X(                \
-                                                                EnumFontFamiliesW) X(GetCharWidthA) X(GetCharWidthW)                         \
-                                                                X(GetCharWidth32A) X(GetCharWidth32W) X(                                     \
-                                                                    GetTextExtentPointA) X(GetTextExtentPointW) XSU(GetTextCharset)          \
-                                                                    X(GetNearestColor) XSU(GetNearestPaletteIndex) X(                        \
-                                                                        GetPaletteEntries) XSU(SetPaletteEntries)                            \
-                                                                        X(ResizePalette) X(UpdateColors) X(OffsetClipRgn) X(                 \
-                                                                            RectInRegion) XSU(SetBrushOrgEx) XSU(SetROP2)                    \
-                                                                            XSU(StrokeAndFillPath) X(TranslateCharsetInfo) X(                \
-                                                                                GetCurrentObject) XSU(SetStretchBltMode)                     \
-                                                                                X(GetGraphicsMode) XSU(                                      \
-                                                                                    UnrealizeObject) XSU(SetMiterLimit)                      \
-                                                                                    XSU(WidenPath) X(                                        \
-                                                                                        CreateICW) XSU(GetICMProfileW)                       \
-                                                                                        X(GetWorldTransform) XSU(                            \
-                                                                                            ModifyWorldTransform)                            \
-                                                                                            X(GetClipRgn) X(ExtSelectClipRgn) X(             \
-                                                                                                GetRandomRgn) X(GetRegionData)               \
-                                                                                                X(ExtCreateRegion) X(                        \
-                                                                                                    GetGlyphIndicesW)                        \
-                                                                                                    X(GetTextExtentPointI)                   \
-                                                                                                        X(GetCharWidthI)                     \
-                                                                                                            X(GetFontUnicodeRanges)          \
-                                                                                                                X(GetOutlineTextMetricsA) \
-    X(GetTextColor) X(CreateBrushIndirect) XSU(ScaleWindowExtEx) XSU(ScaleViewportExtEx) \
-    XSU(RectVisible) XSU(PtVisible)
+#define GDI32_LIST(X, XS, XSU)   \
+    X(GetStockObject)            \
+    X(CreateSolidBrush)          \
+    X(CreatePatternBrush)        \
+    X(CreatePen)                 \
+    X(ExtCreatePen)              \
+    X(CreateFontA)               \
+    X(CreateFontW)               \
+    X(CreateFontIndirectA)       \
+    X(CreateFontIndirectW)       \
+    X(SelectObject)              \
+    X(DeleteObject)              \
+    X(SetTextColor)              \
+    X(SetBkColor)                \
+    X(GetBkColor)                \
+    X(SetBkMode)                 \
+    X(GetBkMode)                 \
+    X(TextOutA)                  \
+    X(TextOutW)                  \
+    X(ExtTextOutW)               \
+    X(GetTextExtentPoint32A)     \
+    X(GetTextExtentPoint32W)     \
+    X(GetTextMetricsA)           \
+    X(GetTextMetricsW)           \
+    X(GetOutlineTextMetricsW)    \
+    X(GetTextFaceA)              \
+    X(GetTextFaceW)              \
+    X(EnumFontsA)                \
+    X(EnumFontsW)                \
+    X(EnumFontFamiliesExA)       \
+    X(EnumFontFamiliesExW)       \
+    X(GetCharABCWidthsW)         \
+    X(GetCharABCWidthsI)         \
+    X(GetCharABCWidthsFloatW)    \
+    X(GetGlyphOutlineW)          \
+    XSU(GetFontData)             \
+    XSU(AddFontMemResourceEx)    \
+    XSU(RemoveFontMemResourceEx) \
+    XSU(AddFontResourceExW)      \
+    XSU(RemoveFontResourceExW)   \
+    X(MoveToEx)                  \
+    X(LineTo)                    \
+    X(Rectangle)                 \
+    X(RoundRect)                 \
+    X(Ellipse)                   \
+    X(Polygon)                   \
+    X(Polyline)                  \
+    X(PolyPolyline)              \
+    X(Arc)                       \
+    X(Chord)                     \
+    X(Pie)                       \
+    XSU(PolyBezierTo)            \
+    XSU(BeginPath)               \
+    XSU(EndPath)                 \
+    XSU(CloseFigure)             \
+    XSU(FillPath)                \
+    XSU(StrokePath)              \
+    XSU(SelectClipPath)          \
+    X(SetPixel)                  \
+    X(SetPixelV)                 \
+    X(GetPixel)                  \
+    X(CreateCompatibleDC)        \
+    X(CreateDCW)                 \
+    XSU(ResetDCW)                \
+    X(DeleteDC)                  \
+    X(SaveDC)                    \
+    X(RestoreDC)                 \
+    X(GdiFlush)                  \
+    X(SetMapMode)                \
+    X(GetMapMode)                \
+    X(SetViewportOrgEx)          \
+    X(OffsetViewportOrgEx)       \
+    X(GetViewportOrgEx)          \
+    X(GetDeviceGammaRamp)        \
+    XSU(SetDeviceGammaRamp)      \
+    XSU(FillRgn)                 \
+    X(SetViewportExtEx)          \
+    X(GetViewportExtEx)          \
+    X(SetWindowOrgEx)            \
+    X(GetWindowOrgEx)            \
+    X(SetWindowExtEx)            \
+    X(GetWindowExtEx)            \
+    X(LPtoDP)                    \
+    X(DPtoLP)                    \
+    X(SetTextAlign)              \
+    XSU(SetGraphicsMode)         \
+    XSU(SetLayout)               \
+    X(SetPolyFillMode)           \
+    XSU(SetWorldTransform)       \
+    X(CreateCompatibleBitmap)    \
+    X(CreateBitmap)              \
+    X(CreateDIBitmap)            \
+    XSU(SetBitmapBits)           \
+    X(GetBitmapBits)             \
+    X(CreatePalette)             \
+    X(SelectPalette)             \
+    XSU(RealizePalette)          \
+    X(GetSystemPaletteEntries)   \
+    X(GetDeviceCaps)             \
+    X(CreateRectRgn)             \
+    X(CreateRectRgnIndirect)     \
+    X(SetRectRgn)                \
+    X(SelectClipRgn)             \
+    X(CombineRgn)                \
+    X(IntersectClipRect)         \
+    X(ExcludeClipRect)           \
+    X(GetClipBox)                \
+    X(OffsetRgn)                 \
+    X(PtInRegion)                \
+    X(EqualRgn)                  \
+    X(GetRgnBox)                 \
+    X(CreateDIBSection)          \
+    X(GetDIBits)                 \
+    X(StretchBlt)                \
+    X(GetObjectA)                \
+    X(GetObjectW)                \
+    X(BitBlt)                    \
+    X(PatBlt)                    \
+    X(StretchDIBits)             \
+    X(SetDIBitsToDevice)         \
+    XSU(ChoosePixelFormat)       \
+    XSU(DescribePixelFormat)     \
+    XSU(GetPixelFormat)          \
+    XSU(SetPixelFormat)          \
+    XSU(SwapBuffers)             \
+    XSU(SetAbortProc)            \
+    XSU(StartDocW)               \
+    XSU(EndDoc)                  \
+    XSU(StartPage)               \
+    XSU(EndPage)                 \
+    XSU(AbortDoc)                \
+    XSU(ExtEscape)               \
+    X(EnumFontFamiliesA)         \
+    X(EnumFontFamiliesW)         \
+    X(GetCharWidthA)             \
+    X(GetCharWidthW)             \
+    X(GetCharWidth32A)           \
+    X(GetCharWidth32W)           \
+    X(GetTextExtentPointA)       \
+    X(GetTextExtentPointW)       \
+    XSU(GetTextCharset)          \
+    X(GetNearestColor)           \
+    XSU(GetNearestPaletteIndex)  \
+    X(GetPaletteEntries)         \
+    XSU(SetPaletteEntries)       \
+    X(ResizePalette)             \
+    X(UpdateColors)              \
+    X(OffsetClipRgn)             \
+    X(RectInRegion)              \
+    XSU(SetBrushOrgEx)           \
+    XSU(SetROP2)                 \
+    XSU(StrokeAndFillPath)       \
+    X(TranslateCharsetInfo)      \
+    X(GetCurrentObject)          \
+    XSU(SetStretchBltMode)       \
+    X(GetGraphicsMode)           \
+    XSU(UnrealizeObject)         \
+    XSU(SetMiterLimit)           \
+    XSU(WidenPath)               \
+    X(CreateICW)                 \
+    XSU(GetICMProfileW)          \
+    X(GetWorldTransform)         \
+    XSU(ModifyWorldTransform)    \
+    X(GetClipRgn)                \
+    X(ExtSelectClipRgn)          \
+    X(GetRandomRgn)              \
+    X(GetRegionData)             \
+    X(ExtCreateRegion)           \
+    X(GetGlyphIndicesW)          \
+    X(GetTextExtentPointI)       \
+    X(GetCharWidthI)             \
+    X(GetFontUnicodeRanges)      \
+    X(GetOutlineTextMetricsA)    \
+    X(GetTextColor)              \
+    X(CreateBrushIndirect)       \
+    XSU(ScaleWindowExtEx)        \
+    XSU(ScaleViewportExtEx)      \
+    XSU(RectVisible)             \
+    XSU(PtVisible)
 
 #define USP10_LIST(X) X(ScriptFreeCache)
 

@@ -181,6 +181,7 @@ static int net_is_wifi(const NetSummary *ns)
 
     if (ns->state == NET_ST_NONE) {
         wifi_query_abi(&s_st_wifi_abi);
+
         if (s_st_wifi_abi.present) {
             return 1;
         }
@@ -223,6 +224,7 @@ static int fmt_mem_pair(u64 used_mb, u64 total_mb, char *buf, usize cap)
 {
     if (total_mb >= 1024ull) {
         u64 ut = (used_mb * 10ull + 512ull) / 1024ull;
+
         u64 tt = (total_mb * 10ull + 512ull) / 1024ull;
         if (tt % 10ull == 0) {
             return ksnprintf(buf, cap, "%llu.%llu / %llu GB", ut / 10ull, ut % 10ull, tt / 10ull);
@@ -239,6 +241,7 @@ static void draw_trunc_text(Surface *s, i32 x, i32 y, i32 avail, const Font *f, 
                             u32 col)
 {
     i32 len = (i32)kstrlen(txt);
+
     if (avail <= 0) {
         return;
     }
@@ -261,8 +264,10 @@ static void draw_trunc_text(Surface *s, i32 x, i32 y, i32 avail, const Font *f, 
 static i32 status_pop_calc_h(int dev_open)
 {
     i32 h = 266;
+
     if (dev_open) {
         AudioBackendInfo devs[AUDIO_MAX_BACKENDS];
+
         int n = audio_enum_backends(devs, AUDIO_MAX_BACKENDS);
         if (n < 1) {
             n = 1;
@@ -320,8 +325,10 @@ static void status_pop_draw(void)
     int is_wifi = net_is_wifi(&ns);
     char ssid[WIFI_MAX_SSID + 1];
     ssid[0] = 0;
+
     if (is_wifi) {
         wifi_query_abi(&s_st_wifi_abi);
+
         if (s_st_wifi_abi.present && s_st_wifi_abi.ssid[0]) {
             kstrlcpy(ssid, s_st_wifi_abi.ssid, sizeof ssid);
         }
@@ -330,6 +337,7 @@ static void status_pop_draw(void)
     i32 y = 8;
     s_st_net_r = rect(8, y, W - 8, y + 52);
     u32 net_bg = (s_st_hover_part == 1) ? C_SURFACE0 : 0x1E2030;
+
     if (s_st_hover_part == 1) {
         gfx_round(&s, NULL, s_st_net_r, 7, C_SURFACE0);
     }
@@ -375,6 +383,7 @@ static void status_pop_draw(void)
     int muted = audio_get_master_mute();
 
     s_st_mute_r = rect_wh(12, y, 28, 28);
+
     if (s_st_hover_part == 2) {
         gfx_round(&s, NULL, s_st_mute_r, 6, C_SURFACE0);
     }
@@ -387,6 +396,7 @@ static void status_pop_draw(void)
     char vbuf[16];
     int vn;
     u32 vcol;
+
     if (!has_dev) {
         vn = ksnprintf(vbuf, sizeof vbuf, "--");
         vcol = C_OVERLAY0;
@@ -406,6 +416,7 @@ static void status_pop_draw(void)
     i32 tw = s_st_track_r.x1 - s_st_track_r.x0;
     gfx_round(&s, NULL, rect(s_st_track_r.x0, ty - 2, s_st_track_r.x1, ty + 2), 2, C_SURFACE1);
     u32 fill_vol = (has_dev && !muted) ? vol : 0u;
+
     i32 fw = (i32)((fill_vol * (u32)tw) / 100u);
     if (fw > 0) {
         gfx_round(&s, NULL, rect(s_st_track_r.x0, ty - 2, s_st_track_r.x0 + fw, ty + 2), 2, C_BLUE);
@@ -430,6 +441,7 @@ static void status_pop_draw(void)
     const char *dev_lbl = has_act ? act.name : "No audio device";
 
     s_st_dev_hdr_r = rect(8, y, W - 8, y + 32);
+
     if (s_st_hover_part == 3 || s_st_dev_open) {
         gfx_round(&s, NULL, s_st_dev_hdr_r, 7, s_st_hover_part == 3 ? C_SURFACE0 : 0x222436);
     }
@@ -444,8 +456,10 @@ static void status_pop_draw(void)
     s_st_ndevs = 0;
     s_st_test_r = rect(0, 0, 0, 0);
     s_st_cfg_r = rect(0, 0, 0, 0);
+
     if (s_st_dev_open) {
         AudioBackendInfo devs[AUDIO_MAX_BACKENDS];
+
         s_st_ndevs = audio_enum_backends(devs, AUDIO_MAX_BACKENDS);
         if (s_st_ndevs == 0) {
             gfx_text(&s, NULL, 24, y + 6, &font_ui_sm, "No audio hardware detected", -1, C_OVERLAY1,
@@ -465,6 +479,7 @@ static void status_pop_draw(void)
                 i32 rcx = 26, rcy = y + (STPOP_DEV_ROW_H - 2) / 2;
                 gfx_round_frame(&s, NULL, rect(rcx - 4, rcy - 4, rcx + 4, rcy + 4), 4,
                                 is_act ? C_BLUE : C_OVERLAY0);
+
                 if (is_act) {
                     gfx_round(&s, NULL, rect(rcx - 2, rcy - 2, rcx + 2, rcy + 2), 2, C_BLUE);
                 }
@@ -557,6 +572,7 @@ static void status_pop_draw(void)
 
     /* 4. System telemetry footer (clickable -> Resource Monitor) */
     s_st_mon_r = rect(8, y, W - 8, H - 8);
+
     if (s_st_hover_part == 6) {
         gfx_round(&s, NULL, s_st_mon_r, 7, C_SURFACE0);
     }
@@ -566,6 +582,7 @@ static void status_pop_draw(void)
     u64 used_pages = tot_pages > free_pages ? tot_pages - free_pages : 0;
     u64 tot_mb = tot_pages / 256ull;
     u64 used_mb = used_pages / 256ull;
+
     u32 mem_pct = tot_pages ? (u32)(used_pages * 100ull / tot_pages) : 0u;
     if (mem_pct > 100u) {
         mem_pct = 100u;
@@ -576,6 +593,7 @@ static void status_pop_draw(void)
     int mn = fmt_mem_pair(used_mb, tot_mb, mbuf, sizeof mbuf);
 
     i32 bar_x0 = 78;
+
     i32 val_w = gfx_text_w(&font_ui_sm, mbuf, mn);
     if (val_w < 68) {
         val_w = 68;
@@ -591,6 +609,7 @@ static void status_pop_draw(void)
     gfx_round(&s, NULL, rect(bar_x0, by1 - 2, bar_x0 + bar_w, by1 + 2), 2, C_SURFACE1);
     {
         u32 ccol = s_cpu >= 80u ? C_RED : s_cpu >= 50u ? C_PEACH : C_BLUE;
+
         i32 cfw = (i32)((s_cpu * (u32)bar_w) / 100u);
         if (s_cpu > 0u && cfw < 4) {
             cfw = 4;
@@ -614,6 +633,7 @@ static void status_pop_draw(void)
     gfx_round(&s, NULL, rect(bar_x0, by2 - 2, bar_x0 + bar_w, by2 + 2), 2, C_SURFACE1);
     {
         u32 mcol = mem_pct >= 85u ? C_RED : mem_pct >= 70u ? C_PEACH : C_LAVENDER;
+
         i32 mfw = (i32)((mem_pct * (u32)bar_w) / 100u);
         if (mem_pct > 0u && mfw < 4) {
             mfw = 4;
@@ -772,6 +792,7 @@ static void status_pop_event(Window *w, const WmEvent *e)
         if (audio_has_device()) {
             i32 cur = (i32)audio_get_master_vol();
             cur += e->button * 5;
+
             if (cur < 0) {
                 cur = 0;
             }
@@ -835,6 +856,7 @@ static void status_pop_toggle(void)
     s_st_hover_dev = -1;
 
     i32 mh = status_pop_calc_h(0);
+
     i32 mx = g_scr_w - STPOP_W - 8;
     if (mx < 8) {
         mx = 8;

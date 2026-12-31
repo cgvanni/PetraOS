@@ -2211,6 +2211,7 @@ static void menu_recalc_scroll(Window *w)
 
     i32 view_h = wm_client(w).h - MENU_SEARCH_H - MENU_FOOT_H;
     i32 content_h = 2 * MENU_PAD;
+
     if (s_menu_qlen > 0) {
         content_h += s_menu_nflt * MENU_ITEM_H;
     } else {
@@ -2236,6 +2237,7 @@ static void menu_recalc_scroll(Window *w)
 static void menu_filter_rebuild(void)
 {
     s_menu_nflt = 0;
+
     if (s_menu_qlen == 0) {
         s_menu_sel = -1;
         s_menu_scroll = 0;
@@ -2311,6 +2313,7 @@ static void menu_draw(void)
     i32 qx = sb.x0 + 29;
     i32 qy = (sb.y0 + sb.y1 - font_ui.height) / 2;
     i32 qmax = sb.x1 - 10 - qx;
+
     if (s_menu_qlen > 0) {
         const char *q = s_menu_q;
         while (*q && gfx_text_w(&font_ui, q, -1) > qmax - 4) {
@@ -2481,6 +2484,7 @@ static int menu_hit_list(Window *w, i32 mx, i32 my)
     }
 
     i32 vy = my + s_menu_scroll;
+
     if (s_menu_qlen > 0) {
         for (int i = 0; i < s_menu_nflt; i++) {
             if (vy >= s_menu_flt[i].y && vy < s_menu_flt[i].y + MENU_ITEM_H) {
@@ -2505,6 +2509,7 @@ static void menu_ensure_visible(Window *w, int idx)
     }
 
     const MenuItem *arr = s_menu_qlen > 0 ? s_menu_flt : s_item;
+
     int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
     if (idx < 0 || idx >= cnt || (!s_menu_qlen && arr[idx].is_footer)) {
         return;
@@ -2545,6 +2550,7 @@ static void menu_event(Window *w, const WmEvent *e)
     case WE_MOUSE_LEAVE:
         if (s_menu_foot_hover != -1 || (s_menu_qlen == 0 && s_menu_sel != -1)) {
             s_menu_foot_hover = -1;
+
             if (s_menu_qlen == 0) {
                 s_menu_sel = -1;
             }
@@ -2555,6 +2561,7 @@ static void menu_event(Window *w, const WmEvent *e)
         break;
     case WE_MOUSE_MOVE: {
         int changed = 0;
+
         if (fslot != s_menu_foot_hover) {
             s_menu_foot_hover = fslot;
             changed = 1;
@@ -2592,6 +2599,7 @@ static void menu_event(Window *w, const WmEvent *e)
 
             if (next != s_menu_scroll) {
                 s_menu_scroll = next;
+
                 int nhit = menu_hit_list(w, e->x, e->y);
                 if (s_menu_qlen == 0 || nhit >= 0) {
                     s_menu_sel = nhit;
@@ -2611,6 +2619,7 @@ static void menu_event(Window *w, const WmEvent *e)
             menu_activate_item(&s_item[fhit], e->injected);
         } else if (lhit >= 0) {
             const MenuItem *arr = s_menu_qlen > 0 ? s_menu_flt : s_item;
+
             int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
             if (lhit < cnt) {
                 menu_activate_item(&arr[lhit], e->injected);
@@ -2624,6 +2633,7 @@ static void menu_event(Window *w, const WmEvent *e)
         }
 
         int cnt = s_menu_qlen > 0 ? s_menu_nflt : s_nitems;
+
         if (e->vk == VK_ESCAPE) {
             if (s_menu_qlen > 0) {
                 s_menu_q[0] = 0;
@@ -3852,6 +3862,7 @@ static void desktop_open_file(const char *path, const char *dir_hint, const char
                               int injected)
 {
     char qarg[VFS_PATH + 4];
+
     int fk = pal_file_kind(path);
     if (fk == PAL_FK_EXE) {
         menu_launch_app(path, "", title, injected);
@@ -4620,6 +4631,7 @@ static void panel_draw(void)
 
     /* Compact circular PetraOS launcher button */
     Rect b = rect(8, 5, 36, H - 5);
+
     if (s_menu || s_panel_hover == 0) {
         gfx_round(&s, NULL, b, 7, s_menu ? C_SURFACE0 : 0x25273B);
         gfx_round_frame(&s, NULL, b, 7, s_menu ? C_BLUE : 0x444762);
@@ -4637,6 +4649,7 @@ static void panel_draw(void)
     for (int i = 0; i < s_pin_count; i++) {
         Rect pr = rect(px, 5, px + 28, H - 5);
         s_pin_rects[i] = pr;
+
         int hov = (s_pin_hover == i);
         if (hov) {
             gfx_round(&s, NULL, pr, 7, 0x25273B);
@@ -4666,6 +4679,7 @@ static void panel_draw(void)
         }
     } else {
         const char *ampm = hh >= 12u ? "PM" : "AM";
+
         u32 h12 = hh % 12u;
         if (!h12) {
             h12 = 12u;
@@ -4681,6 +4695,7 @@ static void panel_draw(void)
     i32 tw_time = gfx_text_w(&font_ui_bold, tbuf, tn);
     int dn = 0;
     i32 tw_date = 0;
+
     if (s_tb_cfg.show_date) {
         dn = ksnprintf(dbuf, sizeof dbuf, "%s %u %s", days[wd % 7], d, months[(mo + 11) % 12]);
         tw_date = gfx_text_w(&font_ui, dbuf, dn);
@@ -4689,6 +4704,7 @@ static void panel_draw(void)
     i32 clk_w = tw_time + (s_tb_cfg.show_date ? (8 + tw_date) : 0);
     i32 st_x1 = W - 8;
     i32 st_content_w = clk_w;
+
     if (s_tb_cfg.show_audio) {
         st_content_w += 14 + 12;
     }
@@ -4700,6 +4716,7 @@ static void panel_draw(void)
     i32 st_x0 = st_x1 - st_content_w - 16;
     s_status_rect = rect(st_x0, 4, st_x1, H - 4);
     u32 st_bg = s_status_pop ? C_SURFACE0 : s_status_hover ? 0x25273B : 0x161724;
+
     if (s_status_pop || s_status_hover) {
         gfx_round(&s, NULL, s_status_rect, 7, st_bg);
         gfx_round_frame(&s, NULL, s_status_rect, 7, s_status_pop ? 0x4E526E : 0x3A3D56);
@@ -4707,6 +4724,7 @@ static void panel_draw(void)
 
     i32 sx = st_x1 - 8 - tw_time;
     gfx_text(&s, NULL, sx, ty_b, &font_ui_bold, tbuf, tn, C_TEXT, -1);
+
     if (s_tb_cfg.show_date) {
         sx -= 8 + tw_date;
         gfx_text(&s, NULL, sx, ty, &font_ui, dbuf, dn, C_SUBTEXT, -1);
@@ -4748,6 +4766,7 @@ static void panel_draw(void)
         i32 mw = gfx_text_w(&font_ui_sm, buf, mn) + 12;
         x -= 6 + mw;
         s_mem_rect = rect(x, 5, x + mw, H - 5);
+
         if (s_mem_hover) {
             gfx_round(&s, NULL, s_mem_rect, 7, 0x25273B);
             gfx_round_frame(&s, NULL, s_mem_rect, 7, 0x3A3D56);
@@ -4768,6 +4787,7 @@ static void panel_draw(void)
         i32 cw = gfx_text_w(&font_ui_sm, buf, cn) + 12;
         x -= 4 + cw;
         s_cpu_rect = rect(x, 5, x + cw, H - 5);
+
         if (s_cpu_hover) {
             gfx_round(&s, NULL, s_cpu_rect, 7, 0x25273B);
             gfx_round_frame(&s, NULL, s_cpu_rect, 7, 0x3A3D56);
@@ -4784,6 +4804,7 @@ static void panel_draw(void)
         i32 sw = 28;
         x -= 6 + sw;
         s_shot_rect = rect(x, 5, x + sw, H - 5);
+
         int flash = s_shot_flash_until && g_ticks < s_shot_flash_until;
         if (flash || s_shot_hover) {
             gfx_round(&s, NULL, s_shot_rect, 7, flash ? 0x23382E : 0x25273B);
@@ -4805,6 +4826,7 @@ static void panel_draw(void)
             i32 rw = 20 + gfx_text_w(&font_ui_sm, rtxt, rn) + 8;
             x -= 8 + rw;
             s_rec_rect = rect(x, 5, x + rw, H - 5);
+
             if (s_rec_hover) {
                 gfx_round(&s, NULL, s_rec_rect, 7, 0x3A1A25);
                 gfx_round_frame(&s, NULL, s_rec_rect, 7, C_RED);
@@ -4817,6 +4839,7 @@ static void panel_draw(void)
             i32 rw = 28;
             x -= 6 + rw;
             s_rec_rect = rect(x, 5, x + rw, H - 5);
+
             if (s_rec_hover) {
                 gfx_round(&s, NULL, s_rec_rect, 7, 0x25273B);
                 gfx_round_frame(&s, NULL, s_rec_rect, 7, C_RED);
@@ -4837,6 +4860,7 @@ static void panel_draw(void)
         i32 pw = 20 + gfx_text_w(&font_ui_sm, lbl, 8) + 8;
         x -= 8 + pw;
         s_dev_rect = rect(x, 5, x + pw, H - 5);
+
         if (s_dev_hover) {
             gfx_round(&s, NULL, s_dev_rect, 7, 0x322920);
             gfx_round_frame(&s, NULL, s_dev_rect, 7, C_PEACH);
@@ -4864,6 +4888,7 @@ static void panel_draw(void)
         const TxDesktopItem *it = &s_tx_items[ti];
         char ttxt[40];
         int tlen;
+
         if (it->running) {
             tlen = ksnprintf(ttxt, sizeof ttxt, "TX#%u running", it->id);
         } else {
@@ -4881,6 +4906,7 @@ static void panel_draw(void)
         x -= 8 + tw;
         s_tx_rects[ti] = rect(x, 5, x + tw, H - 5);
         u32 dot = it->running ? C_MAUVE : C_GREEN;
+
         if (s_tx_hover == ti) {
             gfx_round(&s, NULL, s_tx_rects[ti], 7, it->running ? 0x2A203A : 0x1D3227);
             gfx_round_frame(&s, NULL, s_tx_rects[ti], 7, dot);
@@ -4930,6 +4956,7 @@ static void panel_draw(void)
             focus_w = (fidx >= 0 && avail >= 140) ? 132 : icon_w;
             i32 other_avail = avail - (fidx >= 0 ? focus_w : 0);
             int max_other = other_avail > 0 ? other_avail / icon_w : 0;
+
             int fit = (fidx >= 0 ? 1 : 0) + max_other;
             if (fit > slot_cap) {
                 fit = slot_cap;
@@ -4937,6 +4964,7 @@ static void panel_draw(void)
 
             if (fit < count) {
                 ov_w = 56;
+
                 other_avail = avail - ov_w - (fidx >= 0 ? focus_w : 0);
                 if (other_avail < 0 && fidx >= 0) {
                     focus_w = icon_w;
@@ -4949,6 +4977,7 @@ static void panel_draw(void)
                 }
 
                 max_other = other_avail > 0 ? other_avail / icon_w : 0;
+
                 fit = (fidx >= 0 ? 1 : 0) + max_other;
                 if (fit < 1) {
                     fit = 1;
@@ -4965,6 +4994,7 @@ static void panel_draw(void)
 
                 show_n = fit;
                 overflow = count - show_n;
+
                 if (fidx >= show_n && show_n > 0) {
                     wins[show_n - 1] = fw;
                     fidx = show_n - 1;
@@ -4991,6 +5021,7 @@ static void panel_draw(void)
             }
 
             i32 cx = (r.x0 + r.x1) / 2;
+
             if (focus) {
                 i32 hw = pw >= 36 ? 11 : (pw / 2 - 4);
                 if (hw < 3) {
@@ -5039,6 +5070,7 @@ static void panel_draw(void)
             int on = ksnprintf(obuf, sizeof obuf, "%d more", overflow);
             i32 ow = gfx_text_w(&font_ui_sm, obuf, on) + 12;
             s_more_rect = rect(left + 2, 5, left + 2 + ow, H - 5);
+
             if (s_more_hover) {
                 gfx_round(&s, NULL, s_more_rect, 7, 0x25273B);
                 gfx_round_frame(&s, NULL, s_more_rect, 7, 0x3A3D56);
@@ -5139,6 +5171,7 @@ static void panel_event(Window *w, const WmEvent *e)
         if (sthov && audio_has_device()) {
             i32 cur = (i32)audio_get_master_vol();
             cur += e->button * 5;
+
             if (cur < 0) {
                 cur = 0;
             }
@@ -5209,6 +5242,7 @@ static void panel_event(Window *w, const WmEvent *e)
             int had_pop = (s_menu != NULL || s_status_pop != NULL);
             menu_close();
             status_pop_close();
+
             if (had_pop) {
                 s_shot_defer = 2;
                 wm_request_frame();

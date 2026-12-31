@@ -136,57 +136,133 @@ int tx_format_diff_text(u32 id, char *out, usize cap);
 
 /* kernel32 functions implemented by file32*.c: u64 Name(u64 *a).
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
-#define FILE32_LIST(X, XS, XSU)                                                                                                                   \
-    X(CreateFileA)                                                                                                                                \
-    X(CreateFileW)                                                                                                                                \
-    X(CreateFile2)                                                                                                                                \
-    X(ReOpenFile) X(GetFileSize) X(GetFileSizeEx) X(SetFilePointer) X(SetFilePointerEx) X(SetEndOfFile) X(                                        \
-        GetFileInformationByHandle) X(GetFileInformationByHandleEx) X(SetFileInformationByHandle)                                                 \
-        X(GetFileTime) XSU(SetFileTime) X(LockFile) X(UnlockFile) X(LockFileEx) X(UnlockFileEx) X(                                                \
-            GetFileAttributesA) X(GetFileAttributesW) X(GetFileAttributesExA) X(GetFileAttributesExW)                                             \
-            X(SetFileAttributesA) X(SetFileAttributesW) X(GetCompressedFileSizeA) X(                                                              \
-                GetCompressedFileSizeW) X(CreatePipe) X(PeekNamedPipe) X(GetNamedPipeInfo)                                                        \
-                X(GetNamedPipeHandleStateA) X(GetNamedPipeHandleStateW) X(SetNamedPipeHandleState) X(                                             \
-                    CreateNamedPipeA) X(CreateNamedPipeW) X(ConnectNamedPipe) X(DisconnectNamedPipe)                                              \
-                    X(WaitNamedPipeA) X(WaitNamedPipeW) X(FindFirstFileA) X(FindFirstFileW) X(                                                    \
-                        FindFirstFileExA) X(FindFirstFileExW) X(FindNextFileA) X(FindNextFileW)                                                   \
-                        X(FindClose) XSU(FindFirstVolumeW) XSU(FindNextVolumeW) XSU(FindVolumeClose) X(                                           \
-                            DeleteFileA) X(DeleteFileW) X(CreateDirectoryA) X(CreateDirectoryW)                                                   \
-                            X(RemoveDirectoryA) X(RemoveDirectoryW) X(MoveFileA) X(MoveFileW) X(                                                  \
-                                MoveFileExA) X(MoveFileExW) X(ReplaceFileW) X(CopyFileA) X(CopyFileW)                                             \
-                                X(CopyFileExA) X(CopyFileExW) X(CopyFile2) X(GetDiskFreeSpaceA) X(                                                \
-                                    GetDiskFreeSpaceW) X(GetDiskFreeSpaceExA) X(GetDiskFreeSpaceExW)                                              \
-                                    X(GetCurrentDirectoryA) X(GetCurrentDirectoryW) X(                                                            \
-                                        SetCurrentDirectoryA) X(SetCurrentDirectoryW) X(GetFullPathNameA)                                         \
-                                        X(GetFullPathNameW) X(GetTempPathA) X(GetTempPathW) X(                                                    \
-                                            GetTempFileNameA) X(GetTempFileNameW) X(GetFinalPathNameByHandleW)                                    \
-                                            X(GetVolumePathNameW) X(SearchPathA) X(SearchPathW) X(                                                \
-                                                GetLogicalDrives) X(GetLogicalDriveStringsW)                                                      \
-                                                X(GetDriveTypeA) X(GetDriveTypeW) X(                                                              \
-                                                    GetBinaryTypeA) X(GetBinaryTypeW) X(CreateFileMappingA)                                       \
-                                                    X(CreateFileMappingW) X(MapViewOfFile) X(                                                     \
-                                                        MapViewOfFileEx) X(UnmapViewOfFile) X(FlushViewOfFile)                                    \
-                                                        X(_PetraQuerySection) X(SetDllDirectoryA) X(SetDllDirectoryW) X(                          \
-                                                            GetDllDirectoryA) X(GetDllDirectoryW)                                                 \
-                                                            X(AddDllDirectory) X(RemoveDllDirectory) X(                                           \
-                                                                ReadConsoleInputA) X(ReadConsoleInputW) X(PeekConsoleInputA)                      \
-                                                                X(PeekConsoleInputW) XSU(WriteConsoleInputA) XSU(                                 \
-                                                                    WriteConsoleInputW) X(GetConsoleProcessList) X(GetNumberOfConsoleInputEvents) \
-                                                                    X(FlushConsoleInputBuffer) X(                                                 \
-                                                                        FillConsoleOutputCharacterA) X(FillConsoleOutputCharacterW)               \
-                                                                        X(FillConsoleOutputAttribute) X(                                          \
-                                                                            GetConsoleCursorInfo) X(SetConsoleCursorInfo)                         \
-                                                                            X(                                                                    \
-                                                                                GetConsoleTitleA) X(GetConsoleTitleW)                             \
-                                                                                X(SetConsoleScreenBufferSize) XSU(                                \
-                                                                                    SetConsoleWindowInfo)                                         \
-                                                                                    X(ScrollConsoleScreenBufferA) X(                              \
-                                                                                        ScrollConsoleScreenBufferW)                               \
-                                                                                        X(GetLargestConsoleWindowSize) X(                         \
-                                                                                            GenerateConsoleCtrlEvent)                             \
-                                                                                            X(PetraPrivacyQuery) X(                               \
-                                                                                                PetraPipePeerPrivacy)                             \
-                                                                                                X(PetraTxOp) X(                                   \
-                                                                                                    PetraNtfsStatus)                              \
-                                                                                                    X(PetraNtfsPromptMount)                       \
-                                                                                                        X(PetraNtfsDisable)
+#define FILE32_LIST(X, XS, XSU)      \
+    X(CreateFileA)                   \
+    X(CreateFileW)                   \
+    X(CreateFile2)                   \
+    X(ReOpenFile)                    \
+    X(GetFileSize)                   \
+    X(GetFileSizeEx)                 \
+    X(SetFilePointer)                \
+    X(SetFilePointerEx)              \
+    X(SetEndOfFile)                  \
+    X(GetFileInformationByHandle)    \
+    X(GetFileInformationByHandleEx)  \
+    X(SetFileInformationByHandle)    \
+    X(GetFileTime)                   \
+    XSU(SetFileTime)                 \
+    X(LockFile)                      \
+    X(UnlockFile)                    \
+    X(LockFileEx)                    \
+    X(UnlockFileEx)                  \
+    X(GetFileAttributesA)            \
+    X(GetFileAttributesW)            \
+    X(GetFileAttributesExA)          \
+    X(GetFileAttributesExW)          \
+    X(SetFileAttributesA)            \
+    X(SetFileAttributesW)            \
+    X(GetCompressedFileSizeA)        \
+    X(GetCompressedFileSizeW)        \
+    X(CreatePipe)                    \
+    X(PeekNamedPipe)                 \
+    X(GetNamedPipeInfo)              \
+    X(GetNamedPipeHandleStateA)      \
+    X(GetNamedPipeHandleStateW)      \
+    X(SetNamedPipeHandleState)       \
+    X(CreateNamedPipeA)              \
+    X(CreateNamedPipeW)              \
+    X(ConnectNamedPipe)              \
+    X(DisconnectNamedPipe)           \
+    X(WaitNamedPipeA)                \
+    X(WaitNamedPipeW)                \
+    X(FindFirstFileA)                \
+    X(FindFirstFileW)                \
+    X(FindFirstFileExA)              \
+    X(FindFirstFileExW)              \
+    X(FindNextFileA)                 \
+    X(FindNextFileW)                 \
+    X(FindClose)                     \
+    XSU(FindFirstVolumeW)            \
+    XSU(FindNextVolumeW)             \
+    XSU(FindVolumeClose)             \
+    X(DeleteFileA)                   \
+    X(DeleteFileW)                   \
+    X(CreateDirectoryA)              \
+    X(CreateDirectoryW)              \
+    X(RemoveDirectoryA)              \
+    X(RemoveDirectoryW)              \
+    X(MoveFileA)                     \
+    X(MoveFileW)                     \
+    X(MoveFileExA)                   \
+    X(MoveFileExW)                   \
+    X(ReplaceFileW)                  \
+    X(CopyFileA)                     \
+    X(CopyFileW)                     \
+    X(CopyFileExA)                   \
+    X(CopyFileExW)                   \
+    X(CopyFile2)                     \
+    X(GetDiskFreeSpaceA)             \
+    X(GetDiskFreeSpaceW)             \
+    X(GetDiskFreeSpaceExA)           \
+    X(GetDiskFreeSpaceExW)           \
+    X(GetCurrentDirectoryA)          \
+    X(GetCurrentDirectoryW)          \
+    X(SetCurrentDirectoryA)          \
+    X(SetCurrentDirectoryW)          \
+    X(GetFullPathNameA)              \
+    X(GetFullPathNameW)              \
+    X(GetTempPathA)                  \
+    X(GetTempPathW)                  \
+    X(GetTempFileNameA)              \
+    X(GetTempFileNameW)              \
+    X(GetFinalPathNameByHandleW)     \
+    X(GetVolumePathNameW)            \
+    X(SearchPathA)                   \
+    X(SearchPathW)                   \
+    X(GetLogicalDrives)              \
+    X(GetLogicalDriveStringsW)       \
+    X(GetDriveTypeA)                 \
+    X(GetDriveTypeW)                 \
+    X(GetBinaryTypeA)                \
+    X(GetBinaryTypeW)                \
+    X(CreateFileMappingA)            \
+    X(CreateFileMappingW)            \
+    X(MapViewOfFile)                 \
+    X(MapViewOfFileEx)               \
+    X(UnmapViewOfFile)               \
+    X(FlushViewOfFile)               \
+    X(_PetraQuerySection)            \
+    X(SetDllDirectoryA)              \
+    X(SetDllDirectoryW)              \
+    X(GetDllDirectoryA)              \
+    X(GetDllDirectoryW)              \
+    X(AddDllDirectory)               \
+    X(RemoveDllDirectory)            \
+    X(ReadConsoleInputA)             \
+    X(ReadConsoleInputW)             \
+    X(PeekConsoleInputA)             \
+    X(PeekConsoleInputW)             \
+    XSU(WriteConsoleInputA)          \
+    XSU(WriteConsoleInputW)          \
+    X(GetConsoleProcessList)         \
+    X(GetNumberOfConsoleInputEvents) \
+    X(FlushConsoleInputBuffer)       \
+    X(FillConsoleOutputCharacterA)   \
+    X(FillConsoleOutputCharacterW)   \
+    X(FillConsoleOutputAttribute)    \
+    X(GetConsoleCursorInfo)          \
+    X(SetConsoleCursorInfo)          \
+    X(GetConsoleTitleA)              \
+    X(GetConsoleTitleW)              \
+    X(SetConsoleScreenBufferSize)    \
+    XSU(SetConsoleWindowInfo)        \
+    X(ScrollConsoleScreenBufferA)    \
+    X(ScrollConsoleScreenBufferW)    \
+    X(GetLargestConsoleWindowSize)   \
+    X(GenerateConsoleCtrlEvent)      \
+    X(PetraPrivacyQuery)             \
+    X(PetraPipePeerPrivacy)          \
+    X(PetraTxOp)                     \
+    X(PetraNtfsStatus)               \
+    X(PetraNtfsPromptMount)          \
+    X(PetraNtfsDisable)

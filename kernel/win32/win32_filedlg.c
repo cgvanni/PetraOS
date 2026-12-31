@@ -804,6 +804,7 @@ static int fo_build_dest(const char *dst_dir, const char *src_path, u64 opt_name
     }
 
     memcpy(joined, dir, dir_len);
+
     if (need_sep) {
         joined[dir_len++] = '\\';
     }
@@ -901,6 +902,7 @@ static u64 fo_queue_move_copy(u64 *a, u32 kind) /* (this, psiItem, psiDestFolder
     char raw_dir[MAX_PATH];
     char src[VFS_PATH];
     char dst[VFS_PATH];
+
     if (!si_read_path(a[1], raw_src, sizeof raw_src) ||
         !si_read_path(a[2], raw_dir, sizeof raw_dir) || !vfs_full(raw_src, src) ||
         !fo_build_dest(raw_dir, src, a[3], 0, dst)) {
@@ -934,6 +936,7 @@ u64 fo_rename_item(u64 *a) /* (this, psiItem, pszNewName, sink) */
     char src[VFS_PATH];
     char dir[VFS_PATH];
     char dst[VFS_PATH];
+
     if (!si_read_path(a[1], raw_src, sizeof raw_src) || !vfs_full(raw_src, src)) {
         return E_INVALIDARG;
     }
@@ -972,6 +975,7 @@ u64 fo_delete_item(u64 *a) /* (this, psiItem, sink) */
 
     char raw_src[MAX_PATH];
     char src[VFS_PATH];
+
     if (!si_read_path(a[1], raw_src, sizeof raw_src) || !vfs_full(raw_src, src)) {
         return E_INVALIDARG;
     }
@@ -1024,6 +1028,7 @@ u64 fo_perform(u64 *a) /* (this) */
                 }
 
                 aborted = 1;
+
                 if (flags & FOFX_EARLYFAILURE) {
                     break;
                 }
@@ -1051,6 +1056,7 @@ u64 fo_perform(u64 *a) /* (this) */
                 FsStat dst_st;
                 int existed = (vfs_stat(dst, &dst_st) == FS_OK);
                 int excl = (flags & FOF_NOCONFIRMATION) ? 0 : 1;
+
                 e = vfs_copy(src, dst, excl, NULL);
                 if (e == FS_OK) {
                     file32_dir_watch_notify_ex(
@@ -1060,6 +1066,7 @@ u64 fo_perform(u64 *a) /* (this) */
         } else if (op.kind == FO_OP_DELETE) {
             FsStat fst;
             int is_dir = (vfs_stat(src, &fst) == FS_OK && (fst.attr & FS_ATTR_DIR)) ? 1 : 0;
+
             e = vfs_remove(src, is_dir);
             if (e == FS_OK) {
                 file32_dir_watch_notify_ex(src, FILE_ACTION_REMOVED, is_dir);
@@ -1074,6 +1081,7 @@ u64 fo_perform(u64 *a) /* (this) */
             }
 
             aborted = 1;
+
             if (flags & FOFX_EARLYFAILURE) {
                 break;
             }
@@ -1154,6 +1162,7 @@ int win32_co_create_filedlg(const u8 clsid[16], u64 riid_va, u64 ppv, u64 *out_h
                                         0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7};
     static const u8 k_clsid_save[16] = {0xF3, 0xE2, 0xB4, 0xC0, 0x21, 0xBA, 0x73, 0x47,
                                         0x8D, 0xBA, 0x33, 0x5E, 0xC9, 0x46, 0xEB, 0x8B};
+
     if (memcmp(clsid, k_clsid_fileop, 16) == 0) {
         return win32_co_create_fileop(riid_va, ppv, out_hr);
     }

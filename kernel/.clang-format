@@ -1,0 +1,5 @@
+# Everything else comes from the .clang-format in the repository root.
+BasedOnStyle: InheritParentConfig
+# Macros that are used without a semicolon, one per line. Without this they are indented like a staircase.
+# X is only safe here: code outside kernel/ has variables with that name.
+StatementMacros: [W32API, DECL, SDECL, NV_W32_DECL, X, XS, XSU]

@@ -293,6 +293,7 @@ static int dc_read_equals(const wchar_t *path, const char *expected)
     DWORD n = 0;
     BOOL ok = ReadFile(h, buf, sizeof buf - 1, &n, NULL);
     CloseHandle(h);
+
     if (!ok) {
         return 0;
     }
@@ -344,6 +345,7 @@ static void dc_file_operation(DcCheck check)
     FnCreateItem pCreateItem =
         hsh ? (FnCreateItem)GetProcAddress(hsh, "SHCreateItemFromParsingName") : NULL;
     check(pCoCreate && pCreateItem, "fileop: ole32 + shell32 exports");
+
     if (!pCoCreate || !pCreateItem) {
         return;
     }
@@ -356,6 +358,7 @@ static void dc_file_operation(DcCheck check)
     void *fo = NULL;
     check(pCoCreate(&clsid_fo, NULL, CLSCTX_INPROC_SERVER, &iid_fo, &fo) == S_OK && fo != NULL,
           "fileop: CoCreateInstance(CLSID_FileOperation)");
+
     if (!fo) {
         return;
     }
@@ -492,30 +495,39 @@ static void dc_file_operation(DcCheck check)
 
     /* Cleanup */
     dc_fo_cleanup();
+
     if (si_src) {
         ((FnRef)DC_SLOT(si_src, 2))(si_src);
     }
+
     if (si_dir) {
         ((FnRef)DC_SLOT(si_dir, 2))(si_dir);
     }
+
     if (si_sub) {
         ((FnRef)DC_SLOT(si_sub, 2))(si_sub);
     }
+
     if (si_fin) {
         ((FnRef)DC_SLOT(si_fin, 2))(si_fin);
     }
+
     if (si_sub_fin) {
         ((FnRef)DC_SLOT(si_sub_fin, 2))(si_sub_fin);
     }
+
     if (si_ren) {
         ((FnRef)DC_SLOT(si_ren, 2))(si_ren);
     }
+
     if (si_miss) {
         ((FnRef)DC_SLOT(si_miss, 2))(si_miss);
     }
+
     if (si_b1) {
         ((FnRef)DC_SLOT(si_b1, 2))(si_b1);
     }
+
     check(((FnRef)DC_SLOT(fo, 2))(fo) == 0, "fileop: final Release");
 }
 

@@ -91,7 +91,7 @@
 #define WLAN_OUI_MICROSOFT          0x0050F2u
 #define WLAN_OUI_TYPE_MICROSOFT_WPA 1u
 #define WLAN_OUI_TYPE_MICROSOFT_WMM 2u
-#define WLAN_SUITE_BYTES(s) ((u8)((s) >> 24)), ((u8)((s) >> 16)), ((u8)((s) >> 8)), ((u8)(s))
+#define WLAN_SUITE_BYTES(s)         ((u8)((s) >> 24)), ((u8)((s) >> 16)), ((u8)((s) >> 8)), ((u8)(s))
 
 #define LLC_SAP_SNAP 0xAAu
 #ifndef ETH_P_IP

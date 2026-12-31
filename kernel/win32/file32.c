@@ -34,7 +34,7 @@ int iocp_post_proc(struct Process *p, u64 port, u32 bytes, u64 key, u64 ov);
 #define DW_REL_MAX             VFS_PATH
 #define PIPE_PAGES             16 /* 64 KB ring buffer per pipe      */
 #define PIPE_CAP               (PIPE_PAGES * PAGE_SIZE)
-#define ZC_BYTES (8ull << 20) /* read straight into user pages: per file system call */
+#define ZC_BYTES               (8ull << 20) /* read straight into user pages: per file system call */
 
 #define ERROR_NOT_READY       21
 #define ERROR_FILE_EXISTS     80

@@ -110,24 +110,61 @@ u32 sync_get_proc_id(u64 h);
    SYNC_HANDLE0 + 4*i (range defined in handles.h).
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub. */
 
-#define SYNC32_LIST(X, XS, XSU)                                                                    \
-    X(CreateThread)                                                                                \
-    X(CreateRemoteThread)                                                                          \
-    X(CreateRemoteThreadEx)                                                                        \
-    X(OpenThread) X(ExitThread) X(FreeLibraryAndExitThread) X(GetExitCodeThread) X(ResumeThread)   \
-        X(SuspendThread) X(SwitchToThread) X(GetThreadPriority) X(SetThreadPriority) X(            \
-            SetThreadAffinityMask) X(GetThreadId) XSU(SetThreadIdealProcessor) X(GetThreadContext) \
-            XSU(SetThreadContext) X(QueueUserAPC) X(WaitForSingleObject) X(WaitForSingleObjectEx)  \
-                X(WaitForMultipleObjects) X(WaitForMultipleObjectsEx) X(SleepEx) X(CreateEventA)   \
-                    X(CreateEventW) X(CreateEventExA) X(CreateEventExW) X(OpenEventA)              \
-                        X(OpenEventW) X(SetEvent) X(ResetEvent) X(CreateSemaphoreA)                \
-                            X(CreateSemaphoreW) X(CreateSemaphoreExA) X(CreateSemaphoreExW)        \
-                                X(OpenSemaphoreA) X(ReleaseSemaphore) X(CreateMutexA)              \
-                                    X(CreateMutexW) X(CreateMutexExA) X(CreateMutexExW)            \
-                                        X(OpenMutexA) X(OpenMutexW) X(ReleaseMutex)                \
-                                            X(CreateWaitableTimerA) X(CreateWaitableTimerW)        \
-                                                X(CreateWaitableTimerExW) X(SetWaitableTimer)      \
-                                                    X(SetWaitableTimerEx) X(CancelWaitableTimer)   \
-                                                        X(WaitOnAddress) X(WakeByAddressSingle)    \
-                                                            X(WakeByAddressAll) X(TlsAlloc)        \
-                                                                X(TlsFree) X(FlsAlloc) X(FlsFree)
+#define SYNC32_LIST(X, XS, XSU)  \
+    X(CreateThread)              \
+    X(CreateRemoteThread)        \
+    X(CreateRemoteThreadEx)      \
+    X(OpenThread)                \
+    X(ExitThread)                \
+    X(FreeLibraryAndExitThread)  \
+    X(GetExitCodeThread)         \
+    X(ResumeThread)              \
+    X(SuspendThread)             \
+    X(SwitchToThread)            \
+    X(GetThreadPriority)         \
+    X(SetThreadPriority)         \
+    X(SetThreadAffinityMask)     \
+    X(GetThreadId)               \
+    XSU(SetThreadIdealProcessor) \
+    X(GetThreadContext)          \
+    XSU(SetThreadContext)        \
+    X(QueueUserAPC)              \
+    X(WaitForSingleObject)       \
+    X(WaitForSingleObjectEx)     \
+    X(WaitForMultipleObjects)    \
+    X(WaitForMultipleObjectsEx)  \
+    X(SleepEx)                   \
+    X(CreateEventA)              \
+    X(CreateEventW)              \
+    X(CreateEventExA)            \
+    X(CreateEventExW)            \
+    X(OpenEventA)                \
+    X(OpenEventW)                \
+    X(SetEvent)                  \
+    X(ResetEvent)                \
+    X(CreateSemaphoreA)          \
+    X(CreateSemaphoreW)          \
+    X(CreateSemaphoreExA)        \
+    X(CreateSemaphoreExW)        \
+    X(OpenSemaphoreA)            \
+    X(ReleaseSemaphore)          \
+    X(CreateMutexA)              \
+    X(CreateMutexW)              \
+    X(CreateMutexExA)            \
+    X(CreateMutexExW)            \
+    X(OpenMutexA)                \
+    X(OpenMutexW)                \
+    X(ReleaseMutex)              \
+    X(CreateWaitableTimerA)      \
+    X(CreateWaitableTimerW)      \
+    X(CreateWaitableTimerExW)    \
+    X(SetWaitableTimer)          \
+    X(SetWaitableTimerEx)        \
+    X(CancelWaitableTimer)       \
+    X(WaitOnAddress)             \
+    X(WakeByAddressSingle)       \
+    X(WakeByAddressAll)          \
+    X(TlsAlloc)                  \
+    X(TlsFree)                   \
+    X(FlsAlloc)                  \
+    X(FlsFree)

@@ -277,43 +277,117 @@ int sock_ov_complete(u64 h, u64 ov, int wait, u32 *bytes_out, u32 *flags_out, u3
    imports of curl.exe (C:\Windows\System32), nettest.exe and httpget.exe.
    X: real function; XS: reviewed stub with reason; XSU: unreviewed stub.
    SOCK32_ORD: the ordinals ws2_32.lib binds these by. */
-#define SOCK32_LIST(X, XS, XSU)                                                                    \
-    X(WSAStartup)                                                                                  \
-    X(WSACleanup)                                                                                  \
-    X(WSAGetLastError)                                                                             \
-    X(WSASetLastError) X(socket) X(closesocket) X(bind) X(listen) X(accept) X(connect) X(send)     \
-        X(recv) X(sendto) X(recvfrom) X(shutdown) X(select) X(__WSAFDIsSet) X(ioctlsocket)         \
-            X(WSAIoctl) X(setsockopt) X(getsockopt) X(getsockname) X(getpeername) X(gethostname)   \
-                X(GetHostNameW) X(getaddrinfo) X(GetAddrInfoW) X(freeaddrinfo) X(FreeAddrInfoW)    \
-                    X(GetNameInfoW) X(inet_addr) X(inet_ntoa) X(inet_pton) X(inet_ntop) X(WSAPoll) \
-                        X(WSACreateEvent) X(WSACloseEvent) X(WSAResetEvent) X(WSASetEvent)         \
-                            X(WSAEventSelect) X(WSAEnumNetworkEvents) X(WSAWaitForMultipleEvents)  \
-                                X(WSASocketA) X(WSAHtons) X(GetAddrInfoExW) X(FreeAddrInfoExW)     \
-                                    XSU(GetAddrInfoExCancel) XSU(WSAEnumNameSpaceProvidersW)       \
-                                        XSU(WSAEnumProtocolsW) XSU(WSALookupServiceBeginW)         \
-                                            XSU(WSALookupServiceNextW) XSU(WSALookupServiceEnd)    \
-                                                XSU(WSANSPIoctl) XSU(WSASetServiceW)               \
-                                                    XSU(WSCEnumProtocols) XSU(WSCGetProviderPath)
-#define SOCK32_ORD(X, XS, XSU)                                                                    \
-    X(accept, 1)                                                                                  \
-    X(bind, 2)                                                                                    \
-    X(closesocket, 3)                                                                             \
-    X(connect, 4) X(getpeername, 5) X(getsockname, 6) X(getsockopt, 7) X(ioctlsocket, 10)         \
-        X(inet_addr, 11) X(inet_ntoa, 12) X(listen, 13) X(recv, 16) X(recvfrom, 17) X(select, 18) \
-            X(send, 19) X(sendto, 20) X(setsockopt, 21) X(shutdown, 22) X(socket, 23)             \
-                X(gethostname, 57) X(WSAGetLastError, 111) X(WSASetLastError, 112)                \
-                    X(WSAStartup, 115) X(WSACleanup, 116) X(__WSAFDIsSet, 151)
+#define SOCK32_LIST(X, XS, XSU)     \
+    X(WSAStartup)                   \
+    X(WSACleanup)                   \
+    X(WSAGetLastError)              \
+    X(WSASetLastError)              \
+    X(socket)                       \
+    X(closesocket)                  \
+    X(bind)                         \
+    X(listen)                       \
+    X(accept)                       \
+    X(connect)                      \
+    X(send)                         \
+    X(recv)                         \
+    X(sendto)                       \
+    X(recvfrom)                     \
+    X(shutdown)                     \
+    X(select)                       \
+    X(__WSAFDIsSet)                 \
+    X(ioctlsocket)                  \
+    X(WSAIoctl)                     \
+    X(setsockopt)                   \
+    X(getsockopt)                   \
+    X(getsockname)                  \
+    X(getpeername)                  \
+    X(gethostname)                  \
+    X(GetHostNameW)                 \
+    X(getaddrinfo)                  \
+    X(GetAddrInfoW)                 \
+    X(freeaddrinfo)                 \
+    X(FreeAddrInfoW)                \
+    X(GetNameInfoW)                 \
+    X(inet_addr)                    \
+    X(inet_ntoa)                    \
+    X(inet_pton)                    \
+    X(inet_ntop)                    \
+    X(WSAPoll)                      \
+    X(WSACreateEvent)               \
+    X(WSACloseEvent)                \
+    X(WSAResetEvent)                \
+    X(WSASetEvent)                  \
+    X(WSAEventSelect)               \
+    X(WSAEnumNetworkEvents)         \
+    X(WSAWaitForMultipleEvents)     \
+    X(WSASocketA)                   \
+    X(WSAHtons)                     \
+    X(GetAddrInfoExW)               \
+    X(FreeAddrInfoExW)              \
+    XSU(GetAddrInfoExCancel)        \
+    XSU(WSAEnumNameSpaceProvidersW) \
+    XSU(WSAEnumProtocolsW)          \
+    XSU(WSALookupServiceBeginW)     \
+    XSU(WSALookupServiceNextW)      \
+    XSU(WSALookupServiceEnd)        \
+    XSU(WSANSPIoctl)                \
+    XSU(WSASetServiceW)             \
+    XSU(WSCEnumProtocols)           \
+    XSU(WSCGetProviderPath)
+#define SOCK32_ORD(X, XS, XSU) \
+    X(accept, 1)               \
+    X(bind, 2)                 \
+    X(closesocket, 3)          \
+    X(connect, 4)              \
+    X(getpeername, 5)          \
+    X(getsockname, 6)          \
+    X(getsockopt, 7)           \
+    X(ioctlsocket, 10)         \
+    X(inet_addr, 11)           \
+    X(inet_ntoa, 12)           \
+    X(listen, 13)              \
+    X(recv, 16)                \
+    X(recvfrom, 17)            \
+    X(select, 18)              \
+    X(send, 19)                \
+    X(sendto, 20)              \
+    X(setsockopt, 21)          \
+    X(shutdown, 22)            \
+    X(socket, 23)              \
+    X(gethostname, 57)         \
+    X(WSAGetLastError, 111)    \
+    X(WSASetLastError, 112)    \
+    X(WSAStartup, 115)         \
+    X(WSACleanup, 116)         \
+    X(__WSAFDIsSet, 151)
 /* wsock32.dll swaps ordinals 10/11/12 relative to ws2_32.dll (inet_addr=10, inet_ntoa=11,
  * ioctlsocket=12). */
-#define WSOCK32_ORD(X, XS, XSU)                                                                  \
-    X(accept, 1)                                                                                 \
-    X(bind, 2)                                                                                   \
-    X(closesocket, 3)                                                                            \
-    X(connect, 4) X(getpeername, 5) X(getsockname, 6) X(getsockopt, 7) X(inet_addr, 10)          \
-        X(inet_ntoa, 11) X(ioctlsocket, 12) X(listen, 13) X(recv, 16) X(recvfrom, 17)            \
-            X(select, 18) X(send, 19) X(sendto, 20) X(setsockopt, 21) X(shutdown, 22)            \
-                X(socket, 23) X(gethostname, 57) X(WSAGetLastError, 111) X(WSASetLastError, 112) \
-                    X(WSAStartup, 115) X(WSACleanup, 116) X(__WSAFDIsSet, 151)
+#define WSOCK32_ORD(X, XS, XSU) \
+    X(accept, 1)                \
+    X(bind, 2)                  \
+    X(closesocket, 3)           \
+    X(connect, 4)               \
+    X(getpeername, 5)           \
+    X(getsockname, 6)           \
+    X(getsockopt, 7)            \
+    X(inet_addr, 10)            \
+    X(inet_ntoa, 11)            \
+    X(ioctlsocket, 12)          \
+    X(listen, 13)               \
+    X(recv, 16)                 \
+    X(recvfrom, 17)             \
+    X(select, 18)               \
+    X(send, 19)                 \
+    X(sendto, 20)               \
+    X(setsockopt, 21)           \
+    X(shutdown, 22)             \
+    X(socket, 23)               \
+    X(gethostname, 57)          \
+    X(WSAGetLastError, 111)     \
+    X(WSASetLastError, 112)     \
+    X(WSAStartup, 115)          \
+    X(WSACleanup, 116)          \
+    X(__WSAFDIsSet, 151)
 /* Implemented by sock32.c for entries listed explicitly in win32_table.c g_syscalls[]. */
 u64 gethostbyname(u64 *a);
 u64 gethostbyaddr(u64 *a);

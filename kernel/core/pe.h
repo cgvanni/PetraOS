@@ -563,17 +563,40 @@ int builtin_dll(const char *name); /* built-in DLL index or -1         */
 u64 builtin_fn(int dll, const char *fn); /* thunk address or 0; dll -1 = any */
 
 /* nls32.c */
-#define NLS32_LIST(X)                                                                             \
-    X(GetACP)                                                                                     \
-    X(GetOEMCP)                                                                                   \
-    X(IsValidCodePage)                                                                            \
-    X(GetCPInfo) X(AreFileApisANSI) X(GetStringTypeW) X(GetStringTypeExW) X(GetStringTypeA)       \
-        X(CompareStringW) X(CompareStringEx) X(CompareStringA) X(LCMapStringW) X(LCMapStringEx)   \
-            X(LCMapStringA) X(GetLocaleInfoW) X(GetLocaleInfoEx) X(GetLocaleInfoA)                \
-                X(GetUserDefaultLCID) X(GetSystemDefaultLCID) X(GetUserDefaultLocaleName)         \
-                    X(LocaleNameToLCID) X(LCIDToLocaleName) X(IsValidLocale) X(IsValidLocaleName) \
-                        X(EnumSystemLocalesW) X(EnumSystemLocalesEx) X(FileTimeToSystemTime)      \
-                            X(SystemTimeToFileTime) X(SystemTimeToTzSpecificLocalTime)            \
-                                X(GetDateFormatA) X(GetDateFormatW) X(GetTimeFormatA)             \
-                                    X(GetTimeFormatW) X(FileTimeToLocalFileTime)                  \
-                                        X(LocalFileTimeToFileTime) X(GetTimeZoneInformation)
+#define NLS32_LIST(X)                  \
+    X(GetACP)                          \
+    X(GetOEMCP)                        \
+    X(IsValidCodePage)                 \
+    X(GetCPInfo)                       \
+    X(AreFileApisANSI)                 \
+    X(GetStringTypeW)                  \
+    X(GetStringTypeExW)                \
+    X(GetStringTypeA)                  \
+    X(CompareStringW)                  \
+    X(CompareStringEx)                 \
+    X(CompareStringA)                  \
+    X(LCMapStringW)                    \
+    X(LCMapStringEx)                   \
+    X(LCMapStringA)                    \
+    X(GetLocaleInfoW)                  \
+    X(GetLocaleInfoEx)                 \
+    X(GetLocaleInfoA)                  \
+    X(GetUserDefaultLCID)              \
+    X(GetSystemDefaultLCID)            \
+    X(GetUserDefaultLocaleName)        \
+    X(LocaleNameToLCID)                \
+    X(LCIDToLocaleName)                \
+    X(IsValidLocale)                   \
+    X(IsValidLocaleName)               \
+    X(EnumSystemLocalesW)              \
+    X(EnumSystemLocalesEx)             \
+    X(FileTimeToSystemTime)            \
+    X(SystemTimeToFileTime)            \
+    X(SystemTimeToTzSpecificLocalTime) \
+    X(GetDateFormatA)                  \
+    X(GetDateFormatW)                  \
+    X(GetTimeFormatA)                  \
+    X(GetTimeFormatW)                  \
+    X(FileTimeToLocalFileTime)         \
+    X(LocalFileTimeToFileTime)         \
+    X(GetTimeZoneInformation)
