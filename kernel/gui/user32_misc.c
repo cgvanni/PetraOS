@@ -3495,3 +3495,68 @@ void ui_tree_dump_cmd(void)
     kprintf("%s\n", kbuf);
     pages_free(kbuf, 16);
 }
+
+u64 MapDialogRect(u64 *a) /* (hDlg, lpRect) */
+{
+    (void)a;
+
+    if (!a[1] || !uok(a[1], sizeof(WinRect), 1)) {
+        return 0;
+    }
+
+    WinRect *r = (WinRect *)a[1];
+    r->left = (r->left * 8) / 4;
+    r->right = (r->right * 8) / 4;
+    r->top = (r->top * 16) / 8;
+    r->bottom = (r->bottom * 16) / 8;
+    return 1;
+}
+
+u64 GetNextDlgTabItem(u64 *a);
+u64 TextOutW(u64 *a);
+
+u64 GetNextDlgGroupItem(u64 *a) { return GetNextDlgTabItem(a); }
+
+u64 CopyAcceleratorTableW(u64 *a)
+{
+    (void)a;
+    return 0;
+}
+
+u64 SetWindowContextHelpId(u64 *a)
+{
+    (void)a;
+    return 1;
+}
+
+u64 SetMenuItemBitmaps(u64 *a)
+{
+    (void)a;
+    return 1;
+}
+
+u64 GetMenuCheckMarkDimensions(u64 *a)
+{
+    (void)a;
+    return (13ull << 16) | 13ull;
+}
+
+u64 GrayStringW(u64 *a)
+{
+    (void)a;
+    return 0;
+}
+
+u64 TabbedTextOutW(
+    u64 *a) /* (hdc, x, y, lpString, chCount, nTabPositions, lpnTabStopPositions, nTabOrigin) */
+{
+    u64 ta[5] = {a[0], a[1], a[2], a[3], a[4]};
+    TextOutW(ta);
+    return 0;
+}
+
+u64 WinHelpW(u64 *a)
+{
+    (void)a;
+    return 0;
+}

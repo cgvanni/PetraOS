@@ -381,11 +381,129 @@ u64 CoWaitForMultipleHandles(u64 *a)
 
 u64 VariantInit(u64 *a)
 {
-    if (a[0] && uok(a[0], sizeof(WinVariant), 1)) {
-        memset((void *)a[0], 0, sizeof(WinVariant));
+    usize sz = g_proc && g_proc->is_wow64 ? 16 : sizeof(WinVariant);
+    if (a[0] && uok(a[0], sz, 1)) {
+        memset((void *)a[0], 0, sz);
     }
 
     return 0;
+}
+
+u64 VariantClear(u64 *a)
+{
+    usize sz = g_proc && g_proc->is_wow64 ? 16 : sizeof(WinVariant);
+    if (!a[0] || !uok(a[0], sz, 1)) {
+        return (u64)(u32)E_INVALIDARG;
+    }
+
+    u16 vt = *(const u16 *)a[0];
+    if (vt == 8u) { /* VT_BSTR */
+        u64 bstr =
+            g_proc && g_proc->is_wow64 ? (u64) * (const u32 *)(a[0] + 8) : *(const u64 *)(a[0] + 8);
+        if (bstr) {
+            if (g_proc && g_proc->is_wow64) {
+                bstr += WOW64_BASE;
+            }
+
+            u64 fa[1] = {bstr};
+            SysFreeString(fa);
+        }
+    }
+
+    memset((void *)a[0], 0, sz);
+    return 0; /* S_OK */
+}
+
+u64 VariantCopy(u64 *a) /* (pvargDest, pvargSrc) */
+{
+    usize sz = g_proc && g_proc->is_wow64 ? 16 : sizeof(WinVariant);
+    if (!a[0] || !a[1] || !uok(a[0], sz, 1) || !uok(a[1], sz, 0)) {
+        return (u64)(u32)E_INVALIDARG;
+    }
+
+    if (a[0] == a[1]) {
+        return 0;
+    }
+
+    u64 ca[1] = {a[0]};
+    VariantClear(ca);
+    memcpy((void *)a[0], (const void *)a[1], sz);
+
+    if (*(const u16 *)a[1] == 8u) { /* VT_BSTR */
+        u64 src =
+            g_proc && g_proc->is_wow64 ? (u64) * (const u32 *)(a[1] + 8) : *(const u64 *)(a[1] + 8);
+        if (src) {
+            if (g_proc && g_proc->is_wow64) {
+                src += WOW64_BASE;
+            }
+
+            u64 la[1] = {src};
+            u32 len = (u32)SysStringLen(la);
+            u64 sa[2] = {src, len};
+
+            u64 dup = SysAllocStringLen(sa);
+            if (!dup) {
+                memset((void *)a[0], 0, sz);
+                return (u64)(u32)E_OUTOFMEMORY;
+            }
+
+            if (g_proc && g_proc->is_wow64) {
+                *(u32 *)(a[0] + 8) = (u32)dup;
+            } else {
+                *(u64 *)(a[0] + 8) = dup;
+            }
+        }
+    }
+
+    return 0; /* S_OK */
+}
+
+u64 ConvertDefaultLocale(u64 *a)
+{
+    u32 lcid = (u32)a[0];
+    if (lcid == 0u || lcid == 0x0400u || lcid == 0x0800u) {
+        return 0x0409u;
+    }
+
+    return lcid;
+}
+
+u64 GlobalFlags(u64 *a)
+{
+    (void)a;
+    return 0;
+}
+
+u64 GlobalHandle(u64 *a) { return a[0]; }
+
+u64 PathStripToRootW(u64 *a)
+{
+    if (!a[0] || !uok(a[0], 8, 1)) {
+        return 0;
+    }
+
+    u16 *p = (u16 *)a[0];
+    if (((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':') {
+        if (p[2] == '\\' || p[2] == '/') {
+            p[3] = 0;
+        } else {
+            p[2] = 0;
+        }
+
+        return 1;
+    }
+
+    return 0;
+}
+
+u64 PathIsUNCW(u64 *a)
+{
+    if (!a[0] || !uok(a[0], 6, 0)) {
+        return 0;
+    }
+
+    const u16 *p = (const u16 *)a[0];
+    return (p[0] == '\\' && p[1] == '\\') ? 1 : 0;
 }
 
 u64 GetVersion(u64 *a)

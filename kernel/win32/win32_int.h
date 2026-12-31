@@ -275,6 +275,8 @@ W32API(GetQueuedCompletionStatusEx) W32API(CryptGenRandom) W32API(GetSystemDirec
                     OpenSemaphoreW) W32API(FindNLSString) W32API(FoldStringW)
                     W32API(RegCreateKeyW) W32API(RegDeleteKeyExW) W32API(RegSetKeyValueW) W32API(
                         GetDpiForMonitor) W32API(CoWaitForMultipleHandles) W32API(VariantInit)
+W32API(VariantClear) W32API(VariantCopy) W32API(ConvertDefaultLocale) W32API(GlobalFlags)
+W32API(GlobalHandle) W32API(PathStripToRootW) W32API(PathIsUNCW)
                         W32API(GetVersion) W32API(GetVersionExA) W32API(GetVersionExW) W32API(
                             GetUserDefaultLangID) W32API(GetUserGeoID) W32API(GetGeoInfoW)
                             W32API(GetUserPreferredUILanguages)

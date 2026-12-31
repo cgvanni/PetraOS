@@ -653,14 +653,24 @@ u64 GetUserObjectInformationW(u64 *a)
 
 u64 SetWindowsHookExW(u64 *a)
 {
-    (void)a;
+    GuiProc *gp = gp_cur();
+    if (gp && (i32)a[0] == 5 && a[1]) { /* WH_CBT */
+        gp->cbt_hook_fn = a[1];
+        gp->cbt_hook_tid = (u32)a[3];
+        return 0x70005ull;
+    }
+
     return 0x70002ull;
 }
 
-/* Hooks are accepted and never called. Imported by Pale Moon and DB Browser for SQLite. */
 u64 UnhookWindowsHookEx(u64 *a)
 {
-    (void)a;
+    GuiProc *gp = gp_cur();
+    if (gp && a[0] == 0x70005ull) {
+        gp->cbt_hook_fn = 0;
+        gp->cbt_hook_tid = 0;
+    }
+
     return 1;
 }
 

@@ -1701,3 +1701,49 @@ u64 GetRgnBox(u64 *a)
 
     return rgn_type_of(o);
 }
+
+u64 GetTextColor(u64 *a)
+{
+    DC *dc = dc_get(a[0]);
+    return dc ? rgb(dc->text) : CLR_INVALID;
+}
+
+u64 CreateBrushIndirect(u64 *a)
+{
+    if (!a[0] || !uok(a[0], 16, 0)) {
+        return 0;
+    }
+
+    u32 style = *(const u32 *)a[0];
+    if (style == 1u) {   /* BS_NULL */
+        u64 sa[1] = {5}; /* NULL_BRUSH */
+        return GetStockObject(sa);
+    }
+
+    u64 ca[1] = {*(const u32 *)(a[0] + 4)};
+    return CreateSolidBrush(ca);
+}
+
+u64 ScaleWindowExtEx(u64 *a)
+{
+    (void)a;
+    return 1;
+}
+
+u64 ScaleViewportExtEx(u64 *a)
+{
+    (void)a;
+    return 1;
+}
+
+u64 RectVisible(u64 *a)
+{
+    (void)a;
+    return 1;
+}
+
+u64 PtVisible(u64 *a)
+{
+    (void)a;
+    return 1;
+}

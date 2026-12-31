@@ -84,11 +84,11 @@ int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, 
     }
 
     u32 lfa = *(const u32 *)(base + 60);
-    if ((u64)lfa + WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 24 > m->size) {
+    if ((u64)lfa + WIN_OFF(WinImageNtHeaders64, optional_header) + 2 > m->size) {
         return 0;
     }
 
-    if (!uok(base + lfa, WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 24, 0)) {
+    if (!uok(base + lfa, WIN_OFF(WinImageNtHeaders64, optional_header) + 2, 0)) {
         return 0;
     }
 
@@ -96,14 +96,40 @@ int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, 
         return 0;
     }
 
-    const OptHdr64 *opt =
-        (const OptHdr64 *)(base + lfa + WIN_OFF(WinImageNtHeaders64, optional_header));
-    if (opt->Magic != 0x20Bu || opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) {
+    u64 opt_va = base + lfa + WIN_OFF(WinImageNtHeaders64, optional_header);
+    u16 magic = *(const u16 *)opt_va;
+    u32 rsrc_rva = 0, rsrc_sz = 0;
+
+    if (magic == 0x020Bu) {
+        u64 need = WIN_OFF(WinImageNtHeaders64, optional_header) + OPT64_FIXED + 24;
+        if ((u64)lfa + need > m->size || !uok(base + lfa, need, 0)) {
+            return 0;
+        }
+
+        const OptHdr64 *opt = (const OptHdr64 *)opt_va;
+        if (opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) {
+            return 0;
+        }
+
+        rsrc_rva = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva;
+        rsrc_sz = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
+    } else if (magic == 0x010Bu) {
+        u64 need = WIN_OFF(WinImageNtHeaders64, optional_header) + OPT32_FIXED + 24;
+        if ((u64)lfa + need > m->size || !uok(base + lfa, need, 0)) {
+            return 0;
+        }
+
+        const OptHdr32 *opt = (const OptHdr32 *)opt_va;
+        if (opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_RESOURCE) {
+            return 0;
+        }
+
+        rsrc_rva = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva;
+        rsrc_sz = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
+    } else {
         return 0;
     }
 
-    u32 rsrc_rva = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].rva,
-        rsrc_sz = opt->Dir[IMAGE_DIRECTORY_ENTRY_RESOURCE].size;
     if (!rsrc_rva || !rsrc_sz || (u64)rsrc_rva + rsrc_sz > m->size) {
         return 0;
     }

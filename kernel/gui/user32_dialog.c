@@ -456,6 +456,38 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
     dlg->dlg_proc = dlg_proc;
     dlg->bg = g_syscolor[COLOR_BTNFACE];
 
+    {
+        GuiProc *gp = gp_cur();
+        if (gp && gp->cbt_hook_fn && (!gp->cbt_hook_tid || gp->cbt_hook_tid == g_thread->tid) &&
+            !g_proc->is_wow64) {
+            u64 cbt_va = proc_teb() + 0x1E80ull;
+            if (uok(cbt_va, 112, 1)) {
+                u64 cs_va = cbt_va + 16;
+                memset((void *)cbt_va, 0, 112);
+                *(u64 *)(cbt_va + 0) = cs_va;
+                *(u64 *)(cs_va + 8) = hinst;
+                *(u64 *)(cs_va + 24) = hwnd_parent;
+                *(i32 *)(cs_va + 32) = ph;
+                *(i32 *)(cs_va + 36) = pw;
+                *(i32 *)(cs_va + 40) = py;
+                *(i32 *)(cs_va + 44) = px;
+                *(u32 *)(cs_va + 48) = wstyle;
+                *(u64 *)(cs_va + 64) = WC_DIALOG;
+                *(u32 *)(cs_va + 72) = exstyle;
+                u64 fn = gp->cbt_hook_fn;
+                u32 dser = dlg->serial;
+
+                if (uok(fn, 1, 0)) {
+                    user_call(fn, 3 /* HCBT_CREATEWND */, hdlg, cbt_va, 0);
+                }
+
+                if (!dlg->used || dlg->serial != dser) {
+                    return 0;
+                }
+            }
+        }
+    }
+
     if (dlg->wm) {
         dlg->wm->bg = dlg->bg;
         wm_set_title(dlg->wm, title);
@@ -542,6 +574,14 @@ static u64 dlg_create_from_template(u64 hinst, u64 tmpl, u64 hwnd_parent, u64 dl
         for (int k = 0; !cc && gp && k < MAX_CLASS; k++) {
             if (gp->classes[k].used && !kstricmp(gp->classes[k].name, cname)) {
                 cc = &gp->classes[k];
+            }
+        }
+
+        if (!cc) {
+            if (kstrnicmp(cname, "RichEdit", 8) == 0) {
+                cc = builtin_class_find("EDIT", 0);
+            } else {
+                cc = builtin_class_find("STATIC", 0);
             }
         }
 
