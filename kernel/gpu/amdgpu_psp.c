@@ -92,6 +92,7 @@ static AmdVmFault s_vmid_fault[8];
 static u32 s_last_fault_vmid;
 static u64 s_psp_tmr_vram_off;
 static u64 s_psp_tmr_size;
+static int s_psp_dmub_loaded;
 u64 s_rs64_pfp_start;
 u64 s_rs64_me_start;
 u64 s_rs64_mec_start;
@@ -310,7 +311,7 @@ static int psp_ring_create_km(void)
     return 0;
 }
 
-static int psp_submit_cmd(const char *tag, AmdPspCmdResp *cmd)
+static int psp_submit_cmd_ex(const char *tag, AmdPspCmdResp *cmd, int fail_on_status)
 {
     if (s_psp_failed || !s_psp_ring_ready) {
         return 0;
@@ -378,15 +379,24 @@ static int psp_submit_cmd(const char *tag, AmdPspCmdResp *cmd)
 
     if (cmd->resp.status != 0) {
         kprintf("    PSP cmd %s: status=0x%08x (non-zero)\n", tag, cmd->resp.status);
-        psp_mark_failed("command returned non-zero status");
+
+        if (fail_on_status) {
+            psp_mark_failed("command returned non-zero status");
+        }
+
         return 0;
     }
 
     return 1;
 }
 
-static int psp_stage_and_load_ip(const char *tag, u32 fw_type, const void *src, u32 size,
-                                 u64 *ipfw_cur)
+static int psp_submit_cmd(const char *tag, AmdPspCmdResp *cmd)
+{
+    return psp_submit_cmd_ex(tag, cmd, 1);
+}
+
+static int psp_stage_and_load_ip_ex(const char *tag, u32 fw_type, const void *src, u32 size,
+                                    u64 *ipfw_cur, int fail_on_status)
 {
     if (!src || !size) {
         return 1;
@@ -410,13 +420,19 @@ static int psp_stage_and_load_ip(const char *tag, u32 fw_type, const void *src, 
     s_psp_cmd_tmp.cmd.load_ip_fw.fw_size = size;
     s_psp_cmd_tmp.cmd.load_ip_fw.fw_type = fw_type;
 
-    if (!psp_submit_cmd(tag, &s_psp_cmd_tmp)) {
+    if (!psp_submit_cmd_ex(tag, &s_psp_cmd_tmp, fail_on_status)) {
         return 0;
     }
 
     kprintf("    PSP load %-12s type=%2u  %6u B  status=0x%x\n", tag, fw_type, size,
             s_psp_cmd_tmp.resp.status);
     return s_psp_cmd_tmp.resp.status == 0u;
+}
+
+static int psp_stage_and_load_ip(const char *tag, u32 fw_type, const void *src, u32 size,
+                                 u64 *ipfw_cur)
+{
+    return psp_stage_and_load_ip_ex(tag, fw_type, src, size, ipfw_cur, 1);
 }
 
 /* Stage one firmware blob at STAGE_PSP_IPFW_OFF and submit LOAD_IP_FW.
@@ -426,7 +442,13 @@ static int psp_stage_and_load_ip(const char *tag, u32 fw_type, const void *src, 
 static int psp_load_ip_bounce(const char *tag, u32 fw_type, const void *src, u32 size)
 {
     u64 cur = STAGE_PSP_IPFW_OFF;
-    return psp_stage_and_load_ip(tag, fw_type, src, size, &cur);
+    return psp_stage_and_load_ip_ex(tag, fw_type, src, size, &cur, 1);
+}
+
+static int psp_load_ip_bounce_optional(const char *tag, u32 fw_type, const void *src, u32 size)
+{
+    u64 cur = STAGE_PSP_IPFW_OFF;
+    return psp_stage_and_load_ip_ex(tag, fw_type, src, size, &cur, 0);
 }
 
 static int psp_load_rs64_gfx(const char *tag, const AmdFwImage *img, u32 ucode_type,
@@ -474,6 +496,55 @@ static int psp_load_rs64_gfx(const char *tag, const AmdFwImage *img, u32 ucode_t
         *start_addr_out = ((u64)h.ucode_start_addr_hi << 32) | (u64)h.ucode_start_addr_lo;
     }
 
+    return 1;
+}
+
+/* Validate a loaded DCN 3.1.4 DMCUB firmware image header and return its payload slice. */
+static int psp_validate_dmub_image(const AmdFwImage *dmcub_image, u32 *offset_out, u32 *size_out)
+{
+    if (!dmcub_image || dmcub_image->file_size < sizeof(AmdDmcubFwHdrV1)) {
+        return 0;
+    }
+
+    AmdDmcubFwHdrV1 dmcub_header;
+    memcpy(&dmcub_header, dmcub_image->va, sizeof dmcub_header);
+    u32 dmcub_offset = dmcub_header.header.ucode_array_offset_bytes;
+    u32 dmcub_size = dmcub_header.inst_const_bytes;
+
+    if (dmcub_header.header.header_version_major != 1u ||
+        dmcub_header.header.header_size_bytes < sizeof(AmdDmcubFwHdrV1) || dmcub_size == 0u ||
+        !fw_file_sub_ok(dmcub_header.header.header_size_bytes, dmcub_offset, dmcub_size,
+                        dmcub_image->file_size)) {
+        return 0;
+    }
+
+    *offset_out = dmcub_offset;
+    *size_out = dmcub_size;
+    return 1;
+}
+
+/* Upload a validated DCN 3.1.4 DMCUB firmware image through PSP without marking PSP failed on
+ * a rejected optional image status. Returns 1 on success, 0 on PSP load failure, -1 if invalid. */
+static int psp_load_dmub_image(const AmdFwImage *dmcub_image, u32 *size_out)
+{
+    u32 dmcub_offset = 0u;
+    u32 dmcub_size = 0u;
+
+    if (!psp_validate_dmub_image(dmcub_image, &dmcub_offset, &dmcub_size)) {
+        return -1;
+    }
+
+    if (size_out) {
+        *size_out = dmcub_size;
+    }
+
+    const u8 *dmcub_bytes = (const u8 *)dmcub_image->va;
+
+    if (!psp_load_ip_bounce_optional("DMUB", PSP_FW_DMUB, dmcub_bytes + dmcub_offset, dmcub_size)) {
+        return 0;
+    }
+
+    s_psp_dmub_loaded = 1;
     return 1;
 }
 
@@ -898,7 +969,74 @@ static int amdgpu_pspboot_phoenix_locked(void)
     }
 
     s_psp_booted = 1;
+
+    /* 10. Optionally load DCN 3.1.4 DMCUB firmware after GFX bring-up so a rejected
+     *     optional DMCUB image can never disable GPU initialization. */
+    AmdFwImage *dmcub_image = find_loaded_fw(AMDGPU_DMCUB_FW_FILE);
+
+    if (dmcub_image && psp_load_dmub_image(dmcub_image, NULL) <= 0) {
+        kprintf("  pspboot(phoenix): optional DMUB load failed; continuing without DMUB\n");
+    }
+
     return 1;
+}
+
+/* Ensure DCN 3.1.4 DMCUB firmware is authenticated via PSP (covers kexec warm reloads
+ * where amdgpu_pspboot_locked skipped the cold-boot firmware upload sequence). */
+int amdgpu_psp_ensure_dmub(void)
+{
+    if (!s_hw_info.is_phoenix || s_psp_failed) {
+        return 0;
+    }
+
+    if (s_psp_dmub_loaded) {
+        return 1;
+    }
+
+    kmutex_lock(&s_gpu_mtx);
+
+    if (s_psp_dmub_loaded) {
+        kmutex_unlock(&s_gpu_mtx);
+        return 1;
+    }
+
+    AmdFwImage *dmcub_image = find_loaded_fw(AMDGPU_DMCUB_FW_FILE);
+
+    if (!dmcub_image) {
+        amdgpu_fwload_locked();
+        dmcub_image = find_loaded_fw(AMDGPU_DMCUB_FW_FILE);
+    }
+
+    if (!dmcub_image) {
+        kprintf("  psp(dmub): %s not found in C:\\PetraOS\\firmware\\amdgpu\\\n",
+                AMDGPU_DMCUB_FW_FILE);
+        kmutex_unlock(&s_gpu_mtx);
+        return 0;
+    }
+
+    u32 dmcub_offset = 0u;
+    u32 dmcub_size = 0u;
+
+    if (!psp_validate_dmub_image(dmcub_image, &dmcub_offset, &dmcub_size)) {
+        kprintf("  psp(dmub): invalid %s header\n", AMDGPU_DMCUB_FW_FILE);
+        kmutex_unlock(&s_gpu_mtx);
+        return 0;
+    }
+
+    if (!psp_ring_create_km()) {
+        kmutex_unlock(&s_gpu_mtx);
+        return 0;
+    }
+
+    int load_result = psp_load_dmub_image(dmcub_image, &dmcub_size);
+
+    if (load_result > 0) {
+        kprintf("  psp(dmub): loaded %s (%u B) via PSP_FW_DMUB\n", AMDGPU_DMCUB_FW_FILE,
+                dmcub_size);
+    }
+
+    kmutex_unlock(&s_gpu_mtx);
+    return load_result > 0;
 }
 
 /* Caller holds s_gpu_mtx. */

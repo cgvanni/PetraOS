@@ -13,25 +13,158 @@
 #define WM_GART_MAX_BYTES (24ull << 20)
 #define DISP_VRAM_LIMIT   (60ull << 20) /* stay strictly inside 0..64 MB GOP zone */
 
-/* DCN 3.0 HUBP / HUBPREQ / OTG register bit fields (dcn_3_0_0_sh_mask.h). */
-#define DCN3_HUBP_CNTL_BLANK_EN     (1u << 0)
+/* DCN 3.0 HUBP / HUBPREQ / OTG register bit fields (dcn_3_0_0_sh_mask.h).
+ * Shared DCN 3.0 / 3.1.4 bit fields live in amdgpu_int.h. */
 #define DCN3_HUBP_CNTL_DISABLE      (1u << 2)
 #define DCN3_HUBP_CNTL_VTG_SHIFT    4u
 #define DCN3_HUBP_CNTL_VTG_MASK     0xFu
-#define DCN3_HUBP_VP_WIDTH_MASK     0x3FFFu
 #define DCN3_HUBP_VP_HEIGHT_SHIFT   16u
-#define DCN3_HUBP_VP_HEIGHT_MASK    0x3FFFu
-#define DCN3_HUBPREQ_ADDR_HI_MASK   0xFFFFu
 #define DCN3_HUBPREQ_FLIP_IMMEDIATE (1u << 1)
 #define DCN3_HUBPREQ_FLIP_PENDING   (1u << 8)
-#define DCN3_OTG_MASTER_EN          (1u << 0)
-#define DCN3_OTG_TOTAL_MASK         0x7FFFu
 #define DCN3_OTG_POS_X_SHIFT        16u
 #define DCN3_OTG_POS_MASK           0x7FFFu
 
+/* EDID, mode selection, and display modeset constants */
+#define EDID_DESCRIPTOR_COUNT       4u
+#define EDID_DESCRIPTOR_BYTES       18u
+#define EDID_NAME_TEXT_MAX          13u
+#define EDID_DESCRIPTOR_TAG_NAME    0xFCu
+#define EDID_DESCRIPTOR_TAG_RANGE   0xFDu
+#define EDID_RANGE_VMIN_OFFSET_BIT  1u
+#define EDID_RANGE_VMAX_OFFSET_BIT  2u
+#define EDID_RANGE_HMAX_OFFSET_BIT  8u
+#define EDID_RANGE_EXTENDED_OFFSET  255u
+#define EDID_RANGE_PCLK_UNSPECIFIED 0xFFu
+#define EDID_RANGE_PCLK_STEP_MHZ    10u
+#define EDID_MFG_CHAR0_SHIFT        10u
+#define EDID_MFG_CHAR1_SHIFT        5u
+#define EDID_MFG_CHAR_MASK          0x1Fu
+#define EDID_MFG_STR_SIZE           4u
+#define EDID_DISPLAYID_TAG          0x70u
+#define EDID_MAX_EXTENSION_BLOCKS   3u
+#define CTA_MODES_BATCH_MAX         8
+#define DCN3_HPD_NONE               0xFFu
+#define DCN3_HPD_MAX                6u
+#define DCN314_DIG_COUNT            5u
+#define DCN3_DIG_MODE_MASK          7u
+#define DCN3_DIG_FE_SEL_MASK        0x7Fu
+#define DCN3_MIN_VBLANK_POST_FP     3u
+#define DISP_DEFAULT_HZ             60u
+#define DISP_PREFERRED_MIN_HZ       50u
+#define DISP_HZ_MATCH_TOLERANCE     1u
+#define DISP_HZ_VERIFY_TOLERANCE    3u
+#define DISP_AUDIO_HZ_TOLERANCE     5u
+#define DISP_FRAME_US_MIN           2000ull
+#define DISP_FRAME_US_MAX           100000ull
+#define HDMI_DEFAULT_PCLK_KHZ       74250u
+#define DISP_PITCH_ALIGN            64u
+#define DISP_SCANOUT_MAX_BYTES      (128ull << 20)
+#define DISP_BYTES_PER_PIXEL        4ull
+#define DISP_READBACK_WAIT_US       2000000ull
+#define DISP_FLIP_WAIT_MS           100u
+#define DISP_COMP_WAIT_MS           500u
+#define AZ_SPEAKER_DP_ALT_MASK      (1u << 18)
+#define AZ_SPEAKER_STEREO_FL_FR     0x01u
+
+#pragma pack(push, 1)
+
+typedef struct EdidRangeLimits {
+    u8 v_min_hz;
+    u8 v_max_hz;
+    u8 h_min_khz;
+    u8 h_max_khz;
+    u8 max_pclk_10mhz;
+    u8 padding[EDID_NAME_TEXT_MAX - 5u];
+} EdidRangeLimits;
+
+typedef struct EdidDetailedTiming {
+    u8 pixel_clock_low;
+    u8 pixel_clock_high;
+    u8 h_active_low;
+    u8 h_blank_low;
+    u8 h_high;
+    u8 v_active_low;
+    u8 v_blank_low;
+    u8 v_high;
+    u8 h_front_porch_low;
+    u8 h_sync_width_low;
+    u8 v_sync_low;
+    u8 sync_high;
+    u8 h_image_mm_low;
+    u8 v_image_mm_low;
+    u8 image_mm_high;
+    u8 h_border;
+    u8 v_border;
+    u8 flags;
+} EdidDetailedTiming;
+
+typedef struct DisplayIdTimingEntry {
+    u8 pixel_clock[3];
+    u8 options;
+    u8 h_active_low;
+    u8 h_active_high;
+    u8 h_blank_low;
+    u8 h_blank_high;
+    u8 h_front_porch_low;
+    u8 h_front_porch_high_and_pol;
+    u8 h_sync_width_low;
+    u8 h_sync_width_high;
+    u8 v_active_low;
+    u8 v_active_high;
+    u8 v_blank_low;
+    u8 v_blank_high;
+    u8 v_front_porch_low;
+    u8 v_front_porch_high_and_pol;
+    u8 v_sync_width_low;
+    u8 v_sync_width_high;
+} DisplayIdTimingEntry;
+
+typedef struct EdidDescriptor {
+    u8 pixel_clock_low;
+    u8 pixel_clock_high;
+    u8 reserved0;
+    u8 tag;
+    u8 flags;
+    u8 data[EDID_NAME_TEXT_MAX];
+} EdidDescriptor;
+
+typedef struct EdidBaseBlock {
+    u8 header[8];
+    u8 manufacturer_be[2];
+    u16 product_code;
+    u32 serial_number;
+    u8 manufacture_week;
+    u8 manufacture_year;
+    u8 version;
+    u8 revision;
+    u8 basic_params[5];
+    u8 chromaticity[10];
+    u8 established_timings[3];
+    u8 standard_timings[16];
+    EdidDescriptor descriptors[EDID_DESCRIPTOR_COUNT];
+    u8 extension_count;
+    u8 checksum;
+} EdidBaseBlock;
+
+typedef struct CtaExtensionHeader {
+    u8 tag;
+    u8 revision;
+    u8 dtd_offset;
+    u8 flags;
+} CtaExtensionHeader;
+
+#pragma pack(pop)
+
+typedef char edid_range_limits_size_ok[sizeof(EdidRangeLimits) == EDID_NAME_TEXT_MAX ? 1 : -1];
+typedef char
+    edid_detailed_timing_size_ok[sizeof(EdidDetailedTiming) == EDID_DESCRIPTOR_BYTES ? 1 : -1];
+typedef char displayid_timing_size_ok[sizeof(DisplayIdTimingEntry) == 20u ? 1 : -1];
+typedef char edid_descriptor_size_ok[sizeof(EdidDescriptor) == EDID_DESCRIPTOR_BYTES ? 1 : -1];
+typedef char edid_base_block_size_ok[sizeof(EdidBaseBlock) == DC_EDID_BLOCK_SIZE ? 1 : -1];
+typedef char cta_extension_header_size_ok[sizeof(CtaExtensionHeader) == 4u ? 1 : -1];
+
 /* DCN 3.0 / 3.1.4 AUX, DP, DIG, HDMI, AFMT, Azalia, DENTIST, HUBP, OTG, and VTG bit fields */
-#define PSP_1_MEG          0x100000ull
-#define DC_EDID_BLOCK_SIZE 128u
+#define PSP_1_MEG 0x100000ull
 
 #define DP_AUX0_AUX_CONTROL__AUX_EN_MASK                        1u
 #define DP_AUX0_AUX_ARB_CONTROL__AUX_REG_RW_CNTL_STATUS__SHIFT  2u
@@ -63,38 +196,21 @@
 #define DPCD_REG_LANE0_1_STATUS           0x0202
 #define DPCD_REG_EXT_CAP_REV              0x2200
 
-#define VTG0_CONTROL__VTG0_FP2_MASK                              0x7FFFu
-#define VTG0_CONTROL__VTG0_ENABLE__SHIFT                         31u
-#define VTG0_CONTROL__VTG0_ENABLE_MASK                           (1u << 31)
-#define OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK             0x3FFu
-#define OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK                0xFFFFu
-#define OTG0_PIXEL_RATE_CNTL__OTG0_PIXEL_RATE_SOURCE_MASK        3u
-#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE__SHIFT              4u
-#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK                (1u << 4)
-#define OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK            (3u << 8)
-#define OTG0_OTG_CONTROL__OTG_CURRENT_MASTER_EN_STATE_MASK       (1u << 16)
-#define OTG0_OTG_CLOCK_CONTROL__OTG_BUSY_MASK                    (1u << 16)
-#define OTG0_OTG_MASTER_UPDATE_LOCK__OTG_MASTER_UPDATE_LOCK_MASK 1u
-#define OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK            1u
-#define OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK            1u
+#define VTG0_CONTROL__VTG0_FP2_MASK                       0x7FFFu
+#define VTG0_CONTROL__VTG0_ENABLE__SHIFT                  31u
+#define OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK         0xFFFFu
+#define OTG0_PIXEL_RATE_CNTL__OTG0_PIXEL_RATE_SOURCE_MASK 3u
+#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE__SHIFT       4u
+#define OTG0_OTG_CONTROL__OTG_DISABLE_POINT_CNTL_MASK     (3u << 8)
+#define OTG0_OTG_CLOCK_CONTROL__OTG_BUSY_MASK             (1u << 16)
 
-#define DSCL0_RECOUT_START__RECOUT_START_X_MASK           0x1FFFu
-#define HUBP0_DCHUBP_CNTL__HUBP_NO_OUTSTANDING_REQ_MASK   (1u << 1)
-#define HUBP0_DCHUBP_CNTL__HUBP_TTU_DISABLE_MASK          (1u << 12)
-#define HUBP0_DCHUBP_CNTL__HUBP_TIMEOUT_STATUS_CLEAR_MASK (1u << 26)
-#define HUBP0_DCHUBP_CNTL__HUBP_UNDERFLOW_CLEAR_MASK      (1u << 31)
+#define DSCL0_RECOUT_START__RECOUT_START_X_MASK  0x1FFFu
+#define HUBP0_DCHUBP_CNTL__HUBP_TTU_DISABLE_MASK (1u << 12)
 
-#define DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK          1u
-#define PHYASYMCLK_CNTL__PHYASYMCLK_FORCE_EN_MASK     1u
-#define DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT 8u
-#define DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT             16u
-#define DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT       28u
-#define DIG_BE_DP_SST_MODE                            0u
-#define DIG_BE_TMDS_DVI_MODE                          2u
-#define DIG_BE_TMDS_HDMI_MODE                         3u
-#define DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK      7u
-#define DIG0_DIG_FE_CNTL__DIG_START_MASK              (1u << 10)
-#define DIG0_DIG_FE_CNTL__DIG_SYMCLK_FE_ON_MASK       (1u << 24)
+#define PHYASYMCLK_CNTL__PHYASYMCLK_FORCE_EN_MASK 1u
+#define DIG_BE_DP_SST_MODE                        0u
+#define DIG_BE_TMDS_DVI_MODE                      2u
+#define DIG0_DIG_FE_CNTL__DIG_START_MASK          (1u << 10)
 
 #define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK      1u
 #define DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_DIS_DEFER__SHIFT 8u
@@ -111,66 +227,55 @@
 #define DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCPOLARITY__SHIFT  15u
 #define DP0_DP_MSA_TIMING_PARAM3__DP_MSA_HSYNCPOLARITY__SHIFT  31u
 
-#define DCCG_AUDIO_DTO_SOURCE__DCCG_AUDIO_DTO0_SOURCE_SEL_MASK                                    7u
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX__AZALIA_ENDPOINT_REG_INDEX_MASK              0x3FFFu
-#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_DIS_MASK                                                 1u
-#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_FORCE_MASK                                               (3u << 4)
-#define DIG0_AFMT_CNTL__AFMT_AUDIO_CLOCK_EN_MASK                                                  1u
-#define DIG0_HDMI_CONTROL__HDMI_KEEPOUT_MODE_MASK                                                 (1u << 0)
-#define DIG0_HDMI_CONTROL__HDMI_NO_EXTRA_NULL_PACKET_FILLED_MASK                                  (1u << 3)
-#define DIG0_HDMI_CONTROL__HDMI_PACKET_GEN_VERSION_MASK                                           (1u << 4)
-#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_NULL_SEND_MASK                                         (1u << 0)
-#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_SEND_MASK                                           (1u << 4)
-#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_CONT_MASK                                           (1u << 5)
-#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_ACP_SEND_MASK                                          (1u << 12)
-#define DIG0_HDMI_GC__HDMI_GC_AVMUTE_MASK                                                         1u
-#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN__SHIFT                                4u
-#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN_MASK                                  (3u << 4)
-#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_SOURCE_MASK                                        (1u << 8)
-#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUTO_SEND_MASK                                     (1u << 12)
-#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUDIO_PRIORITY_MASK                                (1u << 31)
-#define DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT                                                12u
-#define DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK                                                    0xFFFFFu
-#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_SEND_MASK                                   (1u << 4)
-#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_CONT_MASK                                   (1u << 5)
-#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE__SHIFT                                 8u
-#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE_MASK                                   (0x3Fu << 8)
-#define AFMT0_AFMT_AUDIO_SRC_CONTROL__AFMT_AUDIO_SRC_SELECT_MASK                                  7u
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_LAYOUT_OVRD_MASK                             (1u << 0)
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE__SHIFT                        8u
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE_MASK                          (0xFFu << 8)
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_60958_OSF_OVRD_MASK                                (1u << 28)
-#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L__SHIFT                                 20u
-#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L_MASK                                   (0xFu << 20)
-#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CLOCK_ACCURACY_MASK                                     (3u << 28)
-#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R__SHIFT                                 20u
-#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R_MASK                                   (0xFu << 20)
-#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_3__SHIFT                                 4u
-#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_4__SHIFT                                 8u
-#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_5__SHIFT                                 12u
-#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_6__SHIFT                                 16u
-#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_7__SHIFT                                 20u
-#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK                                (1u << 6)
-#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK                                (1u << 7)
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK                              (1u << 0)
-#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_60958_CS_UPDATE_MASK                                (1u << 26)
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK     1u
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK            (1u << 31)
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK        0x7Fu
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK           (1u << 16)
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK             (1u << 17)
+#define DCCG_AUDIO_DTO_SOURCE__DCCG_AUDIO_DTO0_SOURCE_SEL_MASK                       7u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_ENDPOINT_INDEX__AZALIA_ENDPOINT_REG_INDEX_MASK 0x3FFFu
+#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_DIS_MASK                                    1u
+#define AFMT0_AFMT_MEM_PWR__AFMT_MEM_PWR_FORCE_MASK                                  (3u << 4)
+#define DIG0_AFMT_CNTL__AFMT_AUDIO_CLOCK_EN_MASK                                     1u
+#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN__SHIFT                   4u
+#define DIG0_HDMI_AUDIO_PACKET_CONTROL__HDMI_AUDIO_DELAY_EN_MASK                     (3u << 4)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_SOURCE_MASK                           (1u << 8)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUTO_SEND_MASK                        (1u << 12)
+#define DIG0_HDMI_ACR_PACKET_CONTROL__HDMI_ACR_AUDIO_PRIORITY_MASK                   (1u << 31)
+#define DIG0_HDMI_ACR_48_0__HDMI_ACR_CTS_48__SHIFT                                   12u
+#define DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK                                       0xFFFFFu
+#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_SEND_MASK                      (1u << 4)
+#define DIG0_HDMI_INFOFRAME_CONTROL0__HDMI_AUDIO_INFO_CONT_MASK                      (1u << 5)
+#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE__SHIFT                    8u
+#define DIG0_HDMI_INFOFRAME_CONTROL1__HDMI_AUDIO_INFO_LINE_MASK                      (0x3Fu << 8)
+#define AFMT0_AFMT_AUDIO_SRC_CONTROL__AFMT_AUDIO_SRC_SELECT_MASK                     7u
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_LAYOUT_OVRD_MASK                (1u << 0)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE__SHIFT           8u
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_AUDIO_CHANNEL_ENABLE_MASK             (0xFFu << 8)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL2__AFMT_60958_OSF_OVRD_MASK                   (1u << 28)
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L__SHIFT                    20u
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CHANNEL_NUMBER_L_MASK                      (0xFu << 20)
+#define AFMT0_AFMT_60958_0__AFMT_60958_CS_CLOCK_ACCURACY_MASK                        (3u << 28)
+#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R__SHIFT                    20u
+#define AFMT0_AFMT_60958_1__AFMT_60958_CS_CHANNEL_NUMBER_R_MASK                      (0xFu << 20)
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_3__SHIFT                    4u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_4__SHIFT                    8u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_5__SHIFT                    12u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_6__SHIFT                    16u
+#define AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_7__SHIFT                    20u
+#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK                   (1u << 6)
+#define AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK                   (1u << 7)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK                 (1u << 0)
+#define AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_60958_CS_UPDATE_MASK                   (1u << 26)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK 1u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK (1u << 31)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK 0x7Fu
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK (1u << 16)
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK   (1u << 17)
 #define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES__SHIFT 8u
-#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__DESCRIPTOR_BYTE_2__SHIFT     16u
+#define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__DESCRIPTOR_BYTE_2__SHIFT 16u
 #define AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_AUDIO_DESCRIPTOR0__SUPPORTED_FREQUENCIES_STEREO__SHIFT \
     24u
 
-#define DENTIST_DIVIDER_RANGE_SCALE_FACTOR                    4u
-#define DENTIST_BASE_DID_2                                    64u
-#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK   0x7Fu
-#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER__SHIFT 8u
-#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_CHG_DONE_MASK   (1u << 19)
-#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_CHG_DONE_MASK    (1u << 20)
-#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT  24u
+#define DENTIST_DIVIDER_RANGE_SCALE_FACTOR                   4u
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_CHG_DONE_MASK  (1u << 19)
+#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_CHG_DONE_MASK   (1u << 20)
+#define DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT 24u
 
 /* Compositor shader slots inside STAGE_COMP_CODE_OFF (16 KB, generated by tools/rdna2_asm.py). */
 #define COMP_SH_BLIT_OFF    (STAGE_COMP_CODE_OFF + COMP_SHADER_WM_BLIT_RECT_OFF)
@@ -196,7 +301,7 @@ typedef char comp_shader_region_fits
     (COMPUTE_PGM_RSRC1_WGP_MODE | COMPUTE_PGM_RSRC1_MEM_ORDERED | COMPUTE_PGM_RSRC1_FWD_PROGRESS)
 #define RSRC1_MAKE(v, s) (RSRC1_BASE | ((u32)(s) << COMPUTE_PGM_RSRC1_SGPRS_SHIFT) | (u32)(v))
 #define RSRC1_BLIT       RSRC1_MAKE(COMP_SHADER_WM_BLIT_RECT_VGPRS, COMP_SHADER_WM_BLIT_RECT_SGPRS)
-#define RSRC1_SHADOW     RSRC1_MAKE(COMP_SHADER_WM_SHADOW_RECT_VGPRS, COMP_SHADER_WM_SHADOW_RECT_SGPRS)
+#define RSRC1_SHADOW RSRC1_MAKE(COMP_SHADER_WM_SHADOW_RECT_VGPRS, COMP_SHADER_WM_SHADOW_RECT_SGPRS)
 #define RSRC1_ROUNDED \
     RSRC1_MAKE(COMP_SHADER_WM_ROUNDED_EDGE_VGPRS, COMP_SHADER_WM_ROUNDED_EDGE_SGPRS)
 #define RSRC1_ALPHA RSRC1_MAKE(COMP_SHADER_WM_ALPHA_RECT_VGPRS, COMP_SHADER_WM_ALPHA_RECT_SGPRS)
@@ -236,21 +341,10 @@ static int s_disp_readback_busy; /* 1 while front-buffer screenshot readback hol
 static int s_disp_modeset_busy;  /* 1 while DCN 3.0 timing/refresh switch is in progress */
 static u32 s_disp_vtotal;
 static u32 s_disp_hz;       /* measured refresh rate (Hz), 0 if unknown */
+static u32 s_disp_boot_hz;  /* initial UEFI boot refresh rate (Hz) */
 static u64 s_disp_frame_us; /* measured exact frame period in microseconds (0 if unknown) */
 
-/* DCN 3.0 display mode table & saved UEFI baseline for instant rollback */
-#define DCN3_MAX_MODES 16
-typedef struct Dcn3Timing {
-    u32 h_active, h_total, h_fp, h_sync_w;
-    u32 v_active, v_total, v_fp, v_sync_w;
-    u32 pclk_khz;
-    u32 hz;       /* rounded integer Hz */
-    u8 h_pos_pol; /* 1 = positive HSYNC */
-    u8 v_pos_pol; /* 1 = positive VSYNC */
-    u8 from_edid; /* 1 = EDID DTD/DisplayID, 0 = synthesized */
-    u8 link_ok;   /* 1 = fits current active DP link + DISPCLK */
-} Dcn3Timing;
-
+/* DCN 3.0 / 3.1.4 display mode table & saved UEFI baseline for instant rollback */
 typedef struct Dcn3SavedRegs {
     int valid;
     u32 otg, fe;
@@ -269,6 +363,7 @@ typedef struct Dcn3SavedRegs {
 static Dcn3SavedRegs s_orig_regs;
 static Dcn3Timing s_modes[DCN3_MAX_MODES];
 static int s_num_modes;
+static int s_modes_overflow_logged;
 static int s_modes_probed;
 static u32 s_dp_fe;
 static u32 s_dp_aux;
@@ -278,10 +373,33 @@ static u32 s_dispclk_hz;       /* e.g. 730000000 */
 static u32 s_dp_max_pclk_khz;  /* max safe pclk on active link + DISPCLK */
 static char s_mon_name[16];
 static u32 s_mon_vmin, s_mon_vmax, s_mon_hmax_khz, s_mon_max_pclk_mhz;
-static int s_timing_modified; /* 1 once DCN3 OTG/DTO/DENTIST deviated from UEFI baseline */
+static int s_timing_modified;      /* 1 once DCN3 OTG/DTO/DENTIST deviated from UEFI baseline */
+static int s_disp_restore_pending; /* 1 after a baseline hardware restore failed/was incomplete */
+static int s_hdmi_active;
+static u32 s_hdmi_be;
+static u32 s_hdmi_fe;
+static u32 s_hdmi_hpd;
+static int s_hdmi_has_audio;
+static u32 s_hdmi_current_pclk_khz;
+static u32 s_hdmi_max_attempted_pclk_khz;
+static u32 s_hdmi_edid_width;
+static u32 s_hdmi_edid_height;
+static u32 s_hdmi_edid_hz;
+static u64 s_hdmi_buf_alloc_mc[2];
+static u64 s_hdmi_buf_alloc_bytes[2];
+static u64 s_base_buf_mc[2];
+
+#define HDMI_DEFERRED_FREE_SLOTS 8
+
+typedef struct HdmiDeferredBuf {
+    u64 mc;
+    u64 bytes;
+} HdmiDeferredBuf;
+
+static HdmiDeferredBuf s_hdmi_deferred_free[HDMI_DEFERRED_FREE_SLOTS];
 static void dcn3_discover_modes(void);
 static int dcn3_hdmi_audio_init(void);
-static int dcn3_revert_timing_locked(int force);
+static int dcn3_revert_timing_locked(int force, int free_old_allocs);
 static int s_disp_atomic_ctx; /* 1 during panic/reboot GOP restore: never drop BKL or enable IRQs */
 static u64 s_disp_flips;
 static u64 s_disp_geom_gen; /* bumped whenever window/WSI VRAM backing changes */
@@ -407,47 +525,85 @@ static u32 dcn3_dig_shift(void)
     return (dmu && dmu->major == 3u && dmu->minor >= 1u) ? 1u : 0u;
 }
 
+#define DCN3_HZ_CLEAN_EDGE_US   500ull
+#define DCN3_HZ_EDGE_TIMEOUT_US 200000ull
+#define DCN3_HZ_MIN_FRAMES      3u
+#define DCN3_HZ_MAX_FRAME_JUMP  16u
+#define DCN3_HZ_MIN_SAMPLE_US   2000ull
+#define DCN3_HZ_MAX_SAMPLE_US   600000ull
+#define DCN3_HZ_POLL_STEP_US    50u
+
+static int dcn3_wait_clean_frame_edge(u32 otg, u32 *frame_count_io, u64 *edge_us_out,
+                                      u32 *elapsed_frames_out)
+{
+    u32 start_frame = *frame_count_io;
+    u32 prev_frame = start_frame;
+    u64 wait_start = time_us();
+    u64 prev_poll_us = wait_start;
+
+    for (;;) {
+        u32 cur_frame = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
+        u64 now_us = time_us();
+
+        if (cur_frame != prev_frame) {
+            u32 jump = cur_frame - prev_frame;
+
+            if (jump == 0u || jump > DCN3_HZ_MAX_FRAME_JUMP) {
+                return 0;
+            }
+
+            prev_frame = cur_frame;
+
+            if (now_us - prev_poll_us <= DCN3_HZ_CLEAN_EDGE_US) {
+                *frame_count_io = cur_frame;
+                *edge_us_out = now_us;
+
+                if (elapsed_frames_out) {
+                    *elapsed_frames_out = cur_frame - start_frame;
+                }
+
+                return 1;
+            }
+        }
+
+        if (now_us - wait_start > DCN3_HZ_EDGE_TIMEOUT_US) {
+            return 0;
+        }
+
+        prev_poll_us = now_us;
+        dcn3_poll_delay(DCN3_HZ_POLL_STEP_US);
+    }
+}
+
 static u32 dcn3_measure_hz_ex(u32 otg, u64 *frame_us_out)
 {
     if (frame_us_out) {
         *frame_us_out = 0;
     }
 
-    u32 f0 = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
-    u64 t0 = time_us();
-    while (ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg)) == f0) {
-        if (time_us() - t0 > 60000ull) {
+    u32 frame_count = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
+    u64 t_start = 0ull;
+
+    if (!dcn3_wait_clean_frame_edge(otg, &frame_count, &t_start, NULL)) {
+        return 0;
+    }
+
+    u32 frames = 0u;
+    u64 t_end = t_start;
+
+    while (frames < DCN3_HZ_MIN_FRAMES) {
+        u32 delta = 0u;
+
+        if (!dcn3_wait_clean_frame_edge(otg, &frame_count, &t_end, &delta) || delta == 0u) {
             return 0;
         }
 
-        dcn3_poll_delay(50);
-    }
-    u64 t_start = time_us();
-    u32 f_prev = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
-    u32 frames = 0;
-    for (u32 n = 0; n < 3u; n++) {
-        u64 tf = time_us();
-        u32 f_cur = f_prev;
-        while (f_cur == f_prev) {
-            if (time_us() - tf > 60000ull) {
-                return 0;
-            }
-
-            dcn3_poll_delay(50);
-            f_cur = ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(otg));
-        }
-
-        u32 df = f_cur - f_prev;
-        if (df == 0u || df > 16u) {
-            return 0;
-        }
-
-        frames += df;
-        f_prev = f_cur;
+        frames += delta;
     }
 
-    u64 dt = time_us() - t_start;
-    if (dt < 2000ull || dt > 180000ull || frames == 0u) {
+    u64 dt = t_end - t_start;
+
+    if (dt < DCN3_HZ_MIN_SAMPLE_US || dt > DCN3_HZ_MAX_SAMPLE_US || frames == 0u) {
         return 0;
     }
 
@@ -850,7 +1006,7 @@ int amdgpu_disp_win_upload(u64 dst_mc, const u32 *src_px, u32 pitch_px, u32 y0, 
     return s_sdma_failed ? -1 : 0;
 }
 
-int amdgpu_disp_readback_front(u32 *dst_px)
+int amdgpu_disp_readback_front(u32 *dst_px, u64 dst_bytes)
 {
     u64 wait_t0 = time_us();
     while (s_disp_readback_busy || s_disp_modeset_busy) {
@@ -861,7 +1017,8 @@ int amdgpu_disp_readback_front(u32 *dst_px)
         sched_sleep(&s_disp_readback_busy, 1);
     }
 
-    if (!s_disp_active || s_sdma_failed || !dst_px || !s_disp_fb_bytes) {
+    if (!s_disp_active || s_sdma_failed || !dst_px || !s_disp_fb_bytes ||
+        dst_bytes < s_disp_fb_bytes) {
         return 0;
     }
 
@@ -934,6 +1091,8 @@ int amdgpu_disp_readback_front(u32 *dst_px)
     sched_wake(&s_disp_readback_busy);
     return ok;
 }
+
+int amdgpu_disp_readback_pending(void) { return s_disp_sdma_pending || s_disp_readback_busy; }
 
 int amdgpu_disp_capture_release(void)
 {
@@ -1459,11 +1618,18 @@ int amdgpu_disp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDi
     s_native_fb_bytes = fb_bytes;
     s_disp_buf_mc[0] = buf0_mc;
     s_disp_buf_mc[1] = buf1_mc;
+    s_base_buf_mc[0] = buf0_mc;
+    s_base_buf_mc[1] = buf1_mc;
     s_disp_front = 0;
     s_disp_flip_pending = 0;
     s_disp_readback_busy = 0;
     s_disp_vtotal = vtot;
     s_disp_hz = hz;
+
+    if (!s_disp_boot_hz && hz) {
+        s_disp_boot_hz = hz;
+    }
+
     s_disp_frame_us = frame_us;
     s_disp_flips = 0;
     s_disp_dma_us_total = 0;
@@ -1924,8 +2090,18 @@ int amdgpu_disp_wait_flip(u32 timeout_ms)
 
 static void dcn3_restore_gop_regs(void)
 {
-    /* DCN3 HUBP/DSCL stays at UEFI native 1:1 throughout; only flip back to GOP buf0. */
-    dcn3_program_flip(s_disp_pipe, s_disp_buf_mc[0], 1);
+    /* Flip back to the saved UEFI GOP framebuffer; when HDMI timing was changed,
+     * also restore baseline pitch and safe viewport/MPC bounds using register writes only. */
+    u64 gop_mc = s_base_buf_mc[0] ? s_base_buf_mc[0] : s_disp_buf_mc[0];
+
+    if (s_hw_info.is_phoenix && dcn314_hdmi_has_baseline() && s_timing_modified) {
+        dcn314_hdmi_restore_gop_surface_atomic(s_disp_pipe);
+    }
+
+    dcn3_program_flip(s_disp_pipe, gop_mc, 1);
+
+    s_disp_w = (u32)g_boot.fb_width;
+    s_disp_h = (u32)g_boot.fb_height;
     s_disp_front = 0;
     s_disp_flip_pending = 0;
     s_disp_scaled = 0;
@@ -1950,9 +2126,34 @@ void amdgpu_disp_restore_gop(void)
     s_disp_atomic_ctx = 0;
 }
 
-/* Normal (non-panic) GOP restore: takes s_disp_mtx cleanly, reverts any modified
-   DCN3 timing back to UEFI baseline (FIXDISP-2), restores GOP scanout, and
-   releases capture VRAM cleanly. */
+static int disp_modeset_wait_readback(u64 timeout_us)
+{
+    u64 wait_start_us = time_us();
+
+    while (s_disp_readback_busy) {
+        if (time_us() - wait_start_us >= timeout_us) {
+            return 0;
+        }
+
+        sched_sleep(&s_disp_readback_busy, 1);
+    }
+
+    return 1;
+}
+
+static int disp_wait_gpu_idle_for_revert(u32 flip_ms, u32 comp_ms)
+{
+    int flip_ok = amdgpu_disp_wait_flip(flip_ms);
+    int comp_ok = amdgpu_disp_wait_comp(comp_ms);
+    int cap_ok = !s_cap_mec_fence || mec0_wait_fence_ex(s_cap_mec_fence, comp_ms, 1, 0);
+    int ib0_ok = !s_comp_ib_fence[0] || mec0_wait_fence_ex(s_comp_ib_fence[0], comp_ms, 1, 0);
+    int ib1_ok = !s_comp_ib_fence[1] || mec0_wait_fence_ex(s_comp_ib_fence[1], comp_ms, 1, 0);
+    return flip_ok && comp_ok && cap_ok && ib0_ok && ib1_ok;
+}
+
+/* Normal (non-panic) GOP restore: takes s_disp_mtx cleanly, waits for readback and
+   checks GPU fences before reverting timing back to UEFI baseline (quarantining old
+   scanout VRAM if a fence timed out), restores GOP scanout, and releases capture VRAM. */
 void amdgpu_disp_restore_gop_sync(void)
 {
     if (!s_disp_active) {
@@ -1969,11 +2170,19 @@ void amdgpu_disp_restore_gop_sync(void)
         return;
     }
 
-    if (s_orig_regs.valid && s_timing_modified) {
-        dcn3_revert_timing_locked(0);
+    int readback_idle = disp_modeset_wait_readback(DISP_READBACK_WAIT_US);
+    s_disp_modeset_busy = 1;
+
+    u32 fence_wait_ms = s_mec_failed ? 0u : DISP_COMP_WAIT_MS;
+    int gpu_idle = readback_idle && disp_wait_gpu_idle_for_revert(DISP_FLIP_WAIT_MS, fence_wait_ms);
+
+    if ((s_orig_regs.valid || dcn314_hdmi_has_baseline()) && s_timing_modified) {
+        (void)dcn3_revert_timing_locked(0, gpu_idle);
     }
 
     dcn3_restore_gop_regs();
+    s_disp_modeset_busy = 0;
+    sched_wake(&s_disp_readback_busy);
     kmutex_unlock(&s_disp_mtx);
     smu_leave();
     (void)amdgpu_disp_capture_release();
@@ -2298,15 +2507,10 @@ static int dcn3_read_edid_block(u32 aux, u32 block, u8 out128[DC_EDID_BLOCK_SIZE
     }
     /* I2C STOP (MOT=0, address-only read) */
     dcn3_i2c_aux_cmd(aux, I2CAUX_TRANSACTION_ACTION_I2C_READ >> 4, 0x50u, NULL, 0, NULL, 0);
-    /* Verify 128-byte EDID block checksum (sum of all 128 bytes mod 256 == 0). */
-    u32 sum = 0;
-    for (u32 i = 0; i < DC_EDID_BLOCK_SIZE; i++) {
-        sum += out128[i];
-    }
 
-    if ((sum & 0xFFu) != 0u) {
-        kprintf("amdgpu: EDID block %u checksum error (sum=0x%02x); rejecting\n", block,
-                sum & 0xFFu);
+    /* Verify 128-byte EDID block checksum (sum of all 128 bytes mod 256 == 0). */
+    if (!amdgpu_hdmi_edid_checksum_ok(out128)) {
+        kprintf("amdgpu: EDID block %u checksum error; rejecting\n", block);
         return 0;
     }
 
@@ -2411,6 +2615,162 @@ static const char *dp_rate_str(u8 bw)
     return "other";
 }
 
+typedef int (*EdidBlockReader)(u32 channel, u32 block_index, u8 out_block[DC_EDID_BLOCK_SIZE]);
+
+static void dcn3_extract_edid_name(const EdidDescriptor *descriptor, char *name_out, usize name_cap)
+{
+    usize name_len = 0u;
+
+    for (; name_len < EDID_NAME_TEXT_MAX && name_len + 1u < name_cap &&
+           descriptor->data[name_len] && descriptor->data[name_len] != '\n';
+         name_len++) {
+        name_out[name_len] = (char)descriptor->data[name_len];
+    }
+
+    while (name_len > 0u && name_out[name_len - 1u] == ' ') {
+        name_len--;
+    }
+
+    name_out[name_len] = 0;
+}
+
+typedef void (*EdidDtdVisitor)(const u8 *dtd_bytes);
+
+static void dcn3_walk_cta_dtds(const u8 extension[DC_EDID_BLOCK_SIZE], u8 dtd_offset,
+                               EdidDtdVisitor visit)
+{
+    for (u32 offset = dtd_offset;
+         offset >= CTA_DATA_START_OFFSET && offset + EDID_DESCRIPTOR_BYTES <= CTA_DTD_OFFSET_MAX;
+         offset += EDID_DESCRIPTOR_BYTES) {
+        if (extension[offset] == 0u && extension[offset + 1u] == 0u) {
+            break;
+        }
+
+        visit(extension + offset);
+    }
+}
+
+static void edid_dump_cea_dtd(const u8 *dtd_bytes) { edid_dump_dtd(dtd_bytes, "CEA"); }
+
+static void dcn3_dump_edid_extension(u32 block_index, const u8 extension[DC_EDID_BLOCK_SIZE],
+                                     int include_cta_summary)
+{
+    CtaExtensionHeader header;
+    memcpy(&header, extension, sizeof header);
+
+    if (header.tag == CTA_EXT_TAG) {
+        if (include_cta_summary) {
+            Dcn3Timing cta_modes[CTA_MODES_BATCH_MAX];
+            int cta_audio = 0;
+            u32 hf_tmds_khz = 0u;
+            int hf_scdc = 0;
+
+            int cta_count =
+                amdgpu_hdmi_parse_cta_vics(extension, cta_modes, CTA_MODES_BATCH_MAX, &cta_audio);
+            int has_hf_vsdb = amdgpu_hdmi_parse_cta_hf_vsdb(extension, &hf_tmds_khz, &hf_scdc);
+
+            kprintf("    [EXT %u] CEA-861 rev=%u dtd_off=%u audio_lpcm48=%d vics=%d", block_index,
+                    header.revision, header.dtd_offset, cta_audio, cta_count);
+
+            if (has_hf_vsdb) {
+                kprintf(" hf_vsdb(max=%u MHz scdc=%d)", hf_tmds_khz / 1000u, hf_scdc);
+            }
+
+            kprintf("\n");
+
+            for (int mode_index = 0; mode_index < cta_count; mode_index++) {
+                kprintf("      VIC: %ux%u @ %u Hz (pclk %u.%02u MHz)\n",
+                        cta_modes[mode_index].h_active, cta_modes[mode_index].v_active,
+                        cta_modes[mode_index].hz, cta_modes[mode_index].pclk_khz / 1000u,
+                        (cta_modes[mode_index].pclk_khz % 1000u) / 10u);
+            }
+        } else {
+            kprintf("    [EXT %u] CEA-861 rev=%u dtd_off=%u\n", block_index, header.revision,
+                    header.dtd_offset);
+        }
+
+        dcn3_walk_cta_dtds(extension, header.dtd_offset, edid_dump_cea_dtd);
+    } else if (header.tag == EDID_DISPLAYID_TAG) {
+        kprintf("    [EXT %u] DisplayID ver=0x%02x\n", block_index, header.revision);
+        edid_dump_displayid(extension);
+    } else {
+        kprintf("    [EXT %u] tag=0x%02x\n", block_index, header.tag);
+    }
+}
+
+static void dcn3_dump_edid_blocks(const char *label, u32 channel,
+                                  const u8 base_bytes[DC_EDID_BLOCK_SIZE],
+                                  EdidBlockReader read_block, int include_cta_summary)
+{
+    EdidBaseBlock base;
+    memcpy(&base, base_bytes, sizeof base);
+
+    u16 manufacturer_id = (u16)(((u16)base.manufacturer_be[0] << 8) | base.manufacturer_be[1]);
+    char manufacturer[EDID_MFG_STR_SIZE];
+    manufacturer[0] =
+        (char)('@' + ((manufacturer_id >> EDID_MFG_CHAR0_SHIFT) & EDID_MFG_CHAR_MASK));
+    manufacturer[1] =
+        (char)('@' + ((manufacturer_id >> EDID_MFG_CHAR1_SHIFT) & EDID_MFG_CHAR_MASK));
+    manufacturer[2] = (char)('@' + (manufacturer_id & EDID_MFG_CHAR_MASK));
+    manufacturer[3] = 0;
+
+    u8 extension_count = base.extension_count;
+
+    kprintf("  %s%u EDID: mfg=%s prod=0x%04x rev=%u.%u ext_blocks=%u\n", label, channel,
+            manufacturer, base.product_code, base.version, base.revision, extension_count);
+
+    for (u32 descriptor_index = 0u; descriptor_index < EDID_DESCRIPTOR_COUNT; descriptor_index++) {
+        const EdidDescriptor *descriptor = &base.descriptors[descriptor_index];
+
+        if (descriptor->pixel_clock_low == 0u && descriptor->pixel_clock_high == 0u) {
+            if (descriptor->tag == EDID_DESCRIPTOR_TAG_NAME) {
+                char monitor_name[EDID_NAME_TEXT_MAX + 1u];
+
+                dcn3_extract_edid_name(descriptor, monitor_name, sizeof monitor_name);
+                kprintf("    Monitor: \"%s\"\n", monitor_name);
+            } else if (descriptor->tag == EDID_DESCRIPTOR_TAG_RANGE) {
+                EdidRangeLimits range;
+                memcpy(&range, descriptor->data, sizeof range);
+
+                kprintf("    Range: V=%u..%u Hz, H=%u..%u kHz, max_pclk=%u MHz\n", range.v_min_hz,
+                        range.v_max_hz, range.h_min_khz, range.h_max_khz,
+                        (u32)range.max_pclk_10mhz * EDID_RANGE_PCLK_STEP_MHZ);
+            }
+        } else {
+            edid_dump_dtd((const u8 *)descriptor, "BASE");
+        }
+    }
+
+    for (u32 block_index = 1u;
+         block_index <= extension_count && block_index <= EDID_MAX_EXTENSION_BLOCKS;
+         block_index++) {
+        u8 extension[DC_EDID_BLOCK_SIZE];
+
+        if (read_block(channel, block_index, extension)) {
+            dcn3_dump_edid_extension(block_index, extension, include_cta_summary);
+        }
+    }
+}
+
+static void dcn314_dump_hdmi_edid(void)
+{
+    dcn314_dmub_dump_status();
+
+    u32 ddc_line = 0u;
+    u8 edid[DC_EDID_BLOCK_SIZE];
+    u32 hpd_hint = s_hdmi_active ? s_hdmi_hpd : DCN3_HPD_NONE;
+
+    kmutex_lock(&s_aux_mtx);
+
+    if (!dcn314_hdmi_probe_ddc(hpd_hint, edid, &ddc_line)) {
+        kprintf("  HDMI DDC I2C: no EDID response on DDC0..4\n");
+    } else {
+        dcn3_dump_edid_blocks("HDMI DDC", ddc_line, edid, dcn314_i2c_read_edid_block, 1);
+    }
+
+    kmutex_unlock(&s_aux_mtx);
+}
+
 void amdgpu_disp_cmd_edid(void)
 {
     if (!amdgpu_hw_probe() || !amdgpu_find_ip(HWID_DMU, 0)) {
@@ -2442,10 +2802,17 @@ void amdgpu_disp_cmd_edid(void)
         u32 vmin = ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL_MIN(o));
         u32 vmax = ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL_MAX(o));
         u32 vctl = ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL_CONTROL(o));
-        u32 vsta = ip_r32(HWID_DMU, 2, DCN3_OTG_VSTARTUP_PARAM(o));
-        u32 vupd = ip_r32(HWID_DMU, 2, DCN3_OTG_VUPDATE_PARAM(o));
-        u32 vrdy = ip_r32(HWID_DMU, 2, DCN3_OTG_VREADY_PARAM(o));
-        u32 vtg = ip_r32(HWID_DMU, 2, DCN3_VTG_CONTROL(o));
+        u32 vstartup = ip_r32(HWID_DMU, 2,
+                              s_hw_info.is_phoenix ? DCN314_OTG_VSTARTUP_PARAM(o)
+                                                   : DCN3_OTG_VSTARTUP_PARAM(o));
+        u32 vupdate =
+            ip_r32(HWID_DMU, 2,
+                   s_hw_info.is_phoenix ? DCN314_OTG_VUPDATE_PARAM(o) : DCN3_OTG_VUPDATE_PARAM(o));
+        u32 vready =
+            ip_r32(HWID_DMU, 2,
+                   s_hw_info.is_phoenix ? DCN314_OTG_VREADY_PARAM(o) : DCN3_OTG_VREADY_PARAM(o));
+        u32 vtg_control =
+            ip_r32(HWID_DMU, 2, s_hw_info.is_phoenix ? DCN314_VTG_CONTROL(o) : DCN3_VTG_CONTROL(o));
         u32 octl = ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(o));
         kprintf("  OTG%u: H_TOT=%u H_BLK=[%u..%u] H_SYN=[%u..%u] octl=0x%x\n", o, htot,
                 hblk & DCN3_OTG_TOTAL_MASK, (hblk >> 16) & DCN3_OTG_TOTAL_MASK,
@@ -2455,10 +2822,11 @@ void amdgpu_disp_cmd_edid(void)
                 vsyn & DCN3_OTG_TOTAL_MASK, (vsyn >> 16) & DCN3_OTG_TOTAL_MASK,
                 vmin & DCN3_OTG_TOTAL_MASK, vmax & DCN3_OTG_TOTAL_MASK, vctl);
         kprintf("        VTG=0x%08x (en=%u vinit=%u fp2=%u) VSTARTUP=%u VUPDATE=0x%x VREADY=%u\n",
-                vtg, (vtg >> VTG0_CONTROL__VTG0_ENABLE__SHIFT) & 1u,
-                (vtg >> 16) & DCN3_OTG_TOTAL_MASK, vtg & DCN3_OTG_TOTAL_MASK,
-                vsta & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK, vupd,
-                vrdy & OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK);
+                vtg_control, (vtg_control >> VTG0_CONTROL__VTG0_ENABLE__SHIFT) & 1u,
+                (vtg_control >> DCN3_REG_HI16_SHIFT) & DCN3_OTG_TOTAL_MASK,
+                vtg_control & DCN3_OTG_TOTAL_MASK,
+                vstartup & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK, vupdate,
+                vready & OTG0_OTG_VREADY_PARAM__VREADY_OFFSET_MASK);
         kprintf("        PIX_RATE=0x%08x (src=%u dto=%u) DP_DTO=%u/%u\n", prc,
                 prc & OTG0_PIXEL_RATE_CNTL__OTG0_PIXEL_RATE_SOURCE_MASK,
                 (prc >> OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE__SHIFT) & 1u, ph, mod);
@@ -2486,8 +2854,8 @@ void amdgpu_disp_cmd_edid(void)
 
     /* 2. Dump active DIG / DP / HDMI encoders, AFMT & Azalia audio state */
     u32 sh = dcn3_dig_shift();
-    u32 ndigs = sh ? 5u : DCN3_NUM_PIPES;
-    for (u32 i = 0; i < ndigs; i++) {
+    u32 dig_count = sh ? DCN314_DIG_COUNT : DCN3_NUM_PIPES;
+    for (u32 i = 0; i < dig_count; i++) {
         u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
         u32 be = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
         u32 fe = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(i));
@@ -2497,12 +2865,14 @@ void amdgpu_disp_cmd_edid(void)
         if ((be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK) ||
             (vs & DP0_DP_VID_STREAM_CNTL__DP_VID_STREAM_ENABLE_MASK) ||
             (psym & PHYASYMCLK_CNTL__PHYASYMCLK_FORCE_EN_MASK)) {
-            u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & 7u;
+            u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & DCN3_DIG_MODE_MASK;
             kprintf("  DIG%u: be_en=0x%x be=0x%08x (mode=%u fe_sel=0x%x hpd=%u) fe=0x%08x "
                     "physym=0x%x\n",
                     i, be_en, be, mode,
-                    (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & 0x7Fu,
-                    (be >> DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT) & 7u, fe, psym);
+                    (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & DCN3_DIG_FE_SEL_MASK,
+                    (be >> DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT) &
+                        DIG0_DIG_BE_CNTL__DIG_HPD_SELECT_MASK,
+                    fe, psym);
 
             if (mode == DIG_BE_TMDS_DVI_MODE || mode == DIG_BE_TMDS_HDMI_MODE) {
                 kprintf("        HDMI%u: ctl=0x%08x vbi=0x%08x apkt=0x%08x acr=0x%08x acr48=%u/%u "
@@ -2517,6 +2887,22 @@ void amdgpu_disp_cmd_edid(void)
                             DIG0_HDMI_ACR_48_1__HDMI_ACR_N_48_MASK,
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_INFOFRAME_CTL0(i, sh)),
                         ip_r32(HWID_DMU, 2, DCN3_HDMI_GC(i, sh)));
+                kprintf("        VPG%u:  gen0=0x%08x gen1=0x%08x fifo=0x%08x\n", i,
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_GENERIC_PKT_CTL0(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN3_HDMI_GENERIC_PKT_CTL1(i, sh)),
+                        ip_r32(HWID_DMU, 2, DCN314_DIG_FIFO_CTRL0(i)));
+
+                if (s_hw_info.is_phoenix) {
+                    u64 live_us = 0ull;
+                    u32 live_hz = dcn3_measure_hz_ex(s_disp_otg, &live_us);
+                    kprintf("        PHY%u:  resync=0x%08x pixdiv=0x%08x dio=0x%08x tmds=0x%08x "
+                            "live=%u Hz (%llu us)\n",
+                            i, ip_r32(HWID_DMU, 1, DCN314_PHYPLL_RESYNC_CNTL(i)),
+                            ip_r32(HWID_DMU, 1, DCN314_OTG_PIXEL_RATE_DIV),
+                            ip_r32(HWID_DMU, 2, DCN314_DIO_LINK_CNTL(i)),
+                            ip_r32(HWID_DMU, 2, DCN314_DIG_TMDS_CTL_BITS(i)), live_hz, live_us);
+                }
+
                 kprintf(
                     "        AFMT%u: ctl=0x%x pwr=0x%x src=0x%x pkt=0x%08x pkt2=0x%08x if0=0x%x\n",
                     i, ip_r32(HWID_DMU, 2, DCN3_AFMT_CNTL(i, sh)),
@@ -2599,67 +2985,14 @@ void amdgpu_disp_cmd_edid(void)
             continue;
         }
 
-        char mfg[4];
-        u16 mid = (u16)((edid[8] << 8) | edid[9]);
-        mfg[0] = (char)('@' + ((mid >> 10) & 0x1F));
-        mfg[1] = (char)('@' + ((mid >> 5) & 0x1F));
-        mfg[2] = (char)('@' + (mid & 0x1F));
-        mfg[3] = 0;
-        u8 nexts = edid[126];
-        kprintf("  AUX%u EDID: mfg=%s prod=0x%04x rev=%u.%u ext_blocks=%u\n", aux, mfg,
-                (u16)(edid[10] | (edid[11] << 8)), edid[18], edid[19], nexts);
-
-        /* Base block 4 x 18-byte descriptors */
-        for (int d = 0; d < 4; d++) {
-            const u8 *p = edid + 54 + d * 18;
-            if (p[0] == 0 && p[1] == 0) {
-                if (p[3] == 0xFC) { /* Monitor Name */
-                    char nm[14];
-                    int k = 0;
-                    for (; k < 13 && p[5 + k] && p[5 + k] != '\n'; k++) {
-                        nm[k] = (char)p[5 + k];
-                    }
-                    while (k > 0 && nm[k - 1] == ' ') {
-                        k--;
-                    }
-                    nm[k] = 0;
-                    kprintf("    Monitor: \"%s\"\n", nm);
-                } else if (p[3] == 0xFD) { /* Range Limits */
-                    kprintf("    Range: V=%u..%u Hz, H=%u..%u kHz, max_pclk=%u MHz\n", p[5], p[6],
-                            p[7], p[8], (u32)p[9] * 10u);
-                }
-            } else {
-                edid_dump_dtd(p, "BASE");
-            }
-        }
-
-        /* Extension blocks (CEA-861 = 0x02, DisplayID = 0x70) */
-        for (u8 eb = 1; eb <= nexts && eb <= 3; eb++) {
-            u8 ext[DC_EDID_BLOCK_SIZE];
-
-            if (!dcn3_read_edid_block(aux, eb, ext)) {
-                continue;
-            }
-
-            if (ext[0] == 0x02) {
-                u8 dtd_off = ext[2];
-                kprintf("    [EXT %u] CEA-861 rev=%u dtd_off=%u\n", eb, ext[1], dtd_off);
-                for (u32 off = dtd_off; off >= 4 && off + 18 <= 127; off += 18) {
-                    if (ext[off] == 0 && ext[off + 1] == 0) {
-                        break;
-                    }
-
-                    edid_dump_dtd(ext + off, "CEA");
-                }
-            } else if (ext[0] == 0x70) {
-                kprintf("    [EXT %u] DisplayID ver=0x%02x\n", eb, ext[1]);
-                edid_dump_displayid(ext);
-            } else {
-                kprintf("    [EXT %u] tag=0x%02x\n", eb, ext[0]);
-            }
-        }
+        dcn3_dump_edid_blocks("AUX", aux, edid, dcn3_read_edid_block, 0);
     }
     kmutex_unlock(&s_aux_mtx);
+
+    /* 4. On Phoenix DCN 3.1.4, also dump DMCUB status and probe HDMI DDC/I2C EDID. */
+    if (s_hw_info.is_phoenix) {
+        dcn314_dump_hdmi_edid();
+    }
 }
 
 /* ------------------------------------------- DCN 3.0 Refresh-Rate Modesetting */
@@ -2696,22 +3029,24 @@ static void dcn3_mode_add(const Dcn3Timing *t)
         return;
     }
 
-    if (t->h_sync_w == 0 || t->v_sync_w == 0 || t->pclk_khz == 0) {
+    if (t->h_sync_width == 0 || t->v_sync_width == 0 || t->pclk_khz == 0) {
         return;
     }
 
     u32 h_blank = t->h_total - t->h_active;
     u32 v_blank = t->v_total - t->v_active;
 
-    if (t->h_fp >= h_blank || t->h_sync_w >= h_blank || t->h_fp + t->h_sync_w >= h_blank) {
+    if (t->h_front_porch >= h_blank || t->h_sync_width >= h_blank ||
+        t->h_front_porch + t->h_sync_width >= h_blank) {
         return;
     }
 
-    if (t->v_fp >= v_blank || t->v_sync_w >= v_blank || t->v_fp + t->v_sync_w >= v_blank) {
+    if (t->v_front_porch >= v_blank || t->v_sync_width >= v_blank ||
+        t->v_front_porch + t->v_sync_width >= v_blank) {
         return;
     }
 
-    if (v_blank - t->v_fp < 3u) {
+    if (v_blank - t->v_front_porch < DCN3_MIN_VBLANK_POST_FP) {
         return;
     }
 
@@ -2733,6 +3068,11 @@ static void dcn3_mode_add(const Dcn3Timing *t)
 
     if (s_num_modes < DCN3_MAX_MODES) {
         s_modes[s_num_modes++] = *t;
+    } else if (!s_modes_overflow_logged) {
+        s_modes_overflow_logged = 1;
+        kprintf("amdgpu: mode table full (%d modes); ignoring additional EDID modes (e.g. "
+                "%ux%u@%u)\n",
+                DCN3_MAX_MODES, t->h_active, t->v_active, t->hz);
     }
 }
 
@@ -2761,18 +3101,20 @@ static void dcn3_parse_edid_dtd(const u8 *d)
     u32 hz = (u32)(((u64)pclk_khz * 1000ull + ((u64)htot * vtot) / 2ull) / ((u64)htot * vtot));
     Dcn3Timing t;
     memset(&t, 0, sizeof t);
+    EdidDetailedTiming dtd;
+    memcpy(&dtd, d, sizeof dtd);
     t.h_active = hact;
     t.h_total = htot;
-    t.h_fp = hso;
-    t.h_sync_w = hsw;
+    t.h_front_porch = hso;
+    t.h_sync_width = hsw;
     t.v_active = vact;
     t.v_total = vtot;
-    t.v_fp = vso;
-    t.v_sync_w = vsw;
+    t.v_front_porch = vso;
+    t.v_sync_width = vsw;
     t.pclk_khz = pclk_khz;
     t.hz = hz;
-    t.h_pos_pol = (u8)((d[17] >> 1) & 1u);
-    t.v_pos_pol = (u8)((d[17] >> 2) & 1u);
+    t.h_sync_positive = (u8)((dtd.flags >> 1) & 1u);
+    t.v_sync_positive = (u8)((dtd.flags >> 2) & 1u);
     t.from_edid = 1;
     t.link_ok = (pclk_khz <= s_dp_max_pclk_khz) ? 1 : 0;
     dcn3_mode_add(&t);
@@ -2817,18 +3159,20 @@ static void dcn3_parse_displayid(const u8 *blk)
                                ((u64)htot * vtot));
                 Dcn3Timing t;
                 memset(&t, 0, sizeof t);
+                DisplayIdTimingEntry entry;
+                memcpy(&entry, p, sizeof entry);
                 t.h_active = hact;
                 t.h_total = htot;
-                t.h_fp = hso;
-                t.h_sync_w = hsw;
+                t.h_front_porch = hso;
+                t.h_sync_width = hsw;
                 t.v_active = vact;
                 t.v_total = vtot;
-                t.v_fp = vso;
-                t.v_sync_w = vsw;
+                t.v_front_porch = vso;
+                t.v_sync_width = vsw;
                 t.pclk_khz = pclk_khz;
                 t.hz = hz;
-                t.h_pos_pol = (u8)((p[9] >> 7) & 1u);
-                t.v_pos_pol = (u8)((p[17] >> 7) & 1u);
+                t.h_sync_positive = (u8)((entry.h_front_porch_high_and_pol >> 7) & 1u);
+                t.v_sync_positive = (u8)((entry.v_front_porch_high_and_pol >> 7) & 1u);
                 t.from_edid = 1;
                 t.link_ok = (pclk_khz <= s_dp_max_pclk_khz) ? 1 : 0;
                 dcn3_mode_add(&t);
@@ -2900,15 +3244,333 @@ static void dcn3_save_orig_regs(u32 otg, u32 fe)
     }
 }
 
+static int dcn3_find_hdmi_link(u32 otg, u32 dig_shift, u32 *be_out, u32 *fe_out, u32 *hpd_out,
+                               u32 *mode_out)
+{
+    u32 dig_count = dig_shift ? DCN314_DIG_COUNT : DCN3_NUM_PIPES;
+
+    for (u32 i = 0u; i < dig_count; i++) {
+        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, dig_shift));
+
+        if (!(be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK)) {
+            continue;
+        }
+
+        u32 be = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, dig_shift));
+        u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & DCN3_DIG_MODE_MASK;
+
+        if (mode != DIG_BE_TMDS_DVI_MODE && mode != DIG_BE_TMDS_HDMI_MODE) {
+            continue;
+        }
+
+        u32 fe_mask = (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & DCN3_DIG_FE_SEL_MASK;
+
+        for (u32 fe_index = 0u; fe_index < dig_count; fe_index++) {
+            if (!(fe_mask & (1u << fe_index))) {
+                continue;
+            }
+
+            u32 fe_control = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(fe_index));
+
+            if ((fe_control & DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK) == otg) {
+                if (be_out) {
+                    *be_out = i;
+                }
+
+                if (fe_out) {
+                    *fe_out = fe_index;
+                }
+
+                if (hpd_out) {
+                    *hpd_out = (be >> DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT) &
+                               DIG0_DIG_BE_CNTL__DIG_HPD_SELECT_MASK;
+                }
+
+                if (mode_out) {
+                    *mode_out = mode;
+                }
+
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+static u32 dcn3_measured_pclk_100hz(u32 otg, u32 *h_total_out, u32 *v_total_out, u32 *hz_out)
+{
+    u32 h_total = (ip_r32(HWID_DMU, 2, DCN3_OTG_H_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
+    u32 v_total = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
+    u64 pixels = (u64)h_total * (u64)v_total;
+    u32 hz = s_disp_hz ? s_disp_hz : DISP_DEFAULT_HZ;
+
+    if (h_total_out) {
+        *h_total_out = h_total;
+    }
+
+    if (v_total_out) {
+        *v_total_out = v_total;
+    }
+
+    if (hz_out) {
+        *hz_out = hz;
+    }
+
+    if (s_disp_frame_us >= DISP_FRAME_US_MIN && s_disp_frame_us <= DISP_FRAME_US_MAX) {
+        return (u32)((pixels * 10000ull + s_disp_frame_us / 2ull) / s_disp_frame_us);
+    }
+
+    return (u32)((pixels * (u64)hz + 50ull) / 100ull);
+}
+
+static void dcn3_parse_edid_descriptors(const u8 base_bytes[DC_EDID_BLOCK_SIZE])
+{
+    EdidBaseBlock base;
+    memcpy(&base, base_bytes, sizeof base);
+
+    for (u32 descriptor_index = 0u; descriptor_index < EDID_DESCRIPTOR_COUNT; descriptor_index++) {
+        const EdidDescriptor *descriptor = &base.descriptors[descriptor_index];
+
+        if (descriptor->pixel_clock_low == 0u && descriptor->pixel_clock_high == 0u) {
+            if (descriptor->tag == EDID_DESCRIPTOR_TAG_NAME) {
+                dcn3_extract_edid_name(descriptor, s_mon_name, sizeof s_mon_name);
+            } else if (descriptor->tag == EDID_DESCRIPTOR_TAG_RANGE) {
+                EdidRangeLimits range;
+                memcpy(&range, descriptor->data, sizeof range);
+
+                u32 vmin_offset = (descriptor->flags & EDID_RANGE_VMIN_OFFSET_BIT)
+                                      ? EDID_RANGE_EXTENDED_OFFSET
+                                      : 0u;
+                u32 vmax_offset = (descriptor->flags & EDID_RANGE_VMAX_OFFSET_BIT)
+                                      ? EDID_RANGE_EXTENDED_OFFSET
+                                      : 0u;
+                u32 hmax_offset = (descriptor->flags & EDID_RANGE_HMAX_OFFSET_BIT)
+                                      ? EDID_RANGE_EXTENDED_OFFSET
+                                      : 0u;
+
+                s_mon_vmin = (u32)range.v_min_hz + vmin_offset;
+                s_mon_vmax = (u32)range.v_max_hz + vmax_offset;
+
+                if (range.h_max_khz != 0u) {
+                    s_mon_hmax_khz = (u32)range.h_max_khz + hmax_offset;
+                } else {
+                    s_mon_hmax_khz = 0u;
+                }
+
+                if (range.max_pclk_10mhz != 0u &&
+                    range.max_pclk_10mhz != EDID_RANGE_PCLK_UNSPECIFIED) {
+                    s_mon_max_pclk_mhz = (u32)range.max_pclk_10mhz * EDID_RANGE_PCLK_STEP_MHZ;
+                } else {
+                    s_mon_max_pclk_mhz = 0u;
+                }
+            }
+        } else {
+            dcn3_parse_edid_dtd((const u8 *)descriptor);
+        }
+    }
+}
+
+static void dcn3_parse_edid_extension(const u8 extension[DC_EDID_BLOCK_SIZE], int parse_hdmi_cta)
+{
+    CtaExtensionHeader header;
+    memcpy(&header, extension, sizeof header);
+
+    if (header.tag == CTA_EXT_TAG) {
+        if (parse_hdmi_cta) {
+            u32 hf_tmds_khz = 0u;
+            int hf_scdc = 0;
+
+            if (amdgpu_hdmi_parse_cta_hf_vsdb(extension, &hf_tmds_khz, &hf_scdc) && hf_scdc &&
+                hf_tmds_khz > s_dp_max_pclk_khz) {
+                s_dp_max_pclk_khz = (hf_tmds_khz <= HDMI_20_TMDS_MAX_PCLK_KHZ)
+                                        ? hf_tmds_khz
+                                        : HDMI_20_TMDS_MAX_PCLK_KHZ;
+
+                for (int mode_index = 0; mode_index < s_num_modes; mode_index++) {
+                    s_modes[mode_index].link_ok =
+                        (s_modes[mode_index].pclk_khz <= s_dp_max_pclk_khz) ? 1u : 0u;
+                }
+            }
+
+            Dcn3Timing cta_modes[CTA_MODES_BATCH_MAX];
+            int cta_count = amdgpu_hdmi_parse_cta_vics(extension, cta_modes, CTA_MODES_BATCH_MAX,
+                                                       &s_hdmi_has_audio);
+
+            for (int mode_index = 0; mode_index < cta_count; mode_index++) {
+                cta_modes[mode_index].link_ok =
+                    (cta_modes[mode_index].pclk_khz <= s_dp_max_pclk_khz) ? 1u : 0u;
+                dcn3_mode_add(&cta_modes[mode_index]);
+            }
+        }
+
+        dcn3_walk_cta_dtds(extension, header.dtd_offset, dcn3_parse_edid_dtd);
+    } else if (header.tag == EDID_DISPLAYID_TAG) {
+        dcn3_parse_displayid(extension);
+    }
+}
+
+static void dcn3_parse_edid_extensions(u32 channel, const u8 base_bytes[DC_EDID_BLOCK_SIZE],
+                                       EdidBlockReader read_block, int parse_hdmi_cta)
+{
+    EdidBaseBlock base;
+    memcpy(&base, base_bytes, sizeof base);
+
+    u8 extension_count = base.extension_count;
+
+    for (u32 block_index = 1u;
+         block_index <= extension_count && block_index <= EDID_MAX_EXTENSION_BLOCKS;
+         block_index++) {
+        u8 extension[DC_EDID_BLOCK_SIZE];
+
+        if (read_block(channel, block_index, extension)) {
+            dcn3_parse_edid_extension(extension, parse_hdmi_cta);
+        }
+    }
+}
+
+static void dcn3_choose_hdmi_preferred_mode(void)
+{
+    /* Prefer EDID Base DTD #0 (monitor Preferred Timing Mode) when it fits the active HDMI link
+       limit at >= 50 Hz; otherwise pick the highest-resolution >= 50 Hz mode (falling back to any
+       link_ok mode). */
+    if (s_num_modes > 0 && s_modes[0].link_ok && s_modes[0].hz >= DISP_PREFERRED_MIN_HZ) {
+        s_hdmi_edid_width = s_modes[0].h_active;
+        s_hdmi_edid_height = s_modes[0].v_active;
+        s_hdmi_edid_hz = s_modes[0].hz;
+        return;
+    }
+
+    u64 best_area = 0ull;
+    u32 best_hz = 0u;
+
+    for (int i = 0; i < s_num_modes; i++) {
+        if (!s_modes[i].link_ok) {
+            continue;
+        }
+
+        u64 area = (u64)s_modes[i].h_active * (u64)s_modes[i].v_active;
+        int is_high_hz = (s_modes[i].hz >= DISP_PREFERRED_MIN_HZ);
+        int best_high_hz = (best_hz >= DISP_PREFERRED_MIN_HZ);
+        int prefer = 0;
+
+        if (is_high_hz && !best_high_hz) {
+            prefer = 1;
+        } else if (is_high_hz == best_high_hz) {
+            if (area > best_area) {
+                prefer = 1;
+            } else if (area == best_area && s_modes[i].hz == DISP_DEFAULT_HZ &&
+                       best_hz != DISP_DEFAULT_HZ) {
+                prefer = 1;
+            }
+        }
+
+        if (prefer) {
+            best_area = area;
+            best_hz = s_modes[i].hz;
+            s_hdmi_edid_width = s_modes[i].h_active;
+            s_hdmi_edid_height = s_modes[i].v_active;
+            s_hdmi_edid_hz = s_modes[i].hz;
+        }
+    }
+}
+
+static void dcn3_discover_hdmi_modes_locked(void)
+{
+    u32 dig_shift = dcn3_dig_shift();
+    u32 otg = s_disp_otg;
+    u32 be_found = 0u;
+    u32 fe_found = 0u;
+    u32 hpd_hint = DCN3_HPD_NONE;
+
+    if (!dcn3_find_hdmi_link(otg, dig_shift, &be_found, &fe_found, &hpd_hint, NULL)) {
+        return;
+    }
+
+    u32 h_total = 0u;
+    u32 v_total = 0u;
+    u32 raw_hz = s_disp_hz;
+
+    for (int attempt = 0; attempt < 2 && raw_hz == 0u; attempt++) {
+        u64 retry_frame_us = 0ull;
+        raw_hz = dcn3_measure_hz_ex(otg, &retry_frame_us);
+
+        if (raw_hz != 0u) {
+            s_disp_hz = raw_hz;
+            s_disp_boot_hz = raw_hz;
+            s_disp_frame_us = retry_frame_us;
+        }
+    }
+
+    u32 hz = raw_hz ? raw_hz : DISP_DEFAULT_HZ;
+    u32 measured_100hz = dcn3_measured_pclk_100hz(otg, &h_total, &v_total, NULL);
+    u32 exact_pclk_khz =
+        amdgpu_hdmi_exact_pclk_100hz(s_native_w, s_native_h, hz, measured_100hz, 0u) / 10u;
+
+    s_hdmi_active = 1;
+    s_hdmi_be = be_found;
+    s_hdmi_fe = fe_found;
+    s_hdmi_hpd = (hpd_hint < DCN3_HPD_MAX) ? hpd_hint : 0u;
+    s_hdmi_current_pclk_khz = exact_pclk_khz;
+    s_dp_max_pclk_khz = HDMI_14_TMDS_MAX_PCLK_KHZ;
+
+    u8 edid[DC_EDID_BLOCK_SIZE];
+    u32 ddc_line = 0u;
+
+    if (!dcn314_hdmi_probe_ddc(s_hdmi_hpd, edid, &ddc_line)) {
+        if (raw_hz != 0u) {
+            (void)dcn314_hdmi_save_baseline(s_disp_pipe, otg, s_hdmi_be, s_hdmi_fe, s_native_w,
+                                            s_native_h, s_disp_pitch, raw_hz, exact_pclk_khz,
+                                            s_disp_buf_mc[0]);
+        }
+
+        kprintf("amdgpu: DCN 3.1.4 HDMI DDC probe found no EDID (be=%u fe=%u hpd=%u)\n", s_hdmi_be,
+                s_hdmi_fe, s_hdmi_hpd);
+        return;
+    }
+
+    s_num_modes = 0;
+    s_modes_overflow_logged = 0;
+    dcn3_parse_edid_descriptors(edid);
+    dcn3_parse_edid_extensions(ddc_line, edid, dcn314_i2c_read_edid_block, 1);
+
+    /* Match active UEFI OTG totals and real measured Hz (including 0 on measurement failure)
+     * against parsed EDID modes so identical-total modes (1080p60/120, 4K30/60) never collide. */
+    const Dcn3Timing *boot_mode =
+        amdgpu_hdmi_match_mode_by_totals(s_modes, s_num_modes, h_total, v_total, raw_hz);
+
+    if (boot_mode) {
+        exact_pclk_khz = boot_mode->pclk_khz;
+        hz = boot_mode->hz;
+        s_disp_hz = hz;
+        s_disp_boot_hz = hz;
+        s_disp_frame_us = hz ? (1000000ull / (u64)hz) : s_disp_frame_us;
+        s_hdmi_current_pclk_khz = exact_pclk_khz;
+    } else if (raw_hz == 0u) {
+        kprintf("amdgpu: DCN 3.1.4 HDMI boot refresh unknown and totals %ux%u ambiguous; hardware "
+                "modesets disabled\n",
+                h_total, v_total);
+        dcn3_choose_hdmi_preferred_mode();
+        return;
+    }
+
+    (void)dcn314_hdmi_save_baseline(s_disp_pipe, otg, s_hdmi_be, s_hdmi_fe, s_native_w, s_native_h,
+                                    s_disp_pitch, hz, exact_pclk_khz, s_disp_buf_mc[0]);
+    dcn314_hdmi_set_ddc_line(ddc_line);
+    dcn3_choose_hdmi_preferred_mode();
+
+    kprintf("amdgpu: DCN 3.1.4 HDMI DDC%u EDID \"%s\": %d mode(s), audio=%d, best=%ux%u @ %u Hz\n",
+            ddc_line, s_mon_name[0] ? s_mon_name : "HDMI Monitor", s_num_modes, s_hdmi_has_audio,
+            s_hdmi_edid_width, s_hdmi_edid_height, s_hdmi_edid_hz);
+}
+
 static void dcn3_discover_modes(void)
 {
     if (s_modes_probed || !s_disp_active) {
         return;
     }
 
-    /* DCN 3.0 DP AUX/DIG/DCCG refresh-rate switching is Navi 21 only; keep DCN 3.1.4
-       strictly HUBPREQ surface-flip only on the active UEFI mode. */
-    if (!s_hw_info.is_navi21) {
+    if (!s_hw_info.is_navi21 && !s_hw_info.is_phoenix) {
         s_modes_probed = 1;
         return;
     }
@@ -2916,6 +3578,13 @@ static void dcn3_discover_modes(void)
     kmutex_lock(&s_aux_mtx);
 
     if (s_modes_probed || !s_disp_active) {
+        kmutex_unlock(&s_aux_mtx);
+        return;
+    }
+
+    if (s_hw_info.is_phoenix) {
+        dcn3_discover_hdmi_modes_locked();
+        s_modes_probed = 1;
         kmutex_unlock(&s_aux_mtx);
         return;
     }
@@ -3014,49 +3683,8 @@ static void dcn3_discover_modes(void)
 
     if (dcn3_read_edid_block(s_dp_aux, 0, edid) && edid[0] == 0x00 && edid[1] == 0xFF &&
         edid[7] == 0x00) {
-        for (int d = 0; d < 4; d++) {
-            const u8 *p = edid + 54 + d * 18;
-            if (p[0] == 0 && p[1] == 0) {
-                if (p[3] == 0xFC) {
-                    int k = 0;
-                    for (; k < 13 && p[5 + k] && p[5 + k] != '\n'; k++) {
-                        s_mon_name[k] = (char)p[5 + k];
-                    }
-                    while (k > 0 && s_mon_name[k - 1] == ' ') {
-                        k--;
-                    }
-                    s_mon_name[k] = 0;
-                } else if (p[3] == 0xFD) {
-                    s_mon_vmin = (u32)p[5] + ((p[4] & 1u) ? 255u : 0u);
-                    s_mon_vmax = (u32)p[6] + ((p[4] & 2u) ? 255u : 0u);
-                    s_mon_hmax_khz = p[8] ? ((u32)p[8] + ((p[4] & 8u) ? 255u : 0u)) : 0u;
-                    s_mon_max_pclk_mhz = (p[9] && p[9] != 0xFFu) ? ((u32)p[9] * 10u) : 0u;
-                }
-            } else {
-                dcn3_parse_edid_dtd(p);
-            }
-        }
-        u8 nexts = edid[126];
-        for (u8 eb = 1; eb <= nexts && eb <= 3; eb++) {
-            u8 ext[DC_EDID_BLOCK_SIZE];
-
-            if (!dcn3_read_edid_block(s_dp_aux, eb, ext)) {
-                continue;
-            }
-
-            if (ext[0] == 0x02) {
-                u8 dtd_off = ext[2];
-                for (u32 off = dtd_off; off >= 4 && off + 18 <= 127; off += 18) {
-                    if (ext[off] == 0 && ext[off + 1] == 0) {
-                        break;
-                    }
-
-                    dcn3_parse_edid_dtd(ext + off);
-                }
-            } else if (ext[0] == 0x70) {
-                dcn3_parse_displayid(ext);
-            }
-        }
+        dcn3_parse_edid_descriptors(edid);
+        dcn3_parse_edid_extensions(s_dp_aux, edid, dcn3_read_edid_block, 0);
     }
 
     /* Synthesize intermediate native-res refresh rates (75 / 100 / 120 Hz) if monitor
@@ -3153,6 +3781,41 @@ static void dcn3_az_write(u32 az, u32 idx, u32 val)
     ip_w32(HWID_DMU, 2, DCN3_AZ_ENDPOINT_DATA(az), val);
 }
 
+static u32 dcn3_resolve_audio_pclk_100hz(u32 otg, u32 *hz_out)
+{
+    u32 h_total = 0u;
+    u32 v_total = 0u;
+    u32 hz = DISP_DEFAULT_HZ;
+    u32 measured_pclk_100hz = dcn3_measured_pclk_100hz(otg, &h_total, &v_total, &hz);
+    u32 known_edid_pclk_khz = s_hdmi_current_pclk_khz;
+
+    if (known_edid_pclk_khz == 0u) {
+        const Dcn3Timing *total_match =
+            amdgpu_hdmi_match_mode_by_totals(s_modes, s_num_modes, h_total, v_total, hz);
+
+        if (total_match) {
+            known_edid_pclk_khz = total_match->pclk_khz;
+        }
+    }
+
+    if (known_edid_pclk_khz == 0u) {
+        for (int i = 0; i < s_num_modes; i++) {
+            if (s_modes[i].h_active == s_native_w && s_modes[i].v_active == s_native_h &&
+                hz_within_tolerance(hz, s_modes[i].hz, DISP_AUDIO_HZ_TOLERANCE)) {
+                known_edid_pclk_khz = s_modes[i].pclk_khz;
+                break;
+            }
+        }
+    }
+
+    if (hz_out) {
+        *hz_out = hz;
+    }
+
+    return amdgpu_hdmi_exact_pclk_100hz(s_native_w, s_native_h, hz, measured_pclk_100hz,
+                                        known_edid_pclk_khz);
+}
+
 static int dcn3_hdmi_audio_init(void)
 {
     const AmdDiscIp *dmu = amdgpu_find_ip(HWID_DMU, 0);
@@ -3161,70 +3824,21 @@ static int dcn3_hdmi_audio_init(void)
     }
 
     u32 sh = (dmu->minor >= 1u) ? 1u : 0u;
-    u32 ndigs = sh ? 5u : DCN3_NUM_PIPES;
     u32 otg = s_disp_otg;
-    int be_found = -1, fe_found = -1;
-    u32 be_mode = 0;
+    u32 be = 0u;
+    u32 fe = 0u;
+    u32 be_mode = 0u;
 
-    for (u32 i = 0; i < ndigs; i++) {
-        u32 be_en = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_EN_CNTL(i, sh));
-        if (!(be_en & DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK)) {
-            continue;
-        }
-
-        u32 be = ip_r32(HWID_DMU, 2, DCN3_DIG_BE_CNTL(i, sh));
-
-        u32 mode = (be >> DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT) & 7u;
-        if (mode != DIG_BE_TMDS_DVI_MODE && mode != DIG_BE_TMDS_HDMI_MODE) {
-            continue; /* TMDS-DVI (2) or TMDS-HDMI (3) */
-        }
-
-        u32 fe_mask = (be >> DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT) & 0x7Fu;
-        if (!fe_mask) {
-            continue;
-        }
-
-        for (u32 f = 0; f < ndigs; f++) {
-            if (!(fe_mask & (1u << f))) {
-                continue;
-            }
-
-            u32 fe_ctl = ip_r32(HWID_DMU, 2, DCN3_DIG_FE_CNTL(f));
-            if ((fe_ctl & DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK) == otg) {
-                be_found = (int)i;
-                fe_found = (int)f;
-                be_mode = mode;
-                break;
-            }
-        }
-
-        if (be_found >= 0) {
-            break;
-        }
-    }
-
-    if (be_found < 0 || fe_found < 0) {
+    if (!dcn3_find_hdmi_link(otg, sh, &be, &fe, NULL, &be_mode)) {
         return 0;
     }
 
-    u32 be = (u32)be_found;
-    u32 fe = (u32)fe_found;
     u32 az = fe; /* AZF0ENDPOINT{fe} maps to HDA codec pin 0x03 + 2*fe */
-
-    u32 htot = (ip_r32(HWID_DMU, 2, DCN3_OTG_H_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
-    u32 vtot = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
-    u64 pixels = (u64)htot * (u64)vtot;
-    u32 pclk_100hz;
-
-    if (s_disp_frame_us >= 2000ull && s_disp_frame_us <= 100000ull) {
-        pclk_100hz = (u32)((pixels * 10000ull + s_disp_frame_us / 2ull) / s_disp_frame_us);
-    } else {
-        u32 hz = s_disp_hz ? s_disp_hz : 60u;
-        pclk_100hz = (u32)((pixels * (u64)hz + 50ull) / 100ull);
-    }
-
+    u32 hz = DISP_DEFAULT_HZ;
+    u32 pclk_100hz = dcn3_resolve_audio_pclk_100hz(otg, &hz);
     u32 pclk_khz = (pclk_100hz + 5u) / 10u;
-    if (pclk_khz < 20000u || pclk_khz > 600000u) {
+
+    if (pclk_khz < HDMI_MIN_PCLK_KHZ || pclk_khz > HDMI_20_TMDS_MAX_PCLK_KHZ) {
         return 0;
     }
 
@@ -3342,11 +3956,12 @@ static int dcn3_hdmi_audio_init(void)
           (8u << AFMT0_AFMT_60958_2__AFMT_60958_CS_CHANNEL_NUMBER_7__SHIFT);
     ip_w32(HWID_DMU, 2, DCN3_AFMT_60958_2(fe), cs2);
 
-    u32 aif = ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe));
-    aif = (aif & ~AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK) |
-          AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK; /* AUDIO_INFO_SOURCE=0(AZ),
-                                                                         AUDIO_INFO_UPDATE=1 */
-    ip_w32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe), aif);
+    /* 4b. On Phoenix (DCN 3.1.4), program CTA-861 AVI InfoFrame on VPG generic slot 0 before
+     *     enabling HDMI framing. */
+    if (s_hw_info.is_phoenix &&
+        !dcn3_hdmi_program_avi_infoframe(fe, sh, s_native_w, s_native_h, hz)) {
+        kprintf("amdgpu: DCN 3.1.4 HDMI audio init: AVI InfoFrame update timed out\n");
+    }
 
     /* 5. Switch TMDS-DVI (2) to TMDS-HDMI (3) now that packets are configured, then unmute AFMT. */
     if (be_mode == DIG_BE_TMDS_DVI_MODE) {
@@ -3358,29 +3973,22 @@ static int dcn3_hdmi_audio_init(void)
 
     u32 ap1 = ip_r32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe));
     ap1 |= AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_60958_CS_UPDATE_MASK |
-           AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK; /* 60958_CS_UPDATE=1,
-                                                                            AUDIO_SAMPLE_SEND=1 */
+           AFMT0_AFMT_AUDIO_PACKET_CONTROL__AFMT_AUDIO_SAMPLE_SEND_MASK;
     ip_w32(HWID_DMU, 2, DCN3_AFMT_AUDIO_PKT_CTL(fe), ap1);
 
     /* 6. Configure Azalia endpoint (stereo 48 kHz 16-bit LPCM, HDMI) and assert AUDIO_ENABLED. */
     u32 hp = dcn3_az_read(az, DCN3_AZ_IX_HOT_PLUG_CONTROL);
-    hp |=
-        AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK; /* CLOCK_GATING_DISABLE
-                                                                                                  =
-                                                                                                  1
-                                                                                                */
+    hp |= AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK;
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
 
     u32 spk = dcn3_az_read(az, DCN3_AZ_IX_CHANNEL_SPEAKER);
-    spk =
-        (spk &
-         ~(AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK |
-           AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK |
-           AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK |
-           (1u << 18))) |
-        0x01u |
-        AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK; /* FL/FR +
-                                                                                            HDMI */
+    spk = (spk &
+           ~(AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__SPEAKER_ALLOCATION_MASK |
+             AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK |
+             AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__DP_CONNECTION_MASK |
+             AZ_SPEAKER_DP_ALT_MASK)) |
+          AZ_SPEAKER_STEREO_FL_FR |
+          AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_CHANNEL_SPEAKER__HDMI_CONNECTION_MASK;
     dcn3_az_write(az, DCN3_AZ_IX_CHANNEL_SPEAKER, spk);
 
     /* LPCM descriptor: max_ch=1 (2ch), freqs=0x04 (48 kHz), 16-bit=0x01, stereo_freqs=0x04 */
@@ -3401,14 +4009,17 @@ static int dcn3_hdmi_audio_init(void)
     dcn3_az_write(az, DCN3_AZ_IX_SINK_INFO4,
                   (u32)'H' | ((u32)'D' << 8) | ((u32)'M' << 16) | ((u32)'I' << 24));
 
-    hp |=
-        AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK; /* AUDIO_ENABLED
-                                                                                           = 1 */
+    hp |= AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__AUDIO_ENABLED_MASK;
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
-    hp &=
-        ~AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK; /* CLOCK_GATING_DISABLE
-                                                                                                   = 0 */
+    hp &= ~AZF0ENDPOINT0_AZALIA_F0_CODEC_PIN_CONTROL_HOT_PLUG_CONTROL__CLOCK_GATING_DISABLE_MASK;
     dcn3_az_write(az, DCN3_AZ_IX_HOT_PLUG_CONTROL, hp);
+
+    /* 7. Pulse AFMT_AUDIO_INFO_UPDATE AFTER Azalia speaker/descriptor setup so AFMT latches
+     *    the live channel allocation and audio InfoFrame payload. */
+    u32 aif = ip_r32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe));
+    aif = (aif & ~AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_SOURCE_MASK) |
+          AFMT0_AFMT_INFOFRAME_CONTROL0__AFMT_AUDIO_INFO_UPDATE_MASK;
+    ip_w32(HWID_DMU, 2, DCN3_AFMT_INFOFRAME_CTL0(fe), aif);
 
     kprintf(
         "amdgpu: DCN3.%u HDMI audio enabled (be=%u fe=%u az=%u otg=%u mode=%u->3 pclk=%u.%u kHz, "
@@ -3422,10 +4033,10 @@ static int dcn3_hdmi_audio_init(void)
 }
 
 /* DCN 3.0 DAL SMU mailbox (display clocks ONLY: DCEFCLK/DISPCLK/PIXCLK — never touches GFXCLK). */
-#define DAL_MSG_REG_OFF               0x028Au /* relative to HWID_MP1 base[0] = 0x16000 -> 0x1628A */
-#define DAL_ARG_REG_OFF               0x0273u /* 0x16273 */
-#define DAL_RESP_REG_OFF              0x0274u /* 0x16274 */
-#define DALSMC_RESULT_OK              0x1u
+#define DAL_MSG_REG_OFF  0x028Au /* relative to HWID_MP1 base[0] = 0x16000 -> 0x1628A */
+#define DAL_ARG_REG_OFF  0x0273u /* 0x16273 */
+#define DAL_RESP_REG_OFF 0x0274u /* 0x16274 */
+#define DALSMC_RESULT_OK 0x1u
 #define DALSMC_RESULT_REJECTED_PREREQ 0xFDu
 #define DALSMC_MSG_TEST               0x1u
 #define DALSMC_MSG_SET_HARD_MIN_FREQ  0x9u
@@ -4176,6 +4787,7 @@ restore_prev:
                 ((s_orig_regs.dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
                  DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK)) {
             s_timing_modified = 1;
+            s_disp_restore_pending = 0;
         }
     }
 
@@ -4192,8 +4804,296 @@ restore_prev:
     return (prev_up && (!clk_restore_fail || fb == &s_orig_regs)) ? 0 : -2;
 }
 
-static int dcn3_revert_timing_locked(int force)
+static int disp_vram_alloc_locked(u64 size_bytes, u64 align_bytes, u64 *offset_out)
 {
+    if (s_live_vram_hi && vram_alloc(s_live_vram_hi, size_bytes, align_bytes, offset_out)) {
+        return 1;
+    }
+
+    if (s_live_vram_vis && vram_alloc(s_live_vram_vis, size_bytes, align_bytes, offset_out)) {
+        return 1;
+    }
+
+    return 0;
+}
+
+static int disp_modeset_begin(void)
+{
+    if (!disp_modeset_wait_readback(DISP_READBACK_WAIT_US)) {
+        return 0;
+    }
+
+    s_disp_modeset_busy = 1;
+
+    if (!disp_wait_gpu_idle_for_revert(DISP_FLIP_WAIT_MS, DISP_COMP_WAIT_MS)) {
+        s_disp_modeset_busy = 0;
+        sched_wake(&s_disp_readback_busy);
+        return 0;
+    }
+
+    return 1;
+}
+
+static void disp_modeset_end(void)
+{
+    s_disp_modeset_busy = 0;
+    sched_wake(&s_disp_readback_busy);
+}
+
+static void disp_replace_wallpaper_locked(u64 new_wallpaper_mc, u64 new_wallpaper_bytes)
+{
+    if (!new_wallpaper_mc) {
+        return;
+    }
+
+    u64 old_wallpaper_mc = s_disp_wp_mc;
+    u64 old_wallpaper_bytes = s_disp_wp_bytes;
+    s_disp_wp_mc = new_wallpaper_mc;
+    s_disp_wp_bytes = new_wallpaper_bytes;
+
+    if (old_wallpaper_mc && old_wallpaper_bytes) {
+        disp_vram_free_locked(old_wallpaper_mc, old_wallpaper_bytes);
+    }
+}
+
+static void disp_hdmi_defer_free_locked(u64 mc, u64 bytes)
+{
+    if (!mc || !bytes) {
+        return;
+    }
+
+    int free_slot = -1;
+
+    for (int i = 0; i < HDMI_DEFERRED_FREE_SLOTS; i++) {
+        if (s_hdmi_deferred_free[i].mc == mc) {
+            return;
+        }
+
+        if (free_slot < 0 && s_hdmi_deferred_free[i].mc == 0ull) {
+            free_slot = i;
+        }
+    }
+
+    if (free_slot >= 0) {
+        s_hdmi_deferred_free[free_slot].mc = mc;
+        s_hdmi_deferred_free[free_slot].bytes = bytes;
+    } else {
+        kprintf("amdgpu: HDMI modeset: deferred scanout free list full; keeping 0x%llx (%llu B)\n",
+                mc, bytes);
+    }
+}
+
+static void disp_hdmi_drain_deferred_locked(void)
+{
+    for (int i = 0; i < HDMI_DEFERRED_FREE_SLOTS; i++) {
+        if (s_hdmi_deferred_free[i].mc && s_hdmi_deferred_free[i].bytes) {
+            disp_vram_free_locked(s_hdmi_deferred_free[i].mc, s_hdmi_deferred_free[i].bytes);
+            s_hdmi_deferred_free[i].mc = 0ull;
+            s_hdmi_deferred_free[i].bytes = 0ull;
+        }
+    }
+}
+
+typedef struct Dcn3HdmiCommitParams {
+    u32 width;
+    u32 height;
+    u32 pitch;
+    u64 fb_bytes;
+    u64 buf_mc[2];
+    u64 alloc_mc[2];
+    u64 alloc_bytes;
+    u32 v_total;
+    u32 hz;
+    u64 frame_us;
+    u32 pclk_khz;
+    int timing_modified;
+    int restore_pending;
+    u64 new_wallpaper_mc;
+    u64 new_wallpaper_bytes;
+    int clear_modeset_busy;
+    int old_alloc_action;
+} Dcn3HdmiCommitParams;
+
+static void dcn3_hdmi_commit_mode_locked(const Dcn3HdmiCommitParams *params)
+{
+    u64 old_alloc_mc[2];
+    u64 old_alloc_bytes[2];
+    old_alloc_mc[0] = s_hdmi_buf_alloc_mc[0];
+    old_alloc_mc[1] = s_hdmi_buf_alloc_mc[1];
+    old_alloc_bytes[0] = s_hdmi_buf_alloc_bytes[0];
+    old_alloc_bytes[1] = s_hdmi_buf_alloc_bytes[1];
+
+    kmutex_lock(&s_gpu_mtx);
+    s_native_w = params->width;
+    s_native_h = params->height;
+    s_disp_w = params->width;
+    s_disp_h = params->height;
+    s_disp_pitch = params->pitch;
+    s_disp_row_bytes = (u64)params->pitch * DISP_BYTES_PER_PIXEL;
+    s_native_fb_bytes = params->fb_bytes;
+    s_disp_fb_bytes = params->fb_bytes;
+    s_disp_scaled = 0;
+    s_disp_rec_x = 0u;
+    s_disp_rec_y = 0u;
+    s_disp_rec_w = params->width;
+    s_disp_rec_h = params->height;
+    s_disp_buf_mc[0] = params->buf_mc[0];
+    s_disp_buf_mc[1] = params->buf_mc[1];
+    s_hdmi_buf_alloc_mc[0] = params->alloc_mc[0];
+    s_hdmi_buf_alloc_mc[1] = params->alloc_mc[1];
+    s_hdmi_buf_alloc_bytes[0] = params->alloc_bytes;
+    s_hdmi_buf_alloc_bytes[1] = params->alloc_bytes;
+    s_disp_front = 0;
+    s_disp_flip_pending = 0;
+    s_disp_vtotal = params->v_total;
+    s_disp_hz = params->hz;
+    s_disp_frame_us = params->frame_us;
+    s_hdmi_current_pclk_khz = params->pclk_khz;
+    s_timing_modified = params->timing_modified;
+    s_disp_restore_pending = params->restore_pending;
+    disp_replace_wallpaper_locked(params->new_wallpaper_mc, params->new_wallpaper_bytes);
+
+    for (int i = 0; i < 2; i++) {
+        if (old_alloc_mc[i] && old_alloc_bytes[i]) {
+            if (params->old_alloc_action == HDMI_OLD_ALLOC_FREE) {
+                disp_vram_free_locked(old_alloc_mc[i], old_alloc_bytes[i]);
+            } else if (params->old_alloc_action == HDMI_OLD_ALLOC_DEFER) {
+                disp_hdmi_defer_free_locked(old_alloc_mc[i], old_alloc_bytes[i]);
+            } else {
+                static int s_hdmi_quarantine_logged;
+
+                if (!s_hdmi_quarantine_logged) {
+                    s_hdmi_quarantine_logged = 1;
+                    kprintf("amdgpu: HDMI revert: GPU fence busy; quarantining scanout VRAM "
+                            "0x%llx (%llu B)\n",
+                            old_alloc_mc[i], old_alloc_bytes[i]);
+                }
+            }
+        }
+    }
+
+    if (params->old_alloc_action == HDMI_OLD_ALLOC_FREE) {
+        disp_hdmi_drain_deferred_locked();
+    }
+
+    s_disp_geom_gen++;
+
+    if (params->clear_modeset_busy) {
+        s_disp_modeset_busy = 0;
+    }
+
+    kmutex_unlock(&s_gpu_mtx);
+}
+
+static int dcn3_hdmi_commit_baseline_state_locked(int gpu_idle, int pipe_restored, int scdc_ok,
+                                                  int *pipe_latched_out)
+{
+    u32 base_width = 0u;
+    u32 base_height = 0u;
+    u32 base_pitch = 0u;
+    u32 base_hz = DISP_DEFAULT_HZ;
+    u32 base_pclk_khz = HDMI_DEFAULT_PCLK_KHZ;
+    u64 base_buf0_mc = 0ull;
+
+    dcn314_hdmi_get_baseline_mode(&base_width, &base_height, &base_pitch, &base_hz, &base_pclk_khz,
+                                  &base_buf0_mc);
+
+    u64 row_bytes = (u64)base_pitch * DISP_BYTES_PER_PIXEL;
+    u64 fb_bytes = row_bytes * (u64)base_height;
+    u64 frame_us = 0ull;
+    u32 measured_hz = dcn3_measure_hz_ex(s_disp_otg, &frame_us);
+    int hz_ok =
+        measured_hz != 0u && hz_within_tolerance(measured_hz, base_hz, DISP_HZ_VERIFY_TOLERANCE);
+
+    if (pipe_restored && !hz_ok) {
+        kprintf("amdgpu: HDMI baseline restore rate mismatch (meas=%u Hz, exp=%u Hz)\n",
+                measured_hz, base_hz);
+    }
+
+    int pipe_latched = pipe_restored && hz_ok;
+    int full_ok = pipe_latched && scdc_ok;
+
+    if (pipe_latched_out) {
+        *pipe_latched_out = pipe_latched;
+    }
+
+    u32 v_total = (ip_r32(HWID_DMU, 2, DCN3_OTG_V_TOTAL(s_disp_otg)) & DCN3_OTG_TOTAL_MASK) + 1u;
+
+    Dcn3HdmiCommitParams commit;
+    memset(&commit, 0, sizeof commit);
+    commit.width = base_width;
+    commit.height = base_height;
+    commit.pitch = base_pitch;
+    commit.fb_bytes = fb_bytes;
+    commit.buf_mc[0] = s_base_buf_mc[0] ? s_base_buf_mc[0] : base_buf0_mc;
+    commit.buf_mc[1] = s_base_buf_mc[1] ? s_base_buf_mc[1] : base_buf0_mc;
+    commit.v_total = v_total;
+    commit.hz = measured_hz ? measured_hz : base_hz;
+    commit.frame_us = frame_us;
+    commit.pclk_khz = base_pclk_khz;
+    commit.timing_modified = full_ok ? 0 : 1;
+    commit.restore_pending = full_ok ? 0 : 1;
+    commit.old_alloc_action = amdgpu_hdmi_choose_old_alloc_action(gpu_idle, pipe_latched);
+
+    dcn3_hdmi_commit_mode_locked(&commit);
+
+    if (!full_ok) {
+        return 0;
+    }
+
+    s_hdmi_max_attempted_pclk_khz = 0u;
+
+    kprintf("amdgpu: reverted DCN 3.1.4 HDMI mode to UEFI baseline (%ux%u @ %u Hz)\n", base_width,
+            base_height, s_disp_hz);
+
+    if (s_disp_active && dcn3_hdmi_audio_init()) {
+        audio_notify_hdmi_ready();
+    }
+
+    return 1;
+}
+
+static int dcn3_hdmi_revert_locked(int gpu_idle, u32 scdc_clear_pclk_khz, int *pipe_latched_out)
+{
+    if (!dcn314_hdmi_has_baseline()) {
+        if (pipe_latched_out) {
+            *pipe_latched_out = 0;
+        }
+
+        return 0;
+    }
+
+    u32 restore_pclk_khz = s_hdmi_current_pclk_khz;
+
+    if (scdc_clear_pclk_khz > restore_pclk_khz) {
+        restore_pclk_khz = scdc_clear_pclk_khz;
+    }
+
+    if (s_hdmi_max_attempted_pclk_khz > restore_pclk_khz) {
+        restore_pclk_khz = s_hdmi_max_attempted_pclk_khz;
+    }
+
+    int restore = dcn314_hdmi_restore_baseline(restore_pclk_khz);
+    int pipe_restored = (restore == HDMI_RESTORE_OK || restore == HDMI_RESTORE_PIPE_ONLY);
+    int scdc_ok = (restore == HDMI_RESTORE_OK);
+
+    /* Even if SCDC failed, the baseline pipe registers were written, so synchronize driver
+     * dimensions/pitch/buffers to baseline while keeping timing_modified=1 and restore_pending=1.
+     */
+    return dcn3_hdmi_commit_baseline_state_locked(gpu_idle, pipe_restored, scdc_ok,
+                                                  pipe_latched_out);
+}
+
+static int dcn3_revert_timing_locked(int force, int free_old_allocs)
+{
+    if (s_hw_info.is_phoenix && dcn314_hdmi_has_baseline()) {
+        if (!force && !s_timing_modified) {
+            return 1;
+        }
+
+        return dcn3_hdmi_revert_locked(free_old_allocs, s_hdmi_current_pclk_khz, NULL);
+    }
+
     /* FIXDISP-2: allow reverting to UEFI baseline even after GPU compositor fallback
        (s_disp_active == 0) as long as s_orig_regs is valid. */
     if (!s_orig_regs.valid) {
@@ -4229,17 +5129,26 @@ static int dcn3_revert_timing_locked(int force)
                              ((r->dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DPPCLK_WDIVIDER__SHIFT) &
                               DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK));
         s_timing_modified = dentist_match ? 0 : 1;
+        s_disp_restore_pending = 0;
         kprintf("amdgpu: reverted DCN3 timing to UEFI baseline (%u Hz, vtot=%u)\n", s_disp_hz,
                 s_disp_vtotal);
         return 1;
     }
 
+    s_disp_restore_pending = 1;
     return 0;
 }
 
+int amdgpu_disp_has_baseline(void)
+{
+    return (s_orig_regs.valid || dcn314_hdmi_has_baseline()) ? 1 : 0;
+}
+
+int amdgpu_disp_restore_pending(void) { return s_disp_restore_pending ? 1 : 0; }
+
 int amdgpu_disp_revert_timing_timeout(u32 timeout_ms)
 {
-    if (!s_orig_regs.valid || !s_timing_modified) {
+    if ((!s_orig_regs.valid && !dcn314_hdmi_has_baseline()) || !s_timing_modified) {
         return 1;
     }
 
@@ -4255,7 +5164,11 @@ int amdgpu_disp_revert_timing_timeout(u32 timeout_ms)
         return 0;
     }
 
-    int ok = dcn3_revert_timing_locked(0);
+    int readback_idle = disp_modeset_wait_readback((u64)timeout_ms * 1000ull);
+    s_disp_modeset_busy = 1;
+    int gpu_idle = readback_idle && disp_wait_gpu_idle_for_revert(DISP_FLIP_WAIT_MS, timeout_ms);
+    int ok = dcn3_revert_timing_locked(0, gpu_idle);
+    disp_modeset_end();
     kmutex_unlock(&s_disp_mtx);
     smu_leave();
     return ok;
@@ -4263,14 +5176,20 @@ int amdgpu_disp_revert_timing_timeout(u32 timeout_ms)
 
 int amdgpu_disp_revert_timing(void)
 {
-    if (!s_orig_regs.valid) {
+    if (!s_orig_regs.valid && !dcn314_hdmi_has_baseline()) {
         return 0;
     }
 
     /* DISP-3: global lock order is always smu_enter() BEFORE s_disp_mtx. */
     smu_enter();
     kmutex_lock(&s_disp_mtx);
-    int ok = dcn3_revert_timing_locked(0);
+
+    int readback_idle = disp_modeset_wait_readback(DISP_READBACK_WAIT_US);
+    s_disp_modeset_busy = 1;
+    int gpu_idle =
+        readback_idle && disp_wait_gpu_idle_for_revert(DISP_FLIP_WAIT_MS, DISP_COMP_WAIT_MS);
+    int ok = dcn3_revert_timing_locked(0, gpu_idle);
+    disp_modeset_end();
     kmutex_unlock(&s_disp_mtx);
     smu_leave();
     return ok;
@@ -4289,10 +5208,38 @@ int amdgpu_disp_get_rates(u32 *out_rates, int max_rates)
 
     dcn3_discover_modes();
     int n = 0;
-    for (int i = 0; i < s_num_modes && n < max_rates; i++) {
-        if (s_modes[i].h_active == s_native_w && s_modes[i].v_active == s_native_h &&
-            s_modes[i].link_ok) {
-            out_rates[n++] = s_modes[i].hz;
+
+    if (s_hdmi_active) {
+        if (!dcn314_hdmi_has_baseline()) {
+            out_rates[0] = amdgpu_disp_hz();
+            return 1;
+        }
+
+        for (int i = 0; i < s_num_modes && n < max_rates; i++) {
+            if (!s_modes[i].link_ok || s_modes[i].h_active != s_disp_w ||
+                s_modes[i].v_active != s_disp_h) {
+                continue;
+            }
+
+            int is_duplicate = 0;
+
+            for (int rate_index = 0; rate_index < n; rate_index++) {
+                if (out_rates[rate_index] == s_modes[i].hz) {
+                    is_duplicate = 1;
+                    break;
+                }
+            }
+
+            if (!is_duplicate) {
+                out_rates[n++] = s_modes[i].hz;
+            }
+        }
+    } else {
+        for (int i = 0; i < s_num_modes && n < max_rates; i++) {
+            if (s_modes[i].h_active == s_native_w && s_modes[i].v_active == s_native_h &&
+                s_modes[i].link_ok) {
+                out_rates[n++] = s_modes[i].hz;
+            }
         }
     }
 
@@ -4306,7 +5253,19 @@ int amdgpu_disp_get_rates(u32 *out_rates, int max_rates)
 
 int amdgpu_disp_set_refresh(u32 target_hz)
 {
-    if (!s_disp_active || !s_hw_info.is_navi21 || target_hz < 24u || target_hz > 360u) {
+    if (!s_disp_active || target_hz < DISP_MIN_REFRESH_HZ || target_hz > DISP_MAX_REFRESH_HZ) {
+        return 0;
+    }
+
+    if (s_hw_info.is_phoenix && s_hdmi_active) {
+        if (!dcn314_hdmi_has_baseline()) {
+            return 0;
+        }
+
+        return amdgpu_disp_set_mode(s_disp_w, s_disp_h, target_hz, NULL, 0u);
+    }
+
+    if (!s_hw_info.is_navi21) {
         return 0;
     }
 
@@ -4326,21 +5285,16 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     }
 
     /* If requesting baseline UEFI Hz (e.g. 60 Hz), restore exact saved registers! */
+    const Dcn3Timing *exact_match =
+        amdgpu_hdmi_find_timing(s_modes, s_num_modes, s_native_w, s_native_h, target_hz);
+
     if (target_hz == s_orig_regs.hz ||
-        (target_hz >= s_orig_regs.hz - 1u && target_hz <= s_orig_regs.hz + 1u)) {
-        ret = dcn3_revert_timing_locked(0);
+        (!exact_match && hz_within_tolerance(target_hz, s_orig_regs.hz, DISP_HZ_MATCH_TOLERANCE))) {
+        ret = dcn3_revert_timing_locked(0, 1);
         goto out;
     }
 
-    const Dcn3Timing *m = NULL;
-    for (int i = 0; i < s_num_modes; i++) {
-        if (s_modes[i].h_active == s_native_w && s_modes[i].v_active == s_native_h &&
-            s_modes[i].link_ok && s_modes[i].hz >= target_hz - 1u &&
-            s_modes[i].hz <= target_hz + 1u) {
-            m = &s_modes[i];
-            break;
-        }
-    }
+    const Dcn3Timing *m = exact_match;
 
     if (!m) {
         kprintf(
@@ -4350,17 +5304,17 @@ int amdgpu_disp_set_refresh(u32 target_hz)
         goto out;
     }
 
-    u32 h_blank_start = m->h_total - m->h_fp;
+    u32 h_blank_start = m->h_total - m->h_front_porch;
     u32 h_blank_end = h_blank_start - m->h_active;
-    u32 v_blank_start = m->v_total - m->v_fp;
+    u32 v_blank_start = m->v_total - m->v_front_porch;
     u32 v_blank_end = v_blank_start - m->v_active;
-    u32 h_pol = m->h_pos_pol ? 0u : 1u;
-    u32 v_pol = m->v_pos_pol ? 0u : 1u;
+    u32 h_polarity = m->h_sync_positive ? 0u : 1u;
+    u32 v_polarity = m->v_sync_positive ? 0u : 1u;
 
     u32 h_sync_cntl =
-        (s_orig_regs.h_sync_cntl & ~OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK) | h_pol;
+        (s_orig_regs.h_sync_cntl & ~OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK) | h_polarity;
     u32 v_sync_cntl =
-        (s_orig_regs.v_sync_cntl & ~OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK) | v_pol;
+        (s_orig_regs.v_sync_cntl & ~OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK) | v_polarity;
 
     u32 vstartup = s_orig_regs.vstartup;
     if ((vstartup & OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK) > v_blank_end - 2u &&
@@ -4370,10 +5324,11 @@ int amdgpu_disp_set_refresh(u32 target_hz)
 
     u32 msa1 = (m->h_total << 16) | (m->v_total & 0xFFFFu);
     u32 msa2 = (h_blank_end << 16) | (v_blank_end & 0xFFFFu);
-    u32 msa3 = (h_pol << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_HSYNCPOLARITY__SHIFT) |
-               ((m->h_sync_w & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK) << 16) |
-               (v_pol << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCPOLARITY__SHIFT) |
-               (m->v_sync_w & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK);
+    u32 msa3 = (h_polarity << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_HSYNCPOLARITY__SHIFT) |
+               ((m->h_sync_width & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK)
+                << DCN3_REG_HI16_SHIFT) |
+               (v_polarity << DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCPOLARITY__SHIFT) |
+               (m->v_sync_width & DP0_DP_MSA_TIMING_PARAM3__DP_MSA_VSYNCWIDTH_MASK);
     u32 msa4 = (m->h_active << 16) | (m->v_active & 0xFFFFu);
 
     u32 vid_n = 0x8000u;
@@ -4396,10 +5351,11 @@ int amdgpu_disp_set_refresh(u32 target_hz)
     int was_modified = s_timing_modified;
     int rc = dcn3_program_raw_timing(
         s_disp_otg, s_dp_fe, m->pclk_khz, 0u, m->h_total - 1u,
-        (h_blank_end << 16) | (h_blank_start & DCN3_OTG_TOTAL_MASK), (m->h_sync_w << 16),
-        h_sync_cntl, m->v_total - 1u, m->v_total - 1u, m->v_total - 1u, s_orig_regs.v_total_ctrl,
-        (v_blank_end << 16) | (v_blank_start & DCN3_OTG_TOTAL_MASK), (m->v_sync_w << 16),
-        v_sync_cntl, vstartup, vtg_reg,
+        (h_blank_end << DCN3_REG_HI16_SHIFT) | (h_blank_start & DCN3_OTG_TOTAL_MASK),
+        (m->h_sync_width << DCN3_REG_HI16_SHIFT), h_sync_cntl, m->v_total - 1u, m->v_total - 1u,
+        m->v_total - 1u, s_orig_regs.v_total_ctrl,
+        (v_blank_end << DCN3_REG_HI16_SHIFT) | (v_blank_start & DCN3_OTG_TOTAL_MASK),
+        (m->v_sync_width << DCN3_REG_HI16_SHIFT), v_sync_cntl, vstartup, vtg_reg,
         s_orig_regs.pix_rate_cntl | OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK, dto_phase,
         s_dispclk_hz, msa1, msa2, msa3, msa4, vid_m, vid_n, s_orig_regs.vid_timing);
 
@@ -4408,13 +5364,14 @@ int amdgpu_disp_set_refresh(u32 target_hz)
             kprintf("amdgpu: modeset to %u Hz and previous-timing restore failed; reverting to "
                     "UEFI baseline...\n",
                     m->hz);
-            dcn3_revert_timing_locked(1);
+            dcn3_revert_timing_locked(1, 1);
         }
 
         goto out;
     }
 
     s_timing_modified = 1;
+    s_disp_restore_pending = 0;
 
     u32 live_m = ip_r32(HWID_DMU, 2, DCN3_DP_VID_M(s_dp_fe)) & DP0_DP_VID_M__DP_VID_M_MASK;
     u32 live_n = ip_r32(HWID_DMU, 2, DCN3_DP_VID_N(s_dp_fe)) & DP0_DP_VID_N__DP_VID_N_MASK;
@@ -4427,61 +5384,34 @@ out:
     return ret;
 }
 
-void amdgpu_disp_cmd_hz(const char *arg)
+void amdgpu_disp_cmd_hz_list(void)
 {
-    if (arg && kstrcmp(arg, "revert") == 0) {
-        if (!amdgpu_disp_revert_timing()) {
-            kprintf("  Nothing to revert (no saved DCN3 baseline).\n");
-        }
-
-        return;
-    }
-
     if (!s_disp_active) {
         kprintf("  GPU display backend not active.\n");
         return;
     }
 
     dcn3_discover_modes();
+    kprintf("  Monitor: \"%s\"  active=%ux%u @ %u Hz  link=%u kHz x%u  DISPCLK=%u MHz  "
+            "max_pclk=%u.%02u MHz\n",
+            s_mon_name[0] ? s_mon_name : "Unknown", s_disp_w, s_disp_h, amdgpu_disp_hz(),
+            s_dp_link_rate_khz, s_dp_lanes, s_dispclk_hz / 1000000u, s_dp_max_pclk_khz / 1000u,
+            (s_dp_max_pclk_khz % 1000u) / 10u);
 
-    if (!arg || !*arg || kstrcmp(arg, "list") == 0) {
-        kprintf("  Monitor: \"%s\"  active=%ux%u @ %u Hz  link=%u kHz x%u  DISPCLK=%u MHz  "
-                "max_pclk=%u.%02u MHz\n",
-                s_mon_name[0] ? s_mon_name : "Unknown", s_disp_w, s_disp_h, amdgpu_disp_hz(),
-                s_dp_link_rate_khz, s_dp_lanes, s_dispclk_hz / 1000000u, s_dp_max_pclk_khz / 1000u,
-                (s_dp_max_pclk_khz % 1000u) / 10u);
-        for (int i = 0; i < s_num_modes; i++) {
-            const Dcn3Timing *m = &s_modes[i];
-            if (m->h_active != s_native_w || m->v_active != s_native_h) {
-                continue;
-            }
+    for (int i = 0; i < s_num_modes; i++) {
+        const Dcn3Timing *m = &s_modes[i];
 
-            kprintf("    %ux%u @ %3u Hz  pclk=%u.%02u MHz  tot=%ux%u  [%s] %s\n", m->h_active,
-                    m->v_active, m->hz, m->pclk_khz / 1000u, (m->pclk_khz % 1000u) / 10u,
-                    m->h_total, m->v_total, m->from_edid ? "EDID " : "synth",
-                    m->link_ok ? "READY" : "(needs HBR3+DISPCLK)");
+        if (m->h_active != s_native_w || m->v_active != s_native_h) {
+            continue;
         }
-        kprintf("  Usage: gpu hz <rate> | gpu hz revert\n");
-        return;
+
+        kprintf("    %ux%u @ %3u Hz  pclk=%u.%02u MHz  tot=%ux%u  [%s] %s\n", m->h_active,
+                m->v_active, m->hz, m->pclk_khz / 1000u, (m->pclk_khz % 1000u) / 10u, m->h_total,
+                m->v_total, m->from_edid ? "EDID " : "synth",
+                m->link_ok ? "READY" : "(needs HBR3+DISPCLK)");
     }
 
-    if (kstrcmp(arg, "revert") == 0) {
-        amdgpu_disp_revert_timing();
-        return;
-    }
-
-    u32 hz = 0;
-    while (*arg >= '0' && *arg <= '9') {
-        hz = hz * 10u + (u32)(*arg - '0');
-        arg++;
-    }
-
-    if (hz < 30 || hz > 300) {
-        kprintf("  Usage: gpu hz <rate> | gpu hz list | gpu hz revert\n");
-        return;
-    }
-
-    amdgpu_disp_set_refresh(hz);
+    kprintf("  Usage: gpu hz <rate> | gpu hz list | gpu hz revert\n");
 }
 
 void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize link_cap,
@@ -4515,6 +5445,8 @@ void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize li
             }
 
             ksnprintf(link_out, link_cap, "DisplayPort %s x%u (DCN 3.0)", rn, s_dp_lanes);
+        } else if (s_disp_active && s_hdmi_active) {
+            kstrlcpy(link_out, "HDMI TMDS (DCN 3.1.4)", link_cap);
         } else if (s_disp_active && s_hw_info.is_phoenix) {
             kstrlcpy(link_out, "DCN 3.1.4 (UEFI Mode)", link_cap);
         } else {
@@ -4523,16 +5455,621 @@ void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize li
     }
 
     if (native_w) {
-        *native_w = s_native_w ? s_native_w : (u32)g_boot.fb_width;
+        if (s_hdmi_active && s_hdmi_edid_width) {
+            *native_w = s_hdmi_edid_width;
+        } else {
+            *native_w = s_native_w ? s_native_w : (u32)g_boot.fb_width;
+        }
     }
 
     if (native_h) {
-        *native_h = s_native_h ? s_native_h : (u32)g_boot.fb_height;
+        if (s_hdmi_active && s_hdmi_edid_height) {
+            *native_h = s_hdmi_edid_height;
+        } else {
+            *native_h = s_native_h ? s_native_h : (u32)g_boot.fb_height;
+        }
     }
 
     if (native_hz) {
-        *native_hz = s_orig_regs.valid ? s_orig_regs.hz : amdgpu_disp_hz();
+        if (s_hdmi_active && s_hdmi_edid_hz) {
+            *native_hz = s_hdmi_edid_hz;
+        } else {
+            *native_hz = s_orig_regs.valid ? s_orig_regs.hz : amdgpu_disp_hz();
+        }
     }
+}
+
+u32 amdgpu_disp_pitch(void) { return s_disp_pitch; }
+
+void amdgpu_disp_get_boot_mode(u32 *width_out, u32 *height_out, u32 *hz_out)
+{
+    if (s_disp_active) {
+        dcn3_discover_modes();
+    }
+
+    if (dcn314_hdmi_has_baseline()) {
+        dcn314_hdmi_get_baseline_mode(width_out, height_out, NULL, hz_out, NULL, NULL);
+        return;
+    }
+
+    if (width_out) {
+        *width_out = (u32)g_boot.fb_width;
+    }
+
+    if (height_out) {
+        *height_out = (u32)g_boot.fb_height;
+    }
+
+    if (hz_out) {
+        if (s_orig_regs.valid && s_orig_regs.hz) {
+            *hz_out = s_orig_regs.hz;
+        } else if (s_disp_boot_hz) {
+            *hz_out = s_disp_boot_hz;
+        } else {
+            *hz_out = amdgpu_disp_hz();
+        }
+    }
+}
+
+void amdgpu_disp_get_live_mode(u32 *width_out, u32 *height_out, u32 *hz_out)
+{
+    if (width_out) {
+        *width_out = (s_disp_active && s_disp_w) ? s_disp_w : (u32)g_boot.fb_width;
+    }
+
+    if (height_out) {
+        *height_out = (s_disp_active && s_disp_h) ? s_disp_h : (u32)g_boot.fb_height;
+    }
+
+    if (hz_out) {
+        *hz_out = amdgpu_disp_hz();
+    }
+}
+
+static int dcn3_hdmi_target_is_baseline(u32 width, u32 height, u32 hz, u32 base_width,
+                                        u32 base_height, u32 base_hz, const Dcn3Timing *match)
+{
+    if (width != base_width || height != base_height) {
+        return 0;
+    }
+
+    if (hz == 0u || hz == base_hz) {
+        return 1;
+    }
+
+    return (!match || match->hz == base_hz) &&
+           hz_within_tolerance(hz, base_hz, DISP_HZ_MATCH_TOLERANCE);
+}
+
+/* Pick the smallest hardware HDMI mode large enough to hold a scaled viewport of (width x height),
+ * preferring the UEFI baseline mode first when it fits. */
+static const Dcn3Timing *dcn3_find_hdmi_container(u32 width, u32 height, u32 hz, u32 base_width,
+                                                  u32 base_height, u32 base_hz,
+                                                  int *use_baseline_out)
+{
+    *use_baseline_out = 0;
+
+    if (width <= base_width && height <= base_height &&
+        (hz == 0u || hz == base_hz || hz_within_tolerance(hz, base_hz, DISP_HZ_MATCH_TOLERANCE))) {
+        *use_baseline_out = 1;
+        return NULL;
+    }
+
+    const Dcn3Timing *best = NULL;
+    u64 best_area = 0ull;
+
+    for (int i = 0; i < s_num_modes; i++) {
+        const Dcn3Timing *entry = &s_modes[i];
+
+        if (!entry->link_ok || entry->h_active < width || entry->v_active < height) {
+            continue;
+        }
+
+        if (hz != 0u && entry->hz != hz &&
+            !hz_within_tolerance(entry->hz, hz, DISP_HZ_MATCH_TOLERANCE)) {
+            continue;
+        }
+
+        u64 area = (u64)entry->h_active * (u64)entry->v_active;
+        int prefer = 0;
+
+        if (!best || area < best_area) {
+            prefer = 1;
+        } else if (area == best_area) {
+            if (hz != 0u && entry->hz == hz && best->hz != hz) {
+                prefer = 1;
+            } else if (hz == 0u && entry->hz == DISP_DEFAULT_HZ && best->hz != DISP_DEFAULT_HZ) {
+                prefer = 1;
+            }
+        }
+
+        if (prefer) {
+            best = entry;
+            best_area = area;
+        }
+    }
+
+    return best;
+}
+
+int amdgpu_disp_can_set_mode(u32 width, u32 height)
+{
+    if (!s_disp_active || width < (u32)DISP_MIN_MODE_WIDTH || height < (u32)DISP_MIN_MODE_HEIGHT) {
+        return 0;
+    }
+
+    dcn3_discover_modes();
+
+    if (!s_hw_info.is_phoenix || !s_hdmi_active || !dcn314_hdmi_has_baseline()) {
+        return width <= s_native_w && height <= s_native_h;
+    }
+
+    u32 base_width = 0u;
+    u32 base_height = 0u;
+    u32 base_hz = DISP_DEFAULT_HZ;
+    dcn314_hdmi_get_baseline_mode(&base_width, &base_height, NULL, &base_hz, NULL, NULL);
+
+    if (width <= base_width && height <= base_height) {
+        return 1;
+    }
+
+    int use_baseline = 0;
+    return amdgpu_hdmi_find_timing(s_modes, s_num_modes, width, height, 0u) != NULL ||
+           dcn3_find_hdmi_container(width, height, 0u, base_width, base_height, base_hz,
+                                    &use_baseline) != NULL;
+}
+
+u32 amdgpu_disp_expected_pitch(u32 width, u32 height, u32 hz)
+{
+    if (!s_disp_active) {
+        return s_disp_pitch ? s_disp_pitch : width;
+    }
+
+    dcn3_discover_modes();
+
+    if (!s_hw_info.is_phoenix || !s_hdmi_active || !dcn314_hdmi_has_baseline()) {
+        return s_disp_pitch;
+    }
+
+    u32 base_width = 0u;
+    u32 base_height = 0u;
+    u32 base_pitch = s_disp_pitch;
+    u32 base_hz = DISP_DEFAULT_HZ;
+    dcn314_hdmi_get_baseline_mode(&base_width, &base_height, &base_pitch, &base_hz, NULL, NULL);
+
+    const Dcn3Timing *match = amdgpu_hdmi_find_timing(s_modes, s_num_modes, width, height, hz);
+
+    if (dcn3_hdmi_target_is_baseline(width, height, hz, base_width, base_height, base_hz, match)) {
+        return base_pitch;
+    }
+
+    if (match) {
+        return (match->h_active + (DISP_PITCH_ALIGN - 1u)) & ~(DISP_PITCH_ALIGN - 1u);
+    }
+
+    if (width <= s_native_w && height <= s_native_h && (hz == 0u || hz == s_disp_hz)) {
+        return s_disp_pitch;
+    }
+
+    int use_baseline = 0;
+    const Dcn3Timing *container = dcn3_find_hdmi_container(width, height, hz, base_width,
+                                                           base_height, base_hz, &use_baseline);
+
+    if (use_baseline) {
+        return base_pitch;
+    }
+
+    if (container) {
+        return (container->h_active + (DISP_PITCH_ALIGN - 1u)) & ~(DISP_PITCH_ALIGN - 1u);
+    }
+
+    return s_disp_pitch;
+}
+
+static int dcn3_hdmi_alloc_scanout(u32 width, u32 height, u32 *pitch_out, u64 *fb_bytes_out,
+                                   u64 *alloc_bytes_out, u64 buf_mc_out[2])
+{
+    u32 new_pitch = (width + (DISP_PITCH_ALIGN - 1u)) & ~(DISP_PITCH_ALIGN - 1u);
+    u64 fb_bytes = (u64)new_pitch * DISP_BYTES_PER_PIXEL * (u64)height;
+    u64 alloc_bytes = (fb_bytes + (PSP_1_MEG - 1ull)) & ~(PSP_1_MEG - 1ull);
+    u64 offsets[2] = {0ull, 0ull};
+
+    if (fb_bytes == 0ull || fb_bytes > DISP_SCANOUT_MAX_BYTES) {
+        return 0;
+    }
+
+    kmutex_lock(&s_gpu_mtx);
+
+    for (int i = 0; i < 2; i++) {
+        if (!disp_vram_alloc_locked(alloc_bytes, PSP_1_MEG, &offsets[i])) {
+            if (i == 1) {
+                disp_vram_free_locked(s_fb_start + offsets[0], alloc_bytes);
+            }
+
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+    }
+
+    kmutex_unlock(&s_gpu_mtx);
+
+    for (int i = 0; i < 2; i++) {
+        if (!sdma0_zero_vram_unlocked(offsets[i], fb_bytes)) {
+            kmutex_lock(&s_gpu_mtx);
+            disp_vram_free_locked(s_fb_start + offsets[0], alloc_bytes);
+            disp_vram_free_locked(s_fb_start + offsets[1], alloc_bytes);
+            kmutex_unlock(&s_gpu_mtx);
+            return 0;
+        }
+
+        buf_mc_out[i] = s_fb_start + offsets[i];
+    }
+
+    *pitch_out = new_pitch;
+    *fb_bytes_out = fb_bytes;
+    *alloc_bytes_out = alloc_bytes;
+    return 1;
+}
+
+static int dcn3_hdmi_upload_wallpaper(const u32 *wall_pixels, u32 wall_pitch, u32 height,
+                                      u64 *new_wallpaper_mc_out, u64 *new_wallpaper_bytes_out)
+{
+    *new_wallpaper_mc_out = 0ull;
+    *new_wallpaper_bytes_out = 0ull;
+
+    if (!wall_pixels || !wall_pitch || !height) {
+        return 1;
+    }
+
+    u64 wallpaper_bytes = (u64)wall_pitch * (u64)height * DISP_BYTES_PER_PIXEL;
+    u64 target_mc = s_disp_wp_mc;
+
+    if (!target_mc || wallpaper_bytes > s_disp_wp_bytes) {
+        u64 aligned_bytes = (wallpaper_bytes + ((u64)PAGE_SIZE - 1ull)) & ~((u64)PAGE_SIZE - 1ull);
+        u64 wallpaper_offset = 0ull;
+
+        kmutex_lock(&s_gpu_mtx);
+        int ok = disp_vram_alloc_locked(aligned_bytes, (u64)PAGE_SIZE, &wallpaper_offset);
+        kmutex_unlock(&s_gpu_mtx);
+
+        if (!ok) {
+            return 0;
+        }
+
+        target_mc = s_fb_start + wallpaper_offset;
+        *new_wallpaper_mc_out = target_mc;
+        *new_wallpaper_bytes_out = aligned_bytes;
+    }
+
+    kmutex_lock(&s_disp_gart_mtx);
+    int upload_ok = disp_sdma_h2d_locked_gart(target_mc, wall_pixels, wallpaper_bytes);
+    kmutex_unlock(&s_disp_gart_mtx);
+
+    if (!upload_ok && *new_wallpaper_mc_out) {
+        kmutex_lock(&s_gpu_mtx);
+        disp_vram_free_locked(*new_wallpaper_mc_out, *new_wallpaper_bytes_out);
+        kmutex_unlock(&s_gpu_mtx);
+        *new_wallpaper_mc_out = 0ull;
+        *new_wallpaper_bytes_out = 0ull;
+    }
+
+    return upload_ok;
+}
+
+static int dcn3_hdmi_revert_to_baseline_locked(const u32 *wall_pixels, u32 wall_pitch,
+                                               u32 base_height)
+{
+    u64 new_wallpaper_mc = 0ull;
+    u64 new_wallpaper_bytes = 0ull;
+    int wallpaper_ok = dcn3_hdmi_upload_wallpaper(wall_pixels, wall_pitch, base_height,
+                                                  &new_wallpaper_mc, &new_wallpaper_bytes);
+    int revert_ok = wallpaper_ok && dcn3_hdmi_revert_locked(1, s_hdmi_current_pclk_khz, NULL);
+
+    if (revert_ok && new_wallpaper_mc) {
+        kmutex_lock(&s_gpu_mtx);
+        disp_replace_wallpaper_locked(new_wallpaper_mc, new_wallpaper_bytes);
+        kmutex_unlock(&s_gpu_mtx);
+    } else if (!revert_ok && new_wallpaper_mc) {
+        kmutex_lock(&s_gpu_mtx);
+        disp_vram_free_locked(new_wallpaper_mc, new_wallpaper_bytes);
+        kmutex_unlock(&s_gpu_mtx);
+    }
+
+    disp_modeset_end();
+    return revert_ok;
+}
+
+static int dcn3_hdmi_verify_timing_locked(const Dcn3Timing *match, int apply_result,
+                                          u32 *measured_hz_out, u64 *frame_us_out)
+{
+    u64 new_frame_us = 0ull;
+    int applied = (apply_result == HDMI_APPLY_OK);
+    u32 measured_hz = applied ? dcn3_measure_hz_ex(s_disp_otg, &new_frame_us) : 0u;
+    u32 otg_control = ip_r32(HWID_DMU, 2, DCN3_OTG_CONTROL(s_disp_otg));
+    int verified = applied && (otg_control & DCN3_OTG_MASTER_EN) &&
+                   hz_within_tolerance(measured_hz, match->hz, DISP_HZ_VERIFY_TOLERANCE);
+
+    if (!verified) {
+        kprintf("amdgpu: HDMI modeset %ux%u @ %u Hz failed verification (rc=%d otg=0x%x "
+                "clk=0x%x pos=0x%x fc=%u vtg=0x%x prc=0x%x meas=%u Hz); rolling back\n",
+                match->h_active, match->v_active, match->hz, apply_result, otg_control,
+                ip_r32(HWID_DMU, 2, DCN314_OTG_CLOCK_CTRL(s_disp_otg)),
+                ip_r32(HWID_DMU, 2, DCN3_OTG_STATUS_POS(s_disp_otg)),
+                ip_r32(HWID_DMU, 2, DCN3_OTG_FRAME_COUNT(s_disp_otg)),
+                ip_r32(HWID_DMU, 2, DCN314_VTG_CONTROL(s_disp_otg)),
+                ip_r32(HWID_DMU, 1, DCN3_OTG_PIXEL_RATE_CNTL(s_disp_otg)), measured_hz);
+        return 0;
+    }
+
+    *measured_hz_out = measured_hz;
+    *frame_us_out = new_frame_us;
+    return 1;
+}
+
+static void dcn3_hdmi_rollback_failed_mode_locked(int apply_result, u32 attempted_pclk_khz,
+                                                  const u64 new_buf_mc[2], u64 new_alloc_bytes,
+                                                  u64 new_wallpaper_mc, u64 new_wallpaper_bytes)
+{
+    int safe_to_free_new_bufs = 1;
+    int pipe_latched = 0;
+
+    if (apply_result == HDMI_APPLY_OK) {
+        if (!dcn3_hdmi_revert_locked(1, attempted_pclk_khz, &pipe_latched) && !pipe_latched) {
+            safe_to_free_new_bufs = 0;
+            kprintf("amdgpu: HDMI verification rollback failed; keeping timing_modified=1 and "
+                    "deferring scanout VRAM free\n");
+        }
+    } else if (apply_result == HDMI_APPLY_REVERTED_BASELINE) {
+        /* Hardware was already restored to UEFI baseline inside dcn314_hdmi_apply_timing();
+         * verify baseline Hz and synchronize driver scanout state. */
+        (void)dcn3_hdmi_commit_baseline_state_locked(1, 1, 1, &pipe_latched);
+        safe_to_free_new_bufs = pipe_latched;
+    } else if (apply_result == HDMI_APPLY_RESTORE_PIPE_ONLY) {
+        /* Baseline pipe was restored, but SCDC update failed. Once baseline Hz is verified,
+         * the baseline surface is latched and failed target buffers can be freed safely. */
+        (void)dcn3_hdmi_commit_baseline_state_locked(1, 1, 0, &pipe_latched);
+        safe_to_free_new_bufs = pipe_latched;
+        kprintf("amdgpu: HDMI modeset rollback restored baseline pipe, but SCDC clear failed\n");
+    } else if (apply_result == HDMI_APPLY_RESTORE_FAILED) {
+        /* Baseline pipe restore did not complete; sync driver state to baseline while keeping
+         * timing_modified=1 and deferring VRAM release until the next successful restore. */
+        (void)dcn3_hdmi_commit_baseline_state_locked(1, 0, 0, &pipe_latched);
+        safe_to_free_new_bufs = 0;
+        kprintf("amdgpu: HDMI modeset and baseline restore both failed; keeping timing_modified=1 "
+                "and deferring scanout VRAM free\n");
+    }
+
+    kmutex_lock(&s_gpu_mtx);
+
+    if (safe_to_free_new_bufs) {
+        disp_vram_free_locked(new_buf_mc[0], new_alloc_bytes);
+        disp_vram_free_locked(new_buf_mc[1], new_alloc_bytes);
+    } else {
+        disp_hdmi_defer_free_locked(new_buf_mc[0], new_alloc_bytes);
+        disp_hdmi_defer_free_locked(new_buf_mc[1], new_alloc_bytes);
+    }
+
+    if (new_wallpaper_mc) {
+        disp_vram_free_locked(new_wallpaper_mc, new_wallpaper_bytes);
+    }
+
+    kmutex_unlock(&s_gpu_mtx);
+    disp_modeset_end();
+}
+
+static int dcn3_hdmi_apply_and_commit_locked(const Dcn3Timing *match, const u32 *wall_pixels,
+                                             u32 wall_pitch)
+{
+    u32 new_pitch = 0u;
+    u64 new_fb_bytes = 0ull;
+    u64 new_alloc_bytes = 0ull;
+    u64 new_buf_mc[2] = {0ull, 0ull};
+
+    if (!dcn3_hdmi_alloc_scanout(match->h_active, match->v_active, &new_pitch, &new_fb_bytes,
+                                 &new_alloc_bytes, new_buf_mc)) {
+        kprintf("amdgpu: HDMI modeset %ux%u: VRAM scanout alloc failed\n", match->h_active,
+                match->v_active);
+        disp_modeset_end();
+        return 0;
+    }
+
+    u64 new_wallpaper_mc = 0ull;
+    u64 new_wallpaper_bytes = 0ull;
+
+    if (!dcn3_hdmi_upload_wallpaper(wall_pixels, wall_pitch, match->v_active, &new_wallpaper_mc,
+                                    &new_wallpaper_bytes)) {
+        kmutex_lock(&s_gpu_mtx);
+        disp_vram_free_locked(new_buf_mc[0], new_alloc_bytes);
+        disp_vram_free_locked(new_buf_mc[1], new_alloc_bytes);
+        kmutex_unlock(&s_gpu_mtx);
+        disp_modeset_end();
+        return 0;
+    }
+
+    if (match->pclk_khz > s_hdmi_max_attempted_pclk_khz) {
+        s_hdmi_max_attempted_pclk_khz = match->pclk_khz;
+    }
+
+    int apply_result =
+        dcn314_hdmi_apply_timing(s_disp_pipe, s_disp_otg, s_hdmi_be, s_hdmi_fe, s_hdmi_hpd, match,
+                                 new_pitch, new_buf_mc[0], s_hdmi_current_pclk_khz);
+    u32 measured_hz = 0u;
+    u64 new_frame_us = 0ull;
+
+    if (!dcn3_hdmi_verify_timing_locked(match, apply_result, &measured_hz, &new_frame_us)) {
+        dcn3_hdmi_rollback_failed_mode_locked(apply_result, match->pclk_khz, new_buf_mc,
+                                              new_alloc_bytes, new_wallpaper_mc,
+                                              new_wallpaper_bytes);
+        return 0;
+    }
+
+    Dcn3HdmiCommitParams commit;
+    memset(&commit, 0, sizeof commit);
+    commit.width = match->h_active;
+    commit.height = match->v_active;
+    commit.pitch = new_pitch;
+    commit.fb_bytes = new_fb_bytes;
+    commit.buf_mc[0] = new_buf_mc[0];
+    commit.buf_mc[1] = new_buf_mc[1];
+    commit.alloc_mc[0] = new_buf_mc[0];
+    commit.alloc_mc[1] = new_buf_mc[1];
+    commit.alloc_bytes = new_alloc_bytes;
+    commit.v_total = match->v_total;
+    commit.hz = measured_hz;
+    commit.frame_us = new_frame_us;
+    commit.pclk_khz = match->pclk_khz;
+    commit.timing_modified = 1;
+    commit.restore_pending = 0;
+    commit.new_wallpaper_mc = new_wallpaper_mc;
+    commit.new_wallpaper_bytes = new_wallpaper_bytes;
+    commit.clear_modeset_busy = 1;
+    commit.old_alloc_action = HDMI_OLD_ALLOC_FREE;
+    dcn3_hdmi_commit_mode_locked(&commit);
+    sched_wake(&s_disp_readback_busy);
+    return 1;
+}
+
+static int dcn3_hdmi_switch_hardware_mode(int target_is_baseline, const Dcn3Timing *match,
+                                          u32 base_height, const u32 *wall_pixels, u32 wall_pitch)
+{
+    smu_enter();
+    kmutex_lock(&s_disp_mtx);
+
+    if (!s_disp_active || !disp_modeset_begin()) {
+        kmutex_unlock(&s_disp_mtx);
+        smu_leave();
+        return 0;
+    }
+
+    int mode_ok = 0;
+
+    if (target_is_baseline) {
+        mode_ok = dcn3_hdmi_revert_to_baseline_locked(wall_pixels, wall_pitch, base_height);
+    } else {
+        mode_ok = dcn3_hdmi_apply_and_commit_locked(match, wall_pixels, wall_pitch);
+    }
+
+    kmutex_unlock(&s_disp_mtx);
+    smu_leave();
+
+    if (mode_ok && !target_is_baseline) {
+        kprintf("amdgpu: DCN 3.1.4 HDMI mode now %ux%u @ %u Hz (pitch=%u pclk=%u.%02u MHz)\n",
+                s_disp_w, s_disp_h, s_disp_hz, s_disp_pitch, match->pclk_khz / 1000u,
+                (match->pclk_khz % 1000u) / 10u);
+
+        if (dcn3_hdmi_audio_init()) {
+            audio_notify_hdmi_ready();
+        }
+    }
+
+    return mode_ok;
+}
+
+int amdgpu_disp_set_mode(u32 width, u32 height, u32 hz, const u32 *wall_pixels, u32 wall_pitch)
+{
+    if (!s_disp_active) {
+        return 0;
+    }
+
+    dcn3_discover_modes();
+
+    if (!s_hw_info.is_phoenix || !s_hdmi_active || !dcn314_hdmi_has_baseline()) {
+        if (width < 640u || height < 480u || width > s_native_w || height > s_native_h) {
+            return 0;
+        }
+
+        if (hz != 0u && hz != amdgpu_disp_hz() && !amdgpu_disp_set_refresh(hz)) {
+            return 0;
+        }
+
+        return amdgpu_disp_set_viewport(width, height, wall_pixels, wall_pitch);
+    }
+
+    u32 base_width = 0u;
+    u32 base_height = 0u;
+    u32 base_hz = DISP_DEFAULT_HZ;
+    dcn314_hdmi_get_baseline_mode(&base_width, &base_height, NULL, &base_hz, NULL, NULL);
+
+    const Dcn3Timing *match = amdgpu_hdmi_find_timing(s_modes, s_num_modes, width, height, hz);
+    int target_is_baseline =
+        dcn3_hdmi_target_is_baseline(width, height, hz, base_width, base_height, base_hz, match);
+
+    /* If hardware is already running the UEFI baseline timing (e.g. leaving a scaled viewport
+     * like 1600x900 back to 1080p), only update the MEC0 viewport without tearing down the pipe. */
+    if (target_is_baseline && !s_timing_modified && s_native_w == base_width &&
+        s_native_h == base_height) {
+        return amdgpu_disp_set_viewport(width, height, wall_pixels, wall_pitch);
+    }
+
+    /* If no direct hardware HDMI timing matches: scale via MEC0 inside the current mode when it
+     * fits (at the active rate), or first switch hardware to a container mode large enough to
+     * scale from (e.g. 1080p baseline for 1600x900 from 720p, or 4K for 2560x1440). */
+    if (!target_is_baseline && !match) {
+        int hz_matches_current = (hz == 0u || hz == s_disp_hz);
+
+        if (!s_disp_restore_pending && width <= s_native_w && height <= s_native_h &&
+            hz_matches_current) {
+            return amdgpu_disp_set_viewport(width, height, wall_pixels, wall_pitch);
+        }
+
+        int use_baseline = 0;
+        const Dcn3Timing *container = dcn3_find_hdmi_container(width, height, hz, base_width,
+                                                               base_height, base_hz, &use_baseline);
+
+        if (!use_baseline && !container) {
+            return 0;
+        }
+
+        if (!dcn3_hdmi_switch_hardware_mode(use_baseline, container, base_height, NULL, 0u)) {
+            return 0;
+        }
+
+        if (!amdgpu_disp_set_viewport(width, height, wall_pixels, wall_pitch)) {
+            if (!use_baseline) {
+                (void)amdgpu_disp_revert_timing();
+            }
+
+            return 0;
+        }
+
+        return 1;
+    }
+
+    u32 target_hz = target_is_baseline ? base_hz : match->hz;
+
+    if (!(target_is_baseline && s_timing_modified) && width == s_native_w && height == s_native_h &&
+        !s_disp_scaled &&
+        (hz == 0u || s_disp_hz == hz ||
+         (target_hz == s_disp_hz && hz_within_tolerance(hz, s_disp_hz, DISP_HZ_MATCH_TOLERANCE)))) {
+        return 1;
+    }
+
+    return dcn3_hdmi_switch_hardware_mode(target_is_baseline, match, base_height, wall_pixels,
+                                          wall_pitch);
+}
+
+void amdgpu_disp_cmd_mode_list(void)
+{
+    if (!s_disp_active) {
+        kprintf("  GPU display backend not active.\n");
+        return;
+    }
+
+    dcn3_discover_modes();
+    kprintf("  Monitor: \"%s\"  active=%ux%u @ %u Hz (pitch=%u)\n",
+            s_mon_name[0] ? s_mon_name : "Unknown", s_disp_w, s_disp_h, amdgpu_disp_hz(),
+            s_disp_pitch);
+
+    for (int i = 0; i < s_num_modes; i++) {
+        const Dcn3Timing *entry = &s_modes[i];
+
+        kprintf("    %4ux%-4u @ %3u Hz  pclk=%u.%02u MHz  tot=%ux%u  [%s] %s\n", entry->h_active,
+                entry->v_active, entry->hz, entry->pclk_khz / 1000u,
+                (entry->pclk_khz % 1000u) / 10u, entry->h_total, entry->v_total,
+                entry->from_edid ? "EDID " : "synth", entry->link_ok ? "READY" : "(>TMDS)");
+    }
+
+    kprintf("  Usage: gpu mode <WxH[@Hz]> | gpu mode list | gpu mode revert\n");
 }
 
 int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
@@ -4550,27 +6087,8 @@ int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
 
     kmutex_lock(&s_disp_mtx);
 
-    if (!s_disp_active || !s_native_w || !s_native_h || w > s_native_w || h > s_native_h) {
-        kmutex_unlock(&s_disp_mtx);
-        return 0;
-    }
-
-    /* Wait for any active readback, pending flip, or compositor pass before switching. */
-    u64 wt0 = time_us();
-    while (s_disp_readback_busy) {
-        if (time_us() - wt0 >= 2000000ull) {
-            kmutex_unlock(&s_disp_mtx);
-            return 0;
-        }
-
-        sched_sleep(&s_disp_readback_busy, 1);
-    }
-    s_disp_modeset_busy = 1;
-
-    if (!amdgpu_disp_wait_flip(100) || !amdgpu_disp_wait_comp(500) ||
-        (s_cap_mec_fence && !mec0_wait_fence_ex(s_cap_mec_fence, 500, 1, 0))) {
-        s_disp_modeset_busy = 0;
-        sched_wake(&s_disp_readback_busy);
+    if (!s_disp_active || !s_native_w || !s_native_h || w > s_native_w || h > s_native_h ||
+        !disp_modeset_begin()) {
         kmutex_unlock(&s_disp_mtx);
         return 0;
     }
@@ -4583,12 +6101,11 @@ int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
         int log_fresh = 0;
 
         if (!s_disp_log_mc || s_disp_log_bytes < s_native_fb_bytes) {
-            u64 need = (s_native_fb_bytes + 4095ull) & ~4095ull;
+            u64 need = (s_native_fb_bytes + ((u64)PAGE_SIZE - 1ull)) & ~((u64)PAGE_SIZE - 1ull);
             u64 off = 0;
             kmutex_lock(&s_gpu_mtx);
 
-            int alloc_ok = (s_live_vram_hi && vram_alloc(s_live_vram_hi, need, 4096ull, &off)) ||
-                           (s_live_vram_vis && vram_alloc(s_live_vram_vis, need, 4096ull, &off));
+            int alloc_ok = disp_vram_alloc_locked(need, (u64)PAGE_SIZE, &off);
             if (alloc_ok) {
                 s_disp_log_mc = s_fb_start + off;
                 s_disp_log_bytes = need;
@@ -4599,8 +6116,7 @@ int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch)
 
             if (!alloc_ok) {
                 kprintf("amdgpu: set_viewport: logical VRAM alloc failed (%llu B)\n", need);
-                s_disp_modeset_busy = 0;
-                sched_wake(&s_disp_readback_busy);
+                disp_modeset_end();
                 kmutex_unlock(&s_disp_mtx);
                 return 0;
             }

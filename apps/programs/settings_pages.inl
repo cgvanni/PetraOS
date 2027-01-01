@@ -3179,7 +3179,7 @@ static void act(int id, int arg)
     case ID_RES_LIST: g_res_open = 1; break;
     case ID_RES_PICK:
         g_res_open = 0;
-        disp_apply_mode(g_disp.res[arg].width, g_disp.res[arg].height, g_disp.cur_hz);
+        disp_apply_mode(g_disp.res[arg].width, g_disp.res[arg].height, 0u);
         break;
     case ID_HZ: disp_apply_mode(g_disp.cur_w, g_disp.cur_h, g_disp.rates[arg]); break;
     case ID_DISP_REVERT: disp_revert_now(); break;

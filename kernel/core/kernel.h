@@ -196,6 +196,15 @@ usize kstrlen(const char *s);
 int kstrcmp(const char *a, const char *b);
 int kstricmp(const char *a, const char *b); /* ASCII case-insensitive */
 int kstrnicmp(const char *a, const char *b, usize n);
+
+static inline const char *kskip_spaces(const char *text)
+{
+    while (text && (*text == ' ' || *text == '\t')) {
+        text++;
+    }
+
+    return text;
+}
 /* Copies at most cap-1 chars and always NUL terminates. Returns chars copied. */
 usize kstrlcpy(char *dst, const char *src, usize cap);
 /* printf subset: %c %s %d %i %u %x %X %p %%, flags '-' '0', width,

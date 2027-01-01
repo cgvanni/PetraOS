@@ -325,7 +325,16 @@ void wm_capture_release(void);
 int wm_capture_release_sync(void);
 void win32_capture_request_stop(int immediate);
 void wm_query_display(void *out_abi); /* fills PetraDisplayStateAbi */
+enum {
+    WM_DISP_REVERT_OK = 1,
+    WM_DISP_REVERT_NO_BASELINE = 0,
+    WM_DISP_REVERT_FAILED = -1,
+    WM_DISP_REVERT_TIMEOUT = -2,
+};
+
 int wm_set_display_mode(u32 w, u32 h, u32 hz);
+int wm_revert_display_mode(void);
+int wm_selftest_display_revert(void);
 void win32_broadcast_display_change(u32 w, u32 h);
 int gui32_proc_focused(void); /* 1 = a window of the current process has the focus */
 int gui32_hwnd_target(u64 hwnd, Window **out_wm, i32 *out_ox, i32 *out_oy, Rect *out_clip);

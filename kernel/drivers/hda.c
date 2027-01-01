@@ -346,15 +346,37 @@ static void hda_backend_quiesce(void *priv) { hda_quiesce_one((HdaDev *)priv); }
 
 static int hda_backend_refresh(void *priv, char *name_out, usize name_cap)
 {
-    HdaDev *h = (HdaDev *)priv;
-    if (!h || !h->present || !h->mmio) {
+    HdaDev *hda_device = (HdaDev *)priv;
+
+    if (!hda_device || !hda_device->present || !hda_device->mmio) {
         return 0;
     }
 
-    int plugged = hda_codec_refresh(h);
+    int was_running = hda_device->running;
+
+    /* Stop an already-running HDA output stream before reprogramming HDMI codec
+       format, stream ID, and pin enable so AMD Azalia hardware latches them cleanly. */
+    if (was_running) {
+        enum { HDA_STOP_POLL_MAX = 100, HDA_STOP_POLL_DELAY_US = 10 };
+
+        hda_backend_stop(hda_device);
+
+        for (int i = 0; i < HDA_STOP_POLL_MAX &&
+                        (hda_r8(hda_device->mmio, hda_device->out_sd_base + SD_CTL) & SD_CTL_RUN);
+             i++) {
+            hda_delay_us(HDA_STOP_POLL_DELAY_US);
+        }
+    }
+
+    int plugged = hda_codec_refresh(hda_device);
+
+    if (was_running && !hda_backend_start(hda_device)) {
+        kprintf("hda: %02x:%02x.%u failed to restart stream after HDMI codec refresh\n",
+                hda_device->pci.bus, hda_device->pci.dev, hda_device->pci.fn);
+    }
 
     if (name_out && name_cap) {
-        hda_codec_build_label(h, name_out, name_cap);
+        hda_codec_build_label(hda_device, name_out, name_cap);
     }
 
     return plugged;

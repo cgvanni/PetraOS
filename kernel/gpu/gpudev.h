@@ -43,6 +43,13 @@ typedef struct GpuDispLuts {
     u32 wp_pitch;
 } GpuDispLuts;
 
+enum {
+    DISP_MIN_MODE_WIDTH = 800,
+    DISP_MIN_MODE_HEIGHT = 600,
+    DISP_MIN_REFRESH_HZ = 24,
+    DISP_MAX_REFRESH_HZ = 360,
+};
+
 typedef struct GpuDisplayOps {
     int (*init)(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDispLuts *luts);
     int (*is_active)(void);
@@ -50,7 +57,18 @@ typedef struct GpuDisplayOps {
     int (*get_rates)(u32 *out_rates, int max_rates);
     int (*set_refresh)(u32 target_hz);
     int (*revert_timing)(void);
+    int (*has_baseline)(void);
+    int (*restore_pending)(void);
     int (*set_viewport)(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch);
+    int (*set_mode)(u32 width, u32 height, u32 hz, const u32 *wall_pixels, u32 wall_pitch);
+    u32 (*pitch)(void);
+    u32 (*expected_pitch)(u32 width, u32 height, u32 hz);
+    int (*can_set_mode)(u32 width, u32 height);
+    void (*get_boot_mode)(u32 *width_out, u32 *height_out, u32 *hz_out);
+    void (*get_live_mode)(u32 *width_out, u32 *height_out, u32 *hz_out);
+    void (*list_modes)(void);
+    void (*list_rates)(void);
+    int (*readback_pending)(void);
     void (*get_info)(char *mon_out, usize mon_cap, char *link_out, usize link_cap, u32 *nat_w,
                      u32 *nat_h, u32 *nat_hz);
     void (*status)(char *buf, usize cap);
@@ -66,7 +84,7 @@ typedef struct GpuDisplayOps {
     void (*bump_geom_gen)(void);
     int (*compose)(const GpuCompOp *ops, int nops, u64 expected_geom_gen);
     int (*wait_comp)(u32 timeout_ms);
-    int (*readback_front)(u32 *dst_px);
+    int (*readback_front)(u32 *dst_px, u64 dst_bytes);
     int (*flip)(void);
     int (*flip_pending)(void);
     int (*wait_flip)(u32 timeout_ms);

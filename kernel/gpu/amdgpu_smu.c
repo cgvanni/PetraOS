@@ -90,52 +90,132 @@
 
 #define GUARD_PIN_MAX 2000u
 
-int smu_send_msg(u32 msg, u32 param, u32 *out_arg)
+/* SMU 13.0.4 VBIOS/display mailbox (dcn314_smu.c / smu13_driver_if_v13_0_4.h). */
+#define VBIOSSMC_MSG_SET_DISPCLK_FREQ         0x04u
+#define VBIOSSMC_MSG_SET_DPPCLK_FREQ          0x06u
+#define VBIOSSMC_MSG_SET_VBIOS_DRAM_ADDR_HIGH 0x0Eu
+#define VBIOSSMC_MSG_SET_VBIOS_DRAM_ADDR_LOW  0x0Fu
+#define VBIOSSMC_MSG_TRANSFER_TABLE_SMU2DRAM  0x10u
+#define SMU13_TABLE_DPMCLOCKS                 4u
+#define SMU13_DCFCLK_DPM_LEVELS               8u
+#define SMU13_DISPCLK_DPM_LEVELS              8u
+#define SMU13_DPPCLK_DPM_LEVELS               8u
+#define SMU13_SOCCLK_DPM_LEVELS               8u
+#define SMU13_VCN_DPM_LEVELS                  8u
+#define SMU13_SOC_VOLTAGE_LEVELS              8u
+#define SMU13_DF_PSTATE_LEVELS                4u
+#define SMU13_DPM_CLOCK_VALID_MIN_MHZ         2u
+#define SMU13_DPM_CLOCK_VALID_MAX_MHZ         99999u
+#define SMU13_DISPCLK_HEADROOM_MHZ            16u
+#define SMU13_DISPCLK_MIN_MHZ                 100u
+#define SMU_MAILBOX_READY_TIMEOUT_US          500000ull
+#define SMU_MAILBOX_RESPONSE_TIMEOUT_US       1000000ull
+#define SMU_MAILBOX_POLL_STEP_US              50u
+#define SMU13_VBIOS_RESPONSE_FAILED           0xFFu
+#define DENTIST_DID_MIN                       8u
+#define DENTIST_DID_QUARTER_MAX               63u
+#define DENTIST_DID_HALF_MAX                  95u
+#define DENTIST_DID_HALF_BASE                 32u
+#define DENTIST_FALLBACK_VCO_MHZ 2400u /* conservative floor when CLK1 VCO is not queried */
+
+typedef struct Smu13DfPstate {
+    u32 fclk;
+    u32 memclk;
+    u32 voltage;
+    u8 wck_ratio;
+    u8 spare[3];
+} Smu13DfPstate;
+
+typedef struct Smu13DpmClocks {
+    u32 dcf_clocks[SMU13_DCFCLK_DPM_LEVELS];
+    u32 disp_clocks[SMU13_DISPCLK_DPM_LEVELS];
+    u32 dpp_clocks[SMU13_DPPCLK_DPM_LEVELS];
+    u32 soc_clocks[SMU13_SOCCLK_DPM_LEVELS];
+    u32 v_clocks[SMU13_VCN_DPM_LEVELS];
+    u32 d_clocks[SMU13_VCN_DPM_LEVELS];
+    u32 soc_voltage[SMU13_SOC_VOLTAGE_LEVELS];
+    Smu13DfPstate df_pstate_table[SMU13_DF_PSTATE_LEVELS];
+    u8 num_dcf_levels;
+    u8 num_disp_levels;
+    u8 num_soc_levels;
+    u8 num_vcn_levels;
+    u8 num_df_pstates;
+    u8 spare[3];
+    u32 min_gfx_clk;
+    u32 max_gfx_clk;
+} Smu13DpmClocks;
+
+/* ACPI VFCT / AtomBIOS VBIOS ROM header constants */
+#define VBIOS_MIN_ROM_BYTES         0x200u
+#define VBIOS_ROM_SIGNATURE_0       0x55u
+#define VBIOS_ROM_SIGNATURE_1       0xAAu
+#define VBIOS_ATOM_MIN_OFFSET       0x40u
+#define VBIOS_ATOM_HEADER_BYTES     36u
+#define VBIOS_ATOM_SIGNATURE_OFFSET 4u
+#define VBIOS_ATOM_SIGNATURE_LEN    4u
+#define VBIOS_MASTER_DATA_MIN_BYTES 64u
+#define VBIOS_POWERPLAY_MIN_BYTES   24u
+#define VBIOS_SIENNA_FORMAT_ID      0x80u
+#define VBIOS_SMC_DPM_MIN_BYTES     8u
+#define VBIOS_SMC_DPM_HEADER_BYTES  4u
+
+static u32 s_smu13_dispclk_mhz;
+static u32 s_smu13_dppclk_mhz;
+static int s_smu13_dpm_limits_valid;
+static u32 s_smu13_min_dispclk_mhz;
+static u32 s_smu13_max_dispclk_mhz;
+static u32 s_smu13_min_dppclk_mhz;
+static u32 s_smu13_max_dppclk_mhz;
+
+static u32 smu_wait_response(u8 base_index, u32 response_reg, u64 timeout_us)
 {
-    u8 b = s_regs.mp1_base_idx;
-    u32 resp = 0;
-    u64 t0 = time_us();
+    u32 response = 0u;
+    u64 start_us = time_us();
+
     for (;;) {
-        resp = ip_r32(HWID_MP1, b, MP1_C2PMSG_90);
-        if (resp != 0) {
+        response = ip_r32(HWID_MP1, base_index, response_reg);
+
+        if (response != 0u) {
             break;
         }
 
-        if (time_us() - t0 >= 500000ull) {
+        if (time_us() - start_us >= timeout_us) {
             break;
         }
 
-        amdgpu_poll_pause(t0, 50u, &s_fw_imgs[0]);
+        amdgpu_poll_pause(start_us, SMU_MAILBOX_POLL_STEP_US, &s_fw_imgs[0]);
     }
 
-    if (resp == 0) {
-        return 0;
+    return response;
+}
+
+static u32 smu_send_mailbox(u32 msg_reg, u32 param_reg, u32 response_reg, u32 msg, u32 param,
+                            u32 *out_arg)
+{
+    u8 base_index = s_regs.mp1_base_idx;
+    u32 response = smu_wait_response(base_index, response_reg, SMU_MAILBOX_READY_TIMEOUT_US);
+
+    if (response == 0u) {
+        return 0u;
     }
 
-    ip_w32(HWID_MP1, b, MP1_C2PMSG_90, 0u);
-    ip_w32(HWID_MP1, b, MP1_C2PMSG_82, param);
-    ip_w32(HWID_MP1, b, MP1_C2PMSG_66, msg);
+    ip_w32(HWID_MP1, base_index, response_reg, 0u);
+    ip_w32(HWID_MP1, base_index, param_reg, param);
+    ip_w32(HWID_MP1, base_index, msg_reg, msg);
 
-    resp = 0;
-    t0 = time_us();
-    for (;;) {
-        resp = ip_r32(HWID_MP1, b, MP1_C2PMSG_90);
-        if (resp != 0) {
-            break;
-        }
-
-        if (time_us() - t0 >= 1000000ull) {
-            break;
-        }
-
-        amdgpu_poll_pause(t0, 50u, &s_fw_imgs[0]);
-    }
+    response = smu_wait_response(base_index, response_reg, SMU_MAILBOX_RESPONSE_TIMEOUT_US);
 
     if (out_arg) {
-        *out_arg = ip_r32(HWID_MP1, b, MP1_C2PMSG_82);
+        *out_arg = ip_r32(HWID_MP1, base_index, param_reg);
     }
 
-    return resp == PPSMC_Result_OK;
+    return response;
+}
+
+int smu_send_msg(u32 msg, u32 param, u32 *out_arg)
+{
+    return smu_send_mailbox(MP1_C2PMSG_66, MP1_C2PMSG_82, MP1_C2PMSG_90, msg, param, out_arg) ==
+           PPSMC_Result_OK;
 }
 
 /* SMU 13.0.4 (Phoenix / Hawk Point): power up GFX via IMU after PSP RLC autoload
@@ -156,6 +236,254 @@ int smu13_enable_gfx_imu(void)
     }
 
     return 1;
+}
+
+static int smu13_vbios_send_msg(u32 msg, u32 param, u32 *out_arg)
+{
+    u32 mailbox_arg = 0u;
+    u32 response =
+        smu_send_mailbox(MP1_C2PMSG_67, MP1_C2PMSG_83, MP1_C2PMSG_91, msg, param, &mailbox_arg);
+
+    if (response == SMU13_VBIOS_RESPONSE_FAILED) {
+        ip_w32(HWID_MP1, s_regs.mp1_base_idx, MP1_C2PMSG_91, PPSMC_Result_OK);
+        return 0;
+    }
+
+    if (response != PPSMC_Result_OK) {
+        return 0;
+    }
+
+    if (out_arg) {
+        *out_arg = mailbox_arg;
+    }
+
+    return 1;
+}
+
+static void smu13_scan_clock_bounds(const u32 *clocks, u32 count, u32 *min_out, u32 *max_out)
+{
+    u32 min_mhz = 0u;
+    u32 max_mhz = 0u;
+
+    for (u32 i = 0u; i < count; i++) {
+        u32 value = clocks[i];
+
+        if (value < SMU13_DPM_CLOCK_VALID_MIN_MHZ || value > SMU13_DPM_CLOCK_VALID_MAX_MHZ) {
+            continue;
+        }
+
+        if (min_mhz == 0u || value < min_mhz) {
+            min_mhz = value;
+        }
+
+        if (value > max_mhz) {
+            max_mhz = value;
+        }
+    }
+
+    *min_out = min_mhz;
+    *max_out = max_mhz;
+}
+
+/* Read Phoenix DISPCLK/DPPCLK DPM limits from SMU 13.0.4 (dcn314_clk_mgr.c).
+ * Refuses to invent limits if the firmware table cannot be transferred. */
+static int smu13_query_disp_clock_limits(void)
+{
+    if (s_smu13_dpm_limits_valid) {
+        return 1;
+    }
+
+    if (!s_stage_cpu) {
+        kprintf("amdgpu: SMU13 DPM clock query unavailable (no staging aperture)\n");
+        return 0;
+    }
+
+    stage_zero_vram(STAGE_SMU_METRICS_OFF, sizeof(Smu13DpmClocks));
+    amdgpu_hdp_flush();
+
+    u64 table_mc = stage_mc_addr(STAGE_SMU_METRICS_OFF);
+
+    if (!smu13_vbios_send_msg(VBIOSSMC_MSG_SET_VBIOS_DRAM_ADDR_HIGH, (u32)(table_mc >> 32), NULL) ||
+        !smu13_vbios_send_msg(VBIOSSMC_MSG_SET_VBIOS_DRAM_ADDR_LOW, (u32)table_mc, NULL) ||
+        !smu13_vbios_send_msg(VBIOSSMC_MSG_TRANSFER_TABLE_SMU2DRAM, SMU13_TABLE_DPMCLOCKS, NULL)) {
+        kprintf("amdgpu: SMU13 DPM clock table transfer failed\n");
+        return 0;
+    }
+
+    amdgpu_hdp_invalidate();
+
+    Smu13DpmClocks table;
+    volatile u32 *src = (volatile u32 *)(s_stage_cpu + STAGE_SMU_METRICS_OFF);
+    u32 *dst = (u32 *)&table;
+
+    for (usize i = 0u; i < sizeof(table) / sizeof(u32); i++) {
+        dst[i] = src[i];
+    }
+
+    if (table.num_disp_levels == 0u || table.num_disp_levels > SMU13_DISPCLK_DPM_LEVELS) {
+        kprintf("amdgpu: SMU13 DPM clock table invalid (num_disp_levels=%u)\n",
+                table.num_disp_levels);
+        return 0;
+    }
+
+    u32 min_disp = 0u;
+    u32 max_disp = 0u;
+    u32 min_dpp = 0u;
+    u32 max_dpp = 0u;
+    smu13_scan_clock_bounds(table.disp_clocks, table.num_disp_levels, &min_disp, &max_disp);
+    smu13_scan_clock_bounds(table.dpp_clocks, table.num_disp_levels, &min_dpp, &max_dpp);
+
+    if (max_disp == 0u || max_dpp == 0u) {
+        kprintf("amdgpu: SMU13 DPM clock table reported zero display limits\n");
+        return 0;
+    }
+
+    s_smu13_min_dispclk_mhz = min_disp ? min_disp : SMU13_DISPCLK_MIN_MHZ;
+    s_smu13_max_dispclk_mhz = max_disp;
+    s_smu13_min_dppclk_mhz = min_dpp ? min_dpp : SMU13_DISPCLK_MIN_MHZ;
+    s_smu13_max_dppclk_mhz = max_dpp;
+    s_smu13_dpm_limits_valid = 1;
+
+    kprintf("amdgpu: SMU13 DPM display limits: DISPCLK %u..%u MHz, DPPCLK %u..%u MHz (%u levels)\n",
+            s_smu13_min_dispclk_mhz, s_smu13_max_dispclk_mhz, s_smu13_min_dppclk_mhz,
+            s_smu13_max_dppclk_mhz, table.num_disp_levels);
+    return 1;
+}
+
+static u32 dcn314_dentist_estimate_dispclk_mhz(void)
+{
+    u32 dentist = ip_r32(HWID_DMU, 1, DCN3_DENTIST_DISPCLK_CNTL);
+    u32 divider_id = (dentist >> DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER__SHIFT) &
+                     DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER_MASK;
+
+    if (divider_id < DENTIST_DID_MIN) {
+        return 0u;
+    }
+
+    /* AMD DFS DID encoding (clk_mgr.c): divider = divider_id / 4 for 8..63, (divider_id - 32) / 2
+     * for 64..95. */
+    if (divider_id <= DENTIST_DID_QUARTER_MAX) {
+        return (DENTIST_FALLBACK_VCO_MHZ * 4u) / divider_id;
+    }
+
+    if (divider_id <= DENTIST_DID_HALF_MAX) {
+        return (DENTIST_FALLBACK_VCO_MHZ * 2u) / (divider_id - DENTIST_DID_HALF_BASE);
+    }
+
+    return DENTIST_FALLBACK_VCO_MHZ / (divider_id - DENTIST_BASE_DID_2);
+}
+
+static int smu13_set_clock_freq(const char *clock_name, u32 msg, u32 target_mhz, u32 current_mhz,
+                                int allow_lower, u32 *tracked_mhz)
+{
+    if (!allow_lower && current_mhz >= target_mhz) {
+        return 1;
+    }
+
+    if (allow_lower && current_mhz <= target_mhz) {
+        return 1;
+    }
+
+    u32 actual_mhz = 0u;
+
+    if (!smu13_vbios_send_msg(msg, target_mhz, &actual_mhz)) {
+        kprintf("amdgpu: SMU13 %s(%u MHz) failed (cur=%u MHz)\n", clock_name, target_mhz,
+                current_mhz);
+        return 0;
+    }
+
+    *tracked_mhz = actual_mhz ? actual_mhz : target_mhz;
+    kprintf("amdgpu: SMU13 %s %s to %u MHz (req=%u MHz)\n", clock_name,
+            allow_lower ? "lowered" : "raised", *tracked_mhz, target_mhz);
+    return 1;
+}
+
+/* Ensure Phoenix DISPCLK and DPPCLK are high enough for pclk_khz (dcn314_smu.c). */
+int smu13_ensure_disp_clocks(u32 pclk_khz)
+{
+    if (!s_hw_info.is_phoenix || pclk_khz == 0u) {
+        return 1;
+    }
+
+    if (!smu13_query_disp_clock_limits()) {
+        return 0;
+    }
+
+    u32 required_mhz = (pclk_khz + 999u) / 1000u + SMU13_DISPCLK_HEADROOM_MHZ;
+
+    if (required_mhz < s_smu13_min_dispclk_mhz) {
+        required_mhz = s_smu13_min_dispclk_mhz;
+    }
+
+    if (required_mhz > s_smu13_max_dispclk_mhz || required_mhz > s_smu13_max_dppclk_mhz) {
+        kprintf("amdgpu: SMU13 requested %u MHz exceeds DPM limits (DISPCLK max=%u, DPPCLK "
+                "max=%u)\n",
+                required_mhz, s_smu13_max_dispclk_mhz, s_smu13_max_dppclk_mhz);
+        return 0;
+    }
+
+    u32 current_dispclk_mhz =
+        s_smu13_dispclk_mhz ? s_smu13_dispclk_mhz : dcn314_dentist_estimate_dispclk_mhz();
+    u32 current_dppclk_mhz = s_smu13_dppclk_mhz ? s_smu13_dppclk_mhz : current_dispclk_mhz;
+
+    if (current_dispclk_mhz >= required_mhz && current_dppclk_mhz >= required_mhz) {
+        return 1;
+    }
+
+    u32 prev_dispclk_mhz = current_dispclk_mhz;
+    int dispclk_raised = (current_dispclk_mhz < required_mhz);
+
+    if (!smu13_set_clock_freq("DISPCLK", VBIOSSMC_MSG_SET_DISPCLK_FREQ, required_mhz,
+                              current_dispclk_mhz, 0, &s_smu13_dispclk_mhz)) {
+        return 0;
+    }
+
+    if (!smu13_set_clock_freq("DPPCLK", VBIOSSMC_MSG_SET_DPPCLK_FREQ, required_mhz,
+                              current_dppclk_mhz, 0, &s_smu13_dppclk_mhz)) {
+        if (dispclk_raised && prev_dispclk_mhz >= s_smu13_min_dispclk_mhz) {
+            (void)smu13_set_clock_freq("DISPCLK", VBIOSSMC_MSG_SET_DISPCLK_FREQ, prev_dispclk_mhz,
+                                       s_smu13_dispclk_mhz, 1, &s_smu13_dispclk_mhz);
+        }
+
+        return 0;
+    }
+
+    return 1;
+}
+
+/* Lower Phoenix DISPCLK and DPPCLK back down after reverting to a lower-clock mode. */
+int smu13_lower_disp_clocks(u32 pclk_khz)
+{
+    if (!s_hw_info.is_phoenix || pclk_khz == 0u || !s_smu13_dpm_limits_valid) {
+        return 1;
+    }
+
+    u32 current_dispclk_mhz =
+        s_smu13_dispclk_mhz ? s_smu13_dispclk_mhz : dcn314_dentist_estimate_dispclk_mhz();
+    u32 current_dppclk_mhz = s_smu13_dppclk_mhz ? s_smu13_dppclk_mhz : current_dispclk_mhz;
+    u32 required_mhz = (pclk_khz + 999u) / 1000u + SMU13_DISPCLK_HEADROOM_MHZ;
+    u32 disp_target_mhz =
+        (required_mhz > s_smu13_min_dispclk_mhz) ? required_mhz : s_smu13_min_dispclk_mhz;
+    u32 dpp_target_mhz =
+        (required_mhz > s_smu13_min_dppclk_mhz) ? required_mhz : s_smu13_min_dppclk_mhz;
+
+    if (disp_target_mhz > s_smu13_max_dispclk_mhz || dpp_target_mhz > s_smu13_max_dppclk_mhz) {
+        return 0;
+    }
+
+    int ok = 1;
+
+    if (current_dispclk_mhz > disp_target_mhz) {
+        ok &= smu13_set_clock_freq("DISPCLK", VBIOSSMC_MSG_SET_DISPCLK_FREQ, disp_target_mhz,
+                                   current_dispclk_mhz, 1, &s_smu13_dispclk_mhz);
+    }
+
+    if (current_dppclk_mhz > dpp_target_mhz) {
+        ok &= smu13_set_clock_freq("DPPCLK", VBIOSSMC_MSG_SET_DPPCLK_FREQ, dpp_target_mhz,
+                                   current_dppclk_mhz, 1, &s_smu13_dppclk_mhz);
+    }
+
+    return ok;
 }
 
 /* Keep Phoenix GFX awake so direct MMIO accesses to GC/GFXHUB/SDMA never hit GFXOFF. */
@@ -297,10 +625,8 @@ void amdgpu_cmd_clocks_ex(int dump_raw)
 
 static void amdgpu_cmd_clocks(void) { amdgpu_cmd_clocks_ex(0); }
 
-/* Extract & assemble genuine Sienna Cichlid PPTable_t (1668 B) + smc_dpm_info
-   from ACPI VFCT AtomBIOS (exact Linux 6.12 UEFI_ACPI_VFCT + atomfirmware.h).
-   Strictly read-only! Returns 1 if a valid 1668-byte Sienna Cichlid PPTable was assembled. */
-static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
+/* Locate the raw AMD VBIOS ROM image inside ACPI VFCT (read-only). */
+int amdgpu_vbios_find_image(const u8 **image_out, u32 *size_out, int verbose)
 {
     const u8 *vfct = acpi_find("VFCT");
     if (!vfct) {
@@ -367,18 +693,33 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
         off += VFCT_IMAGE_HEADER_SIZE + len;
     }
 
-    /* Pass 2: fallback scan for 0x55 0xAA + AtomBIOS "ATOM" signature anywhere in VFCT. */
+    /* Pass 2: fallback scan for PCI ROM signature + AtomBIOS "ATOM" header anywhere in VFCT. */
     if (!rom) {
-        for (u32 p = UEFI_ACPI_VFCT_IMG_OFF; p + 0x200u <= vlen; p++) {
-            if (vfct[p] == 0x55u && vfct[p + 1] == 0xAAu) {
-                u16 ao = *(const u16 *)(vfct + p + 0x48u);
-                if (ao >= 0x40u && p + ao + 36u <= vlen &&
-                    memcmp(vfct + p + ao + 4, "ATOM", 4) == 0) {
-                    rom = vfct + p;
-                    ilen = vlen - p;
+#pragma pack(push, 1)
+        typedef struct VbiosRomPrefix {
+            u8 signature[2];
+            u8 reserved[0x46];
+            u16 atom_header_offset;
+        } VbiosRomPrefix;
+#pragma pack(pop)
+
+        for (u32 pos = UEFI_ACPI_VFCT_IMG_OFF; pos + VBIOS_MIN_ROM_BYTES <= vlen; pos++) {
+            VbiosRomPrefix prefix;
+            memcpy(&prefix, vfct + pos, sizeof prefix);
+
+            if (prefix.signature[0] == VBIOS_ROM_SIGNATURE_0 &&
+                prefix.signature[1] == VBIOS_ROM_SIGNATURE_1) {
+                u16 atom_offset = prefix.atom_header_offset;
+
+                if (atom_offset >= VBIOS_ATOM_MIN_OFFSET &&
+                    pos + atom_offset + VBIOS_ATOM_HEADER_BYTES <= vlen &&
+                    memcmp(vfct + pos + atom_offset + VBIOS_ATOM_SIGNATURE_OFFSET, "ATOM",
+                           VBIOS_ATOM_SIGNATURE_LEN) == 0) {
+                    rom = vfct + pos;
+                    ilen = vlen - pos;
 
                     if (verbose) {
-                        kprintf("    VFCT fallback scan matched VBIOS @ +0x%x (%u B)\n", p, ilen);
+                        kprintf("    VFCT fallback scan matched VBIOS @ +0x%x (%u B)\n", pos, ilen);
                     }
 
                     break;
@@ -395,8 +736,41 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
         return 0;
     }
 
+    if (image_out) {
+        *image_out = rom;
+    }
+
+    if (size_out) {
+        *size_out = ilen;
+    }
+
+    return 1;
+}
+
+#pragma pack(push, 1)
+typedef struct SiennaPptableSummary {
+    u8 header[12];
+    u16 socket_power_limit_ac;
+} SiennaPptableSummary;
+#pragma pack(pop)
+
+/* Extract and assemble Sienna Cichlid PPTable_t (1668 B) + smc_dpm_info from ACPI VFCT AtomBIOS
+   (Linux 6.12 UEFI_ACPI_VFCT + atomfirmware.h). Read-only.
+   Returns 1 if a valid 1668-byte Sienna Cichlid PPTable was assembled. */
+static int amdgpu_vbios_extract_pptable(u8 *pptable_out, u32 *size_out, int verbose)
+{
+    const u8 *rom = NULL;
+    u32 image_len = 0u;
+
+    if (!amdgpu_vbios_find_image(&rom, &image_len, verbose)) {
+        return 0;
+    }
+
     u16 atom_off = *(const u16 *)(rom + 0x48u);
-    if (atom_off + 36u > ilen || memcmp(rom + atom_off + 4, "ATOM", 4) != 0) {
+
+    if (atom_off + VBIOS_ATOM_HEADER_BYTES > image_len ||
+        memcmp(rom + atom_off + VBIOS_ATOM_SIGNATURE_OFFSET, "ATOM", VBIOS_ATOM_SIGNATURE_LEN) !=
+            0) {
         if (verbose) {
             kprintf("    (VBIOS @ 0x%x has no ATOM signature)\n", atom_off);
         }
@@ -405,7 +779,8 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
     }
 
     u16 master_data = *(const u16 *)(rom + atom_off + 32u);
-    if (master_data + 64u > ilen) {
+
+    if (master_data + VBIOS_MASTER_DATA_MIN_BYTES > image_len) {
         return 0;
     }
 
@@ -423,7 +798,7 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
                 atom_off, mfrev, mcrev, master_data, smc_dpm_off, pp_off);
     }
 
-    if (!pp_off || pp_off + 24u > ilen) {
+    if (!pp_off || pp_off + VBIOS_POWERPLAY_MIN_BYTES > image_len) {
         return 0;
     }
 
@@ -439,9 +814,9 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
                 pp_sz, pfrev, pcrev, tbl_rev, drv_sz, fmt_id);
     }
 
-    if (pfrev != SMU_11_0_7_TABLE_FORMAT_REVISION || fmt_id != 0x80u ||
+    if (pfrev != SMU_11_0_7_TABLE_FORMAT_REVISION || fmt_id != VBIOS_SIENNA_FORMAT_ID ||
         drv_sz != SMU_SIENNA_DRV_HDR_SIZE ||
-        (u32)pp_off + drv_sz + SMU_SIENNA_PPTABLE_SIZE > ilen) {
+        (u32)pp_off + drv_sz + SMU_SIENNA_PPTABLE_SIZE > image_len) {
         if (verbose) {
             kprintf("    (not Sienna Cichlid PPTable: exp rev=15 fmt=0x80 drv=802)\n");
         }
@@ -449,41 +824,69 @@ static int amdgpu_vbios_extract_pptable(u8 *ppt_out, u32 *sz_out, int verbose)
         return 0;
     }
 
-    memcpy(ppt_out, rom + pp_off + drv_sz, SMU_SIENNA_PPTABLE_SIZE);
+    memcpy(pptable_out, rom + pp_off + drv_sz, SMU_SIENNA_PPTABLE_SIZE);
 
     /* Append atom_smc_dpm_info_v4_9 (I2cControllers..BoardReserved, +4 -> PPTable+1344, 292 B). */
     int appended = 0;
 
-    if (smc_dpm_off && smc_dpm_off + 8u <= ilen) {
+    if (smc_dpm_off && smc_dpm_off + VBIOS_SMC_DPM_MIN_BYTES <= image_len) {
         u16 dpm_sz = *(const u16 *)(rom + smc_dpm_off);
-        if (dpm_sz > 4u && (u32)smc_dpm_off + dpm_sz <= ilen) {
-            u32 copy_n = (u32)dpm_sz - 4u;
+
+        if (dpm_sz > VBIOS_SMC_DPM_HEADER_BYTES && (u32)smc_dpm_off + dpm_sz <= image_len) {
+            u32 copy_n = (u32)dpm_sz - VBIOS_SMC_DPM_HEADER_BYTES;
+
             if (copy_n > SMU_SIENNA_I2C_LEN) {
                 copy_n = SMU_SIENNA_I2C_LEN;
             }
 
-            memcpy(ppt_out + SMU_SIENNA_I2C_OFF, rom + smc_dpm_off + 4u, copy_n);
+            memcpy(pptable_out + SMU_SIENNA_I2C_OFF, rom + smc_dpm_off + VBIOS_SMC_DPM_HEADER_BYTES,
+                   copy_n);
             appended = (int)copy_n;
         }
     }
 
     if (verbose) {
-        u16 pwr_ac = *(const u16 *)(ppt_out + 12);
-        const u16 *fgfx = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_GFX_OFF);
-        const u16 *fuclk = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_UCLK_OFF);
-        const u16 *ffclk = (const u16 *)(ppt_out + SMU_SIENNA_FREQ_FCLK_OFF);
+        SiennaPptableSummary summary;
+        memcpy(&summary, pptable_out, sizeof summary);
+        u16 freq_gfx[16];
+        u16 freq_uclk[4];
+        u16 freq_fclk[8];
+        memcpy(freq_gfx, pptable_out + SMU_SIENNA_FREQ_GFX_OFF, sizeof freq_gfx);
+        memcpy(freq_uclk, pptable_out + SMU_SIENNA_FREQ_UCLK_OFF, sizeof freq_uclk);
+        memcpy(freq_fclk, pptable_out + SMU_SIENNA_FREQ_FCLK_OFF, sizeof freq_fclk);
+
         kprintf("    Sienna Cichlid PPTable_t (1668 B, smc_dpm appended=%d B): TGP=%u W\n",
-                appended, pwr_ac);
-        kprintf("    Table Clocks: GFX=%u..%u MHz  UCLK=%u..%u MHz  FCLK=%u..%u MHz\n", fgfx[0],
-                fgfx[15] ? fgfx[15] : fgfx[1], fuclk[0], fuclk[3], ffclk[0],
-                ffclk[7] ? ffclk[7] : ffclk[1]);
+                appended, summary.socket_power_limit_ac);
+        kprintf("    Table Clocks: GFX=%u..%u MHz  UCLK=%u..%u MHz  FCLK=%u..%u MHz\n", freq_gfx[0],
+                freq_gfx[15] ? freq_gfx[15] : freq_gfx[1], freq_uclk[0], freq_uclk[3], freq_fclk[0],
+                freq_fclk[7] ? freq_fclk[7] : freq_fclk[1]);
     }
 
-    if (sz_out) {
-        *sz_out = SMU_SIENNA_PPTABLE_SIZE;
+    if (size_out) {
+        *size_out = SMU_SIENNA_PPTABLE_SIZE;
     }
 
     return 1;
+}
+
+static void amdgpu_save_raw_vbios_rom(void)
+{
+    const u8 *raw_rom = NULL;
+    u32 raw_len = 0u;
+
+    if (!amdgpu_vbios_find_image(&raw_rom, &raw_len, 0) || !raw_rom || raw_len == 0u) {
+        return;
+    }
+
+    FsFile *out_file = NULL;
+
+    if (fs_open("\\vbios.rom", FS_O_CREATE | FS_O_TRUNC | FS_O_WRITE, &out_file) == FS_OK) {
+        i64 written = fs_write(out_file, 0, raw_rom, raw_len);
+
+        fs_close(out_file);
+
+        kprintf("  vbios: saved %lld B raw VFCT image to C:\\vbios.rom\n", written);
+    }
 }
 
 void amdgpu_cmd_vbios(int save_file)
@@ -498,6 +901,8 @@ void amdgpu_cmd_vbios(int save_file)
             fs_close(f);
             kprintf("  vbios: saved %lld B PPTable_t to C:\\vbios_pp.bin\n", w);
         }
+    } else if (save_file && fs_mounted()) {
+        amdgpu_save_raw_vbios_rom();
     }
 
     if (s_fw_imgs[2].loaded && s_fw_imgs[2].va && s_fw_imgs[2].file_size >= 64u) {

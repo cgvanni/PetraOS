@@ -308,6 +308,7 @@ extern u64 s_rs64_me_start;
 extern u64 s_rs64_mec_start;
 void amdgpu_sleep_ms(u32 ms, void *chan);
 int amdgpu_pspboot_locked(void);
+int amdgpu_psp_ensure_dmub(void);
 int amdgpu_cmd_pspboot(void);
 int amdgpu_flush_gcvm_tlb(u32 vmid);
 int amdgpu_vmid_set_pd(u32 vmid, u64 pdb2_pa);
@@ -378,9 +379,150 @@ extern u16 s_guard_edge_seen, s_guard_hot_seen;
 int smu_send_msg(u32 msg, u32 param, u32 *out_arg);
 int smu13_enable_gfx_imu(void);
 int smu13_disallow_gfxoff(void);
+int smu13_ensure_disp_clocks(u32 pclk_khz);
 int smu_get_dpm_minmax(u32 clk_id, u32 *min_mhz, u32 *max_mhz, u32 *nlevels);
 void amdgpu_cmd_clocks_ex(int dump_raw);
 void amdgpu_cmd_vbios(int save_file);
+int amdgpu_vbios_find_image(const u8 **image_out, u32 *size_out, int verbose);
+
+/* Shared DCN 3.0 / 3.1.4 mode timing descriptor and bit fields (amdgpu_display.c, amdgpu_hdmi.c,
+ * amdgpu_smu.c) */
+#define AMDGPU_DMCUB_FW_FILE      "dcn_3_1_4_dmcub.bin"
+#define DCN3_MAX_MODES            16
+#define DC_EDID_BLOCK_SIZE        128u
+#define HDMI_INFO_PKT_SIZE        36u
+#define HDMI_14_TMDS_MAX_PCLK_KHZ 340000u
+#define HDMI_20_TMDS_MAX_PCLK_KHZ 600000u
+#define HDMI_MIN_PCLK_KHZ         20000u
+#define CTA_EXT_TAG               0x02u
+#define CTA_DATA_START_OFFSET     4u
+#define CTA_DTD_OFFSET_MAX        127u
+
+/* Shared DCN 3.0 / 3.1.4 HUBP, OTG, VTG, DIG, HDMI, and DENTIST bit fields */
+#define DCN3_REG_HI16_SHIFT                                      16u
+#define DCN3_HUBP_CNTL_BLANK_EN                                  (1u << 0)
+#define DCN3_HUBP_VP_WIDTH_MASK                                  0x3FFFu
+#define DCN3_HUBP_VP_HEIGHT_MASK                                 0x3FFFu
+#define DCN3_HUBPREQ_ADDR_HI_MASK                                0xFFFFu
+#define DCN3_OTG_MASTER_EN                                       (1u << 0)
+#define DCN3_OTG_TOTAL_MASK                                      0x7FFFu
+#define VTG0_CONTROL__VTG0_ENABLE_MASK                           (1u << 31)
+#define OTG0_OTG_VSTARTUP_PARAM__VSTARTUP_START_MASK             0x3FFu
+#define OTG0_PIXEL_RATE_CNTL__DP_DTO0_ENABLE_MASK                (1u << 4)
+#define OTG0_OTG_CONTROL__OTG_CURRENT_MASTER_EN_STATE_MASK       (1u << 16)
+#define OTG0_OTG_MASTER_UPDATE_LOCK__OTG_MASTER_UPDATE_LOCK_MASK 1u
+#define OTG0_OTG_H_SYNC_A_CNTL__OTG_H_SYNC_A_POL_MASK            1u
+#define OTG0_OTG_V_SYNC_A_CNTL__OTG_V_SYNC_A_POL_MASK            1u
+#define HUBP0_DCHUBP_CNTL__HUBP_NO_OUTSTANDING_REQ_MASK          (1u << 1)
+#define HUBP0_DCHUBP_CNTL__HUBP_TIMEOUT_STATUS_CLEAR_MASK        (1u << 26)
+#define HUBP0_DCHUBP_CNTL__HUBP_UNDERFLOW_CLEAR_MASK             (1u << 31)
+#define DIG0_DIG_BE_EN_CNTL__DIG_ENABLE_MASK                     1u
+#define DIG0_DIG_BE_CNTL__DIG_FE_SOURCE_SELECT__SHIFT            8u
+#define DIG0_DIG_BE_CNTL__DIG_MODE__SHIFT                        16u
+#define DIG0_DIG_BE_CNTL__DIG_HPD_SELECT__SHIFT                  28u
+#define DIG0_DIG_BE_CNTL__DIG_HPD_SELECT_MASK                    7u
+#define DIG_BE_TMDS_HDMI_MODE                                    3u
+#define DIG0_DIG_FE_CNTL__DIG_SOURCE_SELECT_MASK                 7u
+#define DIG0_DIG_FE_CNTL__DIG_SYMCLK_FE_ON_MASK                  (1u << 24)
+#define DIG0_HDMI_CONTROL__HDMI_KEEPOUT_MODE_MASK                (1u << 0)
+#define DIG0_HDMI_CONTROL__HDMI_NO_EXTRA_NULL_PACKET_FILLED_MASK (1u << 3)
+#define DIG0_HDMI_CONTROL__HDMI_PACKET_GEN_VERSION_MASK          (1u << 4)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_NULL_SEND_MASK        (1u << 0)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_SEND_MASK          (1u << 4)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_GC_CONT_MASK          (1u << 5)
+#define DIG0_HDMI_VBI_PACKET_CONTROL__HDMI_ACP_SEND_MASK         (1u << 12)
+#define DIG0_HDMI_GC__HDMI_GC_AVMUTE_MASK                        1u
+#define DENTIST_BASE_DID_2                                       64u
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_WDIVIDER_MASK      0x7Fu
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER__SHIFT    8u
+#define DENTIST_DISPCLK_CNTL__DENTIST_DISPCLK_RDIVIDER_MASK      0x7Fu
+
+static inline int hz_within_tolerance(u32 actual_hz, u32 target_hz, u32 tolerance_hz)
+{
+    return actual_hz + tolerance_hz >= target_hz && actual_hz <= target_hz + tolerance_hz;
+}
+
+typedef struct Dcn3Timing {
+    u32 h_active;
+    u32 h_total;
+    u32 h_front_porch;
+    u32 h_sync_width;
+    u32 v_active;
+    u32 v_total;
+    u32 v_front_porch;
+    u32 v_sync_width;
+    u32 pclk_khz;
+    u32 hz;             /* rounded integer Hz */
+    u8 h_sync_positive; /* 1 = positive HSYNC */
+    u8 v_sync_positive; /* 1 = positive VSYNC */
+    u8 from_edid;       /* 1 = EDID DTD/DisplayID/CTA, 0 = synthesized */
+    u8 link_ok;         /* 1 = fits the active DP or HDMI link limit */
+} Dcn3Timing;
+
+typedef struct Dcn314HdmiDlgRegs {
+    u32 ref_freq_to_pix_freq;
+    u32 refcyc_per_htotal;
+    u32 refcyc_h_blank_end;
+    u32 dlg_vblank_end;
+    u32 min_dst_y_next_start;
+    u32 refcyc_per_line_delivery;
+} Dcn314HdmiDlgRegs;
+
+enum {
+    HDMI_OLD_ALLOC_QUARANTINE = 0, /* GPU fence busy: leave quarantined in VRAM */
+    HDMI_OLD_ALLOC_DEFER = 1,      /* pipe restore incomplete: free on next successful restore */
+    HDMI_OLD_ALLOC_FREE = 2,       /* new/baseline surface latched & GPU idle: free + drain */
+};
+
+enum {
+    HDMI_RESTORE_FAILED = 0,
+    HDMI_RESTORE_PIPE_ONLY = 1, /* baseline pipe latched and enabled, but SCDC failed */
+    HDMI_RESTORE_OK = 2,
+};
+
+enum {
+    HDMI_APPLY_RESTORE_FAILED = -3,
+    HDMI_APPLY_RESTORE_PIPE_ONLY = -2,
+    HDMI_APPLY_REVERTED_BASELINE = -1,
+    HDMI_APPLY_NO_CHANGE = 0,
+    HDMI_APPLY_OK = 1,
+};
+
+/* amdgpu_hdmi.c */
+int dcn314_i2c_read_edid_block(u32 ddc_line, u32 block_index, u8 out_block[DC_EDID_BLOCK_SIZE]);
+int dcn314_hdmi_probe_ddc(u32 hpd_hint, u8 edid0_out[DC_EDID_BLOCK_SIZE], u32 *ddc_out);
+int amdgpu_hdmi_edid_checksum_ok(const u8 block[DC_EDID_BLOCK_SIZE]);
+int amdgpu_hdmi_parse_cta_vics(const u8 ext_block[DC_EDID_BLOCK_SIZE], Dcn3Timing *modes_out,
+                               int max_modes, int *has_audio_out);
+int amdgpu_hdmi_parse_cta_hf_vsdb(const u8 ext_block[DC_EDID_BLOCK_SIZE], u32 *max_tmds_khz_out,
+                                  int *scdc_present_out);
+const Dcn3Timing *amdgpu_hdmi_find_timing(const Dcn3Timing *modes, int count, u32 width, u32 height,
+                                          u32 hz);
+const Dcn3Timing *amdgpu_hdmi_match_mode_by_totals(const Dcn3Timing *modes, int count, u32 h_total,
+                                                   u32 v_total, u32 measured_hz);
+void amdgpu_hdmi_build_avi_infoframe(u32 width, u32 height, u32 hz,
+                                     u8 out_packet[HDMI_INFO_PKT_SIZE]);
+int dcn3_hdmi_program_avi_infoframe(u32 dig_fe, u32 dig_shift, u32 width, u32 height, u32 hz);
+u32 amdgpu_hdmi_exact_pclk_100hz(u32 width, u32 height, u32 hz, u32 measured_pclk_100hz,
+                                 u32 known_edid_pclk_khz);
+void dcn314_hdmi_calc_dlg_regs(const Dcn3Timing *timing, u32 refclk_khz,
+                               Dcn314HdmiDlgRegs *registers_out);
+int dcn314_dmub_init(void);
+void dcn314_dmub_dump_status(void);
+int dcn314_hdmi_save_baseline(u32 pipe, u32 otg, u32 dig_be, u32 dig_fe, u32 width, u32 height,
+                              u32 pitch, u32 hz, u32 pclk_khz, u64 buf0_mc);
+void dcn314_hdmi_set_ddc_line(u32 ddc_line);
+int dcn314_hdmi_apply_timing(u32 pipe, u32 otg, u32 dig_be, u32 dig_fe, u32 hpd_select,
+                             const Dcn3Timing *timing, u32 new_pitch, u64 new_buf_mc,
+                             u32 cur_pclk_khz);
+int dcn314_hdmi_restore_baseline(u32 cur_pclk_khz);
+void dcn314_hdmi_restore_gop_surface_atomic(u32 pipe);
+int dcn314_hdmi_has_baseline(void);
+int amdgpu_hdmi_choose_old_alloc_action(int gpu_idle, int pipe_latched);
+void dcn314_hdmi_get_baseline_mode(u32 *width_out, u32 *height_out, u32 *pitch_out, u32 *hz_out,
+                                   u32 *pclk_khz_out, u64 *buf0_mc_out);
+int amdgpu_hdmi_selftest(void);
+int smu13_lower_disp_clocks(u32 pclk_khz);
 int smu_try_enter(void);
 int smu_read_temps(u16 *pwr_out, u16 *edge_out, u16 *hot_out);
 void amdgpu_cmd_boost(int mode, u32 target_gfx_mhz);
