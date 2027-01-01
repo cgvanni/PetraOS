@@ -66,11 +66,13 @@ void amdgpu_info_cmd(void)
     }
 }
 
+enum {
+    AMDGPU_SELFTEST_HDMI_FAIL = (1 << 29),
+};
+
 void amdgpu_cmd(const char *arg)
 {
-    while (arg && (*arg == ' ' || *arg == '\t')) {
-        arg++;
-    }
+    arg = kskip_spaces(arg);
     smu_enter(); /* the temperature guard waits while a command talks to the SMU */
 
     if (!arg || !*arg || kstrcmp(arg, "info") == 0) {
@@ -79,12 +81,6 @@ void amdgpu_cmd(const char *arg)
         amdgpu_disp_cmd_info();
     } else if (kstrcmp(arg, "edid") == 0) {
         amdgpu_disp_cmd_edid();
-    } else if (kstrnicmp(arg, "hz", 2) == 0 && (arg[2] == 0 || arg[2] == ' ')) {
-        const char *p = arg + 2;
-        while (*p == ' ' || *p == '\t') {
-            p++;
-        }
-        amdgpu_disp_cmd_hz(p);
 #if AMDGPU_DIAG
     } else if (kstrcmp(arg, "vramtest") == 0) {
         amdgpu_cmd_vramtest();
@@ -637,6 +633,11 @@ int amdgpu_selftest(void)
             sizeof(AmdImuFwHdrV1) != 48 || sizeof(AmdSdmaFwHdrV2) != 64) {
             fail |= (1 << 28);
         }
+    }
+
+    /* 8. DCN 3.1.4 HDMI AVI InfoFrame, CTA-861 parser, audio DTO clock, and HUBP DLG math */
+    if (!amdgpu_hdmi_selftest()) {
+        fail |= AMDGPU_SELFTEST_HDMI_FAIL;
     }
 
     if (mm_free_pages() != free0) {

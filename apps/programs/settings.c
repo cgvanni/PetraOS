@@ -1064,7 +1064,7 @@ static void disp_apply_mode(unsigned int w, unsigned int h, unsigned int hz)
         return;
     }
 
-    if (w == g_disp.cur_w && h == g_disp.cur_h && hz == g_disp.cur_hz) {
+    if (w == g_disp.cur_w && h == g_disp.cur_h && (hz == 0u || hz == g_disp.cur_hz)) {
         return;
     }
 

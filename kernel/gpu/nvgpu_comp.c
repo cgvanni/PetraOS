@@ -59,17 +59,17 @@
 #define NV902D_SET_PFM_SRC_Y0_FRAC        0x08D8u
 #define NV902D_PFM_SRC_Y0_INT             0x08DCu
 
-#define NV902D_FMT_A8R8G8B8                                  0xCFu
-#define NV902D_FMT_A8B8G8R8                                  0xD5u
-#define NV902D_FMT_X8R8G8B8                                  0xE6u
-#define NV902D_FMT_X8B8G8R8                                  0xF9u
-#define NV902D_LAYOUT_PITCH                                  1u
-#define NV902D_CK_FMT_A8R8G8B8                               2u
-#define NV902D_OP_SRCCOPY                                    3u
-#define NV902D_OP_BLEND_PREMULT                              6u
-#define NV902D_SAMPLE_POINT_CORNER                           0x01u /* ORIGIN_CORNER | FILTER_POINT    */
-#define NV902D_SAMPLE_BILINEAR_CORNER                        0x11u /* ORIGIN_CORNER | FILTER_BILINEAR */
-#define NV902D_SET_COLOR_KEY_ENABLE_V_TRUE                   1u
+#define NV902D_FMT_A8R8G8B8                0xCFu
+#define NV902D_FMT_A8B8G8R8                0xD5u
+#define NV902D_FMT_X8R8G8B8                0xE6u
+#define NV902D_FMT_X8B8G8R8                0xF9u
+#define NV902D_LAYOUT_PITCH                1u
+#define NV902D_CK_FMT_A8R8G8B8             2u
+#define NV902D_OP_SRCCOPY                  3u
+#define NV902D_OP_BLEND_PREMULT            6u
+#define NV902D_SAMPLE_POINT_CORNER         0x01u /* ORIGIN_CORNER | FILTER_POINT    */
+#define NV902D_SAMPLE_BILINEAR_CORNER      0x11u /* ORIGIN_CORNER | FILTER_BILINEAR */
+#define NV902D_SET_COLOR_KEY_ENABLE_V_TRUE 1u
 #define NV902D_SET_PIXELS_FROM_MEMORY_SAFE_OVERLAP_V_TRUE    1u
 #define NV902D_SET_RENDER_ENABLE_OVERRIDE_MODE_ALWAYS_RENDER 1u
 
@@ -841,6 +841,17 @@ static void nc_emit_rounded(NcPush *p, const GpuCompOp *op)
 /* ------------------------------------------- Public GpuDisplayOps backend */
 
 int nvgpu_comp_is_active(void) { return s_nc_active && nvgpu_is_live(); }
+
+void nvgpu_comp_get_logical_size(u32 *width_out, u32 *height_out)
+{
+    if (width_out) {
+        *width_out = (s_nc_active && s_nc_log_w) ? s_nc_log_w : 0u;
+    }
+
+    if (height_out) {
+        *height_out = (s_nc_active && s_nc_log_h) ? s_nc_log_h : 0u;
+    }
+}
 
 /* After a channel timeout the GPU may still access the compositor's memory: its
  * VRAM, buffers and page tables stay allocated, and only the references go. */
@@ -1703,9 +1714,9 @@ int nvgpu_comp_wait_comp(u32 timeout_ms)
     return ok;
 }
 
-int nvgpu_comp_readback_front(u32 *dst_px)
+int nvgpu_comp_readback_front(u32 *dst_px, u64 dst_bytes)
 {
-    if (!dst_px) {
+    if (!dst_px || dst_bytes == 0ull) {
         return 0;
     }
 
@@ -1718,6 +1729,12 @@ int nvgpu_comp_readback_front(u32 *dst_px)
 
     u32 w = s_nc_log_w, h = s_nc_log_h;
     u32 row_bytes = w * 4u;
+    u64 required_bytes = (u64)s_nc_host_pitch * (u64)h * 4ull;
+
+    if (h == 0u || w == 0u || dst_bytes < required_bytes) {
+        kmutex_unlock(&s_nc_mtx);
+        return 0;
+    }
 
     u32 max_rows = (u32)(NV_COMP_STAGE_BYTES / (u64)row_bytes);
     if (!max_rows) {

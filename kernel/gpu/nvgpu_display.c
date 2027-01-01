@@ -659,6 +659,56 @@ void nvgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize lin
     }
 }
 
+void nvgpu_disp_get_boot_mode(u32 *width_out, u32 *height_out, u32 *hz_out)
+{
+    if (width_out) {
+        *width_out = (u32)g_boot.fb_width;
+    }
+
+    if (height_out) {
+        *height_out = (u32)g_boot.fb_height;
+    }
+
+    if (hz_out) {
+        *hz_out = nvgpu_disp_hz();
+    }
+}
+
+void nvgpu_disp_get_live_mode(u32 *width_out, u32 *height_out, u32 *hz_out)
+{
+    u32 log_w = 0u;
+    u32 log_h = 0u;
+    nvgpu_comp_get_logical_size(&log_w, &log_h);
+
+    if (width_out) {
+        *width_out = log_w ? log_w : (u32)g_boot.fb_width;
+    }
+
+    if (height_out) {
+        *height_out = log_h ? log_h : (u32)g_boot.fb_height;
+    }
+
+    if (hz_out) {
+        *hz_out = nvgpu_disp_hz();
+    }
+}
+
+void nvgpu_disp_list_modes(void)
+{
+    if (!nvgpu_disp_is_active()) {
+        kprintf("  GPU display backend not active.\n");
+        return;
+    }
+
+    u32 width = 0u;
+    u32 height = 0u;
+    u32 hz = 0u;
+    nvgpu_disp_get_live_mode(&width, &height, &hz);
+    kprintf("  Monitor: \"%s\"  active=%ux%u @ %u Hz (UEFI GOP mode)\n",
+            s_nv_disp.monitor[0] ? s_nv_disp.monitor : "NVIDIA Display", width, height, hz);
+    kprintf("  Usage: gpu mode <WxH[@Hz]> | gpu mode list | gpu mode revert\n");
+}
+
 int nvgpu_disp_set_refresh(u32 hz)
 {
     /* Conservative baseline: accept only the active UEFI GOP rate until full

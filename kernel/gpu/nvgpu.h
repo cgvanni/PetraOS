@@ -94,6 +94,9 @@ u32 nvgpu_disp_hz(void);
 int nvgpu_disp_get_rates(u32 *out_rates, int max_rates);
 void nvgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize link_cap, u32 *nat_w,
                          u32 *nat_h, u32 *nat_hz);
+void nvgpu_disp_get_boot_mode(u32 *width_out, u32 *height_out, u32 *hz_out);
+void nvgpu_disp_get_live_mode(u32 *width_out, u32 *height_out, u32 *hz_out);
+void nvgpu_disp_list_modes(void);
 int nvgpu_disp_set_refresh(u32 hz);
 int nvgpu_disp_revert_timing(void);
 void nvgpu_disp_restore_gop(void);
@@ -103,6 +106,7 @@ int nvgpu_disp_flip(u64 vram_off, u32 width, u32 height, u32 pitch_bytes, int vs
 /* GPU-native 2D/CE desktop compositor hooks (nvgpu_comp.c) */
 int nvgpu_comp_init(u32 *back_px, u32 width, u32 height, u32 pitch, const GpuDispLuts *luts);
 int nvgpu_comp_is_active(void);
+void nvgpu_comp_get_logical_size(u32 *width_out, u32 *height_out);
 int nvgpu_comp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch);
 u64 nvgpu_comp_wallpaper_mc(void);
 u64 nvgpu_comp_win_alloc(u64 bytes);
@@ -114,7 +118,7 @@ u64 nvgpu_comp_geom_gen(void);
 void nvgpu_comp_bump_geom_gen(void);
 int nvgpu_comp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen);
 int nvgpu_comp_wait_comp(u32 timeout_ms);
-int nvgpu_comp_readback_front(u32 *dst_px);
+int nvgpu_comp_readback_front(u32 *dst_px, u64 dst_bytes);
 int nvgpu_comp_flip(void);
 int nvgpu_comp_flip_pending(void);
 int nvgpu_comp_wait_flip(u32 timeout_ms);

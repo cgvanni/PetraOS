@@ -297,13 +297,15 @@ static const char *const k_sc_fw_files[] = {
 };
 
 static const char *const k_phx_11_0_1_fw_files[] = {
-    "psp_13_0_4_toc.bin", "psp_13_0_4_ta.bin", "gc_11_0_1_imu.bin", "gc_11_0_1_rlc.bin",
-    "gc_11_0_1_pfp.bin",  "gc_11_0_1_me.bin",  "gc_11_0_1_mec.bin", "sdma_6_0_1.bin",
+    "psp_13_0_4_toc.bin", "psp_13_0_4_ta.bin", "gc_11_0_1_imu.bin",
+    "gc_11_0_1_rlc.bin",  "gc_11_0_1_pfp.bin", "gc_11_0_1_me.bin",
+    "gc_11_0_1_mec.bin",  "sdma_6_0_1.bin",    AMDGPU_DMCUB_FW_FILE,
 };
 
 static const char *const k_phx_11_0_4_fw_files[] = {
-    "psp_13_0_11_toc.bin", "psp_13_0_11_ta.bin", "gc_11_0_4_imu.bin", "gc_11_0_4_rlc.bin",
-    "gc_11_0_4_pfp.bin",   "gc_11_0_4_me.bin",   "gc_11_0_4_mec.bin", "sdma_6_0_1.bin",
+    "psp_13_0_11_toc.bin", "psp_13_0_11_ta.bin", "gc_11_0_4_imu.bin",
+    "gc_11_0_4_rlc.bin",   "gc_11_0_4_pfp.bin",  "gc_11_0_4_me.bin",
+    "gc_11_0_4_mec.bin",   "sdma_6_0_1.bin",     AMDGPU_DMCUB_FW_FILE,
 };
 
 static const char *const *amdgpu_active_fw_list(u32 *count_out, const char **label_out)

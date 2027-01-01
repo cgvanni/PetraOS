@@ -186,15 +186,15 @@
 #define AMD_DISCOVERY_MAX_BYTES  (16u << 10)   /* max binary size to read          */
 
 /* NBIO 2.3 / 3.3 offsets (relative to HWID_NBIF base[2] = 0x0d20) */
-#define NBIO_RCC_DOORBELL_APER_EN                                     0x00C0u /* bit 0 = BIF_DOORBELL_APER_EN     */
+#define NBIO_RCC_DOORBELL_APER_EN 0x00C0u /* bit 0 = BIF_DOORBELL_APER_EN     */
 #define RCC_DEV0_EPF0_RCC_DOORBELL_APER_EN__BIF_DOORBELL_APER_EN_MASK 1u
 #define NBIO_RCC_CONFIG_MEMSIZE                                       0x00C3u
-#define NBIO_HDP_FLUSH_CNTL                                           0x00F7u /* BIF_BX_PF_HDP_MEM_COHERENCY_FLUSH */
-#define NBIO_BIF_FB_EN                                                0x00FFu /* bits 0..1 = READ_EN | WRITE_EN   */
-#define NBIO_GPU_HDP_FLUSH_REQ                                        0x0106u
-#define NBIO_GPU_HDP_FLUSH_DONE                                       0x0107u
-#define NBIO_SDMA0_DOORBELL_RANGE                                     0x01D0u /* OFFSET<<2 (0xFFC), SIZE<<16      */
-#define NBIO_SDMA1_DOORBELL_RANGE                                     0x01D1u
+#define NBIO_HDP_FLUSH_CNTL       0x00F7u /* BIF_BX_PF_HDP_MEM_COHERENCY_FLUSH */
+#define NBIO_BIF_FB_EN            0x00FFu /* bits 0..1 = READ_EN | WRITE_EN   */
+#define NBIO_GPU_HDP_FLUSH_REQ    0x0106u
+#define NBIO_GPU_HDP_FLUSH_DONE   0x0107u
+#define NBIO_SDMA0_DOORBELL_RANGE 0x01D0u /* OFFSET<<2 (0xFFC), SIZE<<16      */
+#define NBIO_SDMA1_DOORBELL_RANGE 0x01D1u
 
 /* NBIO 7.7.0 (Phoenix / Hawk Point) indirect RSMU port for CSDMA doorbell range */
 #define NBIO77_RSMU_INDEX     0x0000u   /* HWID_NBIF base[1]                */
@@ -217,9 +217,12 @@
 #define MP0_C2PMSG_71    0x0087u    /* KM ring size (bytes)             */
 #define MP0_C2PMSG_81    0x0091u    /* SOS sign-of-life (non-zero = up) */
 #define PSP_C2PMSG_READY (1u << 31) /* BL / SOS mailbox ready bit       */
-#define MP1_C2PMSG_66    0x0282u    /* SMU msg                          */
-#define MP1_C2PMSG_82    0x0292u    /* SMU arg                          */
-#define MP1_C2PMSG_90    0x029Au    /* SMU resp (non-zero = alive)      */
+#define MP1_C2PMSG_66    0x0282u    /* SMU msg (driver mailbox)         */
+#define MP1_C2PMSG_67    0x0283u    /* SMU msg (VBIOS/display mailbox)  */
+#define MP1_C2PMSG_82    0x0292u    /* SMU arg (driver mailbox)         */
+#define MP1_C2PMSG_83    0x0293u    /* SMU arg (VBIOS/display mailbox)  */
+#define MP1_C2PMSG_90    0x029Au    /* SMU resp (driver mailbox)        */
+#define MP1_C2PMSG_91    0x029Bu    /* SMU resp (VBIOS/display mailbox) */
 
 /* SMU 13.0.4 (Phoenix / Hawk Point) MP1 mailbox messages (smu_v13_0_4_ppsmc.h) */
 #define SMU13_MSG_TEST             0x01u
@@ -423,16 +426,16 @@
 #define GC_CP_PFP_IC_BASE_LO       0x5840u /* base[1] */
 #define GC_CP_PFP_IC_BASE_HI       0x5841u /* base[1] */
 
-#define GC_VM_L2_CNTL                                0x15BCu /* base[0] */
-#define GC_VM_L2_CNTL2                               0x15BDu /* base[0] */
-#define GC_VM_L2_CNTL3                               0x15BEu /* base[0] */
-#define GC_VM_L2_CNTL4                               0x15D4u /* base[0] */
-#define GC_VM_L2_CNTL5                               0x15DCu /* base[0] */
-#define GC_VM_L2_FAULT_CNTL                          0x15C4u /* base[0] */
-#define GCVM_FAULT_CNTL_CLEAR                        (1u << 0) /* CLEAR_PROTECTION_FAULT_STATUS_ADDR */
-#define GCVM_FAULT_CNTL_DEFAULT_EN                   0x00001FFDu /* bits[12:2]=*_ENABLE_DEFAULT, bit0=CLEAR */
-#define GC_VM_L2_FAULT_CNTL2                         0x15C5u /* base[0] */
-#define GC_VM_L2_FAULT_STATUS                        0x15C8u /* base[0] */
+#define GC_VM_L2_CNTL              0x15BCu     /* base[0] */
+#define GC_VM_L2_CNTL2             0x15BDu     /* base[0] */
+#define GC_VM_L2_CNTL3             0x15BEu     /* base[0] */
+#define GC_VM_L2_CNTL4             0x15D4u     /* base[0] */
+#define GC_VM_L2_CNTL5             0x15DCu     /* base[0] */
+#define GC_VM_L2_FAULT_CNTL        0x15C4u     /* base[0] */
+#define GCVM_FAULT_CNTL_CLEAR      (1u << 0)   /* CLEAR_PROTECTION_FAULT_STATUS_ADDR */
+#define GCVM_FAULT_CNTL_DEFAULT_EN 0x00001FFDu /* bits[12:2]=*_ENABLE_DEFAULT, bit0=CLEAR */
+#define GC_VM_L2_FAULT_CNTL2       0x15C5u     /* base[0] */
+#define GC_VM_L2_FAULT_STATUS      0x15C8u     /* base[0] */
 #define GCVM_L2_PROTECTION_FAULT_STATUS__VMID__SHIFT 20
 #define GC_VM_L2_FAULT_ADDR_LO32                     0x15C9u /* base[0] */
 #define GC_VM_L2_FAULT_ADDR_HI32                     0x15CAu /* base[0] */
@@ -452,36 +455,36 @@
 #define GC_VM_L2_ID_PHYS_OFF_HI32                    0x15D3u /* base[0] */
 #define GC_VM_CONTEXT0_CNTL                          0x15FCu /* base[0] */
 #define GC_VM_CONTEXT1_CNTL                          0x15FDu /* base[0] */
-#define GCVM_CTX_CNTL_4LEVEL                         0x00555407u /* ENABLE|DEPTH=3|RETRY=0|7 fault defaults */
-#define GCVM_CTX_CNTL_LOW_MASK                       0x007FFFFFu /* bits 22:0 modified; preserve reset bits 24:23 */
-#define GC_VM_INV_ENG0_REQ                           0x161Fu /* base[0] */
-#define GC_VM_INV_ENG0_ACK                           0x1631u /* base[0] */
-#define GC_VM_INV_ENG0_RANGE_LO32                    0x1643u /* base[0] */
-#define GC_VM_INV_ENG0_RANGE_HI32                    0x1644u /* base[0] */
-#define GC_VM_CTX0_PTB_LO32                          0x1667u /* base[0] */
-#define GC_VM_CTX0_PTB_HI32                          0x1668u /* base[0] */
-#define GC_VM_CTX1_PTB_LO32                          0x1669u /* base[0] */
-#define GC_VM_CTX1_PTB_HI32                          0x166Au /* base[0] */
-#define GC_VM_CTX0_START_LO32                        0x1687u /* base[0] */
-#define GC_VM_CTX0_START_HI32                        0x1688u /* base[0] */
-#define GC_VM_CTX1_START_LO32                        0x1689u /* base[0] */
-#define GC_VM_CTX1_START_HI32                        0x168Au /* base[0] */
-#define GC_VM_CTX0_END_LO32                          0x16A7u /* base[0] */
-#define GC_VM_CTX0_END_HI32                          0x16A8u /* base[0] */
-#define GC_VM_CTX1_END_LO32                          0x16A9u /* base[0] */
-#define GC_VM_CTX1_END_HI32                          0x16AAu /* base[0] */
-#define GC_MC_VM_FB_OFFSET                           0x16E7u /* base[0] */
-#define GC_MC_VM_FB_LOC_BASE                         0x16FCu /* base[0] */
-#define GC_MC_VM_FB_LOC_TOP                          0x16FDu /* base[0] */
-#define GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK       0x00FFFFFFu
-#define GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK         0x00FFFFFFu
-#define GCMC_VM_FB_OFFSET__FB_OFFSET_MASK            0x00FFFFFFu
-#define GC_MC_VM_AGP_TOP                             0x16FEu /* base[0] */
-#define GC_MC_VM_AGP_BOT                             0x16FFu /* base[0] */
-#define GC_MC_VM_AGP_BASE                            0x1700u /* base[0] */
-#define GC_MC_VM_SYS_APER_LO                         0x1701u /* base[0] */
-#define GC_MC_VM_SYS_APER_HI                         0x1702u /* base[0] */
-#define GC_MC_VM_L1_TLB_CNTL                         0x1703u /* base[0] */
+#define GCVM_CTX_CNTL_4LEVEL      0x00555407u /* ENABLE|DEPTH=3|RETRY=0|7 fault defaults */
+#define GCVM_CTX_CNTL_LOW_MASK    0x007FFFFFu /* bits 22:0 modified; preserve reset bits 24:23 */
+#define GC_VM_INV_ENG0_REQ        0x161Fu     /* base[0] */
+#define GC_VM_INV_ENG0_ACK        0x1631u     /* base[0] */
+#define GC_VM_INV_ENG0_RANGE_LO32 0x1643u     /* base[0] */
+#define GC_VM_INV_ENG0_RANGE_HI32 0x1644u     /* base[0] */
+#define GC_VM_CTX0_PTB_LO32       0x1667u     /* base[0] */
+#define GC_VM_CTX0_PTB_HI32       0x1668u     /* base[0] */
+#define GC_VM_CTX1_PTB_LO32       0x1669u     /* base[0] */
+#define GC_VM_CTX1_PTB_HI32       0x166Au     /* base[0] */
+#define GC_VM_CTX0_START_LO32     0x1687u     /* base[0] */
+#define GC_VM_CTX0_START_HI32     0x1688u     /* base[0] */
+#define GC_VM_CTX1_START_LO32     0x1689u     /* base[0] */
+#define GC_VM_CTX1_START_HI32     0x168Au     /* base[0] */
+#define GC_VM_CTX0_END_LO32       0x16A7u     /* base[0] */
+#define GC_VM_CTX0_END_HI32       0x16A8u     /* base[0] */
+#define GC_VM_CTX1_END_LO32       0x16A9u     /* base[0] */
+#define GC_VM_CTX1_END_HI32       0x16AAu     /* base[0] */
+#define GC_MC_VM_FB_OFFSET        0x16E7u     /* base[0] */
+#define GC_MC_VM_FB_LOC_BASE      0x16FCu     /* base[0] */
+#define GC_MC_VM_FB_LOC_TOP       0x16FDu     /* base[0] */
+#define GCMC_VM_FB_LOCATION_BASE__FB_BASE_MASK 0x00FFFFFFu
+#define GCMC_VM_FB_LOCATION_TOP__FB_TOP_MASK   0x00FFFFFFu
+#define GCMC_VM_FB_OFFSET__FB_OFFSET_MASK      0x00FFFFFFu
+#define GC_MC_VM_AGP_TOP                       0x16FEu /* base[0] */
+#define GC_MC_VM_AGP_BOT                       0x16FFu /* base[0] */
+#define GC_MC_VM_AGP_BASE                      0x1700u /* base[0] */
+#define GC_MC_VM_SYS_APER_LO                   0x1701u /* base[0] */
+#define GC_MC_VM_SYS_APER_HI                   0x1702u /* base[0] */
+#define GC_MC_VM_L1_TLB_CNTL                   0x1703u /* base[0] */
 
 /* MMHUB 2.0/2.1 offsets (relative to HWID_MMHUB base[0] = 0x1a000) */
 #define MMHUB_VM_L2_CNTL        0x0680u
@@ -697,6 +700,12 @@ typedef struct AmdImuFwHdrV1 {
     u32 imu_dram_ucode_offset_bytes;
 } AmdImuFwHdrV1;
 
+typedef struct AmdDmcubFwHdrV1 {
+    AmdCommonFwHdr header;
+    u32 inst_const_bytes;
+    u32 bss_data_bytes;
+} AmdDmcubFwHdrV1;
+
 typedef struct AmdSdmaFwHdrV1 {
     AmdCommonFwHdr hdr;
     u32 ucode_feature_version;
@@ -855,115 +864,200 @@ typedef struct AmdGpuInfo {
 
 /* DCN 3.0 (Sienna Cichlid) HUBP/HUBPREQ/OTG register dword offsets
  * (HWID_DMU, segment base[2] = 0x34C0; verified against Linux 6.12 dcn_3_0_0_offset.h). */
-#define DCN3_NUM_PIPES                6u
-#define DCN3_VTG_CONTROL(o)           (0x0528u + (u32)(o))
-#define DCN3_HUBP_STRIDE              0x00DCu
-#define DCN3_HUBP_VIEWPORT_START(p)   (0x05E9u + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBP_VIEWPORT_DIM(p)     (0x05EAu + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBP_CNTL(p)             (0x05F3u + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_SURFACE_PITCH(p) (0x0607u + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_PRI_ADDR_LO(p)   (0x060Au + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_PRI_ADDR_HI(p)   (0x060Bu + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_FLIP_CNTL(p)     (0x061Bu + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_EARLIEST_LO(p)   (0x0625u + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_HUBPREQ_EARLIEST_HI(p)   (0x0626u + (u32)(p) * DCN3_HUBP_STRIDE)
-#define DCN3_DSCL_STRIDE              0x016Bu
-#define DCN3_DSCL_MODE(p)             (0x0CFBu + (u32)(p) * DCN3_DSCL_STRIDE)
-#define DCN3_DSCL_RECOUT_START(p)     (0x0D11u + (u32)(p) * DCN3_DSCL_STRIDE)
-#define DCN3_DSCL_RECOUT_SIZE(p)      (0x0D12u + (u32)(p) * DCN3_DSCL_STRIDE)
-#define DCN3_DSCL_MPC_SIZE(p)         (0x0D13u + (u32)(p) * DCN3_DSCL_STRIDE)
-#define DCN3_OTG_STRIDE               0x0080u
-#define DCN3_OTG_H_TOTAL(o)           (0x1B2Au + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_H_BLANK(o)           (0x1B2Bu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_H_SYNC_A(o)          (0x1B2Cu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_H_SYNC_A_CNTL(o)     (0x1B2Du + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_TOTAL(o)           (0x1B2Fu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_TOTAL_MIN(o)       (0x1B30u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_TOTAL_MAX(o)       (0x1B31u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_TOTAL_CONTROL(o)   (0x1B33u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_BLANK(o)           (0x1B36u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_SYNC_A(o)          (0x1B37u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_V_SYNC_A_CNTL(o)     (0x1B38u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_CONTROL(o)           (0x1B41u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_STATUS(o)            (0x1B49u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_STATUS_POS(o)        (0x1B4Au + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_FRAME_COUNT(o)       (0x1B4Cu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_DB_CONTROL(o)        (0x1B5Bu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_CLOCK_CTRL(o)        (0x1B86u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_VSTARTUP_PARAM(o)    (0x1B87u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_VUPDATE_PARAM(o)     (0x1B88u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_VREADY_PARAM(o)      (0x1B89u + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_MASTER_LOCK(o)       (0x1B8Bu + (u32)(o) * DCN3_OTG_STRIDE)
-#define DCN3_OTG_GLOBAL_CTRL0(o)      (0x1B90u + (u32)(o) * DCN3_OTG_STRIDE)
+#define DCN3_NUM_PIPES                       6u
+#define DCN3_VTG_CONTROL(otg)                (0x0528u + (u32)(otg))
+#define DCN314_VTG_CONTROL(otg)              (0x052Du + (u32)(otg))
+#define DCN3_HUBP_STRIDE                     0x00DCu
+#define DCN3_HUBP_VIEWPORT_START(pipe)       (0x05E9u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBP_VIEWPORT_DIM(pipe)         (0x05EAu + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBP_CNTL(pipe)                 (0x05F3u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_SURFACE_PITCH(pipe)     (0x0607u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_PRI_ADDR_LO(pipe)       (0x060Au + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_PRI_ADDR_HI(pipe)       (0x060Bu + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_FLIP_CNTL(pipe)         (0x061Bu + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_EARLIEST_LO(pipe)       (0x0625u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_EARLIEST_HI(pipe)       (0x0626u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_BLANK_OFFSET_0(pipe)    (0x0644u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_BLANK_OFFSET_1(pipe)    (0x0645u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_DST_DIMENSIONS(pipe)    (0x0646u + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_PER_LINE_DELIVERY(pipe) (0x065Bu + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_HUBPREQ_REF_FREQ_TO_PIX(pipe)   (0x065Du + (u32)(pipe) * DCN3_HUBP_STRIDE)
+#define DCN3_DSCL_STRIDE                     0x016Bu
+#define DCN3_DSCL_MODE(pipe)                 (0x0CFBu + (u32)(pipe) * DCN3_DSCL_STRIDE)
+#define DCN3_DSCL_RECOUT_START(pipe)         (0x0D11u + (u32)(pipe) * DCN3_DSCL_STRIDE)
+#define DCN3_DSCL_RECOUT_SIZE(pipe)          (0x0D12u + (u32)(pipe) * DCN3_DSCL_STRIDE)
+#define DCN3_DSCL_MPC_SIZE(pipe)             (0x0D13u + (u32)(pipe) * DCN3_DSCL_STRIDE)
+#define DCN3_OTG_STRIDE                      0x0080u
+#define DCN3_OTG_H_TOTAL(otg)                (0x1B2Au + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_H_BLANK(otg)                (0x1B2Bu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_H_SYNC_A(otg)               (0x1B2Cu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_H_SYNC_A_CNTL(otg)          (0x1B2Du + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_H_TIMING_CNTL(otg)          (0x1B2Eu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_TOTAL(otg)                (0x1B2Fu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_TOTAL_MIN(otg)            (0x1B30u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_TOTAL_MAX(otg)            (0x1B31u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_TOTAL_CONTROL(otg)        (0x1B33u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_BLANK(otg)                (0x1B36u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_SYNC_A(otg)               (0x1B37u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_V_SYNC_A_CNTL(otg)          (0x1B38u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_CONTROL(otg)                (0x1B41u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_STATUS(otg)                 (0x1B49u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_STATUS_POS(otg)             (0x1B4Au + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_FRAME_COUNT(otg)            (0x1B4Cu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_DB_CONTROL(otg)             (0x1B5Bu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_CLOCK_CTRL(otg)             (0x1B86u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN314_OTG_CLOCK_CTRL(otg)           (0x1B85u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_VSTARTUP_PARAM(otg)         (0x1B87u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_VUPDATE_PARAM(otg)          (0x1B88u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_VREADY_PARAM(otg)           (0x1B89u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_MASTER_LOCK(otg)            (0x1B8Bu + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN314_OTG_VSTARTUP_PARAM(otg)       (0x1B86u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN314_OTG_VUPDATE_PARAM(otg)        (0x1B87u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN314_OTG_VREADY_PARAM(otg)         (0x1B88u + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN314_OTG_MASTER_LOCK(otg)          (0x1B8Au + (u32)(otg) * DCN3_OTG_STRIDE)
+#define DCN3_OTG_GLOBAL_CTRL0(otg)           (0x1B90u + (u32)(otg) * DCN3_OTG_STRIDE)
 
 /* DCN 3.0 / 3.1.4 DCCG clock/DTO registers (HWID_DMU, base[1] = 0xC0) */
-#define DCN3_DENTIST_DISPCLK_CNTL   0x0064u
-#define DCN3_OTG_PIXEL_RATE_CNTL(o) (0x0080u + (u32)(o) * 4u)
-#define DCN3_DP_DTO_PHASE(o)        (0x0081u + (u32)(o) * 4u)
-#define DCN3_DP_DTO_MODULO(o)       (0x0082u + (u32)(o) * 4u)
-#define DCN3_DPPCLK0_DTO_PARAM      0x0099u
-#define DCN3_DCCG_AUDIO_DTO_SOURCE  0x00ABu
-#define DCN3_DCCG_AUDIO_DTO0_PHASE  0x00ACu
-#define DCN3_DCCG_AUDIO_DTO0_MODULE 0x00ADu
-#define DCN3_DPPCLK_DTO_CTRL        0x00B6u
+#define DCN314_PHYPLL_RESYNC_CNTL(i)  (0x0040u + (u32)(i))
+#define DCN3_DENTIST_DISPCLK_CNTL     0x0064u
+#define DCN314_OTG_PIXEL_RATE_DIV     0x006Fu
+#define DCN314_MICROSECOND_TIME_BASE  0x007Bu
+#define DCN3_OTG_PIXEL_RATE_CNTL(otg) (0x0080u + (u32)(otg) * 4u)
+#define DCN3_DP_DTO_PHASE(otg)        (0x0081u + (u32)(otg) * 4u)
+#define DCN3_DP_DTO_MODULO(otg)       (0x0082u + (u32)(otg) * 4u)
+#define DCN3_DPPCLK0_DTO_PARAM        0x0099u
+#define DCN3_DCCG_AUDIO_DTO_SOURCE    0x00ABu
+#define DCN3_DCCG_AUDIO_DTO0_PHASE    0x00ACu
+#define DCN3_DCCG_AUDIO_DTO0_MODULE   0x00ADu
+#define DCN3_DPPCLK_DTO_CTRL          0x00B6u
 
 /* DCN 3.0 / 3.1.4 PHY SYMCLK, Azalia, DP AUX, AFMT, DIG, HDMI, and DP stream registers (HWID_DMU,
  * base[2] = 0x34C0) */
-#define DCN3_PHYSYMCLK_CNTL(i)         (0x0052u + (u32)(i))
-#define DCN3_AZ_ENDPOINT_INDEX(i)      (0x0386u + (u32)(i) * 6u)
-#define DCN3_AZ_ENDPOINT_DATA(i)       (0x0387u + (u32)(i) * 6u)
-#define DCN3_AZ_IX_CHANNEL_SPEAKER     0x0025u
-#define DCN3_AZ_IX_AUDIO_DESC0         0x0028u
-#define DCN3_AZ_IX_SINK_INFO0          0x003Au
-#define DCN3_AZ_IX_SINK_INFO1          0x003Bu
-#define DCN3_AZ_IX_SINK_INFO4          0x003Eu
-#define DCN3_AZ_IX_HOT_PLUG_CONTROL    0x0054u
-#define DCN3_AUX_STRIDE                0x001Cu
-#define DCN3_AUX_CONTROL(i)            (0x1F50u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_AUX_SW_CONTROL(i)         (0x1F51u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_AUX_ARB_CONTROL(i)        (0x1F52u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_AUX_INT_CONTROL(i)        (0x1F53u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_AUX_SW_STATUS(i)          (0x1F54u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_AUX_SW_DATA(i)            (0x1F56u + (u32)(i) * DCN3_AUX_STRIDE)
-#define DCN3_DIG_STRIDE                0x0100u
-#define DCN3_AFMT_AUDIO_PKT_CTL2(i)    (0x2075u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_60958_0(i)           (0x2078u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_60958_1(i)           (0x2079u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_60958_2(i)           (0x207Fu + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_AUDIO_PKT_CTL(i)     (0x2082u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_INFOFRAME_CTL0(i)    (0x2083u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_AUDIO_SRC_CTL(i)     (0x2085u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_MEM_PWR(i)           (0x2087u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_FE_CNTL(i)            (0x208Bu + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_FIFO_STATUS(i)        (0x2091u + (u32)(i) * DCN3_DIG_STRIDE)
-/* DCN 3.1.x shifts DIG0_HDMI_CONTROL..DIG0_DIG_BE_EN_CNTL by +1 vs DCN 3.0.0 (`sh` = 0 or 1). */
-#define DCN3_HDMI_CONTROL(i, sh)       (0x2093u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_AUDIO_PKT_CTL(i, s)  (0x2095u + (u32)(s) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_PKT_CTL(i, s)    (0x2096u + (u32)(s) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_VBI_PKT_CTL(i, s)    (0x2097u + (u32)(s) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_INFOFRAME_CTL0(i, s) (0x2098u + (u32)(s) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_INFOFRAME_CTL1(i, s) (0x2099u + (u32)(s) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_GC(i, sh)            (0x209Du + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_32_0(i, sh)      (0x20A7u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_32_1(i, sh)      (0x20A8u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_44_0(i, sh)      (0x20A9u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_44_1(i, sh)      (0x20AAu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_48_0(i, sh)      (0x20ABu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_HDMI_ACR_48_1(i, sh)      (0x20ACu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_AFMT_CNTL(i, sh)          (0x20AFu + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_BE_CNTL(i, sh)        (0x20B0u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DIG_BE_EN_CNTL(i, sh)     (0x20B1u + (u32)(sh) + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_LINK_CNTL(i)           (0x2108u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_PIXEL_FORMAT(i)        (0x2109u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_VID_STREAM_CNTL(i)     (0x210Cu + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_STEER_FIFO(i)          (0x210Du + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_VID_TIMING(i)          (0x2110u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_VID_N(i)               (0x2111u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_VID_M(i)               (0x2112u + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_MSA_TIMING1(i)         (0x214Cu + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_MSA_TIMING2(i)         (0x214Du + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_MSA_TIMING3(i)         (0x214Eu + (u32)(i) * DCN3_DIG_STRIDE)
-#define DCN3_DP_MSA_TIMING4(i)         (0x214Fu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_PHYSYMCLK_CNTL(i)           (0x0052u + (u32)(i))
+#define DCN3_AZ_ENDPOINT_INDEX(i)        (0x0386u + (u32)(i) * 6u)
+#define DCN3_AZ_ENDPOINT_DATA(i)         (0x0387u + (u32)(i) * 6u)
+#define DCN3_AZ_IX_CHANNEL_SPEAKER       0x0025u
+#define DCN3_AZ_IX_AUDIO_DESC0           0x0028u
+#define DCN3_AZ_IX_SINK_INFO0            0x003Au
+#define DCN3_AZ_IX_SINK_INFO1            0x003Bu
+#define DCN3_AZ_IX_SINK_INFO4            0x003Eu
+#define DCN3_AZ_IX_HOT_PLUG_CONTROL      0x0054u
+#define DCN3_AUX_STRIDE                  0x001Cu
+#define DCN3_AUX_CONTROL(i)              (0x1F50u + (u32)(i) * DCN3_AUX_STRIDE)
+#define DCN3_AUX_SW_CONTROL(i)           (0x1F51u + (u32)(i) * DCN3_AUX_STRIDE)
+#define DCN3_AUX_ARB_CONTROL(i)          (0x1F52u + (u32)(i) * DCN3_AUX_STRIDE)
+#define DCN3_AUX_INT_CONTROL(i)          (0x1F53u + (u32)(i) * DCN3_AUX_STRIDE)
+#define DCN3_AUX_SW_STATUS(i)            (0x1F54u + (u32)(i) * DCN3_AUX_STRIDE)
+#define DCN3_AUX_SW_DATA(i)              (0x1F56u + (u32)(i) * DCN3_AUX_STRIDE)
+/* DCN 3.1.4 DMCUB & DC_I2C registers (HWID_DMU, base[2] = 0x34C0; Linux dcn_3_1_4_offset.h) */
+#define DCN314_DMCUB_REGION5_OFFSET      0x0198u
+#define DCN314_DMCUB_REGION5_OFFSET_HI   0x0199u
+#define DCN314_DMCUB_REGION5_TOP_ADDR    0x01A2u
+#define DCN314_DMCUB_CW_BASE(index)      (0x01A5u + (u32)(index))
+#define DCN314_DMCUB_CW_TOP(index)       (0x01ADu + (u32)(index))
+#define DCN314_DMCUB_CW_OFFSET(index)    (0x01B5u + (u32)(index) * 2u)
+#define DCN314_DMCUB_CW_OFFSET_HI(index) (0x01B6u + (u32)(index) * 2u)
+#define DCN314_DMCUB_INST_FETCH_FAULT    0x01CCu
+#define DCN314_DMCUB_DATA_WRITE_FAULT    0x01CDu
+#define DCN314_DMCUB_INBOX1_BASE_ADDR    0x01D4u
+#define DCN314_DMCUB_INBOX1_SIZE         0x01D5u
+#define DCN314_DMCUB_INBOX1_WPTR         0x01D6u
+#define DCN314_DMCUB_INBOX1_RPTR         0x01D7u
+#define DCN314_DMCUB_OUTBOX0_BASE_ADDR   0x01D8u
+#define DCN314_DMCUB_OUTBOX0_SIZE        0x01D9u
+#define DCN314_DMCUB_OUTBOX0_WPTR        0x01DAu
+#define DCN314_DMCUB_OUTBOX0_RPTR        0x01DBu
+#define DCN314_DMCUB_OUTBOX1_BASE_ADDR   0x01DCu
+#define DCN314_DMCUB_OUTBOX1_SIZE        0x01DDu
+#define DCN314_DMCUB_OUTBOX1_WPTR        0x01DEu
+#define DCN314_DMCUB_OUTBOX1_RPTR        0x01DFu
+#define DCN314_DMCUB_SCRATCH0            0x01E3u
+#define DCN314_DMCUB_SCRATCH7            0x01EAu
+#define DCN314_DMCUB_SCRATCH14           0x01F1u
+#define DCN314_DMCUB_SCRATCH15           0x01F2u
+#define DCN314_DMCUB_CNTL                0x01F6u
+#define DCN314_DMCUB_GPINT_DATAIN1       0x01F8u
+#define DCN314_DMCUB_UNDEF_ADDR_FAULT    0x01FAu
+#define DCN314_DMCUB_CNTL2               0x0200u
+#define DCN314_MMHUBBUB_SOFT_RESET       0x0342u
+
+#define DCN314_DC_I2C_CONTROL                 0x1E98u
+#define DCN314_DC_I2C_ARBITRATION             0x1E99u
+#define DCN314_DC_I2C_SW_STATUS               0x1E9Bu
+#define DCN314_DC_I2C_DDC_HW_STATUS(ddc_line) (0x1E9Cu + (u32)(ddc_line))
+#define DCN314_DC_I2C_DDC_SPEED(ddc_line)     (0x1EA2u + (u32)(ddc_line) * 2u)
+#define DCN314_DC_I2C_DDC_SETUP(ddc_line)     (0x1EA3u + (u32)(ddc_line) * 2u)
+#define DCN314_DC_I2C_TRANSACTION(index)      (0x1EAEu + (u32)(index))
+#define DCN314_DC_I2C_DATA                    0x1EB2u
+#define DCN314_DIO_LINK_CNTL(i)               (0x1F04u + (u32)(i))
+
+#define DCN3_DIG_STRIDE                 0x0100u
+#define DCN3_VPG_GENERIC_ACCESS_CTRL(i) (0x2068u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_VPG_GENERIC_PACKET_DATA(i) (0x2069u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_VPG_GSP_IMMED_UPDATE(i)    (0x206Bu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_VPG_GENERIC_STATUS(i)      (0x206Cu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_VPG_MEM_PWR(i)             (0x206Du + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_AUDIO_PKT_CTL2(i)     (0x2075u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_0(i)            (0x2078u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_1(i)            (0x2079u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_60958_2(i)            (0x207Fu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_AUDIO_PKT_CTL(i)      (0x2082u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_INFOFRAME_CTL0(i)     (0x2083u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_AUDIO_SRC_CTL(i)      (0x2085u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_MEM_PWR(i)            (0x2087u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_FE_CNTL(i)             (0x208Bu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_CLOCK_PATTERN(i)       (0x208Eu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_FIFO_STATUS(i)         (0x2091u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN314_DIG_FIFO_CTRL0(i)        (0x2091u + (u32)(i) * DCN3_DIG_STRIDE)
+/* DCN 3.1.x shifts DIG0_HDMI_CONTROL..DIG0_DIG_BE_EN_CNTL by +1 vs DCN 3.0.0 (`dig_shift` = 0 or
+ * 1). */
+#define DCN3_HDMI_CONTROL(i, dig_shift) (0x2093u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_AUDIO_PKT_CTL(i, dig_shift) \
+    (0x2095u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_PKT_CTL(i, dig_shift) \
+    (0x2096u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_VBI_PKT_CTL(i, dig_shift) \
+    (0x2097u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_INFOFRAME_CTL0(i, dig_shift) \
+    (0x2098u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_INFOFRAME_CTL1(i, dig_shift) \
+    (0x2099u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_GENERIC_PKT_CTL0(i, dig_shift) \
+    (0x209Au + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_GENERIC_PKT_CTL1(i, dig_shift) \
+    (0x209Eu + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_GC(i, dig_shift)        (0x209Du + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_32_0(i, dig_shift)  (0x20A7u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_32_1(i, dig_shift)  (0x20A8u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_44_0(i, dig_shift)  (0x20A9u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_44_1(i, dig_shift)  (0x20AAu + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_48_0(i, dig_shift)  (0x20ABu + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_HDMI_ACR_48_1(i, dig_shift)  (0x20ACu + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_AFMT_CNTL(i, dig_shift)      (0x20AFu + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_BE_CNTL(i, dig_shift)    (0x20B0u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DIG_BE_EN_CNTL(i, dig_shift) (0x20B1u + (u32)(dig_shift) + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN314_DIG_TMDS_CTL_BITS(i)       (0x20DFu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN314_UNIPHYB_LINK_CNTL          0x286Fu
+#define DCN314_RDPCSTX1_CNTL              0x2A08u
+#define DCN314_RDPCSTX1_CLOCK_CNTL        0x2A09u
+#define DCN314_RDPCSTX1_CNTL2             0x2A11u
+#define DCN314_RDPCSTX1_PHY_CNTL0         0x2A18u
+#define DCN314_RDPCSTX1_PHY_CNTL2         0x2A1Au
+#define DCN314_RDPCSTX1_PHY_CNTL3         0x2A1Bu
+#define DCN314_RDPCSTX1_PHY_CNTL4         0x2A1Cu
+#define DCN314_RDPCSTX1_PHY_CNTL5         0x2A1Du
+#define DCN314_RDPCSTX1_PHY_CNTL6         0x2A1Eu
+#define DCN3_DP_LINK_CNTL(i)              (0x2108u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_PIXEL_FORMAT(i)           (0x2109u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_VID_STREAM_CNTL(i)        (0x210Cu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_STEER_FIFO(i)             (0x210Du + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_VID_TIMING(i)             (0x2110u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_VID_N(i)                  (0x2111u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_VID_M(i)                  (0x2112u + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_MSA_TIMING1(i)            (0x214Cu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_MSA_TIMING2(i)            (0x214Du + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_MSA_TIMING3(i)            (0x214Eu + (u32)(i) * DCN3_DIG_STRIDE)
+#define DCN3_DP_MSA_TIMING4(i)            (0x214Fu + (u32)(i) * DCN3_DIG_STRIDE)
 
 #pragma pack(push, 1)
 typedef struct AmdDiscTableInfo {
@@ -1103,10 +1197,19 @@ int amdgpu_disp_get_rates(u32 *out_rates, int max_rates);
 int amdgpu_disp_set_refresh(u32 target_hz);
 int amdgpu_disp_revert_timing(void);
 int amdgpu_disp_revert_timing_timeout(u32 timeout_ms);
+int amdgpu_disp_has_baseline(void);
+int amdgpu_disp_restore_pending(void);
 int amdgpu_disp_set_viewport(u32 w, u32 h, const u32 *wall_px, u32 wall_pitch);
 void amdgpu_disp_get_info(char *mon_out, usize mon_cap, char *link_out, usize link_cap,
                           u32 *native_w, u32 *native_h, u32 *native_hz);
-void amdgpu_disp_cmd_hz(const char *arg);
+void amdgpu_disp_cmd_hz_list(void);
+void amdgpu_disp_cmd_mode_list(void);
+int amdgpu_disp_set_mode(u32 width, u32 height, u32 hz, const u32 *wall_px, u32 wall_pitch);
+u32 amdgpu_disp_pitch(void);
+u32 amdgpu_disp_expected_pitch(u32 width, u32 height, u32 hz);
+int amdgpu_disp_can_set_mode(u32 width, u32 height);
+void amdgpu_disp_get_boot_mode(u32 *width_out, u32 *height_out, u32 *hz_out);
+void amdgpu_disp_get_live_mode(u32 *width_out, u32 *height_out, u32 *hz_out);
 u64 amdgpu_disp_wallpaper_mc(void);
 u64 amdgpu_disp_vram_mc(u64 vram_off);
 u64 amdgpu_disp_win_alloc(u64 bytes);
@@ -1118,7 +1221,8 @@ u64 amdgpu_disp_geom_gen(void);
 void amdgpu_disp_bump_geom_gen(void);
 int amdgpu_disp_compose(const GpuCompOp *ops, int nops, u64 expected_geom_gen);
 int amdgpu_disp_wait_comp(u32 timeout_ms);
-int amdgpu_disp_readback_front(u32 *dst_px);
+int amdgpu_disp_readback_front(u32 *dst_px, u64 dst_bytes);
+int amdgpu_disp_readback_pending(void);
 int amdgpu_disp_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32 *out_w,
                              u32 *out_h);
 int amdgpu_disp_capture_release(void);

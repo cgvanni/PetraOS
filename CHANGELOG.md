@@ -1,5 +1,15 @@
 # Changelog
 
+## PetraOS 0.6.2-dev
+
+- Added HDMI resolution and refresh-rate switching up to 4K at 60 Hz (HDMI 1.4
+  and HDMI 2.0) and fixed HDMI audio on AMD Radeon 780M systems, with automatic
+  15-second revert if a new mode is not confirmed. 1080p at 60 Hz and 24 Hz,
+  720p at 60 Hz, automatic revert, and HDMI audio were verified on an AMD
+  Radeon 780M PC connected to a 4K HDMI TV; 4K at 60 Hz was exercised remotely
+  on the same PC (screenshot and audio verified) and is pending a visual panel
+  check.
+
 ## PetraOS 0.6.1
 
 - Hardened kernel memory below 4 GB so kernel code is read-only and kernel data

@@ -48,6 +48,144 @@ NORETURN void panic(const char *fmt, ...)
     }
 }
 
+static u32 parse_mode_decimal(const char **cursor)
+{
+    u32 value = 0u;
+
+    while (**cursor >= '0' && **cursor <= '9') {
+        value = value * 10u + (u32)(**cursor - '0');
+        (*cursor)++;
+    }
+
+    return value;
+}
+
+static int parse_display_mode_spec(const char *arg, u32 *width_out, u32 *height_out, u32 *hz_out)
+{
+    const char *cursor = arg;
+    u32 width = parse_mode_decimal(&cursor);
+
+    if (*cursor != 'x' && *cursor != 'X') {
+        return 0;
+    }
+
+    cursor++;
+    u32 height = parse_mode_decimal(&cursor);
+    u32 hz = 0u;
+
+    if (*cursor == '@') {
+        cursor++;
+        hz = parse_mode_decimal(&cursor);
+    }
+
+    if (*cursor != '\0' || width < (u32)DISP_MIN_MODE_WIDTH || height < (u32)DISP_MIN_MODE_HEIGHT) {
+        return 0;
+    }
+
+    *width_out = width;
+    *height_out = height;
+    *hz_out = hz;
+    return 1;
+}
+
+static void print_display_revert_error(int status)
+{
+    if (status == WM_DISP_REVERT_TIMEOUT) {
+        kprintf("  Display revert timed out waiting for the window manager.\n");
+    } else if (status == WM_DISP_REVERT_NO_BASELINE) {
+        kprintf("  Nothing to revert (no saved display baseline).\n");
+    } else {
+        kprintf("  Display hardware restore failed (timing remains modified).\n");
+    }
+}
+
+static void cmd_gpu_mode(const char *arg)
+{
+    const GpuDisplayOps *display = gpudev_display();
+
+    if (!display->is_active()) {
+        kprintf("  GPU display backend not active.\n");
+        return;
+    }
+
+    if (arg && kstrcmp(arg, "revert") == 0) {
+        int revert_status = wm_revert_display_mode();
+
+        if (revert_status != WM_DISP_REVERT_OK) {
+            print_display_revert_error(revert_status);
+        }
+
+        return;
+    }
+
+    if (!arg || !*arg || kstrcmp(arg, "list") == 0) {
+        if (display->list_modes) {
+            display->list_modes();
+        } else {
+            kprintf("  Display mode listing not available.\n");
+        }
+
+        return;
+    }
+
+    u32 width = 0u;
+    u32 height = 0u;
+    u32 hz = 0u;
+
+    if (!parse_display_mode_spec(arg, &width, &height, &hz)) {
+        kprintf("  Usage: gpu mode <WxH[@Hz]> | gpu mode list | gpu mode revert\n");
+        return;
+    }
+
+    if (!wm_set_display_mode(width, height, hz)) {
+        kprintf("  gpu mode: switch to %ux%u @ %u Hz failed\n", width, height, hz);
+    }
+}
+
+static void cmd_gpu_hz(const char *arg)
+{
+    if (arg && kstrcmp(arg, "revert") == 0) {
+        int revert_status = wm_revert_display_mode();
+
+        if (revert_status != WM_DISP_REVERT_OK) {
+            print_display_revert_error(revert_status);
+        }
+
+        return;
+    }
+
+    const GpuDisplayOps *display = gpudev_display();
+
+    if (!display->is_active()) {
+        kprintf("  GPU display backend not active.\n");
+        return;
+    }
+
+    if (!arg || !*arg || kstrcmp(arg, "list") == 0) {
+        if (display->list_rates) {
+            display->list_rates();
+        } else if (display->list_modes) {
+            display->list_modes();
+        } else {
+            kprintf("  Display refresh listing not available.\n");
+        }
+
+        return;
+    }
+
+    const char *cursor = arg;
+    u32 hz = parse_mode_decimal(&cursor);
+
+    if (*cursor != '\0' || hz < (u32)DISP_MIN_REFRESH_HZ || hz > (u32)DISP_MAX_REFRESH_HZ) {
+        kprintf("  Usage: gpu hz <rate> | gpu hz list | gpu hz revert\n");
+        return;
+    }
+
+    if (!wm_set_display_mode(0u, 0u, hz)) {
+        kprintf("  gpu hz: switch to %u Hz failed\n", hz);
+    }
+}
+
 /* ---------------------------------------------------------------- shell */
 
 static void cmd_help(void)
@@ -1083,13 +1221,7 @@ spawn_resolved:
     con_set_attr(0x07);
 }
 
-static const char *skip_spaces(const char *s)
-{
-    while (*s == ' ' || *s == '\t') {
-        s++;
-    }
-    return s;
-}
+static const char *skip_spaces(const char *text) { return kskip_spaces(text); }
 
 /* If line starts with the word cmd, return a pointer to its arguments. */
 static const char *match(const char *line, const char *cmd)
@@ -1898,7 +2030,15 @@ static void shell_exec(char *line, int depth)
     } else if ((a = match(p, "audio")) != NULL) {
         audio_cmd(a);
     } else if ((a = match(p, "gpu")) != NULL) {
-        amdgpu_cmd(a);
+        const char *sub = kskip_spaces(a);
+
+        if (kstrnicmp(sub, "mode", 4) == 0 && (sub[4] == 0 || sub[4] == ' ')) {
+            cmd_gpu_mode(kskip_spaces(sub + 4));
+        } else if (kstrnicmp(sub, "hz", 2) == 0 && (sub[2] == 0 || sub[2] == ' ')) {
+            cmd_gpu_hz(kskip_spaces(sub + 2));
+        } else {
+            amdgpu_cmd(a);
+        }
     } else if ((a = match(p, "nvgpu")) != NULL) {
         nvgpu_cmd(a);
     } else if (match(p, "diag")) {
@@ -1940,7 +2080,14 @@ static void shell_exec(char *line, int depth)
     } else if (match(p, "mmtest")) {
         mm_selftest();
     } else if (match(p, "gputest")) {
-        amdgpu_selftest();
+        int gpu_ok = amdgpu_selftest();
+        int revert_ok = wm_selftest_display_revert();
+
+        if (!revert_ok) {
+            kprintf("gputest: wm_selftest_display_revert FAIL\n");
+        }
+
+        (void)gpu_ok;
     } else if (match(p, "nvtest")) {
         nvgpu_selftest();
     } else if (match(p, "cls") || match(p, "clear")) {

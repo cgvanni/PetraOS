@@ -51,7 +51,9 @@
 #define CUR                24 /* cursor image size */
 #define EVQ                256
 #define MAX_SCR_W          4096
+#define MAX_SCR_H          2304
 #define WM_DISP_HZ_CONFIRM 0x80000000u
+#define WM_DISP_HZ_REVERT  0x40000000u
 
 enum {
     Z_NONE,
@@ -2600,6 +2602,19 @@ static void frame(void)
     }
 }
 
+static int s_wm_modeset_busy;
+static int s_wm_readback_active;
+static i32 s_back_alloc_h;
+
+static void wm_clear_display_confirm(void);
+static int wm_modeset_lock_back(void);
+static void wm_modeset_unlock_back(void);
+static void wm_free_back_surface_locked(Surface *surface);
+static void wm_refit_windows_to_screen(u32 width, u32 height);
+
+static int wm_apply_display_mode_inner(u32 width, u32 height, u32 hz, int from_user, int allow_arm,
+                                       int allow_hw_modeset, Process *request_owner);
+
 #include "wm_gpu.inl"
 
 static void wm_load_saved_display_cfg(void)
@@ -2660,7 +2675,7 @@ static void wm_load_saved_display_cfg(void)
     (void)hz;
 
     if (w && h && (w != (u32)g_scr_w || h != (u32)g_scr_h)) {
-        wm_set_display_mode(w, h, 0u);
+        (void)wm_apply_display_mode_inner(w, h, 0u, 0, 0, 0, NULL);
     }
 }
 
@@ -2694,43 +2709,54 @@ void wm_query_display(void *out_abi)
         st->native_hz = 60u;
     }
 
-    /* Build resolution list: on NVIDIA, keep the GOP boot mode as an explicit
-       entry when it differs from the EDID preferred mode (e.g. TV EDID).
-       On AMD, keep the exact native-first filtering without mixing pairs. */
+    /* Build resolution list filtered to modes the active display backend can actually set. */
     static const u32 k_res[][2] = {
         {3840, 2160}, {3440, 1440}, {2560, 1440}, {2560, 1080}, {1920, 1200},
         {1920, 1080}, {1680, 1050}, {1600, 900},  {1440, 900},  {1280, 800},
         {1280, 720},  {1024, 768},  {800, 600},
     };
     u32 nr = 0;
-    u32 max_w = st->native_w;
-    u32 max_h = st->native_h;
+    u32 max_width = st->native_w;
+    u32 max_height = st->native_h;
+    u32 boot_width = (u32)g_boot.fb_width;
+    u32 boot_height = (u32)g_boot.fb_height;
 
-    if (is_nv) {
-        u32 bw = (u32)g_boot.fb_width;
-        u32 bh = (u32)g_boot.fb_height;
-
-        if (bw > max_w) {
-            max_w = bw;
-        }
-
-        if (bh > max_h) {
-            max_h = bh;
-        }
-
-        if (bw && bh && (bw != st->native_w || bh != st->native_h)) {
-            st->res[nr].width = bw;
-            st->res[nr].height = bh;
-            nr++;
-        }
+    if (boot_width > max_width) {
+        max_width = boot_width;
     }
 
-    st->res[nr].width = st->native_w;
-    st->res[nr].height = st->native_h;
-    nr++;
+    if (boot_height > max_height) {
+        max_height = boot_height;
+    }
+
+    int can_use_native =
+        (!s_gpu_mode || !disp->can_set_mode || disp->can_set_mode(st->native_w, st->native_h));
+
+    if (can_use_native) {
+        st->res[nr].width = st->native_w;
+        st->res[nr].height = st->native_h;
+        nr++;
+    }
+
+    if (boot_width && boot_height &&
+        (nr == 0u || boot_width != st->res[0].width || boot_height != st->res[0].height) &&
+        nr < PETRA_DISP_MAX_RES) {
+        st->res[nr].width = boot_width;
+        st->res[nr].height = boot_height;
+        nr++;
+    }
+
     for (usize i = 0; i < sizeof(k_res) / sizeof(k_res[0]) && nr < PETRA_DISP_MAX_RES; i++) {
         u32 rw = k_res[i][0], rh = k_res[i][1];
-        if (rw > max_w || rh > max_h) {
+        if (rw > max_width || rh > max_height) {
+            continue;
+        }
+
+        if (s_gpu_mode && disp->can_set_mode && !disp->can_set_mode(rw, rh)) {
+            continue;
+        }
+
+        if (!s_gpu_mode && (rw > boot_width || rh > boot_height)) {
             continue;
         }
 
@@ -2766,19 +2792,524 @@ void wm_query_display(void *out_abi)
     }
 }
 
-static int wm_apply_display_mode_inner(u32 w, u32 h, u32 hz, int from_user, Process *req_owner)
+enum {
+    WM_DEFAULT_REFRESH_HZ = 60,
+    WM_DISP_CONFIRM_SECONDS = 15,
+    WM_MIN_VISIBLE_WINDOW_X = 80,
+    WM_BACKBUF_WAIT_US = 2000000,
+    WM_BACKBUF_BPP = 4,
+};
+
+typedef struct WmRevertDecision {
+    int arm_revert;
+    int clear_pending;
+} WmRevertDecision;
+
+static WmRevertDecision wm_decide_display_revert(u32 target_w, u32 target_h, u32 target_hz,
+                                                 u32 boot_w, u32 boot_h, u32 boot_hz,
+                                                 int confirm_pending, u32 prev_w, u32 prev_h,
+                                                 u32 prev_hz, int allow_arm, int allow_trigger,
+                                                 int hw_mode_changed, int restore_pending)
 {
-    u32 nat_w = (u32)g_boot.fb_width, nat_h = (u32)g_boot.fb_height;
-    if (!nat_w || !nat_h) {
+    WmRevertDecision decision = {0, 0};
+    int is_boot_mode = (target_w == boot_w && target_h == boot_h && target_hz == boot_hz);
+    int is_pending_fallback = (confirm_pending && prev_w == target_w && prev_h == target_h &&
+                               prev_hz != 0u && prev_hz == target_hz);
+
+    if (is_boot_mode || is_pending_fallback) {
+        if (!restore_pending) {
+            decision.clear_pending = 1;
+        }
+
+        return decision;
+    }
+
+    if (allow_arm && allow_trigger && hw_mode_changed) {
+        decision.arm_revert = 1;
+    }
+
+    return decision;
+}
+
+static int wm_boot_mode_needs_direct_revert(u32 width, u32 height, u32 raw_hz, u32 requested_hz,
+                                            u32 boot_w, u32 boot_h, u32 boot_hz,
+                                            int allow_hw_modeset, int restore_pending)
+{
+    return allow_hw_modeset && restore_pending && width == boot_w && height == boot_h &&
+           (raw_hz == 0u || requested_hz == boot_hz);
+}
+
+static void wm_clamp_dimensions_to_bounds(u32 *width_io, u32 *height_io, u32 max_width,
+                                          u32 max_height)
+{
+    if (max_width && *width_io > max_width) {
+        *width_io = max_width;
+    }
+
+    if (max_height && *height_io > max_height) {
+        *height_io = max_height;
+    }
+}
+
+int wm_selftest_display_revert(void)
+{
+    /* 1. 4K30 -> 4K60 on a 1080p60 boot display MUST arm auto-revert (enables HDMI scrambling). */
+    WmRevertDecision d1 = wm_decide_display_revert(3840u, 2160u, 60u, 1920u, 1080u, 60u, 0, 3840u,
+                                                   2160u, 30u, 1, 1, 1, 0);
+
+    /* 2. 1080p60 -> 720p60 (pending, prev=1080p60) -> 1080p24 MUST arm and NOT clear pending. */
+    WmRevertDecision d2 = wm_decide_display_revert(1920u, 1080u, 24u, 1920u, 1080u, 60u, 1, 1920u,
+                                                   1080u, 60u, 1, 1, 1, 0);
+
+    /* 3. Returning to exact boot mode 1080p60 clears pending revert. */
+    WmRevertDecision d3 = wm_decide_display_revert(1920u, 1080u, 60u, 1920u, 1080u, 60u, 1, 1920u,
+                                                   1080u, 60u, 1, 1, 1, 0);
+
+    /* 4. Returning to confirmed non-boot fallback 720p60 clears pending revert. */
+    WmRevertDecision d4 = wm_decide_display_revert(1280u, 720u, 60u, 1920u, 1080u, 60u, 1, 1280u,
+                                                   720u, 60u, 1, 1, 1, 0);
+
+    /* 5. Lower resolution 1280x720@60 from 1080p60 boot arms revert. */
+    WmRevertDecision d5 = wm_decide_display_revert(1280u, 720u, 60u, 1920u, 1080u, 60u, 0, 1920u,
+                                                   1080u, 60u, 1, 1, 1, 0);
+
+    /* 6. Auto-revert execution or boot viewport restore (allow_arm=0) never arms. */
+    WmRevertDecision d6 = wm_decide_display_revert(1280u, 720u, 60u, 1920u, 1080u, 60u, 0, 3840u,
+                                                   2160u, 60u, 0, 1, 1, 0);
+
+    /* 7. Incomplete baseline restore keeps a pending confirmation armed. */
+    WmRevertDecision d7 = wm_decide_display_revert(1920u, 1080u, 60u, 1920u, 1080u, 60u, 1, 1920u,
+                                                   1080u, 60u, 0, 1, 0, 1);
+
+    /* 8. Pending restore triggers direct revert for boot-mode requests (explicit or raw_hz=0),
+     *    and stays off for viewport-only calls (allow_hw_modeset=0) or non-boot sizes. */
+    int retry_boot =
+        wm_boot_mode_needs_direct_revert(1920u, 1080u, 60u, 60u, 1920u, 1080u, 60u, 1, 1);
+    int retry_boot_auto_hz =
+        wm_boot_mode_needs_direct_revert(1920u, 1080u, 0u, 59u, 1920u, 1080u, 60u, 1, 1);
+    int no_retry_viewport =
+        !wm_boot_mode_needs_direct_revert(1920u, 1080u, 60u, 60u, 1920u, 1080u, 60u, 0, 1);
+    int no_retry_clean =
+        !wm_boot_mode_needs_direct_revert(1920u, 1080u, 60u, 60u, 1920u, 1080u, 60u, 1, 0);
+    int no_retry_scaled =
+        !wm_boot_mode_needs_direct_revert(1600u, 900u, 60u, 60u, 1920u, 1080u, 60u, 1, 1);
+
+    /* 9. OOM back-buffer clamp keeps desktop within allocated s_back dimensions. */
+    u32 clamp_w = 1920u;
+    u32 clamp_h = 1080u;
+    wm_clamp_dimensions_to_bounds(&clamp_w, &clamp_h, 1280u, 720u);
+
+    return d1.arm_revert && !d1.clear_pending && d2.arm_revert && !d2.clear_pending &&
+           !d3.arm_revert && d3.clear_pending && !d4.arm_revert && d4.clear_pending &&
+           d5.arm_revert && !d5.clear_pending && !d6.arm_revert && !d6.clear_pending &&
+           !d7.arm_revert && !d7.clear_pending && retry_boot && retry_boot_auto_hz &&
+           no_retry_viewport && no_retry_clean && no_retry_scaled && clamp_w == 1280u &&
+           clamp_h == 720u;
+}
+
+static void wm_clear_display_confirm(void)
+{
+    s_disp_confirm_pending = 0;
+    s_disp_confirm_deadline = 0;
+    s_disp_confirm_owner = NULL;
+    s_disp_switch_us = 0;
+}
+
+static void wm_arm_display_revert(u32 prev_width, u32 prev_height, u32 prev_hz,
+                                  Process *request_owner)
+{
+    if (!s_disp_confirm_pending) {
+        s_disp_prev_w = prev_width;
+        s_disp_prev_h = prev_height;
+        s_disp_prev_hz = prev_hz;
+    }
+
+    s_disp_confirm_pending = 1;
+    s_disp_confirm_owner = request_owner;
+    s_disp_switch_us = time_us();
+    s_disp_confirm_deadline = g_ticks + (u64)WM_DISP_CONFIRM_SECONDS * HZ;
+}
+
+static int wm_modeset_lock_back(void)
+{
+    u64 start_us = time_us();
+
+    while (s_wm_readback_active > 0) {
+        if (time_us() - start_us >= (u64)WM_BACKBUF_WAIT_US) {
+            return 0;
+        }
+
+        sched_sleep(&s_wm_readback_active, 1);
+    }
+
+    s_wm_modeset_busy = 1;
+    return 1;
+}
+
+static void wm_modeset_unlock_back(void)
+{
+    s_wm_modeset_busy = 0;
+    sched_wake(&s_wm_modeset_busy);
+}
+
+static void wm_free_back_surface_locked(Surface *surface)
+{
+    if (!surface || !surface->px) {
+        return;
+    }
+
+    if (s_back_alloc_h > surface->h) {
+        surface->h = s_back_alloc_h;
+    }
+
+    gfx_free(surface);
+}
+
+static int wm_readback_front_safe(void)
+{
+    u64 start_us = time_us();
+
+    while (s_wm_modeset_busy) {
+        if (time_us() - start_us >= (u64)WM_BACKBUF_WAIT_US) {
+            return 0;
+        }
+
+        sched_sleep(&s_wm_modeset_busy, 1);
+    }
+
+    if (!s_gpu_mode || !s_back.px || s_back.pitch <= 0 || s_back_alloc_h <= 0) {
         return 0;
     }
 
-    if (!w) {
-        w = (u32)g_scr_w;
+    u64 cap_bytes = (u64)s_back.pitch * (u64)s_back_alloc_h * (u64)WM_BACKBUF_BPP;
+    s_wm_readback_active++;
+    int ok = gpudev_display()->readback_front(s_back.px, cap_bytes);
+    s_wm_readback_active--;
+
+    if (s_wm_readback_active == 0) {
+        sched_wake(&s_wm_readback_active);
     }
 
-    if (!h) {
-        h = (u32)g_scr_h;
+    return ok;
+}
+
+static void wm_query_boot_mode(const GpuDisplayOps *display, u32 *boot_w_out, u32 *boot_h_out,
+                               u32 *boot_hz_out)
+{
+    u32 boot_w = (u32)g_boot.fb_width;
+    u32 boot_h = (u32)g_boot.fb_height;
+    u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+
+    if (display->get_boot_mode) {
+        display->get_boot_mode(&boot_w, &boot_h, &boot_hz);
+    } else {
+        display->get_info(NULL, 0, NULL, 0, NULL, NULL, &boot_hz);
+    }
+
+    if (boot_w_out) {
+        *boot_w_out = boot_w;
+    }
+
+    if (boot_h_out) {
+        *boot_h_out = boot_h;
+    }
+
+    if (boot_hz_out) {
+        *boot_hz_out = boot_hz;
+    }
+}
+
+static void wm_force_full_repaint(const GpuDisplayOps *display, u32 width, u32 height,
+                                  int bump_geometry)
+{
+    s_cur_drawn.r = rect(0, 0, 0, 0);
+    s_cur_prev_drawn.r = rect(0, 0, 0, 0);
+    s_gpu_prev_dirty[0] = rect(0, 0, (i32)width, (i32)height);
+    s_gpu_nprev = 1;
+    add_dirty(rect(0, 0, (i32)width, (i32)height));
+
+    if (bump_geometry) {
+        display->bump_geom_gen();
+    }
+
+    s_need_frame = 1;
+    sched_wake(&s_chan);
+}
+
+static void wm_refit_windows_to_screen(u32 width, u32 height)
+{
+    for (int i = 0; i < MAX_WIN; i++) {
+        Window *win = &s_win[i];
+
+        if (!win->used || (win->flags & WF_NOLIST)) {
+            continue;
+        }
+
+        if (win->maximized) {
+            win->has_pending = 0;
+            apply_rect(win, rect(0, 0, (i32)width, (i32)height - PANEL_H));
+        } else {
+            i32 ww = win->r.x1 - win->r.x0;
+            i32 wh = win->r.y1 - win->r.y0;
+            i32 nx = win->r.x0;
+            i32 ny = win->r.y0;
+
+            if (nx + WM_MIN_VISIBLE_WINDOW_X > (i32)width) {
+                nx = (i32)width - ww;
+            }
+
+            if (ny + WM_TITLE_H > (i32)height - PANEL_H) {
+                ny = (i32)height - PANEL_H - wh;
+            }
+
+            if (nx < 0) {
+                nx = 0;
+            }
+
+            if (ny < 0) {
+                ny = 0;
+            }
+
+            if (nx != win->r.x0 || ny != win->r.y0) {
+                wm_move(win, nx, ny);
+            }
+        }
+    }
+}
+
+static int wm_prealloc_back_surface(const GpuDisplayOps *display, u32 width, u32 height, u32 hz,
+                                    Surface *staged_out, int *allocated_out)
+{
+    memset(staged_out, 0, sizeof *staged_out);
+    *allocated_out = 0;
+
+    u32 need_pitch = display->expected_pitch
+                         ? display->expected_pitch(width, height, hz)
+                         : (display->pitch ? display->pitch() : (u32)s_back.pitch);
+
+    if (need_pitch < width) {
+        need_pitch = width;
+    }
+
+    if ((u32)s_back.pitch == need_pitch && s_back_alloc_h >= (i32)height) {
+        return 1;
+    }
+
+    if (!gfx_alloc_pitch(staged_out, (i32)width, (i32)height, (i32)need_pitch)) {
+        return 0;
+    }
+
+    *allocated_out = 1;
+    return 1;
+}
+
+static int wm_commit_back_surface_ex(const GpuDisplayOps *display, u32 width, u32 height,
+                                     Surface *staged, int staged_allocated, int force_keep_old)
+{
+    u32 live_pitch = display->pitch ? display->pitch() : (u32)s_back.pitch;
+
+    if (live_pitch < width) {
+        live_pitch = width;
+    }
+
+    int dma_in_flight =
+        force_keep_old || (display->readback_pending && display->readback_pending());
+
+    if (staged_allocated && (u32)staged->pitch == live_pitch && (u32)staged->h >= height) {
+        if (!dma_in_flight) {
+            wm_free_back_surface_locked(&s_back);
+        }
+
+        s_back = *staged;
+        s_back_alloc_h = staged->h;
+        s_back.w = (i32)width;
+        s_back.h = (i32)height;
+        return 1;
+    }
+
+    if (staged_allocated) {
+        gfx_free(staged);
+    }
+
+    if ((u32)s_back.pitch != live_pitch || s_back_alloc_h < (i32)height) {
+        Surface exact_back;
+        memset(&exact_back, 0, sizeof exact_back);
+
+        if (gfx_alloc_pitch(&exact_back, (i32)width, (i32)height, (i32)live_pitch)) {
+            if (!dma_in_flight) {
+                wm_free_back_surface_locked(&s_back);
+            }
+
+            s_back = exact_back;
+            s_back_alloc_h = exact_back.h;
+            return 1;
+        }
+
+        return 0;
+    }
+
+    s_back.w = (i32)width;
+    s_back.h = (i32)height;
+    return 1;
+}
+
+static int wm_commit_back_surface(const GpuDisplayOps *display, u32 width, u32 height,
+                                  Surface *staged, int staged_allocated)
+{
+    return wm_commit_back_surface_ex(display, width, height, staged, staged_allocated, 0);
+}
+
+static void wm_maybe_arm_mode_revert(const GpuDisplayOps *display, u32 width, u32 height, u32 hz,
+                                     u32 prev_width, u32 prev_height, u32 prev_hz, int from_user,
+                                     int allow_arm, int hw_mode_changed, Process *request_owner);
+
+/* Synchronize desktop geometry, wallpaper, s_back, and window placement to the live hardware
+ * display mode after any failed switch or direct hardware revert. If back_locked is 0, keep
+ * the old back buffer allocated so an in-flight readback cannot write into freed memory. */
+static void wm_adopt_live_display_mode_ex(const GpuDisplayOps *disp, u32 prev_w, u32 prev_h,
+                                          u32 prev_hz, Surface *staged_back, int staged_allocated,
+                                          int back_locked)
+{
+    u32 live_w = prev_w;
+    u32 live_h = prev_h;
+    u32 live_hz = prev_hz;
+
+    if (disp->get_live_mode) {
+        disp->get_live_mode(&live_w, &live_h, &live_hz);
+    }
+
+    if (!s_gpu_mode && s_fb.w > 0 && s_fb.h > 0) {
+        wm_clamp_dimensions_to_bounds(&live_w, &live_h, (u32)s_fb.w, (u32)s_fb.h);
+    }
+
+    int back_ok = wm_commit_back_surface_ex(disp, live_w, live_h, staged_back, staged_allocated,
+                                            !back_locked);
+
+    if (!back_ok) {
+        /* Allocation failed: clamp desktop strictly within existing s_back capacity. */
+        wm_clamp_dimensions_to_bounds(&live_w, &live_h, s_back.pitch > 0 ? (u32)s_back.pitch : 0u,
+                                      s_back_alloc_h > 0 ? (u32)s_back_alloc_h : 0u);
+        s_back.w = (i32)live_w;
+        s_back.h = (i32)live_h;
+    }
+
+    g_scr_w = (i32)live_w;
+    g_scr_h = (i32)live_h;
+    s_has_clip = 0;
+    s_nstale = 0;
+    s_ndirty = 0;
+    desktop_on_resize((i32)live_w, (i32)live_h);
+
+    if (s_gpu_mode) {
+        const Surface *restore_wallpaper = desktop_wallpaper();
+        (void)disp->set_viewport(live_w, live_h, restore_wallpaper ? restore_wallpaper->px : NULL,
+                                 restore_wallpaper ? (u32)restore_wallpaper->pitch : 0u);
+    } else if (s_fb.px && s_fb.w > 0 && s_fb.h > 0) {
+        if ((i32)live_w < s_fb.w || (i32)live_h < s_fb.h) {
+            u64 fb_px = (u64)s_fb.pitch * (u64)s_fb.h;
+            memset(s_fb.px, 0, fb_px * (u64)WM_BACKBUF_BPP);
+            s_fb_ox = (s_fb.w - (i32)live_w) / 2;
+            s_fb_oy = (s_fb.h - (i32)live_h) / 2;
+        } else {
+            s_fb_ox = 0;
+            s_fb_oy = 0;
+        }
+    }
+
+    if (back_locked) {
+        wm_modeset_unlock_back();
+    }
+
+    int mode_changed = (live_w != prev_w || live_h != prev_h || live_hz != prev_hz);
+
+    if (live_w != prev_w || live_h != prev_h) {
+        wm_refit_windows_to_screen(live_w, live_h);
+        clamp_cursor();
+        win32_broadcast_display_change(live_w, live_h);
+    }
+
+    /* If a partly failed switch landed in a new non-boot hardware mode, arm 15s auto-revert so
+     * an unsupported display mode can never leave the screen unrecoverable. */
+    wm_maybe_arm_mode_revert(disp, live_w, live_h, live_hz, prev_w, prev_h, prev_hz, 0,
+                             mode_changed && s_gpu_mode, mode_changed && s_gpu_mode, NULL);
+    wm_force_full_repaint(disp, live_w, live_h, s_gpu_mode);
+}
+
+static void wm_adopt_live_display_mode(const GpuDisplayOps *disp, u32 prev_w, u32 prev_h,
+                                       u32 prev_hz, Surface *staged_back, int staged_allocated)
+{
+    wm_adopt_live_display_mode_ex(disp, prev_w, prev_h, prev_hz, staged_back, staged_allocated, 1);
+}
+
+static void wm_maybe_arm_mode_revert(const GpuDisplayOps *display, u32 width, u32 height, u32 hz,
+                                     u32 prev_width, u32 prev_height, u32 prev_hz, int from_user,
+                                     int allow_arm, int hw_mode_changed, Process *request_owner)
+{
+    u32 boot_w = 0u;
+    u32 boot_h = 0u;
+    u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+    wm_query_boot_mode(display, &boot_w, &boot_h, &boot_hz);
+
+    u32 target_hz = hz ? hz : display->hz();
+    int allow_trigger = from_user || (display->set_mode != NULL);
+    int restore_pending = (display->restore_pending && display->restore_pending());
+    WmRevertDecision decision = wm_decide_display_revert(
+        width, height, target_hz, boot_w, boot_h, boot_hz, s_disp_confirm_pending, s_disp_prev_w,
+        s_disp_prev_h, s_disp_prev_hz, allow_arm, allow_trigger, hw_mode_changed, restore_pending);
+
+    if (decision.arm_revert) {
+        wm_arm_display_revert(prev_width, prev_height, prev_hz, request_owner);
+        kprintf("wm: armed 15s auto-revert for %ux%u @ %u Hz (safe fallback %ux%u @ %u Hz)\n",
+                width, height, display->hz(), s_disp_prev_w, s_disp_prev_h, s_disp_prev_hz);
+        sched_wake(&s_chan);
+    } else if (decision.clear_pending) {
+        wm_clear_display_confirm();
+    }
+}
+
+static void wm_display_max_bounds(u32 *max_width_out, u32 *max_height_out)
+{
+    u32 max_width = (u32)g_boot.fb_width;
+    u32 max_height = (u32)g_boot.fb_height;
+
+    if (s_gpu_mode) {
+        u32 display_width = 0u;
+        u32 display_height = 0u;
+
+        gpudev_display()->get_info(NULL, 0, NULL, 0, &display_width, &display_height, NULL);
+
+        if (display_width > max_width && display_width <= (u32)MAX_SCR_W) {
+            max_width = display_width;
+        }
+
+        if (display_height > max_height && display_height <= (u32)MAX_SCR_H) {
+            max_height = display_height;
+        }
+    }
+
+    *max_width_out = max_width;
+    *max_height_out = max_height;
+}
+
+static int wm_revert_timing_direct_inner(void);
+
+static int wm_apply_display_mode_inner(u32 width, u32 height, u32 hz, int from_user, int allow_arm,
+                                       int allow_hw_modeset, Process *request_owner)
+{
+    u32 native_width = 0u;
+    u32 native_height = 0u;
+    wm_display_max_bounds(&native_width, &native_height);
+
+    if (!native_width || !native_height) {
+        return 0;
+    }
+
+    if (!width) {
+        width = (u32)g_scr_w;
+    }
+
+    if (!height) {
+        height = (u32)g_scr_h;
     }
 
     u32 cur_w = (u32)g_scr_w;
@@ -2786,168 +3317,242 @@ static int wm_apply_display_mode_inner(u32 w, u32 h, u32 hz, int from_user, Proc
     const GpuDisplayOps *disp = gpudev_display();
     u32 cur_hz = disp->hz();
 
-    if (!hz) {
-        hz = cur_hz;
-    }
+    width &= ~1u;
+    height &= ~1u;
 
-    w &= ~1u;
-    h &= ~1u;
-
-    if (w < 800u || h < 600u || w > nat_w || h > nat_h) {
+    if (width < (u32)DISP_MIN_MODE_WIDTH || height < (u32)DISP_MIN_MODE_HEIGHT ||
+        width > native_width || height > native_height) {
         return 0;
     }
 
-    /* 1. Switch hardware refresh rate first if requested on DCN 3.0 GPU backend.
-          Also allow reverting modified DCN3 timing after a GPU fallback (FIXDISP-2). */
-    if (!s_gpu_mode && hz != cur_hz) {
-        u32 nat_hz = 60u;
-        disp->get_info(NULL, 0, NULL, 0, NULL, NULL, &nat_hz);
+    /* Preserve hz == 0 on resolution changes so set_mode() selects the best supported refresh
+     * rate for the target resolution (e.g. 4K30 on a 4K30-only TV). */
+    u32 requested_hz = hz;
 
-        if (hz == nat_hz ||
-            (s_disp_confirm_pending && s_disp_prev_hz != 0u && hz == s_disp_prev_hz)) {
-            disp->revert_timing();
-            s_disp_confirm_pending = 0;
-            s_disp_confirm_deadline = 0;
-            s_disp_confirm_owner = NULL;
-            s_disp_switch_us = 0;
-        }
-    } else if (s_gpu_mode && hz != cur_hz) {
-        u32 nat_hz = 60u;
-        disp->get_info(NULL, 0, NULL, 0, NULL, NULL, &nat_hz);
-        /* FIXDISP-4: exempt ONLY native baseline and an active pending-confirm fallback;
-           arm the 15 s auto-revert for every non-native switch. */
-        int is_native = (hz == nat_hz);
-        int is_pending_revert =
-            (s_disp_confirm_pending && s_disp_prev_hz != 0u && hz == s_disp_prev_hz);
+    if (requested_hz == 0u && width == cur_w && height == cur_h) {
+        requested_hz = cur_hz;
+    }
 
-        if (!disp->set_refresh(hz)) {
-            return 0;
-        }
+    /* If an earlier baseline hardware restore failed/was incomplete, re-selecting the boot mode
+     * must retry revert_timing() instead of returning success on a no-op size match. */
+    int restore_pending = (disp->restore_pending && disp->restore_pending());
 
-        if (from_user && !is_native && !is_pending_revert) {
-            if (!s_disp_confirm_pending) {
-                s_disp_prev_w = cur_w;
-                s_disp_prev_h = cur_h;
-                s_disp_prev_hz = cur_hz;
+    if (restore_pending) {
+        u32 boot_w = 0u;
+        u32 boot_h = 0u;
+        u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+        wm_query_boot_mode(disp, &boot_w, &boot_h, &boot_hz);
+
+        if (wm_boot_mode_needs_direct_revert(width, height, hz, requested_hz, boot_w, boot_h,
+                                             boot_hz, allow_hw_modeset, restore_pending)) {
+            if (wm_revert_timing_direct_inner() != WM_DISP_REVERT_OK) {
+                return 0;
             }
 
-            s_disp_confirm_pending = 1;
-            s_disp_confirm_owner = req_owner;
-            s_disp_switch_us = time_us();
-            s_disp_confirm_deadline = g_ticks + 15ull * HZ;
-            kprintf("wm: armed 15s auto-revert for %u Hz (safe fallback %ux%u @ %u Hz)\n", hz,
-                    s_disp_prev_w, s_disp_prev_h, s_disp_prev_hz);
-            sched_wake(&s_chan);
-        } else {
-            s_disp_confirm_pending = 0;
-            s_disp_confirm_deadline = 0;
-            s_disp_confirm_owner = NULL;
-            s_disp_switch_us = 0;
+            /* On DisplayPort, revert_timing() restores timing without changing a scaled
+             * viewport; continue with the resolution switch if live size still differs. */
+            cur_w = (u32)g_scr_w;
+            cur_h = (u32)g_scr_h;
+            cur_hz = disp->hz();
+
+            if (cur_w == width && cur_h == height) {
+                return 1;
+            }
+
+            requested_hz = cur_hz;
         }
     }
 
-    /* 2. Switch logical & scanout resolution if dimensions changed. */
-    if (w != (u32)g_scr_w || h != (u32)g_scr_h) {
-        if (s_gpu_mode) {
-            disp->wait_flip(100);
-            disp->wait_comp(500);
+    int use_hw_set_mode = (s_gpu_mode && allow_hw_modeset && disp->set_mode != NULL);
+
+    /* 1. Switch hardware refresh rate first if requested at the same resolution.
+          When resolution is also changing and disp->set_mode is available, step 2
+          switches resolution and refresh rate together in a single hardware modeset.
+          Also allow reverting modified DCN3 timing after a GPU fallback (FIXDISP-2). */
+    int combined_modeset = (use_hw_set_mode && (width != cur_w || height != cur_h));
+
+    if (!s_gpu_mode && allow_hw_modeset && requested_hz != 0u && requested_hz != cur_hz) {
+        u32 boot_w = 0u;
+        u32 boot_h = 0u;
+        u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+        wm_query_boot_mode(disp, &boot_w, &boot_h, &boot_hz);
+
+        if ((cur_w == boot_w && cur_h == boot_h && requested_hz == boot_hz) ||
+            (s_disp_confirm_pending && s_disp_prev_w == cur_w && s_disp_prev_h == cur_h &&
+             s_disp_prev_hz != 0u && requested_hz == s_disp_prev_hz)) {
+            disp->revert_timing();
+            wm_clear_display_confirm();
+        }
+    } else if (s_gpu_mode && allow_hw_modeset && requested_hz != 0u && requested_hz != cur_hz &&
+               !combined_modeset) {
+        if (!wm_modeset_lock_back()) {
+            return 0;
         }
 
-        g_scr_w = (i32)w;
-        g_scr_h = (i32)h;
-        s_back.w = (i32)w;
-        s_back.h = (i32)h;
+        Surface staged_back;
+        int staged_allocated = 0;
+
+        if (!wm_prealloc_back_surface(disp, cur_w, cur_h, requested_hz, &staged_back,
+                                      &staged_allocated)) {
+            wm_modeset_unlock_back();
+            return 0;
+        }
+
+        if (!disp->set_refresh(requested_hz)) {
+            wm_adopt_live_display_mode(disp, cur_w, cur_h, cur_hz, &staged_back, staged_allocated);
+            return 0;
+        }
+
+        wm_commit_back_surface(disp, cur_w, cur_h, &staged_back, staged_allocated);
+        wm_modeset_unlock_back();
+        wm_maybe_arm_mode_revert(disp, cur_w, cur_h, disp->hz(), cur_w, cur_h, cur_hz, from_user,
+                                 allow_arm, 1, request_owner);
+    }
+
+    /* 2. Switch logical & scanout resolution if dimensions changed. */
+    if (width != (u32)g_scr_w || height != (u32)g_scr_h) {
+        Surface staged_back;
+        int staged_allocated = 0;
+
+        if (s_gpu_mode) {
+            if (!wm_modeset_lock_back()) {
+                return 0;
+            }
+
+            if (!wm_prealloc_back_surface(disp, width, height, requested_hz, &staged_back,
+                                          &staged_allocated)) {
+                wm_modeset_unlock_back();
+                return 0;
+            }
+
+            disp->wait_flip(100);
+            disp->wait_comp(500);
+        } else if ((i32)width > s_back.pitch || (i32)height > s_back_alloc_h) {
+            return 0;
+        }
+
+        g_scr_w = (i32)width;
+        g_scr_h = (i32)height;
         s_has_clip = 0;
         s_nstale = 0;
         s_ndirty = 0;
 
-        desktop_on_resize((i32)w, (i32)h);
+        desktop_on_resize((i32)width, (i32)height);
 
         if (s_gpu_mode) {
-            const Surface *wp = desktop_wallpaper();
-            if (!disp->set_viewport(w, h, wp ? wp->px : NULL, wp ? (u32)wp->pitch : 0u)) {
-                /* Roll back logical resolution, desktop layout, wallpaper, and schedule
-                   a full repaint so a failed modeset never leaves a black/stale screen. */
-                g_scr_w = (i32)cur_w;
-                g_scr_h = (i32)cur_h;
-                s_back.w = (i32)cur_w;
-                s_back.h = (i32)cur_h;
-                desktop_on_resize((i32)cur_w, (i32)cur_h);
-                const Surface *old_wp = desktop_wallpaper();
-                (void)disp->set_viewport(cur_w, cur_h, old_wp ? old_wp->px : NULL,
-                                         old_wp ? (u32)old_wp->pitch : 0u);
-                s_gpu_prev_dirty[0] = rect(0, 0, (i32)cur_w, (i32)cur_h);
-                s_gpu_nprev = 1;
-                add_dirty(rect(0, 0, (i32)cur_w, (i32)cur_h));
-                disp->bump_geom_gen();
-                s_need_frame = 1;
-                sched_wake(&s_chan);
+            const Surface *wallpaper = desktop_wallpaper();
+            const u32 *wallpaper_pixels = wallpaper ? wallpaper->px : NULL;
+            u32 wallpaper_pitch = wallpaper ? (u32)wallpaper->pitch : 0u;
+            int mode_ok = 0;
+
+            if (use_hw_set_mode) {
+                mode_ok =
+                    disp->set_mode(width, height, requested_hz, wallpaper_pixels, wallpaper_pitch);
+            } else {
+                mode_ok = disp->set_viewport(width, height, wallpaper_pixels, wallpaper_pitch);
+            }
+
+            if (!mode_ok) {
+                wm_adopt_live_display_mode(disp, cur_w, cur_h, cur_hz, &staged_back,
+                                           staged_allocated);
                 return 0;
             }
+
+            wm_commit_back_surface(disp, width, height, &staged_back, staged_allocated);
+            wm_modeset_unlock_back();
+
+            int hw_changed = use_hw_set_mode ||
+                             (width > (u32)g_boot.fb_width || height > (u32)g_boot.fb_height ||
+                              cur_w > (u32)g_boot.fb_width || cur_h > (u32)g_boot.fb_height);
+            wm_maybe_arm_mode_revert(disp, width, height, disp->hz(), cur_w, cur_h, cur_hz,
+                                     from_user, allow_arm, hw_changed, request_owner);
         } else {
+            s_back.w = (i32)width;
+            s_back.h = (i32)height;
+
             /* Clear full native framebuffer to black so centered lower resolutions have clean
              * borders. */
-            u64 fb_px = (u64)s_fb.pitch * (u64)nat_h;
+            u64 fb_px = (u64)s_fb.pitch * (u64)native_height;
+
             if (s_fb.px && fb_px) {
                 memset(s_fb.px, 0, fb_px * 4ull);
             }
 
-            s_fb_ox = ((i32)nat_w - (i32)w) / 2;
-            s_fb_oy = ((i32)nat_h - (i32)h) / 2;
+            s_fb_ox = ((i32)native_width - (i32)width) / 2;
+            s_fb_oy = ((i32)native_height - (i32)height) / 2;
         }
 
-        /* Re-fit maximized windows and clamp floating windows into the new work area. */
-        for (int i = 0; i < MAX_WIN; i++) {
-            Window *win = &s_win[i];
-            if (!win->used || (win->flags & WF_NOLIST)) {
-                continue;
-            }
-
-            if (win->maximized) {
-                win->has_pending = 0;
-                apply_rect(win, rect(0, 0, (i32)w, (i32)h - PANEL_H));
-            } else {
-                i32 ww = win->r.x1 - win->r.x0, wh = win->r.y1 - win->r.y0;
-
-                i32 nx = win->r.x0, ny = win->r.y0;
-                if (nx + 80 > (i32)w) {
-                    nx = (i32)w - ww;
-                }
-
-                if (ny + WM_TITLE_H > (i32)h - PANEL_H) {
-                    ny = (i32)h - PANEL_H - wh;
-                }
-
-                if (nx < 0) {
-                    nx = 0;
-                }
-
-                if (ny < 0) {
-                    ny = 0;
-                }
-
-                if (nx != win->r.x0 || ny != win->r.y0) {
-                    wm_move(win, nx, ny);
-                }
-            }
-        }
-
+        wm_refit_windows_to_screen(width, height);
         clamp_cursor();
-        s_cur_drawn.r = rect(0, 0, 0, 0);
-        s_cur_prev_drawn.r = rect(0, 0, 0, 0);
-        s_gpu_prev_dirty[0] = rect(0, 0, (i32)w, (i32)h);
-        s_gpu_nprev = 1;
-        add_dirty(rect(0, 0, (i32)w, (i32)h));
-        disp->bump_geom_gen();
-        s_need_frame = 1;
-        sched_wake(&s_chan);
-        win32_broadcast_display_change(w, h);
+        wm_force_full_repaint(disp, width, height, 1);
+        win32_broadcast_display_change(width, height);
     } else {
-        /* Refresh rate changed at same resolution: still notify Win32 apps! */
-        win32_broadcast_display_change(w, h);
+        /* Refresh rate changed at same resolution: force full repaint (HDMI modeset swaps
+         * to freshly zeroed scanout buffers) and notify Win32 apps. */
+        wm_force_full_repaint(disp, width, height, s_gpu_mode);
+        win32_broadcast_display_change(width, height);
     }
 
     return 1;
+}
+
+static int wm_revert_timing_direct_inner(void)
+{
+    const GpuDisplayOps *disp = gpudev_display();
+
+    if (disp->has_baseline && !disp->has_baseline()) {
+        return WM_DISP_REVERT_NO_BASELINE;
+    }
+
+    u32 cur_w = (u32)g_scr_w;
+    u32 cur_h = (u32)g_scr_h;
+    u32 cur_hz = disp->hz();
+    int back_locked = wm_modeset_lock_back();
+    int reverted = disp->revert_timing();
+    Surface unused_staged;
+    memset(&unused_staged, 0, sizeof unused_staged);
+    wm_adopt_live_display_mode_ex(disp, cur_w, cur_h, cur_hz, &unused_staged, 0, back_locked);
+
+    if (reverted) {
+        wm_clear_display_confirm();
+        return WM_DISP_REVERT_OK;
+    }
+
+    return WM_DISP_REVERT_FAILED;
+}
+
+static int wm_revert_display_mode_inner(void)
+{
+    const GpuDisplayOps *disp = gpudev_display();
+    u32 cur_w = (u32)g_scr_w;
+    u32 cur_h = (u32)g_scr_h;
+    u32 cur_hz = disp->hz();
+    u32 boot_w = 0u;
+    u32 boot_h = 0u;
+    u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+    wm_query_boot_mode(disp, &boot_w, &boot_h, &boot_hz);
+
+    int restore_pending = (disp->restore_pending && disp->restore_pending());
+
+    if (!restore_pending && boot_w && boot_h &&
+        (boot_w != cur_w || boot_h != cur_h || boot_hz != cur_hz) &&
+        wm_apply_display_mode_inner(boot_w, boot_h, boot_hz, 0, 0, 1, NULL)) {
+        return WM_DISP_REVERT_OK;
+    }
+
+    int revert_status = wm_revert_timing_direct_inner();
+
+    if (revert_status != WM_DISP_REVERT_OK) {
+        return revert_status;
+    }
+
+    if (boot_w && boot_h && ((u32)g_scr_w != boot_w || (u32)g_scr_h != boot_h)) {
+        return wm_apply_display_mode_inner(boot_w, boot_h, disp->hz(), 0, 0, 0, NULL)
+                   ? WM_DISP_REVERT_OK
+                   : WM_DISP_REVERT_FAILED;
+    }
+
+    return WM_DISP_REVERT_OK;
 }
 
 static void wm_process_mode_req(void)
@@ -2962,7 +3567,9 @@ static void wm_process_mode_req(void)
     u32 hz = s_mode_req.hz;
     int from_user = s_mode_req.from_user;
     Process *own = s_mode_req.owner;
-    int rc = wm_apply_display_mode_inner(w, h, hz, from_user, own);
+    int rc = (hz == WM_DISP_HZ_REVERT)
+                 ? wm_revert_display_mode_inner()
+                 : wm_apply_display_mode_inner(w, h, hz, from_user, 1, 1, own);
     s_mode_req.result = rc;
     s_mode_req.done_seq = seq;
     sched_wake(&s_mode_req_done_chan);
@@ -2977,20 +3584,17 @@ static void wm_check_disp_confirm(void)
     u32 rw = s_disp_prev_w ? s_disp_prev_w : (u32)g_scr_w;
     u32 rh = s_disp_prev_h ? s_disp_prev_h : (u32)g_scr_h;
     u32 rhz = s_disp_prev_hz;
-    s_disp_confirm_pending = 0;
-    s_disp_confirm_deadline = 0;
-    s_disp_confirm_owner = NULL;
-    s_disp_switch_us = 0;
+    wm_clear_display_confirm();
     kprintf(
         "wm: display refresh rate confirmation timed out (15s); auto-reverting to %ux%u @ %u Hz\n",
         rw, rh, rhz);
 
     if (rhz && s_gpu_mode) {
-        if (!wm_apply_display_mode_inner(rw, rh, rhz, 0, NULL)) {
-            gpudev_display()->revert_timing();
+        if (!wm_apply_display_mode_inner(rw, rh, rhz, 0, 0, 1, NULL)) {
+            (void)wm_revert_display_mode_inner();
         }
     } else {
-        gpudev_display()->revert_timing();
+        (void)wm_revert_display_mode_inner();
     }
 }
 
@@ -3065,16 +3669,20 @@ int wm_set_display_mode(u32 w, u32 h, u32 hz)
             }
         }
 
-        s_disp_confirm_pending = 0;
-        s_disp_confirm_deadline = 0;
-        s_disp_confirm_owner = NULL;
-        s_disp_switch_us = 0;
+        wm_clear_display_confirm();
         kprintf("wm: display refresh rate %u Hz confirmed\n", live_hz);
         return 1;
     }
 
-    u32 nat_w = (u32)g_boot.fb_width, nat_h = (u32)g_boot.fb_height;
-    if (!nat_w || !nat_h) {
+    if (hz & WM_DISP_HZ_REVERT) {
+        return 0;
+    }
+
+    u32 native_width = 0u;
+    u32 native_height = 0u;
+    wm_display_max_bounds(&native_width, &native_height);
+
+    if (!native_width || !native_height) {
         return 0;
     }
 
@@ -3088,15 +3696,18 @@ int wm_set_display_mode(u32 w, u32 h, u32 hz)
 
     u32 cur_hz = gpudev_display()->hz();
 
-    if (!hz) {
-        hz = cur_hz;
-    }
-
     w &= ~1u;
     h &= ~1u;
 
-    if (w < 800u || h < 600u || w > nat_w || h > nat_h) {
+    if (w < (u32)DISP_MIN_MODE_WIDTH || h < (u32)DISP_MIN_MODE_HEIGHT || w > native_width ||
+        h > native_height) {
         return 0;
+    }
+
+    int res_changed = (w != (u32)g_scr_w || h != (u32)g_scr_h);
+
+    if (!hz && !res_changed) {
+        hz = cur_hz;
     }
 
     /* FIXDISP-1 & FIXDISP-4: gate display mode/refresh changes from ring 3 regardless of Dev Mode.
@@ -3112,12 +3723,18 @@ int wm_set_display_mode(u32 w, u32 h, u32 hz)
             return 0;
         }
 
-        if (hz != cur_hz && !dev_allow_hw()) {
-            u32 nat_hz = 60u;
-            gpudev_display()->get_info(NULL, 0, NULL, 0, NULL, NULL, &nat_hz);
+        int may_change_timing =
+            (hz != 0u && hz != cur_hz) || (res_changed && gpudev_display()->set_mode != NULL);
 
-            int is_revert = (hz == nat_hz) || (s_disp_confirm_pending && s_disp_prev_hz != 0u &&
-                                               hz == s_disp_prev_hz);
+        if (may_change_timing && !dev_allow_hw()) {
+            u32 boot_w = 0u;
+            u32 boot_h = 0u;
+            u32 boot_hz = WM_DEFAULT_REFRESH_HZ;
+            wm_query_boot_mode(gpudev_display(), &boot_w, &boot_h, &boot_hz);
+
+            int is_revert = (w == boot_w && h == boot_h && (hz == 0u || hz == boot_hz)) ||
+                            (s_disp_confirm_pending && s_disp_prev_w == w && s_disp_prev_h == h &&
+                             s_disp_prev_hz != 0u && (hz == 0u || hz == s_disp_prev_hz));
             if (!is_revert) {
                 u64 now = time_us();
                 int focused_caller = (s_focus != NULL && s_focus->owner == g_proc);
@@ -3142,7 +3759,7 @@ int wm_set_display_mode(u32 w, u32 h, u32 hz)
     /* Execute directly on the WM thread; otherwise serialize onto wm_main so
        resolution changes never race compose()/present() in CPU-framebuffer mode. */
     if (!s_wm_thread || g_thread == s_wm_thread) {
-        return wm_apply_display_mode_inner(w, h, hz, from_user, g_proc);
+        return wm_apply_display_mode_inner(w, h, hz, from_user, 1, 1, g_proc);
     }
 
     kmutex_lock(&s_mode_req_mtx);
@@ -3174,6 +3791,43 @@ int wm_set_display_mode(u32 w, u32 h, u32 hz)
     }
     /* Never clear seq/done_seq on timeout; wm_main owns done_seq. */
     int rc = (s_mode_req.done_seq == my_seq) ? s_mode_req.result : 0;
+    kmutex_unlock(&s_mode_req_mtx);
+    return rc;
+}
+
+int wm_revert_display_mode(void)
+{
+    if (!s_wm_thread || g_thread == s_wm_thread) {
+        return wm_revert_display_mode_inner();
+    }
+
+    kmutex_lock(&s_mode_req_mtx);
+    u64 t0 = time_us();
+    while (s_mode_req.done_seq != s_mode_req.seq && time_us() - t0 < 10000000ull) {
+        sched_sleep(&s_mode_req_done_chan, 1);
+    }
+
+    if (s_mode_req.done_seq != s_mode_req.seq) {
+        kmutex_unlock(&s_mode_req_mtx);
+        return WM_DISP_REVERT_TIMEOUT;
+    }
+
+    u32 my_seq = s_mode_req.seq + 1u;
+    s_mode_req.w = 0u;
+    s_mode_req.h = 0u;
+    s_mode_req.hz = WM_DISP_HZ_REVERT;
+    s_mode_req.from_user = 0;
+    s_mode_req.owner = NULL;
+    s_mode_req.result = WM_DISP_REVERT_FAILED;
+    s_mode_req.seq = my_seq;
+    sched_wake(&s_chan);
+
+    t0 = time_us();
+    while (s_mode_req.done_seq != my_seq && time_us() - t0 < 10000000ull) {
+        sched_sleep(&s_mode_req_done_chan, 1);
+    }
+
+    int rc = (s_mode_req.done_seq == my_seq) ? s_mode_req.result : WM_DISP_REVERT_TIMEOUT;
     kmutex_unlock(&s_mode_req_mtx);
     return rc;
 }
@@ -3316,7 +3970,7 @@ void wm_gpu_cmd(const char *arg)
 const Surface *wm_backbuffer(void)
 {
     if (s_gpu_mode) {
-        if (!gpudev_display()->readback_front(s_back.px)) {
+        if (!wm_readback_front_safe()) {
             return NULL;
         }
 
@@ -3369,7 +4023,7 @@ int wm_capture_i420(u8 *dst_contig, u32 max_bytes, u32 scale_shift, u32 *out_w, 
 
     /* CPU framebuffer fallback (used in QEMU, or NVIDIA GPU compositor readback). */
     if (s_gpu_mode) {
-        if (!gpudev_display()->readback_front(s_back.px)) {
+        if (!wm_readback_front_safe()) {
             return 0;
         }
     } else {
@@ -3689,6 +4343,8 @@ void gui_init(void)
     if (!gfx_alloc_pitch(&s_back, w, h, (i32)g_boot.fb_pitch)) {
         return;
     }
+
+    s_back_alloc_h = h;
 
     s_fb.px = g_fb;
     s_fb.w = g_scr_w = w;

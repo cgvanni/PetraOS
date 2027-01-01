@@ -706,11 +706,14 @@ static int wm_gpu_frame_matches(const WinGpuFrame *f, void *ctx, u64 vram_off, u
 static void wm_gpu_fallback(const char *why)
 {
     kprintf("wm: GPU compositor fallback (%s)\n", why ? why : "unknown");
+    const GpuDisplayOps *disp = gpudev_display();
+    int back_locked = wm_modeset_lock_back();
     s_gpu_mode = 0;
     s_gpu_nprev = 0;
     s_gpu_recheck = 0;
     s_gpu_mirror_fail_streak = 0;
-    gpudev_display()->restore_gop_sync();
+    wm_clear_display_confirm();
+    disp->restore_gop_sync();
     for (int i = 0; i < MAX_WIN; i++) {
         if (s_win[i].used) {
             win_gpu_mirror_free(&s_win[i]);
@@ -719,6 +722,71 @@ static void wm_gpu_fallback(const char *why)
     }
     /* Safe drain: amdgpu_disp_win_free() refuses to free VRAM if MEC0 is still busy/hung. */
     wm_gpu_drain_free_queues();
+
+    int dma_in_flight = !back_locked || (disp->readback_pending && disp->readback_pending());
+
+    /* Reset desktop size and s_back to UEFI GOP dimensions/pitch when leaving a switched
+     * hardware mode (e.g. 4K or 720p), while preserving centered scaled modes (e.g. 1600x900
+     * inside 1080p) whose pitch and allocated height already match UEFI GOP. */
+    if (s_fb.px && s_fb.w > 0 && s_fb.h > 0 &&
+        (g_scr_w > s_fb.w || g_scr_h > s_fb.h || s_back.pitch != s_fb.pitch ||
+         s_back_alloc_h < s_fb.h)) {
+        i32 target_w = s_fb.w;
+        i32 target_h = s_fb.h;
+        Surface new_back;
+        memset(&new_back, 0, sizeof new_back);
+
+        if (gfx_alloc_pitch(&new_back, target_w, target_h, s_fb.pitch)) {
+            if (!dma_in_flight) {
+                wm_free_back_surface_locked(&s_back);
+            } else {
+                static int s_back_quarantine_logged;
+
+                if (!s_back_quarantine_logged) {
+                    s_back_quarantine_logged = 1;
+                    kprintf("wm: GPU readback DMA still active on fallback; keeping old back "
+                            "buffer allocated\n");
+                }
+            }
+
+            s_back = new_back;
+            s_back_alloc_h = new_back.h;
+
+            if (g_scr_w != target_w || g_scr_h != target_h) {
+                g_scr_w = target_w;
+                g_scr_h = target_h;
+                s_has_clip = 0;
+                desktop_on_resize(target_w, target_h);
+                wm_refit_windows_to_screen((u32)target_w, (u32)target_h);
+                clamp_cursor();
+                win32_broadcast_display_change((u32)target_w, (u32)target_h);
+            }
+        } else if (g_scr_w > s_fb.w || g_scr_h > s_fb.h || g_scr_w > s_back.pitch ||
+                   g_scr_h > s_back_alloc_h) {
+            /* OOM fallback: clamp desktop strictly within both UEFI framebuffer and existing
+             * s_back capacity so CPU paint() can never write past s_back.px. */
+            i32 clamp_w = (g_scr_w > s_fb.w) ? s_fb.w : g_scr_w;
+            i32 clamp_h = (g_scr_h > s_fb.h) ? s_fb.h : g_scr_h;
+
+            if (clamp_w > s_back.pitch) {
+                clamp_w = s_back.pitch;
+            }
+
+            if (clamp_h > s_back_alloc_h) {
+                clamp_h = s_back_alloc_h;
+            }
+
+            s_back.w = clamp_w;
+            s_back.h = clamp_h;
+            g_scr_w = clamp_w;
+            g_scr_h = clamp_h;
+            s_has_clip = 0;
+            desktop_on_resize(clamp_w, clamp_h);
+            wm_refit_windows_to_screen((u32)clamp_w, (u32)clamp_h);
+            clamp_cursor();
+            win32_broadcast_display_change((u32)clamp_w, (u32)clamp_h);
+        }
+    }
 
     /* DISPLAY-12: restore CPU centering offsets (and black borders) when leaving GPU mode at a
      * reduced res. */
@@ -730,6 +798,10 @@ static void wm_gpu_fallback(const char *why)
     } else {
         s_fb_ox = 0;
         s_fb_oy = 0;
+    }
+
+    if (back_locked) {
+        wm_modeset_unlock_back();
     }
 
     s_nstale = 0;
