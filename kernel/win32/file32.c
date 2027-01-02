@@ -5147,10 +5147,10 @@ static u64 ofile_lock_key(const OFile *f)
         return 0;
     }
 
-    u64 h = 14695981039346656037ull;
+    u64 h = FNV1A_64_OFFSET;
     for (const char *p = f->path; *p; p++) {
         h ^= (u8)up(*p);
-        h *= 1099511628211ull;
+        h *= FNV1A_64_PRIME;
     }
     return h | (1ull << 63);
 }

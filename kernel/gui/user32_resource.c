@@ -1,5 +1,9 @@
 /* user32_resource.c -- user32.dll: strings and dialogs in the .rsrc section of a program,
- * wsprintfW.
+ * wsprintfW, and carets.
+ *
+ * Known gaps:
+ *   - Caret state is stored as one slot per process (tracked by owning thread ID) rather than
+ *     one independent caret per thread; only one thread in a process may own a caret at a time.
  */
 #include "gui32_int.h"
 
@@ -964,42 +968,492 @@ u64 GetDoubleClickTime(u64 *a)
     return 500;
 }
 
+enum {
+    CARET_MIN_BLINK_MS = 50,
+    CARET_MAX_BLINK_MS = 5000,
+    CARET_DEFAULT_WIDTH = 1,
+    CARET_DEFAULT_HEIGHT = 16,
+    CARET_BITMAP_GRAY = 1,
+    CARET_XOR_RGB_MASK = 0x00FFFFFFu,
+};
+
+static Win *caret_target_window(const CaretState *caret)
+{
+    if (!caret || !caret->active || !caret->hwnd) {
+        return NULL;
+    }
+
+    Win *window = win_get(caret->hwnd);
+
+    if (!window || !window->used || window->serial != caret->hwnd_serial) {
+        return NULL;
+    }
+
+    return window;
+}
+
+static void caret_free_bitmap(CaretState *caret)
+{
+    if (caret && caret->bitmap.px) {
+        gfx_free(&caret->bitmap);
+    }
+}
+
+static void caret_xor_render(CaretState *caret)
+{
+    Win *window = caret_target_window(caret);
+
+    if (!window || !win_visible_tree(window)) {
+        return;
+    }
+
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    Rect clip_rect;
+    Win *root = win_in_root(window, &origin_x, &origin_y, &clip_rect);
+
+    if (!root || !root->wm) {
+        return;
+    }
+
+    Surface surface = wm_client(root->wm);
+
+    if (!surface.px || surface.w <= 0 || surface.h <= 0) {
+        return;
+    }
+
+    Rect caret_rect = rect(origin_x + caret->x, origin_y + caret->y,
+                           origin_x + caret->x + caret->width, origin_y + caret->y + caret->height);
+    Rect clamped = rect_and(rect_and(caret_rect, clip_rect), rect(0, 0, surface.w, surface.h));
+
+    if (rect_empty(clamped)) {
+        return;
+    }
+
+    for (i32 y = clamped.y0; y < clamped.y1; y++) {
+        u32 *row = surface.px + (u64)(u32)y * (u64)(u32)surface.pitch;
+        i32 local_y = y - caret_rect.y0;
+
+        for (i32 x = clamped.x0; x < clamped.x1; x++) {
+            i32 local_x = x - caret_rect.x0;
+
+            if (caret->bitmap.px && local_x >= 0 && local_x < caret->bitmap.w && local_y >= 0 &&
+                local_y < caret->bitmap.h) {
+                u32 mask_pixel =
+                    caret->bitmap
+                        .px[(u64)(u32)local_y * (u64)(u32)caret->bitmap.pitch + (u32)local_x] &
+                    CARET_XOR_RGB_MASK;
+                row[x] ^= mask_pixel;
+            } else if (caret->is_gray) {
+                if (((local_x + local_y) & 1) == 0) {
+                    row[x] ^= CARET_XOR_RGB_MASK;
+                }
+            } else {
+                row[x] ^= CARET_XOR_RGB_MASK;
+            }
+        }
+    }
+
+    wm_damage(root->wm, clamped);
+}
+
+static void caret_set_drawn(CaretState *caret, int want_drawn)
+{
+    if (!caret || !caret->active) {
+        return;
+    }
+
+    if (want_drawn && !caret->drawn) {
+        caret_xor_render(caret);
+        caret->drawn = 1;
+    } else if (!want_drawn && caret->drawn) {
+        caret_xor_render(caret);
+        caret->drawn = 0;
+    }
+}
+
+static u32 caret_blink_ms_of(const CaretState *caret)
+{
+    return (caret && caret->blink_ms >= CARET_MIN_BLINK_MS) ? caret->blink_ms
+                                                            : (u32)CARET_DEFAULT_BLINK_MS;
+}
+
+static CaretState *caret_for_window(Win *window, int require_serial)
+{
+    if (!window || !window->owner || !window->owner->gui_state) {
+        return NULL;
+    }
+
+    GuiProc *gui_process = window->owner->gui_state;
+    CaretState *caret = &gui_process->caret;
+
+    if (!caret->active || caret->hwnd != hwnd_of(window)) {
+        return NULL;
+    }
+
+    if (require_serial && caret->hwnd_serial != window->serial) {
+        return NULL;
+    }
+
+    return caret;
+}
+
+static CaretState *caret_owned_by_thread(u64 optional_hwnd)
+{
+    GuiProc *gui_process = gp_cur();
+
+    if (!gui_process || !gui_process->caret.active || gui_process->caret.tid != g_thread->tid) {
+        w32_set_err(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    if (optional_hwnd != 0u && optional_hwnd != gui_process->caret.hwnd) {
+        w32_set_err(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    return &gui_process->caret;
+}
+
+static void caret_show_now(CaretState *caret)
+{
+    if (caret->hide_count == 0 && caret->paint_suspend_depth == 0) {
+        caret->blink_on = 1;
+        caret->next_blink_us = time_us() + (u64)caret_blink_ms_of(caret) * (u64)US_PER_MS;
+        caret_set_drawn(caret, 1);
+    }
+}
+
+static void caret_suspend(CaretState *caret)
+{
+    caret_set_drawn(caret, 0);
+    caret->paint_suspend_depth++;
+}
+
+static void caret_resume(CaretState *caret)
+{
+    if (caret->paint_suspend_depth > 0) {
+        caret->paint_suspend_depth--;
+
+        if (caret->paint_suspend_depth == 0 && caret->hide_count == 0 && caret->blink_on) {
+            caret_set_drawn(caret, 1);
+        }
+    }
+}
+
+static void caret_reset(CaretState *caret)
+{
+    caret_free_bitmap(caret);
+    caret->active = 0;
+    caret->drawn = 0;
+    caret->paint_suspend_depth = 0;
+    caret->is_gray = 0;
+    caret->hwnd = 0u;
+}
+
+void caret_suspend_for_window(Win *window)
+{
+    CaretState *caret = caret_for_window(window, 1);
+
+    if (caret) {
+        caret_suspend(caret);
+    }
+}
+
+void caret_on_end_paint(Win *window)
+{
+    CaretState *caret = caret_for_window(window, 1);
+
+    if (caret) {
+        caret_resume(caret);
+    }
+}
+
+void caret_on_scroll_end(Win *window, i32 delta_x, i32 delta_y, Rect scroll_rect)
+{
+    CaretState *caret = caret_for_window(window, 1);
+
+    if (!caret) {
+        return;
+    }
+
+    if (rect_has(scroll_rect, caret->x, caret->y)) {
+        caret->x += delta_x;
+        caret->y += delta_y;
+    }
+
+    caret_resume(caret);
+}
+
+void caret_on_win_destroy(Win *window)
+{
+    CaretState *caret = caret_for_window(window, 0);
+
+    if (caret) {
+        caret_reset(caret);
+    }
+}
+
+void caret_cleanup(GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    caret_reset(&gui_process->caret);
+}
+
+u64 caret_next_wait_us(const GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return 0u;
+    }
+
+    const CaretState *caret = &gui_process->caret;
+
+    if (!caret->active || caret->hide_count > 0 || caret->paint_suspend_depth > 0 ||
+        caret->tid != g_thread->tid) {
+        return 0u;
+    }
+
+    u64 now = time_us();
+    return caret->next_blink_us > now ? (caret->next_blink_us - now) : 1u;
+}
+
+void caret_tick(GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    CaretState *caret = &gui_process->caret;
+
+    if (!caret->active || caret->hide_count > 0 || caret->paint_suspend_depth > 0 ||
+        caret->tid != g_thread->tid) {
+        return;
+    }
+
+    u64 now = time_us();
+
+    if (now < caret->next_blink_us) {
+        return;
+    }
+
+    caret->blink_on = !caret->blink_on;
+    caret_set_drawn(caret, caret->blink_on);
+    caret->next_blink_us = now + (u64)caret_blink_ms_of(caret) * (u64)US_PER_MS;
+}
+
 u64 GetCaretBlinkTime(u64 *a)
 {
     (void)a;
-    return 530;
+    GuiProc *gui_process = gp_cur();
+    return caret_blink_ms_of(gui_process ? &gui_process->caret : NULL);
 }
 
-/* The caret is not drawn. Pale Moon and DB Browser for SQLite draw their own and set this one for
-   screen readers. */
+u64 SetCaretBlinkTime(u64 *a)
+{
+    GuiProc *gui_process = gp_get();
+
+    if (!gui_process) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    u32 blink_ms = (u32)a[0];
+
+    if (blink_ms < CARET_MIN_BLINK_MS) {
+        blink_ms = CARET_MIN_BLINK_MS;
+    }
+
+    if (blink_ms > CARET_MAX_BLINK_MS) {
+        blink_ms = CARET_MAX_BLINK_MS;
+    }
+
+    gui_process->caret.blink_ms = blink_ms;
+
+    if (gui_process->caret.active && gui_process->caret.hide_count == 0 &&
+        gui_process->caret.paint_suspend_depth == 0) {
+        gui_process->caret.next_blink_us = time_us() + (u64)blink_ms * (u64)US_PER_MS;
+    }
+
+    return 1u;
+}
+
+static int caret_copy_bitmap(const Obj *bitmap_obj, Surface *dest_out, u32 *error_out)
+{
+    if (!icon_bitmap_readable(bitmap_obj)) {
+        *error_out = ERROR_INVALID_HANDLE;
+        return 0;
+    }
+
+    if (!gfx_alloc(dest_out, bitmap_obj->surf.w, bitmap_obj->surf.h)) {
+        *error_out = ERROR_NOT_ENOUGH_MEMORY;
+        return 0;
+    }
+
+    for (i32 y = 0; y < bitmap_obj->surf.h; y++) {
+        u32 *dest_row = dest_out->px + (u64)(u32)y * (u64)(u32)dest_out->pitch;
+
+        for (i32 x = 0; x < bitmap_obj->surf.w; x++) {
+            dest_row[x] = icon_read_bitmap_pixel(bitmap_obj, x, y);
+        }
+    }
+
+    return 1;
+}
+
 u64 CreateCaret(u64 *a)
 {
-    (void)a;
-    return 1;
+    GuiProc *gui_process = gp_get();
+    Win *window = win_mine(a[0]);
+
+    if (!gui_process) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    if (!window) {
+        return 0u;
+    }
+
+    u64 bitmap_handle = a[1];
+    int is_gray = (bitmap_handle == (u64)CARET_BITMAP_GRAY);
+    Surface copied_bitmap = {0};
+    i32 width = (i32)a[2];
+    i32 height = (i32)a[3];
+
+    if (bitmap_handle > (u64)CARET_BITMAP_GRAY) {
+        Obj *bitmap_obj = obj_get(bitmap_handle, GOBJ_BITMAP);
+        u32 copy_error = ERROR_INVALID_HANDLE;
+
+        if (!bitmap_obj || !caret_copy_bitmap(bitmap_obj, &copied_bitmap, &copy_error)) {
+            return fail(copy_error);
+        }
+
+        width = copied_bitmap.w;
+        height = copied_bitmap.h;
+    } else {
+        if (width <= 0) {
+            width = CARET_DEFAULT_WIDTH;
+        }
+
+        if (height <= 0) {
+            height = CARET_DEFAULT_HEIGHT;
+        }
+    }
+
+    if (width > MAX_BITMAP) {
+        width = MAX_BITMAP;
+    }
+
+    if (height > MAX_BITMAP) {
+        height = MAX_BITMAP;
+    }
+
+    CaretState *caret = &gui_process->caret;
+
+    if (caret->active) {
+        caret_set_drawn(caret, 0);
+    }
+
+    caret_free_bitmap(caret);
+
+    u32 saved_blink = caret_blink_ms_of(caret);
+    memset(caret, 0, sizeof *caret);
+    caret->active = 1;
+    caret->hide_count = 1; /* CreateCaret always creates the caret hidden */
+    caret->blink_on = 1;
+    caret->is_gray = is_gray;
+    caret->tid = g_thread->tid;
+    caret->hwnd = a[0];
+    caret->hwnd_serial = window->serial;
+    caret->width = width;
+    caret->height = height;
+    caret->blink_ms = saved_blink;
+    caret->bitmap = copied_bitmap;
+    return 1u;
 }
 
 u64 DestroyCaret(u64 *a)
 {
     (void)a;
-    return 1;
+    CaretState *caret = caret_owned_by_thread(0u);
+
+    if (!caret) {
+        return 0u;
+    }
+
+    caret_set_drawn(caret, 0);
+    caret_reset(caret);
+    return 1u;
 }
 
 u64 ShowCaret(u64 *a)
 {
-    (void)a;
-    return 1;
+    CaretState *caret = caret_owned_by_thread(a[0]);
+
+    if (!caret) {
+        return 0u;
+    }
+
+    if (caret->hide_count > 0) {
+        caret->hide_count--;
+    }
+
+    caret_show_now(caret);
+    return 1u;
 }
 
 u64 HideCaret(u64 *a)
 {
-    (void)a;
-    return 1;
+    CaretState *caret = caret_owned_by_thread(a[0]);
+
+    if (!caret) {
+        return 0u;
+    }
+
+    caret_set_drawn(caret, 0);
+    caret->hide_count++;
+    return 1u;
 }
 
 u64 SetCaretPos(u64 *a)
 {
-    (void)a;
-    return 1;
+    CaretState *caret = caret_owned_by_thread(0u);
+
+    if (!caret) {
+        return 0u;
+    }
+
+    i32 new_x = crd((i32)a[0]);
+    i32 new_y = crd((i32)a[1]);
+
+    if (caret->x == new_x && caret->y == new_y) {
+        return 1u;
+    }
+
+    caret_set_drawn(caret, 0);
+    caret->x = new_x;
+    caret->y = new_y;
+    caret_show_now(caret);
+    return 1u;
+}
+
+u64 GetCaretPos(u64 *a)
+{
+    if (!uok(a[0], sizeof(WinPoint), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    GuiProc *gui_process = gp_cur();
+    WinPoint point = {0, 0};
+
+    if (gui_process && gui_process->caret.active) {
+        point.x = gui_process->caret.x;
+        point.y = gui_process->caret.y;
+    }
+
+    memcpy((void *)a[0], &point, sizeof point);
+    return 1u;
 }
 
 u64 ToUnicode(u64 *a) { return ToUnicodeEx(a); }

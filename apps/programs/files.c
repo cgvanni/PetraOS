@@ -678,6 +678,8 @@ static int hit_pick_row(int x, int y)
     return (idx >= 0 && idx < g_npick_dirs) ? idx : -1;
 }
 
+static int g_tracking_leave = 0;
+
 static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -697,6 +699,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSEMOVE: {
+        ui_track_mouse_leave(hw, &g_tracking_leave);
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
         if (edit_is_active() && ui_edit_mousemove(&g_edit, hw, g_font, x)) {
             inv_all();
@@ -791,6 +794,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_MOUSELEAVE:
+        g_tracking_leave = 0;
         g_hover_hdr = g_hover_side = g_hover_insp = g_hover_col = g_hover_row = g_hover_dlg =
             g_pick_hover = -1;
         g_hover_split = 0;

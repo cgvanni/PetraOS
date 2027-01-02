@@ -1143,6 +1143,8 @@ static void drag_end(void)
     }
 }
 
+static int g_tracking_leave = 0;
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
@@ -1194,6 +1196,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         return 0;
     case WM_MOUSEMOVE:
+        ui_track_mouse_leave(hwnd, &g_tracking_leave);
+
         /* The move also ends without its button, in case the button-up message
            was lost; trusted only once a button-down has shown the flag set. */
         if (g_drag && (g_mk_ok & MK_LBUTTON) && !(wp & MK_LBUTTON)) {
@@ -1212,6 +1216,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_LBUTTONUP: drag_end(); return 0;
     case WM_MOUSELEAVE:
+        g_tracking_leave = 0;
+
         if (!g_drag) {
             set_hover(-1);
         }

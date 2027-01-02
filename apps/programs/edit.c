@@ -2596,6 +2596,8 @@ static void move_cur(int new_pos, int keep_sel)
     refresh();
 }
 
+static int g_tracking_leave = 0;
+
 static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -2609,6 +2611,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: on_paint(hw); return 0;
 
     case WM_MOUSEMOVE: {
+        ui_track_mouse_leave(hw, &g_tracking_leave);
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
 
         if (g_sb_drag) {
@@ -2657,6 +2660,8 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSELEAVE:
+        g_tracking_leave = 0;
+
         if (g_hover_btn >= 0 || g_hover_bar >= 0 || g_sb_hover) {
             g_hover_btn = g_hover_bar = -1;
             g_sb_hover = 0;

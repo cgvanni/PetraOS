@@ -10,6 +10,11 @@
  *   - Per-window extra storage (`Win.wnd_extra`) is fixed at 8 slots (offsets
  *     0..28 for 32-bit WoW64 windows, 0..56 for 64-bit windows); larger
  *     cbWndExtra offsets fail with ERROR_INVALID_INDEX.
+ *   - TrackMouseEvent with TME_NONCLIENT is not implemented and fails with
+ *     ERROR_CALL_NOT_IMPLEMENTED.
+ *   - Non-client scroll bars (WS_VSCROLL / WS_HSCROLL) do not auto-repeat while an arrow
+ *     button is held, and built-in controls (EDIT, LISTBOX, COMBOBOX) do not yet paint or
+ *     handle non-client scroll bars.
  */
 #include "gui32_int.h"
 #include "gpudev.h"
@@ -24,7 +29,6 @@
 #define WM_KILLFOCUS    0x008
 #define WM_NCDESTROY    0x082
 #define WM_MOUSEWHEEL   0x20A
-#define WM_MOUSELEAVE   0x2A3
 #define WS_THICKFRAME   0x00040000u
 #define CW_USEDEFAULT   ((i32)0x80000000)
 #define BUILTIN_PROC(k) (BUILTIN_PROC_BASE + (u64)(k))
@@ -135,11 +139,11 @@ Win *win_in_root(const Win *w, i32 *ox_out, i32 *oy_out, Rect *clip_out)
     i32 ox = 0, oy = 0;
     for (int i = n - 2; i >= 0; i--) {
         const Win *c = chain[i];
+        Rect client = win_client(c);
         ox += c->child_rc.x0;
         oy += c->child_rc.y0;
-        Rect cr = rect(ox, oy, ox + (c->child_rc.x1 - c->child_rc.x0),
-                       oy + (c->child_rc.y1 - c->child_rc.y0));
-        r = rect_and(r, cr);
+        Rect client_rect = rect(ox, oy, ox + (client.x1 - client.x0), oy + (client.y1 - client.y0));
+        r = rect_and(r, client_rect);
     }
 
     if (ox_out) {
@@ -220,6 +224,10 @@ Win *win_child_at(Win *parent, i32 x, i32 y, i32 *cx_out, i32 *cy_out)
     }
 
     for (int depth = 0; depth < 16; depth++) {
+        if (!rect_has(win_client(cur), cx, cy)) {
+            break;
+        }
+
         u64 ph = hwnd_of(cur);
         Win *hit = NULL;
         /* Search backwards so higher-z (later-created) children win on overlap. */
@@ -322,6 +330,626 @@ void invalidate(Win *w, Rect r, int erase)
     }
 }
 
+enum {
+    NC_SCROLL_TRACK_COLOR = 0xE6E9EFu,
+    NC_SCROLL_BORDER_COLOR = 0xACB0BEu,
+    NC_SCROLL_ARROW_COLOR = 0x4C4F69u,
+    NC_SCROLL_THUMB_COLOR = 0x9CA0B0u,
+    NC_SCROLL_THUMB_DISABLED = 0xCCD0DAu,
+    NC_SCROLL_ARROW_HALF = 3,
+    NC_SCROLL_THUMB_INSET = 2,
+    HOVER_MOVE_SLOP_PX = 2,
+    MOUSE_BUTTON_LEFT = 0,
+};
+
+enum {
+    NC_ARROW_UP = 0,
+    NC_ARROW_DOWN = 1,
+    NC_ARROW_LEFT = 2,
+    NC_ARROW_RIGHT = 3,
+};
+
+static void nc_scroll_draw_arrow(Surface *surface, const Rect *clip, Rect button_rect,
+                                 int direction)
+{
+    i32 center_x = (button_rect.x0 + button_rect.x1) / 2;
+    i32 center_y = (button_rect.y0 + button_rect.y1) / 2;
+
+    for (i32 step = 0; step <= NC_SCROLL_ARROW_HALF; step++) {
+        Rect span;
+
+        if (direction == NC_ARROW_UP) {
+            span = rect(center_x - step, center_y - NC_SCROLL_ARROW_HALF / 2 + step,
+                        center_x + step + 1, center_y - NC_SCROLL_ARROW_HALF / 2 + step + 1);
+        } else if (direction == NC_ARROW_DOWN) {
+            span = rect(center_x - step, center_y + NC_SCROLL_ARROW_HALF / 2 + 1 - step,
+                        center_x + step + 1, center_y + NC_SCROLL_ARROW_HALF / 2 + 2 - step);
+        } else if (direction == NC_ARROW_LEFT) {
+            span = rect(center_x - NC_SCROLL_ARROW_HALF / 2 + step, center_y - step,
+                        center_x - NC_SCROLL_ARROW_HALF / 2 + step + 1, center_y + step + 1);
+        } else {
+            span = rect(center_x + NC_SCROLL_ARROW_HALF / 2 + 1 - step, center_y - step,
+                        center_x + NC_SCROLL_ARROW_HALF / 2 + 2 - step, center_y + step + 1);
+        }
+
+        gfx_fill(surface, clip, span, NC_SCROLL_ARROW_COLOR);
+    }
+}
+
+static Win *nc_scroll_find_surface(Win *window, i32 *origin_x_out, i32 *origin_y_out,
+                                   Rect *clip_out, Surface *surface_out)
+{
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    Rect clip_rect;
+    Win *root = NULL;
+
+    if (window->is_child) {
+        Win *parent = win_get(window->parent);
+
+        if (!parent) {
+            return NULL;
+        }
+
+        root = win_in_root(parent, &origin_x, &origin_y, &clip_rect);
+
+        if (!root || !root->wm) {
+            return NULL;
+        }
+
+        origin_x += window->child_rc.x0;
+        origin_y += window->child_rc.y0;
+        Rect child_bounds =
+            rect(origin_x, origin_y, origin_x + (window->child_rc.x1 - window->child_rc.x0),
+                 origin_y + (window->child_rc.y1 - window->child_rc.y0));
+        clip_rect = rect_and(clip_rect, child_bounds);
+    } else {
+        root = window;
+
+        if (!root->wm) {
+            return NULL;
+        }
+
+        clip_rect = win_full_rect(root);
+    }
+
+    Surface surface = wm_client(root->wm);
+
+    if (!surface.px || surface.w <= 0 || surface.h <= 0) {
+        return NULL;
+    }
+
+    clip_rect = rect_and(clip_rect, rect(0, 0, surface.w, surface.h));
+
+    if (rect_empty(clip_rect)) {
+        return NULL;
+    }
+
+    *origin_x_out = origin_x;
+    *origin_y_out = origin_y;
+    *clip_out = clip_rect;
+    *surface_out = surface;
+    return root;
+}
+
+static void nc_scroll_draw_bar(Window *wm_window, Surface *surface, const Rect *clip_rect, Rect bar,
+                               const ScrollState *scroll_state, int is_vertical)
+{
+    i32 bar_length = is_vertical ? (bar.y1 - bar.y0) : (bar.x1 - bar.x0);
+    gfx_fill(surface, clip_rect, bar, NC_SCROLL_TRACK_COLOR);
+    gfx_frame(surface, clip_rect, bar, NC_SCROLL_BORDER_COLOR);
+
+    if (bar_length >= 2 * SCROLLBAR_DEFAULT_THICKNESS) {
+        Rect start_button =
+            is_vertical ? rect(bar.x0, bar.y0, bar.x1, bar.y0 + SCROLLBAR_DEFAULT_THICKNESS)
+                        : rect(bar.x0, bar.y0, bar.x0 + SCROLLBAR_DEFAULT_THICKNESS, bar.y1);
+        Rect end_button = is_vertical
+                              ? rect(bar.x0, bar.y1 - SCROLLBAR_DEFAULT_THICKNESS, bar.x1, bar.y1)
+                              : rect(bar.x1 - SCROLLBAR_DEFAULT_THICKNESS, bar.y0, bar.x1, bar.y1);
+        gfx_frame(surface, clip_rect, start_button, NC_SCROLL_BORDER_COLOR);
+        gfx_frame(surface, clip_rect, end_button, NC_SCROLL_BORDER_COLOR);
+        nc_scroll_draw_arrow(surface, clip_rect, start_button,
+                             is_vertical ? NC_ARROW_UP : NC_ARROW_LEFT);
+        nc_scroll_draw_arrow(surface, clip_rect, end_button,
+                             is_vertical ? NC_ARROW_DOWN : NC_ARROW_RIGHT);
+
+        i32 thumb_start = 0;
+        i32 thumb_end = 0;
+        scroll_thumb_bounds(scroll_state, bar_length, &thumb_start, &thumb_end);
+        Rect thumb = is_vertical ? rect(bar.x0 + NC_SCROLL_THUMB_INSET, bar.y0 + thumb_start,
+                                        bar.x1 - NC_SCROLL_THUMB_INSET, bar.y0 + thumb_end)
+                                 : rect(bar.x0 + thumb_start, bar.y0 + NC_SCROLL_THUMB_INSET,
+                                        bar.x0 + thumb_end, bar.y1 - NC_SCROLL_THUMB_INSET);
+        u32 thumb_color = scroll_state->disabled ? NC_SCROLL_THUMB_DISABLED : NC_SCROLL_THUMB_COLOR;
+        gfx_fill(surface, clip_rect, thumb, thumb_color);
+    }
+
+    wm_damage(wm_window, rect_and(bar, *clip_rect));
+}
+
+void win_paint_nc_scrollbars(Win *window)
+{
+    if (!window || !window->used || !win_visible_tree(window)) {
+        return;
+    }
+
+    int has_vertical = win_has_nc_vscroll(window);
+    int has_horizontal = win_has_nc_hscroll(window);
+
+    if (!has_vertical && !has_horizontal) {
+        return;
+    }
+
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    Rect clip_rect;
+    Surface surface;
+    Win *root = nc_scroll_find_surface(window, &origin_x, &origin_y, &clip_rect, &surface);
+
+    if (!root) {
+        return;
+    }
+
+    Rect full = win_full_rect(window);
+    Rect client = win_client(window);
+    i32 client_width = client.x1 - client.x0;
+    i32 client_height = client.y1 - client.y0;
+    i32 full_width = full.x1 - full.x0;
+    i32 full_height = full.y1 - full.y0;
+
+    if (has_vertical && client_height > 0) {
+        Rect bar = rect(origin_x + client_width, origin_y, origin_x + full_width,
+                        origin_y + client_height);
+        nc_scroll_draw_bar(root->wm, &surface, &clip_rect, bar, &window->sb[SB_VERT], 1);
+    }
+
+    if (has_horizontal && client_width > 0) {
+        Rect bar = rect(origin_x, origin_y + client_height, origin_x + client_width,
+                        origin_y + full_height);
+        nc_scroll_draw_bar(root->wm, &surface, &clip_rect, bar, &window->sb[SB_HORZ], 0);
+    }
+
+    if (has_vertical && has_horizontal) {
+        Rect corner = rect(origin_x + client_width, origin_y + client_height, origin_x + full_width,
+                           origin_y + full_height);
+        gfx_fill(&surface, &clip_rect, corner, g_syscolor[COLOR_BTNFACE]);
+        wm_damage(root->wm, rect_and(corner, clip_rect));
+    }
+}
+
+static u8 nc_scroll_button_bit(int button)
+{
+    if (button < 0 || button >= NC_SCROLL_MAX_BUTTONS) {
+        return 0u;
+    }
+
+    return (u8)(1u << button);
+}
+
+static void nc_scroll_record_swallowed(NcScrollDrag *drag, const Win *target, int button)
+{
+    u8 bit = nc_scroll_button_bit(button);
+
+    if (bit == 0u) {
+        return;
+    }
+
+    drag->swallowed_hwnd[button] = hwnd_of(target);
+    drag->swallowed_serial[button] = target->serial;
+    drag->swallowed_button_mask |= bit;
+}
+
+static void nc_scroll_clear_swallowed(NcScrollDrag *drag, int button)
+{
+    u8 bit = nc_scroll_button_bit(button);
+
+    if (bit == 0u) {
+        return;
+    }
+
+    drag->swallowed_button_mask &= (u8)~bit;
+    drag->swallowed_hwnd[button] = 0;
+    drag->swallowed_serial[button] = 0;
+}
+
+void win_nc_scroll_on_win_destroy(Win *window)
+{
+    if (!window || !window->owner || !window->owner->gui_state) {
+        return;
+    }
+
+    GuiProc *gui_process = window->owner->gui_state;
+    u64 destroyed_hwnd = hwnd_of(window);
+
+    if (gui_process->nc_scroll_drag.hwnd == destroyed_hwnd) {
+        gui_process->nc_scroll_drag.hwnd = 0;
+        wm_clear_app_capture(window->owner);
+    }
+
+    for (int button = 0; button < NC_SCROLL_MAX_BUTTONS; button++) {
+        u8 bit = nc_scroll_button_bit(button);
+
+        if ((gui_process->nc_scroll_drag.swallowed_button_mask & bit) != 0u &&
+            gui_process->nc_scroll_drag.swallowed_hwnd[button] == destroyed_hwnd &&
+            gui_process->nc_scroll_drag.swallowed_serial[button] == window->serial) {
+            nc_scroll_clear_swallowed(&gui_process->nc_scroll_drag, button);
+        }
+    }
+}
+
+static void nc_scroll_post_command(GuiProc *gui_process, u64 target_hwnd, u32 scroll_msg,
+                                   u64 scroll_wparam)
+{
+    post(gui_process, target_hwnd, scroll_msg, scroll_wparam, 0);
+    post(gui_process, target_hwnd, scroll_msg, SB_ENDSCROLL, 0);
+}
+
+static int nc_scroll_handle_drag(GuiProc *gui_process, Win *top_window, const WmEvent *event)
+{
+    NcScrollDrag *drag = &gui_process->nc_scroll_drag;
+    Win *drag_window = win_get(drag->hwnd);
+
+    if (!drag_window || !drag_window->used || drag_window->serial != drag->hwnd_serial ||
+        drag_window->owner != top_window->owner) {
+        drag->hwnd = 0;
+        wm_clear_app_capture(top_window->owner);
+        return 0;
+    }
+
+    i32 top_origin_x = 0;
+    i32 top_origin_y = 0;
+    i32 drag_origin_x = 0;
+    i32 drag_origin_y = 0;
+    win_screen_origin(top_window, &top_origin_x, &top_origin_y);
+    win_screen_origin(drag_window, &drag_origin_x, &drag_origin_y);
+    i32 local_x = event->x + top_origin_x - drag_origin_x;
+    i32 local_y = event->y + top_origin_y - drag_origin_y;
+    ScrollState *scroll_state = &drag_window->sb[drag->is_vertical ? SB_VERT : SB_HORZ];
+    u32 scroll_msg = drag->is_vertical ? WM_VSCROLL : WM_HSCROLL;
+
+    if (event->type == WE_MOUSE_MOVE) {
+        i32 coordinate = drag->is_vertical ? local_y : local_x;
+        i32 max_pos = scroll_max_pos(scroll_state);
+        i32 span = max_pos - scroll_state->min;
+        i32 new_pos = scroll_state->min;
+
+        if (span > 0 && drag->track_range > 0) {
+            i32 offset = coordinate - drag->grab_offset - drag->track_start;
+
+            if (offset < 0) {
+                offset = 0;
+            }
+
+            if (offset > drag->track_range) {
+                offset = drag->track_range;
+            }
+
+            new_pos = scroll_state->min + (i32)((i64)offset * span / drag->track_range);
+        }
+
+        scroll_state->track_pos = new_pos;
+        drag->last_pos = new_pos;
+        post_ex(gui_process, drag->hwnd, scroll_msg, (u64)SB_THUMBTRACK | ((u64)(u16)new_pos << 16),
+                0, 0, Q_MERGE);
+        return 1;
+    }
+
+    if (event->type == WE_MOUSE_DOWN) {
+        nc_scroll_record_swallowed(drag, drag_window, event->button);
+        return 1;
+    }
+
+    if (event->type == WE_MOUSE_UP && event->button == MOUSE_BUTTON_LEFT) {
+        u64 target_hwnd = drag->hwnd;
+        i32 final_pos = drag->last_pos;
+        drag->hwnd = 0;
+        wm_clear_app_capture(top_window->owner);
+        nc_scroll_post_command(gui_process, target_hwnd, scroll_msg,
+                               (u64)SB_THUMBPOSITION | ((u64)(u16)final_pos << 16));
+        return 1;
+    }
+
+    if (event->type == WE_MOUSE_UP) {
+        nc_scroll_clear_swallowed(drag, event->button);
+        return 1;
+    }
+
+    return 1;
+}
+
+enum {
+    NC_SCROLL_HIT_NONE = 0,
+    NC_SCROLL_HIT_VERTICAL = 1,
+    NC_SCROLL_HIT_HORIZONTAL = 2,
+    NC_SCROLL_HIT_CORNER = 3,
+};
+
+static int nc_scroll_handle_release(NcScrollDrag *drag, int button)
+{
+    u8 bit = nc_scroll_button_bit(button);
+
+    if (bit != 0u && (drag->swallowed_button_mask & bit) != 0u) {
+        nc_scroll_clear_swallowed(drag, button);
+        return 1;
+    }
+
+    return 0;
+}
+
+static int nc_scroll_hit_test(const Win *target, i32 target_x, i32 target_y, Rect *client_out)
+{
+    Rect client = win_client(target);
+    Rect full = win_full_rect(target);
+    *client_out = client;
+
+    int has_vertical = win_has_nc_vscroll(target);
+    int has_horizontal = win_has_nc_hscroll(target);
+
+    if (has_vertical && target_x >= client.x1 && target_x < full.x1 && target_y >= 0 &&
+        target_y < client.y1) {
+        return NC_SCROLL_HIT_VERTICAL;
+    }
+
+    if (has_horizontal && target_y >= client.y1 && target_y < full.y1 && target_x >= 0 &&
+        target_x < client.x1) {
+        return NC_SCROLL_HIT_HORIZONTAL;
+    }
+
+    if (has_vertical && has_horizontal && target_x >= client.x1 && target_x < full.x1 &&
+        target_y >= client.y1 && target_y < full.y1) {
+        return NC_SCROLL_HIT_CORNER;
+    }
+
+    return NC_SCROLL_HIT_NONE;
+}
+
+static int win_nc_scroll_mouse_event(GuiProc *gui_process, Win *top_window, const WmEvent *event,
+                                     Win *target, i32 target_x, i32 target_y)
+{
+    if (!gui_process) {
+        return 0;
+    }
+
+    NcScrollDrag *drag = &gui_process->nc_scroll_drag;
+
+    if (drag->hwnd != 0) {
+        return nc_scroll_handle_drag(gui_process, top_window, event);
+    }
+
+    if (event->type == WE_MOUSE_UP) {
+        return nc_scroll_handle_release(drag, event->button);
+    }
+
+    if (event->type != WE_MOUSE_DOWN || gui_process->capture_hwnd != 0) {
+        return 0;
+    }
+
+    Rect client;
+    int hit = nc_scroll_hit_test(target, target_x, target_y, &client);
+
+    if (hit == NC_SCROLL_HIT_NONE) {
+        return 0;
+    }
+
+    if (event->button != MOUSE_BUTTON_LEFT || hit == NC_SCROLL_HIT_CORNER) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        return 1;
+    }
+
+    int is_vertical = (hit == NC_SCROLL_HIT_VERTICAL);
+    i32 bar_length = is_vertical ? client.y1 : client.x1;
+    i32 coordinate = is_vertical ? target_y : target_x;
+    ScrollState *scroll_state = &target->sb[is_vertical ? SB_VERT : SB_HORZ];
+
+    if (scroll_state->disabled) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        return 1;
+    }
+
+    u64 target_hwnd = hwnd_of(target);
+    u32 scroll_msg = is_vertical ? WM_VSCROLL : WM_HSCROLL;
+    i32 thumb_top = 0;
+    i32 thumb_bottom = 0;
+    scroll_thumb_bounds(scroll_state, bar_length, &thumb_top, &thumb_bottom);
+
+    if (coordinate < SCROLLBAR_DEFAULT_THICKNESS) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        nc_scroll_post_command(gui_process, target_hwnd, scroll_msg, SB_LINEUP);
+    } else if (coordinate >= bar_length - SCROLLBAR_DEFAULT_THICKNESS) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        nc_scroll_post_command(gui_process, target_hwnd, scroll_msg, SB_LINEDOWN);
+    } else if (coordinate < thumb_top) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        nc_scroll_post_command(gui_process, target_hwnd, scroll_msg, SB_PAGEUP);
+    } else if (coordinate >= thumb_bottom) {
+        nc_scroll_record_swallowed(drag, target, event->button);
+        nc_scroll_post_command(gui_process, target_hwnd, scroll_msg, SB_PAGEDOWN);
+    } else {
+        i32 track_length = bar_length - 2 * SCROLLBAR_DEFAULT_THICKNESS;
+        i32 thumb_length = thumb_bottom - thumb_top;
+        drag->hwnd = target_hwnd;
+        drag->hwnd_serial = target->serial;
+        drag->is_vertical = is_vertical;
+        drag->grab_offset = coordinate - thumb_top;
+        drag->track_start = SCROLLBAR_DEFAULT_THICKNESS;
+        drag->track_range = track_length > thumb_length ? (track_length - thumb_length) : 0;
+        drag->last_pos = scroll_state->pos;
+        scroll_state->track_pos = scroll_state->pos;
+        wm_set_app_capture(top_window->wm);
+    }
+
+    return 1;
+}
+
+static void mouse_track_reset(MouseTrackState *track)
+{
+    track->hwnd = 0;
+    track->flags = 0;
+    track->hover_due_us = 0;
+}
+
+static void mouse_track_emit_leave(GuiProc *gui_process)
+{
+    MouseTrackState *track = &gui_process->mouse_track;
+    u64 left_hwnd = track->hwnd;
+    u32 had_leave = track->flags & TME_LEAVE;
+    track->flags &= ~(TME_LEAVE | TME_HOVER);
+    track->hover_due_us = 0;
+
+    if (track->flags == 0) {
+        track->hwnd = 0;
+    }
+
+    if (had_leave) {
+        post(gui_process, left_hwnd, WM_MOUSELEAVE, 0, 0);
+    }
+}
+
+static void mouse_track_on_move(GuiProc *gui_process, u64 target_hwnd, i32 client_x, i32 client_y)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    MouseTrackState *track = &gui_process->mouse_track;
+    track->last_hover_hwnd = target_hwnd;
+
+    if (track->hwnd == 0) {
+        return;
+    }
+
+    if (track->hwnd != target_hwnd) {
+        mouse_track_emit_leave(gui_process);
+        return;
+    }
+
+    if (track->flags & TME_HOVER) {
+        i32 moved_x = client_x - track->hover_x;
+        i32 moved_y = client_y - track->hover_y;
+
+        if (moved_x < -HOVER_MOVE_SLOP_PX || moved_x > HOVER_MOVE_SLOP_PX ||
+            moved_y < -HOVER_MOVE_SLOP_PX || moved_y > HOVER_MOVE_SLOP_PX ||
+            track->hover_due_us == 0) {
+            track->hover_x = client_x;
+            track->hover_y = client_y;
+            track->hover_due_us = time_us() + (u64)track->hover_time_ms * (u64)US_PER_MS;
+        }
+    }
+}
+
+static void mouse_track_on_leave(GuiProc *gui_process, Win *top_window)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    MouseTrackState *track = &gui_process->mouse_track;
+    track->last_hover_hwnd = 0;
+
+    if (track->hwnd == 0) {
+        return;
+    }
+
+    Win *tracked = win_get(track->hwnd);
+
+    if (tracked && tracked != top_window && !win_is_descendant(tracked, top_window)) {
+        return;
+    }
+
+    mouse_track_emit_leave(gui_process);
+}
+
+void mouse_track_on_win_destroy(Win *window)
+{
+    if (!window || !window->owner || !window->owner->gui_state) {
+        return;
+    }
+
+    GuiProc *gui_process = window->owner->gui_state;
+    u64 hwnd = hwnd_of(window);
+
+    if (gui_process->mouse_track.hwnd == hwnd) {
+        mouse_track_reset(&gui_process->mouse_track);
+    }
+
+    if (gui_process->mouse_track.last_hover_hwnd == hwnd) {
+        gui_process->mouse_track.last_hover_hwnd = 0;
+    }
+}
+
+u64 mouse_track_next_wait_us(const GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return 0;
+    }
+
+    const MouseTrackState *track = &gui_process->mouse_track;
+
+    if (track->hwnd == 0 || !(track->flags & TME_HOVER) || track->hover_due_us == 0) {
+        return 0;
+    }
+
+    u64 now = time_us();
+    return track->hover_due_us > now ? (track->hover_due_us - now) : 1u;
+}
+
+static u64 mouse_track_modifier_flags(void)
+{
+    u64 flags = 0u;
+
+    if (g_keydown[VK_LBUTTON]) {
+        flags |= MK_LBUTTON;
+    }
+
+    if (g_keydown[VK_RBUTTON]) {
+        flags |= MK_RBUTTON;
+    }
+
+    if (g_keydown[VK_MBUTTON]) {
+        flags |= MK_MBUTTON;
+    }
+
+    if (g_keydown[VK_SHIFT]) {
+        flags |= MK_SHIFT;
+    }
+
+    if (g_keydown[VK_CONTROL]) {
+        flags |= MK_CONTROL;
+    }
+
+    return flags;
+}
+
+void mouse_track_poll_hover(GuiProc *gui_process)
+{
+    if (!gui_process) {
+        return;
+    }
+
+    MouseTrackState *track = &gui_process->mouse_track;
+
+    if (track->hwnd == 0 || !(track->flags & TME_HOVER) || track->hover_due_us == 0) {
+        return;
+    }
+
+    if (time_us() < track->hover_due_us) {
+        return;
+    }
+
+    u64 hover_hwnd = track->hwnd;
+    i32 hover_x = track->hover_x;
+    i32 hover_y = track->hover_y;
+    track->flags &= ~TME_HOVER;
+    track->hover_due_us = 0;
+
+    if (track->flags == 0) {
+        track->hwnd = 0;
+    }
+
+    post(gui_process, hover_hwnd, WM_MOUSEHOVER, mouse_track_modifier_flags(),
+         make_lp(hover_x, hover_y));
+}
+
 /* The window manager's events for a window. Runs in the window manager's
    thread or inside a wm_* call of any thread: queue and wake, nothing else. */
 void win_event(Window *wm, const WmEvent *e)
@@ -343,7 +971,9 @@ void win_event(Window *wm, const WmEvent *e)
         i32 tx = e->x, ty = e->y;
 
         Win *cap = (gp && gp->capture_hwnd) ? win_get(gp->capture_hwnd) : NULL;
-        if (cap && cap->used && cap->owner == w->owner) {
+        int captured = (cap && cap->used && cap->owner == w->owner);
+
+        if (captured) {
             i32 wx = 0, wy = 0, cx = 0, cy = 0;
             win_screen_origin(w, &wx, &wy);
             win_screen_origin(cap, &cx, &cy);
@@ -354,10 +984,26 @@ void win_event(Window *wm, const WmEvent *e)
             tgt = win_child_at(w, e->x, e->y, &tx, &ty);
         }
 
+        if (win_nc_scroll_mouse_event(gp, w, e, tgt, tx, ty)) {
+            break;
+        }
+
         u64 th = hwnd_of(tgt), tpos = make_lp(tx, ty);
         int hw_fl = Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL);
 
         if (e->type == WE_MOUSE_MOVE) {
+            Rect target_client = win_client(tgt);
+            int in_client = rect_has(target_client, tx, ty);
+
+            if (!captured && !in_client) {
+                mouse_track_on_move(gp, 0u, tx, ty);
+                break;
+            }
+
+            if (!captured) {
+                mouse_track_on_move(gp, th, tx, ty);
+            }
+
             post_ex(gp, th, WM_MOUSEMOVE, mk, tpos, 0, Q_MERGE);
         } else if (e->type == WE_MOUSE_DOWN) {
             int want_dbl = (tgt->cls_style & CS_DBLCLKS) ||
@@ -393,7 +1039,7 @@ void win_event(Window *wm, const WmEvent *e)
 
         break;
     }
-    case WE_MOUSE_LEAVE: post(gp, h, WM_MOUSELEAVE, 0, 0); break;
+    case WE_MOUSE_LEAVE: mouse_track_on_leave(gp, w); break;
     case WE_MOUSE_WHEEL: { /* the one mouse message with screen coordinates */
         Rect c = wm_client_rect(wm);
         i32 tx = 0, ty = 0;
@@ -579,6 +1225,10 @@ static void win_free(Win *w)
         wm_clear_app_capture(w->owner);
     }
 
+    caret_on_win_destroy(w);
+    mouse_track_on_win_destroy(w);
+    win_nc_scroll_on_win_destroy(w);
+
     q_drop(gp, h);
     for (int i = 0; i < MAX_TIMER; i++) {
         if (gp->timers[i].used && gp->timers[i].hwnd == h) {
@@ -689,6 +1339,8 @@ void gui_proc_exit(struct Process *p)
     }
     accel_cleanup(gp);
     dwp_cleanup(gp);
+    caret_cleanup(gp);
+    icon_cleanup(gp);
     p->gui_state = NULL;
     pages_free(gp, GP_PAGES);
 }
@@ -1241,8 +1893,10 @@ u64 create_window(u64 *a, int wide)
     w->has_bg = c->has_bg;
     w->bg = c->has_bg ? c->bg : g_syscolor[COLOR_WINDOW];
     w->background_brush = c->hbr;
-    w->sb[0].max = 100;
-    w->sb[1].max = 100;
+    w->sb[SB_HORZ].max = 100;
+    w->sb[SB_VERT].max = 100;
+    w->sb[SB_HORZ].visible = (style & WS_HSCROLL) != 0;
+    w->sb[SB_VERT].visible = (style & WS_VSCROLL) != 0;
     kstrlcpy(w->class_name, requested_class[0] ? requested_class : c->name, sizeof w->class_name);
     kstrlcpy(w->text, title, sizeof w->text);
     ctrl_init_state(w, title);
@@ -1948,8 +2602,17 @@ static u64 window_long(u64 *a, int set)
         old = w->style;
 
         if (set) {
+            u32 prev_style = w->style;
             w->style = (u32)v;
             w->disabled = (w->style & WS_DISABLED) != 0;
+
+            if ((prev_style ^ w->style) & WS_VSCROLL) {
+                w->sb[SB_VERT].visible = (w->style & WS_VSCROLL) != 0;
+            }
+
+            if ((prev_style ^ w->style) & WS_HSCROLL) {
+                w->sb[SB_HORZ].visible = (w->style & WS_HSCROLL) != 0;
+            }
         }
 
         break;
@@ -2320,30 +2983,130 @@ u64 GetClipCursor(u64 *a)
     return put_rect(a[0], r) ? 1 : fail(ERROR_NOACCESS);
 }
 
-/* Cursors and icons are shared and never released. */
-u64 DestroyCursor(u64 *a)
+static void mouse_track_query(MouseTrackState *track, WinTrackMouseEvent *request)
 {
-    (void)a;
-    return 1;
+    Win *tracked = track->hwnd ? win_get(track->hwnd) : NULL;
+
+    if (!tracked || !tracked->used || tracked->serial != track->hwnd_serial) {
+        mouse_track_reset(track);
+    }
+
+    request->flags = track->flags;
+    request->hwnd_track = track->hwnd;
+    request->hover_time = (track->flags & TME_HOVER) ? track->hover_time_ms : 0u;
 }
 
-u64 DestroyIcon(u64 *a)
+static void mouse_track_cancel(MouseTrackState *track, u64 hwnd_track, u32 cancel_bits)
 {
-    (void)a;
-    return 1;
+    if (track->hwnd != hwnd_track) {
+        return;
+    }
+
+    track->flags &= ~cancel_bits;
+
+    if (!(track->flags & TME_HOVER)) {
+        track->hover_due_us = 0;
+    }
+
+    if (track->flags == 0) {
+        track->hwnd = 0;
+    }
 }
 
-u64 CreateIconIndirect(u64 *a)
+static void mouse_track_start(GuiProc *gui_process, Win *window, u64 hwnd_track, u32 tracked_bits,
+                              u32 hover_ms)
 {
-    (void)a;
-    return H_ICON;
+    MouseTrackState *track = &gui_process->mouse_track;
+
+    if (track->hwnd == hwnd_track && track->hwnd_serial == window->serial) {
+        track->flags |= tracked_bits;
+    } else {
+        track->hwnd = hwnd_track;
+        track->hwnd_serial = window->serial;
+        track->flags = tracked_bits;
+        track->hover_due_us = 0;
+    }
+
+    if (tracked_bits & TME_HOVER) {
+        track->hover_time_ms = hover_ms;
+    }
+
+    i32 cursor_x = 0;
+    i32 cursor_y = 0;
+    wm_cursor_pos(&cursor_x, &cursor_y);
+
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    win_screen_origin(window, &origin_x, &origin_y);
+    Rect client = win_client(window);
+    i32 local_x = cursor_x - origin_x;
+    i32 local_y = cursor_y - origin_y;
+    Win *root_window = win_root(window);
+    int cursor_inside = win_visible_tree(window) && rect_has(client, local_x, local_y) &&
+                        root_window && wm_window_at(cursor_x, cursor_y) == root_window->wm;
+
+    if (cursor_inside && track->last_hover_hwnd != 0 && track->last_hover_hwnd != hwnd_track) {
+        cursor_inside = 0;
+    }
+
+    if (!cursor_inside) {
+        if (track->flags & TME_LEAVE) {
+            mouse_track_emit_leave(gui_process);
+        }
+    } else if (tracked_bits & TME_HOVER) {
+        track->hover_x = local_x;
+        track->hover_y = local_y;
+        track->hover_due_us = time_us() + (u64)hover_ms * (u64)US_PER_MS;
+    }
 }
 
-/* WM_MOUSELEAVE is sent without a request (user32_window.c, post). */
 u64 TrackMouseEvent(u64 *a)
 {
-    (void)a;
-    return 1;
+    GuiProc *gui_process = gp_get();
+
+    if (!gui_process) {
+        return fail(ERROR_NOT_ENOUGH_MEMORY);
+    }
+
+    if (!uok(a[0], sizeof(WinTrackMouseEvent), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinTrackMouseEvent request;
+    memcpy(&request, (const void *)a[0], sizeof request);
+
+    if (request.cb_size != sizeof(WinTrackMouseEvent)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    if (request.flags & TME_QUERY) {
+        mouse_track_query(&gui_process->mouse_track, &request);
+        memcpy((void *)a[0], &request, sizeof request);
+        return 1u;
+    }
+
+    Win *window = win_mine(request.hwnd_track);
+
+    if (!window) {
+        return 0u;
+    }
+
+    if (request.flags & TME_NONCLIENT) {
+        return fail(ERROR_CALL_NOT_IMPLEMENTED);
+    }
+
+    u32 tracked_bits = request.flags & (TME_HOVER | TME_LEAVE);
+
+    if (request.flags & TME_CANCEL) {
+        mouse_track_cancel(&gui_process->mouse_track, request.hwnd_track, tracked_bits);
+        return 1u;
+    }
+
+    u32 hover_ms = (request.hover_time == 0u || request.hover_time == HOVER_DEFAULT)
+                       ? (u32)HOVER_DEFAULT_MS
+                       : request.hover_time;
+    mouse_track_start(gui_process, window, request.hwnd_track, tracked_bits, hover_ms);
+    return 1u;
 }
 
 u64 GetKeyboardLayout(u64 *a)
@@ -2932,10 +3695,6 @@ u64 SetCursor(u64 *a) { return H_CURSOR; }
 u64 LoadCursorA(u64 *a) { return H_CURSOR; }
 
 u64 LoadCursorW(u64 *a) { return H_CURSOR; }
-
-u64 LoadIconA(u64 *a) { return H_ICON; }
-
-u64 LoadIconW(u64 *a) { return H_ICON; }
 
 /* There is no sound output. The function is documented to report that the sound was requested. */
 u64 MessageBeep(u64 *a) { return 1; }

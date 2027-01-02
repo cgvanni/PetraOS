@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include "compat_ordinals.h"
 #include "devcompat.h"
+#include "test_icon_resource.h"
 
 static int g_fail = 0;
 
@@ -1284,7 +1285,13 @@ static void test_aseprite_compat(void)
         memset(&tme, 0, sizeof tme);
         tme.cbSize = sizeof tme;
         tme.dwFlags = TME_LEAVE;
-        check(pTME(&tme) != 0, "comctl32!_TrackMouseEvent");
+        check(pTME(&tme) == 0 && GetLastError() == ERROR_INVALID_WINDOW_HANDLE,
+              "comctl32!_TrackMouseEvent rejects NULL hwnd");
+
+        memset(&tme, 0, sizeof tme);
+        tme.cbSize = sizeof tme;
+        tme.dwFlags = TME_QUERY;
+        check(pTME(&tme) != 0, "comctl32!_TrackMouseEvent TME_QUERY");
     } else {
         check(0, "comctl32!_TrackMouseEvent export");
     }
@@ -3708,7 +3715,9 @@ enum {
     TEST_PRINT_DIALOG_BYTES = 128,
     TEST_PIXEL_RGB_MASK = 0x00FFFFFFu,
     TEST_PIXEL_RED = 0x00FF0000u,
+    TEST_PIXEL_GREEN = 0x0000FF00u,
     TEST_PIXEL_WHITE = 0x00FFFFFFu,
+    TEST_PIXEL_ALPHA_SHIFT = 24,
     TEST_COLOR_CHANNEL_MAX = 255,
     TEST_COLOR_BASE_RED = 80,
     TEST_COLOR_BASE_GREEN = 100,
@@ -5273,6 +5282,1996 @@ static void test_documented_failure_stubs(void)
     test_comdlg32_failure_stubs();
 }
 
+enum {
+    TEST_RESOURCE_PE_FILE_SIZE = 0x1000,
+    TEST_RESOURCE_FILE_OFFSET = 0x400,
+    TEST_RESOURCE_RVA = 0x1000,
+    TEST_RESOURCE_SIZE = 0x800,
+    TEST_RESOURCE_IMAGE_SIZE = 0x2000,
+    TEST_RESOURCE_SECTION_ALIGNMENT = 0x1000,
+    TEST_RESOURCE_FILE_ALIGNMENT = 0x200,
+    TEST_RESOURCE_PE_HEADER_OFFSET = 0x80,
+    TEST_RESOURCE_OS_VERSION = 6,
+    TEST_RESOURCE_ROOT_ENTRY_COUNT = 3,
+    TEST_RESOURCE_BITMAP_ENTRY_COUNT = 3,
+    TEST_RESOURCE_BITMAP_ID = 101,
+    TEST_RESOURCE_BITMAP_V5_ID = 103,
+    TEST_RESOURCE_BITMAP_BITFIELDS_ID = 104,
+    TEST_RESOURCE_ICON_ID = 1,
+    TEST_RESOURCE_GROUP_ICON_ID = 102,
+    TEST_RESOURCE_MISSING_ID = 9999,
+    TEST_RESOURCE_BITMAP_SIDE = 4,
+    TEST_RESOURCE_BITMAP_HALF = 2,
+    TEST_RESOURCE_BITMAP_STRIDE_24 = 12,
+    TEST_RESOURCE_ICON_MASK_STRIDE = 4,
+    TEST_RESOURCE_BIT_COUNT_8 = 8,
+    TEST_RESOURCE_BITMAP_BIT_COUNT_24 = 24,
+    TEST_RESOURCE_ICON_BIT_COUNT_32 = 32,
+    TEST_RESOURCE_RGB24_BYTES = 3,
+    TEST_RESOURCE_RED_BYTE_OFFSET = 2,
+    TEST_RESOURCE_GRAY_CHANNEL = 0xC0,
+    TEST_RESOURCE_CHANNEL_FULL = 0xFF,
+    TEST_RESOURCE_YELLOW_PIXEL = 0x00FFFF00u,
+    TEST_RESOURCE_BLACK_PIXEL = 0x00000000u,
+    TEST_RESOURCE_V5_ALPHA_PIXEL = 0x80FF0000u,
+    TEST_RESOURCE_BITFIELDS_OPAQUE_RED = 0xFFFF0000u,
+    TEST_RESOURCE_RED_MASK = 0x00FF0000u,
+    TEST_RESOURCE_GREEN_MASK = 0x0000FF00u,
+    TEST_RESOURCE_BLUE_MASK = 0x000000FFu,
+    TEST_RESOURCE_ALPHA_MASK = 0xFF000000u,
+    TEST_RESOURCE_ICON_RIGHT_HALF_MASK = 0x30,
+    TEST_RESOURCE_GROUP_ICON_TYPE = 1,
+    TEST_RESOURCE_DIRECTORY_BITMAP_OFFSET = 0x380,
+    TEST_RESOURCE_DIRECTORY_ICON_OFFSET = 0x040,
+    TEST_RESOURCE_DIRECTORY_GROUP_OFFSET = 0x340,
+    TEST_RESOURCE_NAME_MAINICON_OFFSET = 0x360,
+    TEST_RESOURCE_LANGUAGE_BITMAP_OFFSET = 0x070,
+    TEST_RESOURCE_LANGUAGE_BITMAP_V5_OFFSET = 0x3B0,
+    TEST_RESOURCE_LANGUAGE_BITMAP_BITFIELDS_OFFSET = 0x3C8,
+    TEST_RESOURCE_LANGUAGE_ICON_OFFSET = 0x088,
+    TEST_RESOURCE_LANGUAGE_GROUP_OFFSET = 0x0A0,
+    TEST_RESOURCE_DATA_BITMAP_OFFSET = 0x0B8,
+    TEST_RESOURCE_DATA_BITMAP_V5_OFFSET = 0x3E0,
+    TEST_RESOURCE_DATA_BITMAP_BITFIELDS_OFFSET = 0x3F0,
+    TEST_RESOURCE_DATA_ICON_OFFSET = 0x0C8,
+    TEST_RESOURCE_DATA_GROUP_OFFSET = 0x0D8,
+    TEST_RESOURCE_PAYLOAD_BITMAP_OFFSET = 0x100,
+    TEST_RESOURCE_PAYLOAD_ICON_OFFSET = 0x200,
+    TEST_RESOURCE_PAYLOAD_GROUP_OFFSET = 0x300,
+    TEST_RESOURCE_PAYLOAD_BITMAP_V5_OFFSET = 0x400,
+    TEST_RESOURCE_PAYLOAD_BITMAP_BITFIELDS_OFFSET = 0x540,
+    ICON_RESOURCE_VERSION = 0x00030000,
+    EDGE_MIN_BLENDED_ALPHA = 0x7Fu,
+    EDGE_GRAY8_VALUE = 0x80,
+};
+
+static const COLORREF TEST_COLOR_BLACK = RGB(0, 0, 0);
+static const COLORREF TEST_COLOR_WHITE =
+    RGB(TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX);
+static const COLORREF TEST_COLOR_RED = RGB(TEST_COLOR_CHANNEL_MAX, 0, 0);
+static const COLORREF TEST_COLOR_GREEN = RGB(0, TEST_COLOR_CHANNEL_MAX, 0);
+static const COLORREF TEST_COLOR_BLUE = RGB(0, 0, TEST_COLOR_CHANNEL_MAX);
+static const COLORREF TEST_COLOR_YELLOW = RGB(TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX, 0);
+static const COLORREF TEST_COLOR_CYAN = RGB(0, TEST_COLOR_CHANNEL_MAX, TEST_COLOR_CHANNEL_MAX);
+
+static const ULONGLONG TEST_RESOURCE_IMAGE_BASE = 0x110000000ull;
+static const char TEST_RESOURCE_SECTION_NAME[] = ".rsrc";
+static const WORD TEST_RIGHT_HALF_MASK_BITS[TEST_RESOURCE_BITMAP_SIDE] = {
+    TEST_RESOURCE_ICON_RIGHT_HALF_MASK,
+    TEST_RESOURCE_ICON_RIGHT_HALF_MASK,
+    TEST_RESOURCE_ICON_RIGHT_HALF_MASK,
+    TEST_RESOURCE_ICON_RIGHT_HALF_MASK,
+};
+
+static DWORD pixel_alpha(DWORD pixel)
+{
+    return (pixel >> TEST_PIXEL_ALPHA_SHIFT) & TEST_RESOURCE_CHANNEL_FULL;
+}
+
+static BOOL draw_icon_on_blue_canvas(HDC memory_dc, HBITMAP canvas, const RECT *canvas_rect,
+                                     HICON icon, int side)
+{
+    SelectObject(memory_dc, canvas);
+    HBRUSH blue_brush = CreateSolidBrush(TEST_COLOR_BLUE);
+    FillRect(memory_dc, canvas_rect, blue_brush);
+    DeleteObject(blue_brush);
+    return icon != NULL && DrawIconEx(memory_dc, 0, 0, icon, side, side, 0, NULL, DI_NORMAL);
+}
+
+static HICON create_masked_icon(HBITMAP color_bitmap,
+                                const WORD mask_bits[TEST_RESOURCE_BITMAP_SIDE])
+{
+    HBITMAP mask_bitmap =
+        CreateBitmap(TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE, 1, 1, mask_bits);
+
+    if (!color_bitmap || !mask_bitmap) {
+        if (mask_bitmap) {
+            DeleteObject(mask_bitmap);
+        }
+
+        return NULL;
+    }
+
+    ICONINFO icon_info;
+    memset(&icon_info, 0, sizeof icon_info);
+    icon_info.fIcon = TRUE;
+    icon_info.hbmMask = mask_bitmap;
+    icon_info.hbmColor = color_bitmap;
+    HICON icon = CreateIconIndirect(&icon_info);
+    DeleteObject(mask_bitmap);
+    return icon;
+}
+
+static BOOL load_resource_dib_alpha(HMODULE resource_module, WORD resource_id, DWORD *alpha_out)
+{
+    HBITMAP bitmap = (HBITMAP)LoadImageW(resource_module, MAKEINTRESOURCEW(resource_id),
+                                         IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+
+    if (!bitmap) {
+        return FALSE;
+    }
+
+    DIBSECTION dib;
+    memset(&dib, 0, sizeof dib);
+    BOOL ok = GetObjectA(bitmap, sizeof dib, &dib) == sizeof dib && dib.dsBm.bmBits != NULL;
+
+    if (ok) {
+        *alpha_out = pixel_alpha(((const DWORD *)dib.dsBm.bmBits)[0]);
+    }
+
+    DeleteObject(bitmap);
+    return ok;
+}
+
+static BOOL draw_icon_on_dib_and_read_alpha(HDC memory_dc, HBITMAP canvas,
+                                            const BITMAPINFO *dib_info, HICON icon,
+                                            DWORD *alpha_out)
+{
+    DWORD *dib_pixels = NULL;
+    HBITMAP dib_canvas =
+        CreateDIBSection(memory_dc, dib_info, DIB_RGB_COLORS, (void **)&dib_pixels, NULL, 0);
+
+    if (!dib_canvas || !dib_pixels || !icon) {
+        if (dib_canvas) {
+            DeleteObject(dib_canvas);
+        }
+
+        return FALSE;
+    }
+
+    memset(dib_pixels, 0, TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+    SelectObject(memory_dc, dib_canvas);
+    BOOL drew = DrawIconEx(memory_dc, 0, 0, icon, TEST_RESOURCE_BITMAP_SIDE,
+                           TEST_RESOURCE_BITMAP_SIDE, 0, NULL, DI_NORMAL);
+    SelectObject(memory_dc, canvas);
+    *alpha_out = pixel_alpha(dib_pixels[0]);
+    DeleteObject(dib_canvas);
+    return drew;
+}
+
+static HBITMAP create_gray8_dib_section(HDC memory_dc, BYTE gray_value)
+{
+    BITMAPINFO dib8_info;
+    memset(&dib8_info, 0, sizeof dib8_info);
+    dib8_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    dib8_info.bmiHeader.biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    dib8_info.bmiHeader.biHeight = -TEST_RESOURCE_BITMAP_SIDE;
+    dib8_info.bmiHeader.biPlanes = 1;
+    dib8_info.bmiHeader.biBitCount = TEST_RESOURCE_BIT_COUNT_8;
+    BYTE *dib8_pixels = NULL;
+    HBITMAP dib8 =
+        CreateDIBSection(memory_dc, &dib8_info, DIB_RGB_COLORS, (void **)&dib8_pixels, NULL, 0);
+
+    if (dib8 && dib8_pixels) {
+        memset(dib8_pixels, gray_value, TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE);
+    }
+
+    return dib8;
+}
+
+static void init_test_resource_pe_headers(BYTE *image)
+{
+    IMAGE_DOS_HEADER *dos_header = (IMAGE_DOS_HEADER *)image;
+    dos_header->e_magic = IMAGE_DOS_SIGNATURE;
+    dos_header->e_lfanew = TEST_RESOURCE_PE_HEADER_OFFSET;
+
+    IMAGE_NT_HEADERS64 *nt_headers = (IMAGE_NT_HEADERS64 *)(image + TEST_RESOURCE_PE_HEADER_OFFSET);
+    nt_headers->Signature = IMAGE_NT_SIGNATURE;
+    nt_headers->FileHeader.Machine = IMAGE_FILE_MACHINE_AMD64;
+    nt_headers->FileHeader.NumberOfSections = 1;
+    nt_headers->FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER64);
+    nt_headers->FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL;
+
+    IMAGE_OPTIONAL_HEADER64 *optional_header = &nt_headers->OptionalHeader;
+    optional_header->Magic = IMAGE_NT_OPTIONAL_HDR64_MAGIC;
+    optional_header->AddressOfEntryPoint = 0;
+    optional_header->ImageBase = TEST_RESOURCE_IMAGE_BASE;
+    optional_header->SectionAlignment = TEST_RESOURCE_SECTION_ALIGNMENT;
+    optional_header->FileAlignment = TEST_RESOURCE_FILE_ALIGNMENT;
+    optional_header->MajorOperatingSystemVersion = TEST_RESOURCE_OS_VERSION;
+    optional_header->MajorSubsystemVersion = TEST_RESOURCE_OS_VERSION;
+    optional_header->SizeOfImage = TEST_RESOURCE_IMAGE_SIZE;
+    optional_header->SizeOfHeaders = TEST_RESOURCE_FILE_ALIGNMENT;
+    optional_header->Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    optional_header->NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+    optional_header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress =
+        TEST_RESOURCE_RVA;
+    optional_header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE].Size = TEST_RESOURCE_SIZE;
+
+    IMAGE_SECTION_HEADER *section_header = IMAGE_FIRST_SECTION(nt_headers);
+    memcpy(section_header->Name, TEST_RESOURCE_SECTION_NAME,
+           sizeof(TEST_RESOURCE_SECTION_NAME) - 1);
+    section_header->Misc.VirtualSize = TEST_RESOURCE_SIZE;
+    section_header->VirtualAddress = TEST_RESOURCE_RVA;
+    section_header->SizeOfRawData = TEST_RESOURCE_SIZE;
+    section_header->PointerToRawData = TEST_RESOURCE_FILE_OFFSET;
+    section_header->Characteristics = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+}
+
+static void init_test_root_directory(BYTE *resource_base)
+{
+    IMAGE_RESOURCE_DIRECTORY *root_directory = (IMAGE_RESOURCE_DIRECTORY *)resource_base;
+    root_directory->NumberOfIdEntries = TEST_RESOURCE_ROOT_ENTRY_COUNT;
+
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *root_entries =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(root_directory + 1);
+    root_entries[0].Name = (DWORD)(ULONG_PTR)RT_BITMAP;
+    root_entries[0].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_DIRECTORY_BITMAP_OFFSET;
+    root_entries[1].Name = (DWORD)(ULONG_PTR)RT_ICON;
+    root_entries[1].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_DIRECTORY_ICON_OFFSET;
+    root_entries[2].Name = (DWORD)(ULONG_PTR)RT_GROUP_ICON;
+    root_entries[2].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_DIRECTORY_GROUP_OFFSET;
+}
+
+static void init_test_bitmap_directory(BYTE *resource_base)
+{
+    IMAGE_RESOURCE_DIRECTORY *bitmap_directory =
+        (IMAGE_RESOURCE_DIRECTORY *)(resource_base + TEST_RESOURCE_DIRECTORY_BITMAP_OFFSET);
+    bitmap_directory->NumberOfIdEntries = TEST_RESOURCE_BITMAP_ENTRY_COUNT;
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *bitmap_entries =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(bitmap_directory + 1);
+    bitmap_entries[0].Name = TEST_RESOURCE_BITMAP_ID;
+    bitmap_entries[0].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_BITMAP_OFFSET;
+    bitmap_entries[1].Name = TEST_RESOURCE_BITMAP_V5_ID;
+    bitmap_entries[1].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_BITMAP_V5_OFFSET;
+    bitmap_entries[2].Name = TEST_RESOURCE_BITMAP_BITFIELDS_ID;
+    bitmap_entries[2].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_BITMAP_BITFIELDS_OFFSET;
+}
+
+static void init_test_group_icon_directory(BYTE *resource_base)
+{
+    static const WCHAR k_group_name[] = L"MAINICON";
+    enum {
+        GROUP_NAME_CHARS = 8,
+    };
+
+    IMAGE_RESOURCE_DIR_STRING_U *name_string =
+        (IMAGE_RESOURCE_DIR_STRING_U *)(resource_base + TEST_RESOURCE_NAME_MAINICON_OFFSET);
+    name_string->Length = GROUP_NAME_CHARS;
+    memcpy(name_string->NameString, k_group_name, GROUP_NAME_CHARS * sizeof(WCHAR));
+
+    IMAGE_RESOURCE_DIRECTORY *group_directory =
+        (IMAGE_RESOURCE_DIRECTORY *)(resource_base + TEST_RESOURCE_DIRECTORY_GROUP_OFFSET);
+    group_directory->NumberOfNamedEntries = 1;
+    group_directory->NumberOfIdEntries = 1;
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *group_entries =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(group_directory + 1);
+    group_entries[0].Name = IMAGE_RESOURCE_NAME_IS_STRING | TEST_RESOURCE_NAME_MAINICON_OFFSET;
+    group_entries[0].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_GROUP_OFFSET;
+    group_entries[1].Name = TEST_RESOURCE_GROUP_ICON_ID;
+    group_entries[1].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_GROUP_OFFSET;
+}
+
+static void init_test_language_directories(BYTE *resource_base)
+{
+    DWORD language_en_us = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    write_single_entry_resource_directory(resource_base, TEST_RESOURCE_LANGUAGE_BITMAP_OFFSET,
+                                          language_en_us, TEST_RESOURCE_DATA_BITMAP_OFFSET);
+    write_single_entry_resource_directory(resource_base, TEST_RESOURCE_LANGUAGE_BITMAP_V5_OFFSET,
+                                          language_en_us, TEST_RESOURCE_DATA_BITMAP_V5_OFFSET);
+    write_single_entry_resource_directory(
+        resource_base, TEST_RESOURCE_LANGUAGE_BITMAP_BITFIELDS_OFFSET, language_en_us,
+        TEST_RESOURCE_DATA_BITMAP_BITFIELDS_OFFSET);
+    write_single_entry_resource_directory(resource_base, TEST_RESOURCE_LANGUAGE_ICON_OFFSET,
+                                          language_en_us, TEST_RESOURCE_DATA_ICON_OFFSET);
+    write_single_entry_resource_directory(resource_base, TEST_RESOURCE_LANGUAGE_GROUP_OFFSET,
+                                          language_en_us, TEST_RESOURCE_DATA_GROUP_OFFSET);
+}
+
+static void init_test_resource_tree(BYTE *resource_base)
+{
+    init_test_root_directory(resource_base);
+    init_test_bitmap_directory(resource_base);
+    write_single_entry_resource_directory(
+        resource_base, TEST_RESOURCE_DIRECTORY_ICON_OFFSET, TEST_RESOURCE_ICON_ID,
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_RESOURCE_LANGUAGE_ICON_OFFSET);
+    init_test_group_icon_directory(resource_base);
+    init_test_language_directories(resource_base);
+}
+
+static void write_test_v5_bitfields_payload(BYTE *resource_base)
+{
+    DWORD v5_size = sizeof(BITMAPV5HEADER) +
+                    TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD);
+    IMAGE_RESOURCE_DATA_ENTRY *v5_entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_RESOURCE_DATA_BITMAP_V5_OFFSET);
+    v5_entry->OffsetToData = TEST_RESOURCE_RVA + TEST_RESOURCE_PAYLOAD_BITMAP_V5_OFFSET;
+    v5_entry->Size = v5_size;
+
+    BITMAPV5HEADER *v5_header =
+        (BITMAPV5HEADER *)(resource_base + TEST_RESOURCE_PAYLOAD_BITMAP_V5_OFFSET);
+    v5_header->bV5Size = sizeof(BITMAPV5HEADER);
+    v5_header->bV5Width = TEST_RESOURCE_BITMAP_SIDE;
+    v5_header->bV5Height = TEST_RESOURCE_BITMAP_SIDE;
+    v5_header->bV5Planes = 1;
+    v5_header->bV5BitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+    v5_header->bV5Compression = BI_BITFIELDS;
+    v5_header->bV5RedMask = TEST_RESOURCE_RED_MASK;
+    v5_header->bV5GreenMask = TEST_RESOURCE_GREEN_MASK;
+    v5_header->bV5BlueMask = TEST_RESOURCE_BLUE_MASK;
+    v5_header->bV5AlphaMask = TEST_RESOURCE_ALPHA_MASK;
+
+    DWORD *v5_pixels = (DWORD *)(v5_header + 1);
+
+    for (int i = 0; i < TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE; i++) {
+        v5_pixels[i] = TEST_RESOURCE_V5_ALPHA_PIXEL;
+    }
+}
+
+static void write_test_bitfields_rgb_payload(BYTE *resource_base)
+{
+    enum {
+        BITFIELDS_RGB_MASKS = 3,
+    };
+
+    DWORD bitfields_size = sizeof(BITMAPINFOHEADER) + BITFIELDS_RGB_MASKS * sizeof(DWORD) +
+                           TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD);
+    IMAGE_RESOURCE_DATA_ENTRY *bitfields_entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_RESOURCE_DATA_BITMAP_BITFIELDS_OFFSET);
+    bitfields_entry->OffsetToData =
+        TEST_RESOURCE_RVA + TEST_RESOURCE_PAYLOAD_BITMAP_BITFIELDS_OFFSET;
+    bitfields_entry->Size = bitfields_size;
+
+    BITMAPINFOHEADER *bitfields_header =
+        (BITMAPINFOHEADER *)(resource_base + TEST_RESOURCE_PAYLOAD_BITMAP_BITFIELDS_OFFSET);
+    bitfields_header->biSize = sizeof(BITMAPINFOHEADER);
+    bitfields_header->biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    bitfields_header->biHeight = TEST_RESOURCE_BITMAP_SIDE;
+    bitfields_header->biPlanes = 1;
+    bitfields_header->biBitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+    bitfields_header->biCompression = BI_BITFIELDS;
+
+    DWORD *bitfields_masks = (DWORD *)(bitfields_header + 1);
+    bitfields_masks[0] = TEST_RESOURCE_RED_MASK;
+    bitfields_masks[1] = TEST_RESOURCE_GREEN_MASK;
+    bitfields_masks[2] = TEST_RESOURCE_BLUE_MASK;
+    DWORD *bitfields_pixels = bitfields_masks + BITFIELDS_RGB_MASKS;
+
+    for (int i = 0; i < TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE; i++) {
+        bitfields_pixels[i] = TEST_RESOURCE_BITFIELDS_OPAQUE_RED;
+    }
+}
+
+static void write_test_bitmap_payload(BYTE *resource_base)
+{
+    DWORD bitmap_size =
+        sizeof(BITMAPINFOHEADER) + TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_STRIDE_24;
+    IMAGE_RESOURCE_DATA_ENTRY *data_entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_RESOURCE_DATA_BITMAP_OFFSET);
+    data_entry->OffsetToData = TEST_RESOURCE_RVA + TEST_RESOURCE_PAYLOAD_BITMAP_OFFSET;
+    data_entry->Size = bitmap_size;
+
+    BITMAPINFOHEADER *bitmap_header =
+        (BITMAPINFOHEADER *)(resource_base + TEST_RESOURCE_PAYLOAD_BITMAP_OFFSET);
+    bitmap_header->biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_header->biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    bitmap_header->biHeight = TEST_RESOURCE_BITMAP_SIDE;
+    bitmap_header->biPlanes = 1;
+    bitmap_header->biBitCount = TEST_RESOURCE_BITMAP_BIT_COUNT_24;
+
+    BYTE *bitmap_pixels = (BYTE *)(bitmap_header + 1);
+
+    /* Bottom-up row 3 is top row y=0: (0,0)=0xC0C0C0 gray, (1,0)=red, rest green. */
+    for (int row = 0; row < TEST_RESOURCE_BITMAP_SIDE; row++) {
+        BYTE *row_bytes = bitmap_pixels + row * TEST_RESOURCE_BITMAP_STRIDE_24;
+
+        for (int column = 0; column < TEST_RESOURCE_BITMAP_SIDE; column++) {
+            BYTE *pixel = row_bytes + column * TEST_RESOURCE_RGB24_BYTES;
+
+            if (row == TEST_RESOURCE_BITMAP_SIDE - 1 && column == 0) {
+                pixel[0] = TEST_RESOURCE_GRAY_CHANNEL;
+                pixel[1] = TEST_RESOURCE_GRAY_CHANNEL;
+                pixel[2] = TEST_RESOURCE_GRAY_CHANNEL;
+            } else if (row == TEST_RESOURCE_BITMAP_SIDE - 1 && column == 1) {
+                pixel[0] = 0;
+                pixel[1] = 0;
+                pixel[2] = TEST_RESOURCE_CHANNEL_FULL;
+            } else {
+                pixel[0] = 0;
+                pixel[1] = TEST_RESOURCE_CHANNEL_FULL;
+                pixel[2] = 0;
+            }
+        }
+    }
+}
+
+static DWORD write_test_icon_payload(BYTE *resource_base)
+{
+    DWORD icon_size = sizeof(BITMAPINFOHEADER) +
+                      TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD) +
+                      TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_ICON_MASK_STRIDE;
+    IMAGE_RESOURCE_DATA_ENTRY *data_entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_RESOURCE_DATA_ICON_OFFSET);
+    data_entry->OffsetToData = TEST_RESOURCE_RVA + TEST_RESOURCE_PAYLOAD_ICON_OFFSET;
+    data_entry->Size = icon_size;
+
+    BITMAPINFOHEADER *icon_header =
+        (BITMAPINFOHEADER *)(resource_base + TEST_RESOURCE_PAYLOAD_ICON_OFFSET);
+    icon_header->biSize = sizeof(BITMAPINFOHEADER);
+    icon_header->biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    icon_header->biHeight = TEST_RESOURCE_BITMAP_SIDE * TEST_ICON_DIB_HEIGHT_FACTOR;
+    icon_header->biPlanes = 1;
+    icon_header->biBitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+
+    DWORD *icon_pixels = (DWORD *)(icon_header + 1);
+
+    for (int row = 0; row < TEST_RESOURCE_BITMAP_SIDE; row++) {
+        for (int column = 0; column < TEST_RESOURCE_BITMAP_SIDE; column++) {
+            /* Left half opaque yellow (A=0 -> AND mask decides), right half masked black. */
+            icon_pixels[row * TEST_RESOURCE_BITMAP_SIDE + column] =
+                (column < TEST_RESOURCE_BITMAP_HALF) ? TEST_RESOURCE_YELLOW_PIXEL
+                                                     : TEST_RESOURCE_BLACK_PIXEL;
+        }
+    }
+
+    BYTE *icon_and_mask =
+        (BYTE *)(icon_pixels + TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE);
+
+    for (int row = 0; row < TEST_RESOURCE_BITMAP_SIDE; row++) {
+        /* Bits 7,6 = 0 (opaque left half), bits 5,4 = 1 (masked right half). */
+        icon_and_mask[row * TEST_RESOURCE_ICON_MASK_STRIDE] = TEST_RESOURCE_ICON_RIGHT_HALF_MASK;
+    }
+
+    return icon_size;
+}
+
+static void write_test_group_icon_payload(BYTE *resource_base, DWORD icon_size)
+{
+    DWORD group_size = sizeof(TestGroupIconDirectory) + sizeof(TestGroupIconDirectoryEntry);
+    IMAGE_RESOURCE_DATA_ENTRY *data_entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_RESOURCE_DATA_GROUP_OFFSET);
+    data_entry->OffsetToData = TEST_RESOURCE_RVA + TEST_RESOURCE_PAYLOAD_GROUP_OFFSET;
+    data_entry->Size = group_size;
+
+    TestGroupIconDirectory *group_header =
+        (TestGroupIconDirectory *)(resource_base + TEST_RESOURCE_PAYLOAD_GROUP_OFFSET);
+    group_header->reserved = 0;
+    group_header->type = TEST_RESOURCE_GROUP_ICON_TYPE;
+    group_header->count = 1;
+
+    TestGroupIconDirectoryEntry *group_entry = (TestGroupIconDirectoryEntry *)(group_header + 1);
+    group_entry->width = TEST_RESOURCE_BITMAP_SIDE;
+    group_entry->height = TEST_RESOURCE_BITMAP_SIDE;
+    group_entry->color_count = 0;
+    group_entry->reserved = 0;
+    group_entry->planes = 1;
+    group_entry->bit_count = TEST_RESOURCE_ICON_BIT_COUNT_32;
+    group_entry->resource_bytes = icon_size;
+    group_entry->icon_id = TEST_RESOURCE_ICON_ID;
+}
+
+/* Build a minimal valid PE32+ DLL on disk with a real .rsrc section containing:
+ *   RT_BITMAP (2) IDs 101 (24-bit), 103 (V5 BI_BITFIELDS alpha), 104 (40-byte BI_BITFIELDS)
+ *   RT_ICON (3) ID 1: 4x4 32-bit DIB + AND mask (left half opaque yellow, right half masked)
+ *   RT_GROUP_ICON (14) ID 102 and named "MAINICON": 1-entry group pointing to RT_ICON ID 1. */
+static BOOL write_test_resource_dll(const WCHAR *path)
+{
+    BYTE image[TEST_RESOURCE_PE_FILE_SIZE];
+    memset(image, 0, sizeof image);
+
+    init_test_resource_pe_headers(image);
+
+    BYTE *resource_base = image + TEST_RESOURCE_FILE_OFFSET;
+    init_test_resource_tree(resource_base);
+    write_test_bitmap_payload(resource_base);
+    write_test_v5_bitfields_payload(resource_base);
+    write_test_bitfields_rgb_payload(resource_base);
+    DWORD icon_size = write_test_icon_payload(resource_base);
+    write_test_group_icon_payload(resource_base, icon_size);
+
+    HANDLE file =
+        CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+
+    DWORD written = 0;
+    BOOL ok = WriteFile(file, image, sizeof image, &written, NULL) && written == sizeof image;
+    CloseHandle(file);
+    return ok;
+}
+
+static void test_create_icon_indirect_and_draw(HDC memory_dc, HBITMAP canvas,
+                                               const RECT *canvas_rect)
+{
+    enum {
+        TEST_ICON_SIDE = 8,
+        TEST_ICON_HALF = 4,
+        TEST_SCALED_ICON_SIDE = 16,
+        TEST_DRAW_OFFSET = 2,
+        TEST_SAMPLE_NEAR = 1,
+        TEST_SAMPLE_FAR = 6,
+    };
+
+    DWORD color_bits[TEST_ICON_SIDE * TEST_ICON_SIDE];
+    WORD mask_bits[TEST_ICON_SIDE];
+
+    for (int y = 0; y < TEST_ICON_SIDE; y++) {
+        BYTE row_mask = 0;
+
+        for (int x = 0; x < TEST_ICON_SIDE; x++) {
+            if (x < TEST_ICON_HALF && y < TEST_ICON_HALF) {
+                color_bits[y * TEST_ICON_SIDE + x] = 0x00FF0000u; /* opaque red */
+            } else if (x >= TEST_ICON_HALF && y >= TEST_ICON_HALF) {
+                color_bits[y * TEST_ICON_SIDE + x] = 0x0000FF00u; /* opaque green */
+            } else {
+                color_bits[y * TEST_ICON_SIDE + x] = 0x00000000u; /* transparent via AND mask */
+                row_mask |= (BYTE)(0x80u >> x);
+            }
+        }
+
+        mask_bits[y] = row_mask;
+    }
+
+    HBITMAP color_bitmap = CreateBitmap(TEST_ICON_SIDE, TEST_ICON_SIDE, 1,
+                                        TEST_RESOURCE_ICON_BIT_COUNT_32, color_bits);
+    HBITMAP mask_bitmap = CreateBitmap(TEST_ICON_SIDE, TEST_ICON_SIDE, 1, 1, mask_bits);
+    check(color_bitmap != NULL && mask_bitmap != NULL,
+          "icon: CreateBitmap populates color and mask");
+
+    ICONINFO icon_info;
+    memset(&icon_info, 0, sizeof icon_info);
+    icon_info.fIcon = TRUE;
+    icon_info.hbmMask = mask_bitmap;
+    icon_info.hbmColor = color_bitmap;
+
+    HICON indirect_icon = CreateIconIndirect(&icon_info);
+    DeleteObject(color_bitmap);
+    DeleteObject(mask_bitmap);
+    check(indirect_icon != NULL, "icon: CreateIconIndirect returns real handle");
+
+    ICONINFO queried;
+    memset(&queried, 0, sizeof queried);
+    BOOL info_ok = GetIconInfo(indirect_icon, &queried);
+    check(info_ok && queried.fIcon && queried.hbmColor != NULL && queried.hbmMask != NULL,
+          "icon: GetIconInfo returns bitmaps");
+
+    if (info_ok && queried.hbmColor) {
+        HGDIOBJ prev = SelectObject(memory_dc, queried.hbmColor);
+        COLORREF top_left_color = GetPixel(memory_dc, TEST_SAMPLE_NEAR, TEST_SAMPLE_NEAR);
+        COLORREF bottom_right_color = GetPixel(memory_dc, TEST_SAMPLE_FAR, TEST_SAMPLE_FAR);
+        SelectObject(memory_dc, prev);
+        check(top_left_color == RGB(255, 0, 0) && bottom_right_color == RGB(0, 255, 0),
+              "icon: GetIconInfo color bitmap preserves pixels");
+    }
+
+    if (queried.hbmColor) {
+        DeleteObject(queried.hbmColor);
+    }
+
+    if (queried.hbmMask) {
+        DeleteObject(queried.hbmMask);
+    }
+
+    SelectObject(memory_dc, canvas);
+    HBRUSH blue_brush = CreateSolidBrush(RGB(0, 0, 255));
+    FillRect(memory_dc, canvas_rect, blue_brush);
+    DeleteObject(blue_brush);
+
+    BOOL drew = DrawIconEx(memory_dc, TEST_DRAW_OFFSET, TEST_DRAW_OFFSET, indirect_icon,
+                           TEST_ICON_SIDE, TEST_ICON_SIDE, 0, NULL, DI_NORMAL);
+    COLORREF red_pixel = GetPixel(memory_dc, TEST_DRAW_OFFSET + TEST_SAMPLE_NEAR,
+                                  TEST_DRAW_OFFSET + TEST_SAMPLE_NEAR);
+    COLORREF masked_pixel = GetPixel(memory_dc, TEST_DRAW_OFFSET + TEST_SAMPLE_FAR,
+                                     TEST_DRAW_OFFSET + TEST_SAMPLE_NEAR);
+    COLORREF green_pixel =
+        GetPixel(memory_dc, TEST_DRAW_OFFSET + TEST_SAMPLE_FAR, TEST_DRAW_OFFSET + TEST_SAMPLE_FAR);
+    check(drew && red_pixel == RGB(255, 0, 0) && masked_pixel == RGB(0, 0, 255) &&
+              green_pixel == RGB(0, 255, 0),
+          "icon: DrawIconEx draws opaque pixels and preserves masked background");
+
+    HICON scaled_copy = (HICON)CopyImage(indirect_icon, IMAGE_ICON, TEST_SCALED_ICON_SIDE,
+                                         TEST_SCALED_ICON_SIDE, 0);
+    ICONINFO scaled_info;
+    memset(&scaled_info, 0, sizeof scaled_info);
+    BITMAP scaled_bitmap;
+    memset(&scaled_bitmap, 0, sizeof scaled_bitmap);
+
+    if (scaled_copy && GetIconInfo(scaled_copy, &scaled_info)) {
+        GetObjectA(scaled_info.hbmColor, sizeof scaled_bitmap, &scaled_bitmap);
+        DeleteObject(scaled_info.hbmColor);
+        DeleteObject(scaled_info.hbmMask);
+    }
+
+    check(scaled_copy != NULL && scaled_bitmap.bmWidth == TEST_SCALED_ICON_SIDE &&
+              scaled_bitmap.bmHeight == TEST_SCALED_ICON_SIDE,
+          "icon: CopyImage scales icon to requested dimensions");
+
+    if (scaled_copy) {
+        DestroyIcon(scaled_copy);
+    }
+
+    check(DestroyIcon(indirect_icon) != 0 && DestroyIcon(indirect_icon) == 0,
+          "icon: DestroyIcon frees handle once and rejects double-destroy");
+}
+
+static void test_stock_icon_draw(HDC memory_dc, HBITMAP canvas, const RECT *canvas_rect)
+{
+    int canvas_side = canvas_rect->right;
+    SelectObject(memory_dc, canvas);
+
+    HICON application_icon_a = LoadIconA(NULL, IDI_APPLICATION);
+    HICON application_icon_w = LoadIconW(NULL, MAKEINTRESOURCEW((ULONG_PTR)IDI_APPLICATION));
+    FillRect(memory_dc, canvas_rect, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    BOOL drew_stock = DrawIconEx(memory_dc, 0, 0, application_icon_w, canvas_side, canvas_side, 0,
+                                 NULL, DI_NORMAL);
+    COLORREF stock_center = GetPixel(memory_dc, canvas_side / 2, canvas_side / 2);
+    check(application_icon_a != NULL && application_icon_w != NULL && drew_stock &&
+              stock_center != TEST_COLOR_BLACK,
+          "icon: stock LoadIconA/W(IDI_APPLICATION) renders non-empty pixels");
+}
+
+static void test_stock_icon_monochrome(HDC memory_dc)
+{
+    enum {
+        STOCK_MONOCHROME_PROBE_COORD = 4,
+    };
+
+    HICON monochrome_stock = (HICON)LoadImageW(NULL, MAKEINTRESOURCEW((ULONG_PTR)IDI_APPLICATION),
+                                               IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_MONOCHROME);
+    ICONINFO monochrome_info;
+    memset(&monochrome_info, 0, sizeof monochrome_info);
+    int monochrome_colors_ok = 0;
+
+    if (monochrome_stock && GetIconInfo(monochrome_stock, &monochrome_info) &&
+        monochrome_info.hbmColor) {
+        HGDIOBJ previous = SelectObject(memory_dc, monochrome_info.hbmColor);
+        COLORREF border_pixel =
+            GetPixel(memory_dc, STOCK_MONOCHROME_PROBE_COORD, STOCK_MONOCHROME_PROBE_COORD);
+        SelectObject(memory_dc, previous);
+        monochrome_colors_ok =
+            (border_pixel == TEST_COLOR_BLACK || border_pixel == TEST_COLOR_WHITE);
+    }
+
+    delete_bitmap_pair(monochrome_info.hbmColor, monochrome_info.hbmMask);
+
+    if (monochrome_stock) {
+        DestroyIcon(monochrome_stock);
+    }
+
+    check(monochrome_stock != NULL && monochrome_colors_ok,
+          "icon: stock LoadImageW(LR_MONOCHROME) produces black/white pixels");
+}
+
+static void test_stock_application_icon(HDC memory_dc, HBITMAP canvas, const RECT *canvas_rect)
+{
+    test_stock_icon_draw(memory_dc, canvas, canvas_rect);
+    test_stock_icon_monochrome(memory_dc);
+}
+
+static void test_resource_bitmap_loading(HMODULE resource_module, HDC memory_dc, HBITMAP canvas)
+{
+    enum {
+        TEST_GREEN_SAMPLE_COORD = 2,
+    };
+
+    HBITMAP missing_bitmap =
+        LoadBitmapW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_MISSING_ID));
+    check(missing_bitmap == NULL, "icon: LoadBitmapW returns NULL for a missing resource");
+
+    HBITMAP loaded_bitmap = LoadBitmapW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_BITMAP_ID));
+    check(loaded_bitmap != NULL, "icon: LoadBitmapW loads RT_BITMAP resource");
+
+    if (loaded_bitmap) {
+        SelectObject(memory_dc, loaded_bitmap);
+        COLORREF gray_pixel = GetPixel(memory_dc, 0, 0);
+        COLORREF red_pixel = GetPixel(memory_dc, 1, 0);
+        COLORREF green_pixel =
+            GetPixel(memory_dc, TEST_GREEN_SAMPLE_COORD, TEST_GREEN_SAMPLE_COORD);
+        SelectObject(memory_dc, canvas);
+        check(gray_pixel == RGB(TEST_RESOURCE_GRAY_CHANNEL, TEST_RESOURCE_GRAY_CHANNEL,
+                                TEST_RESOURCE_GRAY_CHANNEL) &&
+                  red_pixel == TEST_COLOR_RED && green_pixel == TEST_COLOR_GREEN,
+              "icon: LoadBitmapW decodes the gray, red and green 24-bit DIB pixels");
+        DeleteObject(loaded_bitmap);
+    }
+}
+
+static void test_resource_bitmap_scaling_and_color_map(HMODULE resource_module, HDC memory_dc,
+                                                       HBITMAP canvas)
+{
+    enum {
+        TEST_MAPPED_BITMAP_SIDE = 8,
+    };
+
+    HBITMAP mapped_bitmap = (HBITMAP)LoadImageW(
+        resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_BITMAP_ID), IMAGE_BITMAP,
+        TEST_MAPPED_BITMAP_SIDE, TEST_MAPPED_BITMAP_SIDE, LR_LOADMAP3DCOLORS);
+
+    if (mapped_bitmap) {
+        BITMAP mapped_info;
+        memset(&mapped_info, 0, sizeof mapped_info);
+        GetObjectA(mapped_bitmap, sizeof mapped_info, &mapped_info);
+        SelectObject(memory_dc, mapped_bitmap);
+        COLORREF mapped_gray_pixel = GetPixel(memory_dc, 0, 0);
+        SelectObject(memory_dc, canvas);
+        check(mapped_info.bmWidth == TEST_MAPPED_BITMAP_SIDE &&
+                  mapped_info.bmHeight == TEST_MAPPED_BITMAP_SIDE &&
+                  mapped_gray_pixel == GetSysColor(COLOR_BTNFACE),
+              "icon: LoadImageW scales bitmap and maps LR_LOADMAP3DCOLORS");
+        DeleteObject(mapped_bitmap);
+    } else {
+        check(0, "icon: LoadImageW IMAGE_BITMAP failed");
+    }
+}
+
+static void test_resource_group_icon(HMODULE resource_module, HDC memory_dc, HBITMAP canvas,
+                                     const RECT *canvas_rect)
+{
+    HICON resource_icon = LoadIconW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_GROUP_ICON_ID));
+    check(resource_icon != NULL, "icon: LoadIconW loads RT_GROUP_ICON / RT_ICON");
+
+    if (resource_icon) {
+        BOOL drew_resource = draw_icon_on_blue_canvas(memory_dc, canvas, canvas_rect, resource_icon,
+                                                      TEST_RESOURCE_BITMAP_SIDE);
+        COLORREF left_pixel = GetPixel(memory_dc, 0, 0);
+        COLORREF right_pixel = GetPixel(memory_dc, TEST_RESOURCE_BITMAP_SIDE - 1, 0);
+        check(drew_resource && left_pixel == TEST_COLOR_YELLOW && right_pixel == TEST_COLOR_BLUE,
+              "icon: resource icon draws XOR color and honors AND transparency mask");
+    }
+}
+
+static HICON test_named_icon_cache(HMODULE resource_module)
+{
+    enum {
+        NAMED_SHARED_LOAD_COUNT = 300,
+    };
+
+    HICON first_named = LoadIconW(resource_module, L"MAINICON");
+    int all_named_reused = (first_named != NULL);
+
+    for (int load_index = 0; load_index < NAMED_SHARED_LOAD_COUNT; load_index++) {
+        if (LoadIconW(resource_module, L"MAINICON") != first_named) {
+            all_named_reused = 0;
+            break;
+        }
+    }
+
+    check(all_named_reused, "icon: >256 named LoadIconW calls reuse cached shared handle");
+    return first_named;
+}
+
+static void test_named_icon_info_ex(HICON first_named)
+{
+    ICONINFOEXW named_ex_w;
+    memset(&named_ex_w, 0, sizeof named_ex_w);
+    named_ex_w.cbSize = sizeof named_ex_w;
+    BOOL got_ex_w = first_named && GetIconInfoExW(first_named, &named_ex_w);
+    check(got_ex_w && wcscmp(named_ex_w.szResName, L"MAINICON") == 0 &&
+              named_ex_w.szModName[0] != L'\0',
+          "icon: GetIconInfoExW populates szResName and szModName");
+    delete_bitmap_pair(named_ex_w.hbmColor, named_ex_w.hbmMask);
+
+    ICONINFOEXA named_ex_a;
+    memset(&named_ex_a, 0, sizeof named_ex_a);
+    named_ex_a.cbSize = sizeof named_ex_a;
+    BOOL got_ex_a = first_named && GetIconInfoExA(first_named, &named_ex_a);
+    check(got_ex_a && strcmp(named_ex_a.szResName, "MAINICON") == 0 &&
+              named_ex_a.szModName[0] != '\0',
+          "icon: GetIconInfoExA populates szResName and szModName");
+    delete_bitmap_pair(named_ex_a.hbmColor, named_ex_a.hbmMask);
+}
+
+static void test_monochrome_icon_cache(HMODULE resource_module, HICON first_named)
+{
+    enum {
+        MONOCHROME_SHARED_LOAD_COUNT = 300,
+    };
+
+    HICON first_monochrome = (HICON)LoadImageW(resource_module, L"MAINICON", IMAGE_ICON, 0, 0,
+                                               LR_DEFAULTSIZE | LR_SHARED | LR_MONOCHROME);
+    int all_monochrome_reused = (first_monochrome != NULL && first_monochrome != first_named);
+
+    for (int load_index = 0; load_index < MONOCHROME_SHARED_LOAD_COUNT; load_index++) {
+        HICON repeat_monochrome = (HICON)LoadImageW(resource_module, L"MAINICON", IMAGE_ICON, 0, 0,
+                                                    LR_DEFAULTSIZE | LR_SHARED | LR_MONOCHROME);
+
+        if (repeat_monochrome != first_monochrome) {
+            all_monochrome_reused = 0;
+            break;
+        }
+    }
+
+    check(all_monochrome_reused,
+          "icon: >256 LR_SHARED | LR_MONOCHROME loads reuse distinct cached handle");
+}
+
+static void test_copy_image_from_resource(HICON first_named)
+{
+    enum {
+        TEST_COPY_ICON_SIDE = 8,
+    };
+
+    HICON copied_from_resource = (HICON)CopyImage(first_named, IMAGE_ICON, TEST_COPY_ICON_SIDE,
+                                                  TEST_COPY_ICON_SIDE, LR_COPYFROMRESOURCE);
+    ICONINFOEXW resource_copy_ex;
+    memset(&resource_copy_ex, 0, sizeof resource_copy_ex);
+    resource_copy_ex.cbSize = sizeof resource_copy_ex;
+    BITMAP resource_copy_bitmap;
+    memset(&resource_copy_bitmap, 0, sizeof resource_copy_bitmap);
+    int resource_copy_name_ok = 0;
+
+    if (copied_from_resource && GetIconInfoExW(copied_from_resource, &resource_copy_ex)) {
+        GetObjectA(resource_copy_ex.hbmColor, sizeof resource_copy_bitmap, &resource_copy_bitmap);
+        resource_copy_name_ok = (wcscmp(resource_copy_ex.szResName, L"MAINICON") == 0);
+        delete_bitmap_pair(resource_copy_ex.hbmColor, resource_copy_ex.hbmMask);
+    }
+
+    check(copied_from_resource != NULL && resource_copy_bitmap.bmWidth == TEST_COPY_ICON_SIDE &&
+              resource_copy_bitmap.bmHeight == TEST_COPY_ICON_SIDE && resource_copy_name_ok,
+          "icon: CopyImage(LR_COPYFROMRESOURCE) reloads named resource at requested size");
+
+    if (copied_from_resource) {
+        DestroyIcon(copied_from_resource);
+    }
+}
+
+static void test_copy_image_default_size(HMODULE resource_module)
+{
+    enum {
+        TEST_DEFAULT_ICON_SIDE = 32,
+    };
+
+    HICON small_resource_icon = (HICON)LoadImageW(
+        resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_GROUP_ICON_ID), IMAGE_ICON, 0, 0, 0);
+    ICONINFO small_icon_info;
+    memset(&small_icon_info, 0, sizeof small_icon_info);
+    BITMAP small_icon_bitmap;
+    memset(&small_icon_bitmap, 0, sizeof small_icon_bitmap);
+
+    if (small_resource_icon && GetIconInfo(small_resource_icon, &small_icon_info)) {
+        GetObjectA(small_icon_info.hbmColor, sizeof small_icon_bitmap, &small_icon_bitmap);
+        delete_bitmap_pair(small_icon_info.hbmColor, small_icon_info.hbmMask);
+    }
+
+    HICON default_sized_copy =
+        small_resource_icon
+            ? (HICON)CopyImage(small_resource_icon, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE)
+            : NULL;
+    ICONINFO default_copy_info;
+    memset(&default_copy_info, 0, sizeof default_copy_info);
+    BITMAP default_copy_bitmap;
+    memset(&default_copy_bitmap, 0, sizeof default_copy_bitmap);
+
+    if (default_sized_copy && GetIconInfo(default_sized_copy, &default_copy_info)) {
+        GetObjectA(default_copy_info.hbmColor, sizeof default_copy_bitmap, &default_copy_bitmap);
+        delete_bitmap_pair(default_copy_info.hbmColor, default_copy_info.hbmMask);
+    }
+
+    check(small_resource_icon != NULL && small_icon_bitmap.bmWidth == TEST_RESOURCE_BITMAP_SIDE &&
+              default_sized_copy != NULL && default_copy_bitmap.bmWidth == TEST_DEFAULT_ICON_SIDE &&
+              default_copy_bitmap.bmHeight == TEST_DEFAULT_ICON_SIDE,
+          "icon: CopyImage(LR_DEFAULTSIZE) scales 4x4 icon to default 32x32 size");
+
+    if (default_sized_copy) {
+        DestroyIcon(default_sized_copy);
+    }
+
+    if (small_resource_icon) {
+        DestroyIcon(small_resource_icon);
+    }
+}
+
+static void test_bitfields_resource_bitmaps(HMODULE resource_module)
+{
+    enum {
+        TEST_V5_EXPECTED_ALPHA = 0x80u,
+    };
+
+    DWORD v5_alpha = 0u;
+    BOOL got_v5 = load_resource_dib_alpha(resource_module, TEST_RESOURCE_BITMAP_V5_ID, &v5_alpha);
+    check(got_v5 && v5_alpha == TEST_V5_EXPECTED_ALPHA,
+          "icon: V5 BI_BITFIELDS bitmap decodes and preserves real alpha channel");
+
+    DWORD bitfields_alpha = TEST_RESOURCE_CHANNEL_FULL;
+    BOOL got_bitfields = load_resource_dib_alpha(resource_module, TEST_RESOURCE_BITMAP_BITFIELDS_ID,
+                                                 &bitfields_alpha);
+    check(got_bitfields && bitfields_alpha == 0u,
+          "icon: 40-byte RGB-only BI_BITFIELDS bitmap writes zero alpha");
+}
+
+static void test_dib_section_icon_mask(HMODULE resource_module, HDC memory_dc, HBITMAP canvas,
+                                       const RECT *canvas_rect)
+{
+    HBITMAP dib_resource =
+        (HBITMAP)LoadImageW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_BITMAP_ID),
+                            IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    DIBSECTION dib_section;
+    memset(&dib_section, 0, sizeof dib_section);
+    int got_dib_section =
+        dib_resource != NULL &&
+        GetObjectA(dib_resource, sizeof dib_section, &dib_section) == sizeof dib_section &&
+        dib_section.dsBm.bmBits != NULL;
+
+    HICON dib_icon = create_masked_icon(dib_resource, TEST_RIGHT_HALF_MASK_BITS);
+
+    if (dib_resource) {
+        DeleteObject(dib_resource);
+    }
+
+    BOOL drew_dib_icon = draw_icon_on_blue_canvas(memory_dc, canvas, canvas_rect, dib_icon,
+                                                  TEST_RESOURCE_BITMAP_SIDE);
+    COLORREF dib_masked_pixel = GetPixel(memory_dc, TEST_RESOURCE_BITMAP_SIDE - 1, 0);
+    check(got_dib_section && drew_dib_icon && dib_masked_pixel == TEST_COLOR_CYAN,
+          "icon: LR_CREATEDIBSECTION 24-bit bitmap preserves AND mask in CreateIconIndirect");
+
+    if (dib_icon) {
+        DestroyIcon(dib_icon);
+    }
+}
+
+static void test_bitblt_compatible_icon_mask(HMODULE resource_module, HDC memory_dc, HBITMAP canvas,
+                                             const RECT *canvas_rect)
+{
+    HBITMAP src24_bitmap = LoadBitmapW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_BITMAP_ID));
+    HBITMAP compatible_bitmap =
+        CreateCompatibleBitmap(memory_dc, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE);
+    HDC source_dc = CreateCompatibleDC(NULL);
+
+    if (src24_bitmap && compatible_bitmap && source_dc) {
+        HGDIOBJ previous_src = SelectObject(source_dc, src24_bitmap);
+        SelectObject(memory_dc, compatible_bitmap);
+        BitBlt(memory_dc, 0, 0, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE, source_dc, 0,
+               0, SRCCOPY);
+        SelectObject(source_dc, previous_src);
+        SelectObject(memory_dc, canvas);
+
+        HICON compatible_icon = create_masked_icon(compatible_bitmap, TEST_RIGHT_HALF_MASK_BITS);
+        BOOL drew_compatible = draw_icon_on_blue_canvas(memory_dc, canvas, canvas_rect,
+                                                        compatible_icon, TEST_RESOURCE_BITMAP_SIDE);
+        COLORREF compatible_masked = GetPixel(memory_dc, TEST_RESOURCE_BITMAP_SIDE - 1, 0);
+        check(drew_compatible && compatible_masked == TEST_COLOR_CYAN,
+              "icon: BitBlt(24bpp->CreateCompatibleBitmap) keeps AND mask in CreateIconIndirect");
+
+        if (compatible_icon) {
+            DestroyIcon(compatible_icon);
+        }
+    } else {
+        check(0, "icon: BitBlt compatible bitmap setup failed");
+    }
+
+    if (source_dc) {
+        DeleteDC(source_dc);
+    }
+
+    delete_bitmap_pair(compatible_bitmap, src24_bitmap);
+}
+
+static void test_copy_image_bitmap_from_resource_failure(HMODULE resource_module)
+{
+    HBITMAP resource_bitmap =
+        LoadBitmapW(resource_module, MAKEINTRESOURCEW(TEST_RESOURCE_BITMAP_ID));
+
+    if (resource_bitmap) {
+        SetLastError(0);
+        HANDLE bad_copy = CopyImage(resource_bitmap, IMAGE_BITMAP, 0, 0, LR_COPYFROMRESOURCE);
+        check(bad_copy == NULL && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+              "icon: CopyImage(IMAGE_BITMAP, LR_COPYFROMRESOURCE) fails with "
+              "ERROR_CALL_NOT_IMPLEMENTED");
+        DeleteObject(resource_bitmap);
+    } else {
+        check(0, "icon: LoadBitmapW for CopyImage failure check failed");
+    }
+}
+
+static void test_resource_dll_bitmaps_and_icons(HDC memory_dc, HBITMAP canvas,
+                                                const RECT *canvas_rect)
+{
+    const WCHAR *dll_path = L"C:\\rsrc_test.dll";
+    check(write_test_resource_dll(dll_path), "icon: write synthetic resource DLL");
+    HMODULE resource_module = LoadLibraryW(dll_path);
+    check(resource_module != NULL, "icon: LoadLibraryW resource DLL");
+
+    if (resource_module) {
+        test_resource_bitmap_loading(resource_module, memory_dc, canvas);
+        test_resource_bitmap_scaling_and_color_map(resource_module, memory_dc, canvas);
+        test_resource_group_icon(resource_module, memory_dc, canvas, canvas_rect);
+        HICON first_named = test_named_icon_cache(resource_module);
+        test_named_icon_info_ex(first_named);
+        test_monochrome_icon_cache(resource_module, first_named);
+        test_copy_image_from_resource(first_named);
+        test_copy_image_default_size(resource_module);
+        test_bitfields_resource_bitmaps(resource_module);
+        test_dib_section_icon_mask(resource_module, memory_dc, canvas, canvas_rect);
+        test_bitblt_compatible_icon_mask(resource_module, memory_dc, canvas, canvas_rect);
+        test_copy_image_bitmap_from_resource_failure(resource_module);
+        FreeLibrary(resource_module);
+    }
+
+    DeleteFileW(dll_path);
+}
+
+static void test_icon_24bit_mask(HDC memory_dc, HBITMAP canvas, const RECT *canvas_rect)
+{
+    BYTE color24[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_STRIDE_24];
+    memset(color24, 0, sizeof color24);
+
+    for (int row = 0; row < TEST_RESOURCE_BITMAP_SIDE; row++) {
+        BYTE *row_bytes = color24 + row * TEST_RESOURCE_BITMAP_STRIDE_24;
+
+        for (int column = 0; column < TEST_RESOURCE_BITMAP_HALF; column++) {
+            row_bytes[column * TEST_RESOURCE_RGB24_BYTES + TEST_RESOURCE_RED_BYTE_OFFSET] =
+                TEST_RESOURCE_CHANNEL_FULL;
+        }
+    }
+
+    HBITMAP color24_bitmap = CreateBitmap(TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE, 1,
+                                          TEST_RESOURCE_BITMAP_BIT_COUNT_24, color24);
+    HICON icon24 = create_masked_icon(color24_bitmap, TEST_RIGHT_HALF_MASK_BITS);
+
+    if (color24_bitmap) {
+        DeleteObject(color24_bitmap);
+    }
+
+    BOOL drew24 =
+        draw_icon_on_blue_canvas(memory_dc, canvas, canvas_rect, icon24, TEST_RESOURCE_BITMAP_SIDE);
+    COLORREF left24 = GetPixel(memory_dc, 0, 0);
+    COLORREF right24 = GetPixel(memory_dc, TEST_RESOURCE_BITMAP_SIDE - 1, 0);
+    check(icon24 != NULL && drew24 && left24 == TEST_COLOR_RED && right24 == TEST_COLOR_BLUE,
+          "icon: 24-bit CreateIconIndirect preserves AND mask transparency");
+
+    if (icon24) {
+        DestroyIcon(icon24);
+    }
+}
+
+static void test_copy_image_return_original(HDC memory_dc)
+{
+    HBITMAP color_bitmap =
+        CreateCompatibleBitmap(memory_dc, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE);
+    HICON icon = create_masked_icon(color_bitmap, TEST_RIGHT_HALF_MASK_BITS);
+
+    if (color_bitmap) {
+        DeleteObject(color_bitmap);
+    }
+
+    HICON copy_same = icon ? (HICON)CopyImage(icon, IMAGE_ICON, TEST_RESOURCE_BITMAP_SIDE,
+                                              TEST_RESOURCE_BITMAP_SIDE, LR_COPYRETURNORG)
+                           : NULL;
+    check(icon != NULL && copy_same == icon,
+          "icon: CopyImage(LR_COPYRETURNORG) returns original handle");
+
+    if (icon) {
+        DestroyIcon(icon);
+    }
+}
+
+static void test_cursor_hotspot(void)
+{
+    enum {
+        EDGE_HOTSPOT_X = 1,
+        EDGE_HOTSPOT_Y = 2,
+    };
+
+    typedef struct CursorResourceHeader {
+        WORD hotspot_x;
+        WORD hotspot_y;
+        BITMAPINFOHEADER dib_header;
+        DWORD pixels[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE];
+        DWORD and_mask[TEST_RESOURCE_BITMAP_SIDE];
+    } CursorResourceHeader;
+
+    CursorResourceHeader cursor_resource;
+    memset(&cursor_resource, 0, sizeof cursor_resource);
+    cursor_resource.hotspot_x = EDGE_HOTSPOT_X;
+    cursor_resource.hotspot_y = EDGE_HOTSPOT_Y;
+    cursor_resource.dib_header.biSize = sizeof(BITMAPINFOHEADER);
+    cursor_resource.dib_header.biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    cursor_resource.dib_header.biHeight = TEST_RESOURCE_BITMAP_SIDE * TEST_ICON_DIB_HEIGHT_FACTOR;
+    cursor_resource.dib_header.biPlanes = 1;
+    cursor_resource.dib_header.biBitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+    HICON cursor_handle = CreateIconFromResourceEx((PBYTE)&cursor_resource, sizeof cursor_resource,
+                                                   FALSE, ICON_RESOURCE_VERSION, 0, 0, 0);
+    ICONINFO cursor_info;
+    memset(&cursor_info, 0, sizeof cursor_info);
+    BOOL cursor_info_ok = cursor_handle && GetIconInfo(cursor_handle, &cursor_info);
+    check(cursor_info_ok && !cursor_info.fIcon && cursor_info.xHotspot == EDGE_HOTSPOT_X &&
+              cursor_info.yHotspot == EDGE_HOTSPOT_Y,
+          "icon: CreateIconFromResourceEx parses cursor hotspot prefix");
+    delete_bitmap_pair(cursor_info.hbmColor, cursor_info.hbmMask);
+
+    if (cursor_handle) {
+        DestroyCursor(cursor_handle);
+    }
+}
+
+static void test_shared_icon_hash(void)
+{
+    typedef struct IconResourceBuffer {
+        BITMAPINFOHEADER dib_header;
+        DWORD pixels[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE];
+        DWORD and_mask[TEST_RESOURCE_BITMAP_SIDE];
+    } IconResourceBuffer;
+
+    IconResourceBuffer shared_buffer;
+    memset(&shared_buffer, 0, sizeof shared_buffer);
+    shared_buffer.dib_header.biSize = sizeof(BITMAPINFOHEADER);
+    shared_buffer.dib_header.biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    shared_buffer.dib_header.biHeight = TEST_RESOURCE_BITMAP_SIDE * TEST_ICON_DIB_HEIGHT_FACTOR;
+    shared_buffer.dib_header.biPlanes = 1;
+    shared_buffer.dib_header.biBitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+    shared_buffer.pixels[0] = TEST_PIXEL_RED;
+    HICON shared_a = CreateIconFromResourceEx((PBYTE)&shared_buffer, sizeof shared_buffer, TRUE,
+                                              ICON_RESOURCE_VERSION, 0, 0, LR_SHARED);
+    shared_buffer.pixels[0] = TEST_PIXEL_GREEN;
+    HICON shared_b = CreateIconFromResourceEx((PBYTE)&shared_buffer, sizeof shared_buffer, TRUE,
+                                              ICON_RESOURCE_VERSION, 0, 0, LR_SHARED);
+    check(shared_a != NULL && shared_b != NULL && shared_a != shared_b,
+          "icon: CreateIconFromResourceEx(LR_SHARED) distinguishes changed buffer contents");
+}
+
+static void test_alpha_icon_draw(HDC memory_dc, HBITMAP canvas, const BITMAPINFO *dib_info,
+                                 const DWORD *alpha_pixels)
+{
+    HBITMAP alpha_bitmap = CreateBitmap(TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE, 1,
+                                        TEST_RESOURCE_ICON_BIT_COUNT_32, alpha_pixels);
+    HICON alpha_icon = create_masked_icon(alpha_bitmap, TEST_RIGHT_HALF_MASK_BITS);
+
+    if (alpha_bitmap) {
+        DeleteObject(alpha_bitmap);
+    }
+
+    DWORD blended_alpha = 0u;
+    BOOL drew_alpha =
+        draw_icon_on_dib_and_read_alpha(memory_dc, canvas, dib_info, alpha_icon, &blended_alpha);
+    check(drew_alpha && blended_alpha >= EDGE_MIN_BLENDED_ALPHA,
+          "icon: DrawIconEx preserves destination alpha for 32-bit alpha icons");
+
+    if (alpha_icon) {
+        DestroyIcon(alpha_icon);
+    }
+}
+
+static void test_create_dibitmap_alpha_icon(HDC memory_dc, HBITMAP canvas,
+                                            const BITMAPINFO *dib_info, const DWORD *alpha_pixels)
+{
+    HBITMAP dib_init_bitmap = CreateDIBitmap(memory_dc, &dib_info->bmiHeader, CBM_INIT,
+                                             alpha_pixels, dib_info, DIB_RGB_COLORS);
+    HICON dib_init_icon = create_masked_icon(dib_init_bitmap, TEST_RIGHT_HALF_MASK_BITS);
+
+    if (dib_init_bitmap) {
+        DeleteObject(dib_init_bitmap);
+    }
+
+    DWORD blended_alpha = 0u;
+    BOOL drew_dib_init =
+        draw_icon_on_dib_and_read_alpha(memory_dc, canvas, dib_info, dib_init_icon, &blended_alpha);
+    check(drew_dib_init && blended_alpha >= EDGE_MIN_BLENDED_ALPHA,
+          "icon: CreateDIBitmap(CBM_INIT) 32-bit alpha survives CreateIconIndirect");
+
+    if (dib_init_icon) {
+        DestroyIcon(dib_init_icon);
+    }
+}
+
+static void test_alpha_blend_icon_mask(HMODULE msimg32_module, HDC memory_dc, HBITMAP canvas,
+                                       const RECT *canvas_rect)
+{
+    typedef BOOL(WINAPI * AlphaBlendFunction)(HDC, int, int, int, int, HDC, int, int, int, int,
+                                              BLENDFUNCTION);
+
+    enum {
+        EDGE_HALF_CONSTANT_ALPHA = 128,
+    };
+
+    AlphaBlendFunction alpha_blend_function =
+        msimg32_module ? (AlphaBlendFunction)GetProcAddress(msimg32_module, "AlphaBlend") : NULL;
+    HBITMAP fade_src =
+        CreateCompatibleBitmap(memory_dc, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE);
+    HBITMAP fade_dest =
+        CreateCompatibleBitmap(memory_dc, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE);
+    HDC fade_src_dc = CreateCompatibleDC(NULL);
+    RECT edge_rect = {0, 0, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE};
+
+    if (alpha_blend_function && fade_src && fade_dest && fade_src_dc) {
+        HGDIOBJ prev_fade_src = SelectObject(fade_src_dc, fade_src);
+        HBRUSH red_brush = CreateSolidBrush(TEST_COLOR_RED);
+        FillRect(fade_src_dc, &edge_rect, red_brush);
+        DeleteObject(red_brush);
+
+        SelectObject(memory_dc, fade_dest);
+        FillRect(memory_dc, &edge_rect, (HBRUSH)GetStockObject(BLACK_BRUSH));
+        BLENDFUNCTION blend_function;
+        memset(&blend_function, 0, sizeof blend_function);
+        blend_function.BlendOp = AC_SRC_OVER;
+        blend_function.SourceConstantAlpha = EDGE_HALF_CONSTANT_ALPHA;
+        alpha_blend_function(memory_dc, 0, 0, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE,
+                             fade_src_dc, 0, 0, TEST_RESOURCE_BITMAP_SIDE,
+                             TEST_RESOURCE_BITMAP_SIDE, blend_function);
+        SelectObject(fade_src_dc, prev_fade_src);
+        SelectObject(memory_dc, canvas);
+
+        HICON fade_icon = create_masked_icon(fade_dest, TEST_RIGHT_HALF_MASK_BITS);
+        BOOL drew_fade = draw_icon_on_blue_canvas(memory_dc, canvas, canvas_rect, fade_icon,
+                                                  TEST_RESOURCE_BITMAP_SIDE);
+        COLORREF fade_masked = GetPixel(memory_dc, TEST_RESOURCE_BITMAP_SIDE - 1, 0);
+        check(drew_fade && GetBValue(fade_masked) == TEST_RESOURCE_CHANNEL_FULL,
+              "icon: AlphaBlend constant-alpha compatible bitmap keeps AND mask");
+
+        if (fade_icon) {
+            DestroyIcon(fade_icon);
+        }
+    } else {
+        check(0, "icon: AlphaBlend test setup failed");
+    }
+
+    if (fade_src_dc) {
+        DeleteDC(fade_src_dc);
+    }
+
+    delete_bitmap_pair(fade_src, fade_dest);
+}
+
+static void test_bitblt_8bpp_alpha(HDC memory_dc, HBITMAP canvas, const BITMAPINFO *dib_info)
+{
+    HBITMAP dib8_src = create_gray8_dib_section(memory_dc, EDGE_GRAY8_VALUE);
+    DWORD *dib32_pixels = NULL;
+    HBITMAP dib32_dest =
+        CreateDIBSection(memory_dc, dib_info, DIB_RGB_COLORS, (void **)&dib32_pixels, NULL, 0);
+    HDC dib8_dc = CreateCompatibleDC(NULL);
+
+    if (dib8_src && dib32_dest && dib32_pixels && dib8_dc) {
+        memset(dib32_pixels, TEST_RESOURCE_CHANNEL_FULL,
+               TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+        HGDIOBJ prev_dib8 = SelectObject(dib8_dc, dib8_src);
+        SelectObject(memory_dc, dib32_dest);
+        BitBlt(memory_dc, 0, 0, TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE, dib8_dc, 0, 0,
+               SRCCOPY);
+        DWORD bitblt8_alpha = pixel_alpha(dib32_pixels[0]);
+        SelectObject(dib8_dc, prev_dib8);
+        SelectObject(memory_dc, canvas);
+        check(bitblt8_alpha == 0u, "icon: 8-bpp BitBlt writes zero alpha");
+    } else {
+        check(0, "icon: 8-bpp BitBlt setup failed");
+    }
+
+    if (dib8_dc) {
+        DeleteDC(dib8_dc);
+    }
+
+    delete_bitmap_pair(dib8_src, dib32_dest);
+}
+
+static void test_gradient_fill_alpha(HMODULE msimg32_module, HDC memory_dc, HBITMAP canvas,
+                                     const BITMAPINFO *dib_info)
+{
+    typedef BOOL(WINAPI * GradientFillFunction)(HDC, PTRIVERTEX, ULONG, PVOID, ULONG, ULONG);
+
+    enum {
+        EDGE_GRADIENT_RED_FULL = 0xFF00,
+        EDGE_GRADIENT_ALPHA_FULL = 0xFF00,
+        GRADIENT_VERTEX_COUNT = 2,
+    };
+
+    GradientFillFunction gradient_fill_function =
+        msimg32_module ? (GradientFillFunction)GetProcAddress(msimg32_module, "GradientFill")
+                       : NULL;
+    DWORD *dib32_pixels = NULL;
+    HBITMAP dib32_dest =
+        CreateDIBSection(memory_dc, dib_info, DIB_RGB_COLORS, (void **)&dib32_pixels, NULL, 0);
+
+    if (gradient_fill_function && dib32_dest && dib32_pixels) {
+        SelectObject(memory_dc, dib32_dest);
+
+        TRIVERTEX gradient_vertices[GRADIENT_VERTEX_COUNT];
+        memset(gradient_vertices, 0, sizeof gradient_vertices);
+        gradient_vertices[0].x = 0;
+        gradient_vertices[0].y = 0;
+        gradient_vertices[0].Red = EDGE_GRADIENT_RED_FULL;
+        gradient_vertices[1].x = TEST_RESOURCE_BITMAP_SIDE;
+        gradient_vertices[1].y = TEST_RESOURCE_BITMAP_SIDE;
+        gradient_vertices[1].Red = EDGE_GRADIENT_RED_FULL;
+        GRADIENT_RECT gradient_rect = {0, 1};
+
+        memset(dib32_pixels, TEST_RESOURCE_CHANNEL_FULL,
+               TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+        gradient_fill_function(memory_dc, gradient_vertices, GRADIENT_VERTEX_COUNT, &gradient_rect,
+                               1, GRADIENT_FILL_RECT_H);
+        DWORD gradient_h_zero_alpha = pixel_alpha(dib32_pixels[0]);
+
+        memset(dib32_pixels, TEST_RESOURCE_CHANNEL_FULL,
+               TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+        gradient_fill_function(memory_dc, gradient_vertices, GRADIENT_VERTEX_COUNT, &gradient_rect,
+                               1, GRADIENT_FILL_RECT_V);
+        DWORD gradient_v_zero_alpha = pixel_alpha(dib32_pixels[0]);
+
+        gradient_vertices[0].Alpha = 0;
+        gradient_vertices[1].Alpha = EDGE_GRADIENT_ALPHA_FULL;
+        memset(dib32_pixels, 0,
+               TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+        gradient_fill_function(memory_dc, gradient_vertices, GRADIENT_VERTEX_COUNT, &gradient_rect,
+                               1, GRADIENT_FILL_RECT_H);
+        DWORD gradient_h_mid_alpha = pixel_alpha(dib32_pixels[TEST_RESOURCE_BITMAP_HALF]);
+
+        memset(dib32_pixels, 0,
+               TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE * sizeof(DWORD));
+        gradient_fill_function(memory_dc, gradient_vertices, GRADIENT_VERTEX_COUNT, &gradient_rect,
+                               1, GRADIENT_FILL_RECT_V);
+        DWORD gradient_v_mid_alpha =
+            pixel_alpha(dib32_pixels[TEST_RESOURCE_BITMAP_HALF * TEST_RESOURCE_BITMAP_SIDE]);
+
+        SelectObject(memory_dc, canvas);
+        check(gradient_h_zero_alpha == 0u && gradient_v_zero_alpha == 0u &&
+                  gradient_h_mid_alpha >= EDGE_MIN_BLENDED_ALPHA &&
+                  gradient_h_mid_alpha < TEST_RESOURCE_CHANNEL_FULL &&
+                  gradient_v_mid_alpha >= EDGE_MIN_BLENDED_ALPHA &&
+                  gradient_v_mid_alpha < TEST_RESOURCE_CHANNEL_FULL,
+              "icon: GradientFill H/V interpolates vertex alpha");
+    } else {
+        check(0, "icon: GradientFill alpha setup failed");
+    }
+
+    if (dib32_dest) {
+        DeleteObject(dib32_dest);
+    }
+}
+
+static void test_get_dibits_8bpp_alpha(HDC memory_dc, const BITMAPINFO *dib_info)
+{
+    enum {
+        EDGE_GRAY8_BGRA_ZERO_ALPHA = 0x00808080u,
+    };
+
+    HBITMAP dib8_src = create_gray8_dib_section(memory_dc, EDGE_GRAY8_VALUE);
+
+    if (dib8_src) {
+        DWORD dib8_as32[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE];
+        memset(dib8_as32, TEST_RESOURCE_CHANNEL_FULL, sizeof dib8_as32);
+        BITMAPINFO get_dib_info = *dib_info;
+        int got_dib_lines = GetDIBits(memory_dc, dib8_src, 0, TEST_RESOURCE_BITMAP_SIDE, dib8_as32,
+                                      &get_dib_info, DIB_RGB_COLORS);
+        check(got_dib_lines == TEST_RESOURCE_BITMAP_SIDE &&
+                  dib8_as32[0] == EDGE_GRAY8_BGRA_ZERO_ALPHA,
+              "icon: GetDIBits 8-bpp to 32-bpp preserves gray value with zero alpha");
+        DeleteObject(dib8_src);
+    } else {
+        check(0, "icon: GetDIBits 8-bpp setup failed");
+    }
+}
+
+static void test_icon_documented_failures(void)
+{
+    BYTE raw8_bits[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE];
+    memset(raw8_bits, 0, sizeof raw8_bits);
+    SetLastError(0);
+    HBITMAP unsupported_bitmap = CreateBitmap(TEST_RESOURCE_BITMAP_SIDE, TEST_RESOURCE_BITMAP_SIDE,
+                                              1, TEST_RESOURCE_BIT_COUNT_8, raw8_bits);
+    check(unsupported_bitmap == NULL && GetLastError() == ERROR_NOT_SUPPORTED,
+          "icon: CreateBitmap rejects 8-bpp lpBits with ERROR_NOT_SUPPORTED");
+
+    SetLastError(0);
+    HANDLE from_file =
+        LoadImageW(NULL, L"C:\\nonexistent.bmp", IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+    check(from_file == NULL && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "icon: LoadImageW(LR_LOADFROMFILE) fails with ERROR_CALL_NOT_IMPLEMENTED");
+}
+
+static void test_icon_edge_cases(HDC memory_dc, HBITMAP canvas, const RECT *canvas_rect)
+{
+    BITMAPINFO dib_info;
+    memset(&dib_info, 0, sizeof dib_info);
+    dib_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    dib_info.bmiHeader.biWidth = TEST_RESOURCE_BITMAP_SIDE;
+    dib_info.bmiHeader.biHeight = -TEST_RESOURCE_BITMAP_SIDE;
+    dib_info.bmiHeader.biPlanes = 1;
+    dib_info.bmiHeader.biBitCount = TEST_RESOURCE_ICON_BIT_COUNT_32;
+
+    DWORD alpha_pixels[TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE];
+
+    for (int i = 0; i < TEST_RESOURCE_BITMAP_SIDE * TEST_RESOURCE_BITMAP_SIDE; i++) {
+        alpha_pixels[i] = TEST_RESOURCE_V5_ALPHA_PIXEL;
+    }
+
+    HMODULE msimg32_module = LoadLibraryA("msimg32.dll");
+
+    test_icon_24bit_mask(memory_dc, canvas, canvas_rect);
+    test_copy_image_return_original(memory_dc);
+    test_cursor_hotspot();
+    test_shared_icon_hash();
+    test_alpha_icon_draw(memory_dc, canvas, &dib_info, alpha_pixels);
+    test_create_dibitmap_alpha_icon(memory_dc, canvas, &dib_info, alpha_pixels);
+    test_alpha_blend_icon_mask(msimg32_module, memory_dc, canvas, canvas_rect);
+    test_bitblt_8bpp_alpha(memory_dc, canvas, &dib_info);
+    test_gradient_fill_alpha(msimg32_module, memory_dc, canvas, &dib_info);
+    test_get_dibits_8bpp_alpha(memory_dc, &dib_info);
+    test_icon_documented_failures();
+
+    if (msimg32_module) {
+        FreeLibrary(msimg32_module);
+    }
+}
+
+static void test_icons_and_bitmaps(void)
+{
+    enum {
+        TEST_CANVAS_SIDE = 16,
+    };
+
+    HDC memory_dc = CreateCompatibleDC(NULL);
+    HBITMAP canvas = CreateCompatibleBitmap(memory_dc, TEST_CANVAS_SIDE, TEST_CANVAS_SIDE);
+    HGDIOBJ prev_bitmap = SelectObject(memory_dc, canvas);
+    RECT canvas_rect = {0, 0, TEST_CANVAS_SIDE, TEST_CANVAS_SIDE};
+
+    test_create_icon_indirect_and_draw(memory_dc, canvas, &canvas_rect);
+    test_stock_application_icon(memory_dc, canvas, &canvas_rect);
+    test_resource_dll_bitmaps_and_icons(memory_dc, canvas, &canvas_rect);
+    test_icon_edge_cases(memory_dc, canvas, &canvas_rect);
+
+    SelectObject(memory_dc, prev_bitmap);
+    DeleteObject(canvas);
+    DeleteDC(memory_dc);
+}
+
+static int g_nc_scroll_wm_size_count = 0;
+static HWND g_destroy_on_wm_size = NULL;
+
+static LRESULT CALLBACK scroll_test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    if (msg == WM_SIZE) {
+        g_nc_scroll_wm_size_count++;
+
+        if (g_destroy_on_wm_size == hwnd) {
+            g_destroy_on_wm_size = NULL;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+enum {
+    TEST_CARET_FILL_WIDTH = 200,
+    TEST_CARET_FILL_HEIGHT = 120,
+    TEST_CARET_WIDTH = 4,
+    TEST_CARET_HEIGHT = 12,
+    TEST_CARET_POS_X1 = 10,
+    TEST_CARET_POS_X2 = 30,
+    TEST_CARET_POS_Y = 10,
+    CARET_PROBE_OFFSET_X = 1,
+    CARET_PROBE_OFFSET_Y = 2,
+    POLL_INTERVAL_MS = 10,
+};
+
+static void test_caret_position_and_visibility(HWND host, HDC hdc, const RECT *fill_rect)
+{
+    FillRect(hdc, fill_rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+
+    check(CreateCaret(host, NULL, TEST_CARET_WIDTH, TEST_CARET_HEIGHT) != 0,
+          "caret: CreateCaret succeeds");
+    POINT caret_pos = {-1, -1};
+    check(GetCaretPos(&caret_pos) && caret_pos.x == 0 && caret_pos.y == 0,
+          "caret: initial GetCaretPos is (0, 0)");
+    check(SetCaretPos(TEST_CARET_POS_X1, TEST_CARET_POS_Y) && GetCaretPos(&caret_pos) &&
+              caret_pos.x == TEST_CARET_POS_X1 && caret_pos.y == TEST_CARET_POS_Y,
+          "caret: SetCaretPos updates position");
+    check(GetPixel(hdc, TEST_CARET_POS_X1 + CARET_PROBE_OFFSET_X,
+                   TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE,
+          "caret: newly created caret starts hidden");
+
+    check(ShowCaret(host) != 0, "caret: ShowCaret succeeds");
+    check(GetPixel(hdc, TEST_CARET_POS_X1 + CARET_PROBE_OFFSET_X,
+                   TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_BLACK,
+          "caret: ShowCaret renders visible caret");
+
+    check(SetCaretPos(TEST_CARET_POS_X2, TEST_CARET_POS_Y) != 0, "caret: move visible caret");
+    check(GetPixel(hdc, TEST_CARET_POS_X1 + CARET_PROBE_OFFSET_X,
+                   TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE &&
+              GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                       TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_BLACK,
+          "caret: SetCaretPos erases old caret and draws at new position");
+
+    check(HideCaret(host) && HideCaret(host), "caret: nested HideCaret succeeds");
+    check(GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                   TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE,
+          "caret: HideCaret erases caret");
+    check(ShowCaret(host) && GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                                      TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE,
+          "caret: single ShowCaret keeps nested hide count > 0");
+    check(ShowCaret(host) && GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                                      TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_BLACK,
+          "caret: second ShowCaret restores caret");
+}
+
+static void test_caret_blink(HDC hdc)
+{
+    enum {
+        TEST_BLINK_MS = 250,
+        FAST_BLINK_MS = 60,
+        BLINK_WAIT_MS = 180,
+    };
+
+    UINT saved_blink = GetCaretBlinkTime();
+    check(SetCaretBlinkTime(TEST_BLINK_MS) && GetCaretBlinkTime() == TEST_BLINK_MS,
+          "caret: SetCaretBlinkTime / GetCaretBlinkTime round-trip");
+
+    SetCaretBlinkTime(FAST_BLINK_MS);
+    DWORD blink_deadline = GetTickCount() + BLINK_WAIT_MS;
+    int saw_blink_off = 0;
+
+    while (GetTickCount() < blink_deadline) {
+        MSG message;
+
+        while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+
+        if (GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                     TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE) {
+            saw_blink_off = 1;
+            break;
+        }
+
+        Sleep(POLL_INTERVAL_MS);
+    }
+
+    check(saw_blink_off, "caret: timer blink toggles visible caret off");
+    SetCaretBlinkTime(saved_blink);
+}
+
+static void test_caret_paint_and_scroll(HWND host, HDC hdc, const RECT *fill_rect)
+{
+    enum {
+        SCROLL_SHIFT_X = 12,
+    };
+
+    HideCaret(host);
+    ShowCaret(host);
+
+    InvalidateRect(host, fill_rect, FALSE);
+    PAINTSTRUCT paint_state;
+    HDC paint_dc = BeginPaint(host, &paint_state);
+    COLORREF during_paint = GetPixel(paint_dc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                                     TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y);
+    ScrollWindow(host, SCROLL_SHIFT_X, 0, NULL, NULL);
+    COLORREF after_nested_scroll =
+        GetPixel(paint_dc, TEST_CARET_POS_X2 + SCROLL_SHIFT_X + CARET_PROBE_OFFSET_X,
+                 TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y);
+    EndPaint(host, &paint_state);
+    POINT scrolled_pos = {-1, -1};
+    GetCaretPos(&scrolled_pos);
+    COLORREF old_slot = GetPixel(hdc, TEST_CARET_POS_X2 + CARET_PROBE_OFFSET_X,
+                                 TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y);
+    COLORREF new_slot = GetPixel(hdc, TEST_CARET_POS_X2 + SCROLL_SHIFT_X + CARET_PROBE_OFFSET_X,
+                                 TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y);
+    check(during_paint == TEST_COLOR_WHITE && after_nested_scroll == TEST_COLOR_WHITE &&
+              scrolled_pos.x == TEST_CARET_POS_X2 + SCROLL_SHIFT_X &&
+              old_slot == TEST_COLOR_WHITE && new_slot == TEST_COLOR_BLACK,
+          "caret: BeginPaint and nested ScrollWindow keep caret hidden until EndPaint");
+
+    check(DestroyCaret() &&
+              GetPixel(hdc, TEST_CARET_POS_X2 + SCROLL_SHIFT_X + CARET_PROBE_OFFSET_X,
+                       TEST_CARET_POS_Y + CARET_PROBE_OFFSET_Y) == TEST_COLOR_WHITE &&
+              !DestroyCaret(),
+          "caret: DestroyCaret erases caret and fails when called twice");
+}
+
+static void test_caret_gray_pattern(HWND host, HDC hdc, const RECT *fill_rect)
+{
+    static const HBITMAP GRAY_CARET_BITMAP = (HBITMAP)1;
+
+    FillRect(hdc, fill_rect, (HBRUSH)GetStockObject(WHITE_BRUSH));
+    check(CreateCaret(host, GRAY_CARET_BITMAP, TEST_CARET_WIDTH, TEST_CARET_HEIGHT) != 0 &&
+              SetCaretPos(TEST_CARET_POS_X1, TEST_CARET_POS_Y) && ShowCaret(host),
+          "caret: CreateCaret with gray handle succeeds");
+    COLORREF gray_even = GetPixel(hdc, TEST_CARET_POS_X1, TEST_CARET_POS_Y);
+    COLORREF gray_odd = GetPixel(hdc, TEST_CARET_POS_X1 + CARET_PROBE_OFFSET_X, TEST_CARET_POS_Y);
+    check(gray_even == TEST_COLOR_BLACK && gray_odd == TEST_COLOR_WHITE,
+          "caret: gray caret renders checkerboard XOR pattern");
+    DestroyCaret();
+}
+
+static void test_caret_edit_repaint(HWND host)
+{
+    enum {
+        EDIT_CHILD_ID = 755,
+        EDIT_POS = 10,
+        EDIT_WIDTH = 100,
+        EDIT_HEIGHT = 28,
+        EDIT_CARET_X = 8,
+        EDIT_CARET_Y = 4,
+    };
+
+    HWND edit_control = CreateWindowExW(
+        0, L"EDIT", L"", WS_CHILD | WS_VISIBLE, EDIT_POS, EDIT_POS, EDIT_WIDTH, EDIT_HEIGHT, host,
+        (HMENU)(UINT_PTR)EDIT_CHILD_ID, GetModuleHandleW(NULL), NULL);
+
+    if (edit_control) {
+        UpdateWindow(edit_control);
+        HDC edit_dc = GetDC(edit_control);
+        COLORREF background_pixel = GetPixel(edit_dc, EDIT_CARET_X + CARET_PROBE_OFFSET_X,
+                                             EDIT_CARET_Y + CARET_PROBE_OFFSET_Y);
+        CreateCaret(edit_control, NULL, TEST_CARET_WIDTH, TEST_CARET_HEIGHT);
+        SetCaretPos(EDIT_CARET_X, EDIT_CARET_Y);
+        ShowCaret(edit_control);
+        InvalidateRect(edit_control, NULL, TRUE);
+        UpdateWindow(edit_control);
+        COLORREF after_repaint_pixel = GetPixel(edit_dc, EDIT_CARET_X + CARET_PROBE_OFFSET_X,
+                                                EDIT_CARET_Y + CARET_PROBE_OFFSET_Y);
+        DestroyCaret();
+        ReleaseDC(edit_control, edit_dc);
+        DestroyWindow(edit_control);
+        check(after_repaint_pixel != background_pixel,
+              "caret: built-in EDIT repaint restores visible caret");
+    } else {
+        check(0, "caret: create EDIT child failed");
+    }
+}
+
+static void test_window_caret(HWND host)
+{
+    HDC hdc = GetDC(host);
+    RECT fill_rect = {0, 0, TEST_CARET_FILL_WIDTH, TEST_CARET_FILL_HEIGHT};
+    test_caret_position_and_visibility(host, hdc, &fill_rect);
+    test_caret_blink(hdc);
+    test_caret_paint_and_scroll(host, hdc, &fill_rect);
+    test_caret_gray_pattern(host, hdc, &fill_rect);
+    test_caret_edit_repaint(host);
+    ReleaseDC(host, hdc);
+}
+
+static void test_tme_nonclient_rejection(HWND host)
+{
+    TRACKMOUSEEVENT nonclient_event;
+    memset(&nonclient_event, 0, sizeof nonclient_event);
+    nonclient_event.cbSize = sizeof nonclient_event;
+    nonclient_event.dwFlags = TME_NONCLIENT | TME_LEAVE;
+    nonclient_event.hwndTrack = host;
+    SetLastError(0);
+    check(!TrackMouseEvent(&nonclient_event) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
+          "tme: TME_NONCLIENT fails with ERROR_CALL_NOT_IMPLEMENTED");
+}
+
+static void test_tme_hover(HWND host)
+{
+    enum {
+        HOVER_TEST_TIME_MS = 50,
+        HOVER_WAIT_MS = 180,
+    };
+
+    TRACKMOUSEEVENT track_event;
+    memset(&track_event, 0, sizeof track_event);
+    track_event.cbSize = sizeof track_event;
+    track_event.dwFlags = TME_LEAVE;
+    track_event.hwndTrack = host;
+    check(TrackMouseEvent(&track_event) != 0, "tme: arm TME_LEAVE while inside");
+
+    TRACKMOUSEEVENT hover_event;
+    memset(&hover_event, 0, sizeof hover_event);
+    hover_event.cbSize = sizeof hover_event;
+    hover_event.dwFlags = TME_HOVER;
+    hover_event.hwndTrack = host;
+    hover_event.dwHoverTime = HOVER_TEST_TIME_MS;
+    check(TrackMouseEvent(&hover_event) != 0, "tme: arm TME_HOVER while inside");
+
+    TRACKMOUSEEVENT query;
+    memset(&query, 0, sizeof query);
+    query.cbSize = sizeof query;
+    query.dwFlags = TME_QUERY;
+    check(TrackMouseEvent(&query) && (query.dwFlags & TME_LEAVE) && (query.dwFlags & TME_HOVER) &&
+              query.hwndTrack == host,
+          "tme: TME_QUERY reports combined TME_LEAVE | TME_HOVER tracking");
+
+    DWORD hover_deadline = GetTickCount() + HOVER_WAIT_MS;
+    BOOL saw_hover = FALSE;
+    MSG msg;
+
+    while (GetTickCount() < hover_deadline) {
+        if (PeekMessageW(&msg, host, WM_MOUSEHOVER, WM_MOUSEHOVER, PM_REMOVE)) {
+            saw_hover = TRUE;
+            break;
+        }
+
+        Sleep(POLL_INTERVAL_MS);
+    }
+
+    check(saw_hover, "tme: WM_MOUSEHOVER delivered after hover time elapses");
+}
+
+static void test_tme_nonclient_cancel_rejection(HWND host)
+{
+    TRACKMOUSEEVENT nonclient_cancel;
+    memset(&nonclient_cancel, 0, sizeof nonclient_cancel);
+    nonclient_cancel.cbSize = sizeof nonclient_cancel;
+    nonclient_cancel.dwFlags = TME_CANCEL | TME_NONCLIENT | TME_LEAVE;
+    nonclient_cancel.hwndTrack = host;
+    SetLastError(0);
+    BOOL cancel_nonclient_ok = TrackMouseEvent(&nonclient_cancel);
+    DWORD cancel_nonclient_error = GetLastError();
+
+    TRACKMOUSEEVENT query;
+    memset(&query, 0, sizeof query);
+    query.cbSize = sizeof query;
+    query.dwFlags = TME_QUERY;
+    TrackMouseEvent(&query);
+    check(!cancel_nonclient_ok && cancel_nonclient_error == ERROR_CALL_NOT_IMPLEMENTED &&
+              (query.dwFlags & TME_LEAVE) != 0,
+          "tme: TME_CANCEL | TME_NONCLIENT fails and keeps client TME_LEAVE active");
+}
+
+static void test_tme_cancel(HWND host)
+{
+    TRACKMOUSEEVENT track_event;
+    memset(&track_event, 0, sizeof track_event);
+    track_event.cbSize = sizeof track_event;
+    track_event.dwFlags = TME_CANCEL | TME_LEAVE;
+    track_event.hwndTrack = host;
+    check(TrackMouseEvent(&track_event) != 0, "tme: TME_CANCEL succeeds");
+
+    TRACKMOUSEEVENT query;
+    memset(&query, 0, sizeof query);
+    query.cbSize = sizeof query;
+    query.dwFlags = TME_QUERY;
+    check(TrackMouseEvent(&query) && query.dwFlags == 0,
+          "tme: TME_QUERY reports cleared flags after TME_CANCEL");
+}
+
+static void test_tme_immediate_leave(HWND host, const RECT *host_rect)
+{
+    enum {
+        CURSOR_OUTSIDE_OFFSET = 40,
+    };
+
+    SetCursorPos(host_rect->right + CURSOR_OUTSIDE_OFFSET,
+                 host_rect->bottom + CURSOR_OUTSIDE_OFFSET);
+    MSG msg;
+
+    while (PeekMessageW(&msg, host, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE)) {
+    }
+
+    TRACKMOUSEEVENT track_event;
+    memset(&track_event, 0, sizeof track_event);
+    track_event.cbSize = sizeof track_event;
+    track_event.dwFlags = TME_LEAVE;
+    track_event.hwndTrack = host;
+    check(TrackMouseEvent(&track_event) != 0, "tme: arm TME_LEAVE while cursor outside");
+    BOOL saw_leave = PeekMessageW(&msg, host, WM_MOUSELEAVE, WM_MOUSELEAVE, PM_REMOVE);
+
+    TRACKMOUSEEVENT query;
+    memset(&query, 0, sizeof query);
+    query.cbSize = sizeof query;
+    query.dwFlags = TME_QUERY;
+    TrackMouseEvent(&query);
+    check(saw_leave && query.dwFlags == 0,
+          "tme: immediate WM_MOUSELEAVE queued and tracking disarmed when cursor outside");
+}
+
+static void test_window_track_mouse_event(HWND host)
+{
+    enum {
+        CURSOR_INSIDE_OFFSET = 60,
+    };
+
+    RECT host_rect;
+    GetWindowRect(host, &host_rect);
+    SetCursorPos(host_rect.left + CURSOR_INSIDE_OFFSET, host_rect.top + CURSOR_INSIDE_OFFSET);
+    test_tme_nonclient_rejection(host);
+    test_tme_hover(host);
+    test_tme_nonclient_cancel_rejection(host);
+    test_tme_cancel(host);
+    test_tme_immediate_leave(host, &host_rect);
+}
+
+enum {
+    NC_SCROLL_CHILD_POS = 10,
+    NC_SCROLL_CHILD_WIDTH = 200,
+    NC_SCROLL_CHILD_HEIGHT = 120,
+    NC_SCROLLBAR_THICKNESS = 16,
+};
+
+static void test_nc_scrollbar_visibility(HWND host, const WNDCLASSW *window_class)
+{
+    enum {
+        SCROLL_CHILD_ID = 701,
+        SCROLL_MAX = 99,
+        SCROLL_PAGE = 20,
+        SCROLL_POS = 15,
+        SCROLL_SMALL_MAX = 10,
+    };
+
+    g_nc_scroll_wm_size_count = 0;
+    HWND scrolled = CreateWindowExW(
+        0, window_class->lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL,
+        NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_WIDTH, NC_SCROLL_CHILD_HEIGHT,
+        host, (HMENU)(UINT_PTR)SCROLL_CHILD_ID, window_class->hInstance, NULL);
+    check(scrolled != NULL, "ncscroll: create WS_VSCROLL | WS_HSCROLL child");
+
+    if (!scrolled) {
+        return;
+    }
+
+    RECT client_rect;
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH - NC_SCROLLBAR_THICKNESS &&
+              client_rect.bottom == NC_SCROLL_CHILD_HEIGHT - NC_SCROLLBAR_THICKNESS,
+          "ncscroll: GetClientRect subtracts 16px for WS_VSCROLL and WS_HSCROLL");
+
+    SCROLLINFO scroll_info;
+    memset(&scroll_info, 0, sizeof scroll_info);
+    scroll_info.cbSize = sizeof scroll_info;
+    scroll_info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    scroll_info.nMin = 0;
+    scroll_info.nMax = SCROLL_MAX;
+    scroll_info.nPage = SCROLL_PAGE;
+    scroll_info.nPos = SCROLL_POS;
+    SetScrollInfo(scrolled, SB_VERT, &scroll_info, TRUE);
+
+    SCROLLBARINFO scroll_bar_info;
+    memset(&scroll_bar_info, 0, sizeof scroll_bar_info);
+    scroll_bar_info.cbSize = sizeof scroll_bar_info;
+    check(GetScrollBarInfo(scrolled, OBJID_VSCROLL, &scroll_bar_info) &&
+              (scroll_bar_info.rgstate[0] & STATE_SYSTEM_INVISIBLE) == 0 &&
+              (scroll_bar_info.rcScrollBar.right - scroll_bar_info.rcScrollBar.left) ==
+                  NC_SCROLLBAR_THICKNESS,
+          "ncscroll: OBJID_VSCROLL is visible with 16px width");
+
+    int size_before = g_nc_scroll_wm_size_count;
+    ShowScrollBar(scrolled, SB_HORZ, FALSE);
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH - NC_SCROLLBAR_THICKNESS &&
+              client_rect.bottom == NC_SCROLL_CHILD_HEIGHT &&
+              g_nc_scroll_wm_size_count > size_before,
+          "ncscroll: ShowScrollBar(SB_HORZ, FALSE) grows client height and sends WM_SIZE");
+
+    scroll_info.nMax = SCROLL_SMALL_MAX;
+    scroll_info.nPage = SCROLL_PAGE;
+    SetScrollInfo(scrolled, SB_VERT, &scroll_info, TRUE);
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH,
+          "ncscroll: SetScrollInfo auto-hides scroll bar when page exceeds range");
+
+    scroll_info.fMask = SIF_RANGE | SIF_PAGE | SIF_DISABLENOSCROLL;
+    SetScrollInfo(scrolled, SB_VERT, &scroll_info, TRUE);
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH - NC_SCROLLBAR_THICKNESS,
+          "ncscroll: SIF_DISABLENOSCROLL keeps non-client scroll bar visible");
+
+    DestroyWindow(scrolled);
+}
+
+static void test_nc_scrollbar_style_toggle(HWND host, const WNDCLASSW *window_class)
+{
+    enum {
+        STYLE_SCROLL_CHILD_ID = 704,
+    };
+
+    HWND scrolled = CreateWindowExW(
+        0, window_class->lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+        NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_WIDTH, NC_SCROLL_CHILD_HEIGHT,
+        host, (HMENU)(UINT_PTR)STYLE_SCROLL_CHILD_ID, window_class->hInstance, NULL);
+
+    if (!scrolled) {
+        check(0, "ncscroll: create WS_VSCROLL child for style toggle");
+        return;
+    }
+
+    RECT client_rect;
+    LONG old_style = GetWindowLongW(scrolled, GWL_STYLE);
+    SetWindowLongW(scrolled, GWL_STYLE, old_style & ~WS_VSCROLL);
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH,
+          "ncscroll: removing WS_VSCROLL via SetWindowLong restores full client width");
+
+    SetWindowLongW(scrolled, GWL_STYLE, old_style | WS_VSCROLL);
+    GetClientRect(scrolled, &client_rect);
+    check(client_rect.right == NC_SCROLL_CHILD_WIDTH - NC_SCROLLBAR_THICKNESS,
+          "ncscroll: adding WS_VSCROLL via SetWindowLong enables non-client scroll bar");
+
+    DestroyWindow(scrolled);
+}
+
+static void test_nc_scrollbar_destroy_in_wm_size(HWND host, const WNDCLASSW *window_class)
+{
+    enum {
+        DESTROY_ON_SIZE_CHILD_ID = 703,
+    };
+
+    HWND destroyed_window = CreateWindowExW(
+        0, window_class->lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+        NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_WIDTH, NC_SCROLL_CHILD_HEIGHT,
+        host, (HMENU)(UINT_PTR)DESTROY_ON_SIZE_CHILD_ID, window_class->hInstance, NULL);
+    g_destroy_on_wm_size = destroyed_window;
+    ShowScrollBar(destroyed_window, SB_VERT, FALSE);
+    check(destroyed_window != NULL && !IsWindow(destroyed_window),
+          "ncscroll: DestroyWindow inside ShowScrollBar WM_SIZE destroys the window");
+}
+
+static void test_nc_scrollbar_edit_width(HWND host, const WNDCLASSW *window_class)
+{
+    enum {
+        EDIT_SCROLL_CHILD_ID = 702,
+    };
+
+    /* Built-in EDIT control with WS_VSCROLL keeps its full client width. */
+    HWND edit_child =
+        CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, NC_SCROLL_CHILD_POS,
+                        NC_SCROLL_CHILD_POS, NC_SCROLL_CHILD_WIDTH, NC_SCROLL_CHILD_HEIGHT, host,
+                        (HMENU)(UINT_PTR)EDIT_SCROLL_CHILD_ID, window_class->hInstance, NULL);
+    RECT edit_client;
+    memset(&edit_client, 0, sizeof edit_client);
+
+    if (edit_child) {
+        GetClientRect(edit_child, &edit_client);
+        DestroyWindow(edit_child);
+    }
+
+    check(edit_child != NULL && edit_client.right == NC_SCROLL_CHILD_WIDTH,
+          "ncscroll: built-in EDIT keeps full client width");
+}
+
+static void test_window_nc_scrollbars(HWND host, const WNDCLASSW *window_class)
+{
+    test_nc_scrollbar_visibility(host, window_class);
+    test_nc_scrollbar_style_toggle(host, window_class);
+    test_nc_scrollbar_destroy_in_wm_size(host, window_class);
+    test_nc_scrollbar_edit_width(host, window_class);
+}
+
+static void test_caret_trackmouse_and_scrollbars(void)
+{
+    enum {
+        HOST_POS = 80,
+        HOST_WIDTH = 320,
+        HOST_HEIGHT = 240,
+    };
+
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = scroll_test_wndproc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    window_class.lpszClassName = L"PetraScrollCaretTestClass";
+    RegisterClassW(&window_class);
+
+    HWND host = CreateWindowExW(0, window_class.lpszClassName, L"ScrollCaretTest",
+                                WS_OVERLAPPEDWINDOW | WS_VISIBLE, HOST_POS, HOST_POS, HOST_WIDTH,
+                                HOST_HEIGHT, NULL, NULL, window_class.hInstance, NULL);
+    check(host != NULL, "gui-window: create test host window");
+
+    if (!host) {
+        return;
+    }
+
+    ShowWindow(host, SW_SHOW);
+    UpdateWindow(host);
+
+    test_window_caret(host);
+    test_window_track_mouse_event(host);
+    test_window_nc_scrollbars(host, &window_class);
+
+    DestroyWindow(host);
+}
+
 static void test_stub_logging(void)
 {
     /* Call a shared stub (stub_one via RevertToSelf), a named placeholder
@@ -5293,6 +7292,142 @@ static void test_stub_logging(void)
     (void)AreFileApisANSI();
 }
 
+typedef struct NcScrollGuiState {
+    int tracking_leave;
+    int saw_leave;
+    int out_of_client_moves;
+    int line_up_count;
+    int end_scroll_count;
+    int client_lbutton_up_count;
+    int client_rbutton_up_count;
+    HWND sibling_child;
+} NcScrollGuiState;
+
+static NcScrollGuiState g_ncscroll_gui;
+
+static LRESULT CALLBACK ncscroll_gui_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    switch (msg) {
+    case WM_MOUSEMOVE: {
+        int mouse_x = (short)LOWORD(lparam);
+        int mouse_y = (short)HIWORD(lparam);
+        RECT client_rect;
+        GetClientRect(hwnd, &client_rect);
+
+        if (mouse_x < 0 || mouse_y < 0 || mouse_x >= client_rect.right ||
+            mouse_y >= client_rect.bottom) {
+            g_ncscroll_gui.out_of_client_moves++;
+        }
+
+        if (!g_ncscroll_gui.tracking_leave) {
+            TRACKMOUSEEVENT track_event;
+            memset(&track_event, 0, sizeof track_event);
+            track_event.cbSize = sizeof track_event;
+            track_event.dwFlags = TME_LEAVE;
+            track_event.hwndTrack = hwnd;
+
+            if (TrackMouseEvent(&track_event)) {
+                g_ncscroll_gui.tracking_leave = 1;
+            }
+        }
+
+        return 0;
+    }
+    case WM_MOUSELEAVE:
+        g_ncscroll_gui.tracking_leave = 0;
+        g_ncscroll_gui.saw_leave++;
+        return 0;
+    case WM_VSCROLL:
+        if (LOWORD(wparam) == SB_LINEUP) {
+            g_ncscroll_gui.line_up_count++;
+
+            if (g_ncscroll_gui.sibling_child) {
+                DestroyWindow(g_ncscroll_gui.sibling_child);
+                g_ncscroll_gui.sibling_child = NULL;
+            }
+        } else if (LOWORD(wparam) == SB_ENDSCROLL) {
+            g_ncscroll_gui.end_scroll_count++;
+        }
+
+        return 0;
+    case WM_LBUTTONUP: g_ncscroll_gui.client_lbutton_up_count++; return 0;
+    case WM_RBUTTONUP: g_ncscroll_gui.client_rbutton_up_count++; return 0;
+    case WM_CLOSE: DestroyWindow(hwnd); return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static int run_ncscroll_gui_mode(void)
+{
+    enum {
+        GUI_WINDOW_X = 120,
+        GUI_WINDOW_Y = 120,
+        GUI_WINDOW_WIDTH = 260,
+        GUI_WINDOW_HEIGHT = 200,
+        GUI_SIBLING_ID = 901,
+        GUI_SIBLING_SIZE = 20,
+        GUI_SCROLL_MAX = 100,
+        GUI_SCROLL_PAGE = 20,
+        GUI_SCROLL_POS = 10,
+    };
+
+    memset(&g_ncscroll_gui, 0, sizeof g_ncscroll_gui);
+
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = ncscroll_gui_wndproc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    window_class.lpszClassName = L"PetraNcScrollGuiTestClass";
+    RegisterClassW(&window_class);
+
+    HWND window = CreateWindowExW(0, window_class.lpszClassName, L"NcScrollGuiTest",
+                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_VSCROLL, GUI_WINDOW_X,
+                                  GUI_WINDOW_Y, GUI_WINDOW_WIDTH, GUI_WINDOW_HEIGHT, NULL, NULL,
+                                  window_class.hInstance, NULL);
+
+    if (!window) {
+        printf("ncscroll-gui: FAIL create window\n");
+        return 1;
+    }
+
+    g_ncscroll_gui.sibling_child = CreateWindowExW(
+        0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, GUI_SIBLING_SIZE, GUI_SIBLING_SIZE, window,
+        (HMENU)(UINT_PTR)GUI_SIBLING_ID, window_class.hInstance, NULL);
+
+    SCROLLINFO scroll_info;
+    memset(&scroll_info, 0, sizeof scroll_info);
+    scroll_info.cbSize = sizeof scroll_info;
+    scroll_info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    scroll_info.nMin = 0;
+    scroll_info.nMax = GUI_SCROLL_MAX;
+    scroll_info.nPage = GUI_SCROLL_PAGE;
+    scroll_info.nPos = GUI_SCROLL_POS;
+    SetScrollInfo(window, SB_VERT, &scroll_info, TRUE);
+    ShowWindow(window, SW_SHOW);
+    UpdateWindow(window);
+
+    MSG message;
+
+    while (GetMessageW(&message, NULL, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    int passed = g_ncscroll_gui.saw_leave >= 1 && g_ncscroll_gui.out_of_client_moves == 0 &&
+                 g_ncscroll_gui.line_up_count >= 1 && g_ncscroll_gui.end_scroll_count >= 1 &&
+                 g_ncscroll_gui.client_lbutton_up_count == 0 &&
+                 g_ncscroll_gui.client_rbutton_up_count == 0 &&
+                 g_ncscroll_gui.sibling_child == NULL;
+    printf("ncscroll-gui: %s (leave=%d ooc_move=%d lineup=%d end=%d lbtnup=%d rbtnup=%d)\n",
+           passed ? "PASS" : "FAIL", g_ncscroll_gui.saw_leave, g_ncscroll_gui.out_of_client_moves,
+           g_ncscroll_gui.line_up_count, g_ncscroll_gui.end_scroll_count,
+           g_ncscroll_gui.client_lbutton_up_count, g_ncscroll_gui.client_rbutton_up_count);
+    return passed ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "--child-hwnd") == 0) {
@@ -5301,6 +7436,10 @@ int main(int argc, char **argv)
 
     if (argc >= 2 && strcmp(argv[1], "--dwp-exit") == 0) {
         return run_dwp_exit_mode();
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--ncscroll-gui") == 0) {
+        return run_ncscroll_gui_mode();
     }
 
     if (argc >= 2 && strcmp(argv[1], "--fill-dmesg") == 0) {
@@ -5342,6 +7481,8 @@ int main(int argc, char **argv)
     test_shell32_create_directory();
     test_gdi_drawing_helpers();
     test_user32_window_and_subclass();
+    test_icons_and_bitmaps();
+    test_caret_trackmouse_and_scrollbars();
     test_documented_failure_stubs();
     test_stub_logging();
     dc_run_all(check);

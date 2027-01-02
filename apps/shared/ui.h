@@ -496,4 +496,21 @@ static __inline int ui_clip_get(HWND hw, char *dst, int cap)
     CloseClipboard();
     return n;
 }
+
+static __inline void ui_track_mouse_leave(HWND hwnd, int *tracking_leave)
+{
+    if (!tracking_leave || *tracking_leave) {
+        return;
+    }
+
+    TRACKMOUSEEVENT track_event;
+    track_event.cbSize = sizeof track_event;
+    track_event.dwFlags = TME_LEAVE;
+    track_event.hwndTrack = hwnd;
+    track_event.dwHoverTime = 0;
+
+    if (TrackMouseEvent(&track_event)) {
+        *tracking_leave = 1;
+    }
+}
 #endif /* UI_COLORS_ONLY */

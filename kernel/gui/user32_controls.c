@@ -12,14 +12,6 @@
  */
 #include "gui32_int.h"
 
-#define WM_HSCROLL 0x114
-#define WM_VSCROLL 0x115
-#define WM_CUT     0x300
-#define WM_COPY    0x301
-#define WM_PASTE   0x302
-#define WM_CLEAR   0x303
-#define WS_BORDER  0x00800000u
-
 /* COLOR_* 0..30, a light theme for client areas. */
 const u32 g_syscolor[31] = {
     0xCCD0DA, C_BASE,   C_MANTLE, C_SURFACE0, 0xE6E9EF,   0xEFF1F5, C_OVERLAY0, 0x000000,
@@ -249,6 +241,12 @@ static void edit_paint(Win *w, u64 hdc)
     damage(&t, r);
 }
 
+static void control_paint_end(Win *window, u64 hdc)
+{
+    dc_release(hdc, 0);
+    caret_on_end_paint(window);
+}
+
 static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
 {
     EditState *es = (EditState *)w->ctrl_pages;
@@ -265,7 +263,7 @@ static u64 ctrl_edit_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         u64 hdc = paint_begin(w, &rc, &ne);
         if (hdc) {
             edit_paint(w, hdc);
-            dc_release(hdc, 0);
+            control_paint_end(w, hdc);
         }
 
         return 0;
@@ -753,7 +751,7 @@ static u64 ctrl_button_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
         u64 hdc = paint_begin(w, &rc, &ne);
         if (hdc) {
             button_paint(w, hdc);
-            dc_release(hdc, 0);
+            control_paint_end(w, hdc);
         }
 
         return 0;
@@ -833,7 +831,7 @@ static u64 ctrl_static_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 damage(&t, r);
             }
 
-            dc_release(hdc, 0);
+            control_paint_end(w, hdc);
         }
 
         return 0;
@@ -927,7 +925,7 @@ static u64 ctrl_listbox_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 damage(&t, frame_rect);
             }
 
-            dc_release(hdc, 0);
+            control_paint_end(w, hdc);
         }
 
         return 0;
@@ -1209,7 +1207,7 @@ static u64 ctrl_scrollbar_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)
                 damage(&t, r);
             }
 
-            dc_release(hdc, 0);
+            control_paint_end(w, hdc);
         }
 
         return 0;

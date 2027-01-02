@@ -356,6 +356,8 @@ static int gp_take_quit(GuiProc *gp, u32 tid, int remove, u32 *code_out)
 int msg_next(GuiProc *gp, u64 filter, u32 lo, u32 hi, int remove, Msg *m)
 {
     u32 tid = g_thread->tid;
+    caret_tick(gp);
+    mouse_track_poll_hover(gp);
     ks_cur(gp);
     for (u32 i = 0; i < gp->qn; i++) {
         Msg *q = q_at(gp, i);
@@ -439,33 +441,49 @@ int msg_next(GuiProc *gp, u64 filter, u32 lo, u32 hi, int remove, Msg *m)
     return 0;
 }
 
-u64 timer_wait(const GuiProc *gp) /* ticks until the next timer for this thread, 0 = none */
+static u64 wait_min_us(u64 current_best_us, u64 candidate_us)
 {
-    if (!gp->timer_cnt) {
-        return 0;
+    if (candidate_us == 0u) {
+        return current_best_us;
     }
 
-    u64 now = time_us(), best_us = 0;
-    u32 tid = g_thread->tid;
-    for (int i = 0; i < MAX_TIMER; i++) {
-        const Timer *t = &gp->timers[i];
-        if (!t->used || t->tid != tid) {
-            continue;
-        }
+    if (current_best_us == 0u || candidate_us < current_best_us) {
+        return candidate_us;
+    }
 
-        u64 d = t->due > now ? t->due - now : 1;
-        if (!best_us || d < best_us) {
-            best_us = d;
+    return current_best_us;
+}
+
+u64 timer_wait(const GuiProc *gui_process) /* ticks until next timer/caret/hover wake, 0 = none */
+{
+    u64 best_us = 0u;
+
+    if (gui_process->timer_cnt) {
+        u64 now = time_us();
+        u32 tid = g_thread->tid;
+
+        for (int i = 0; i < MAX_TIMER; i++) {
+            const Timer *timer = &gui_process->timers[i];
+
+            if (!timer->used || timer->tid != tid) {
+                continue;
+            }
+
+            u64 wait_us = timer->due > now ? timer->due - now : 1u;
+            best_us = wait_min_us(best_us, wait_us);
         }
     }
+
+    best_us = wait_min_us(best_us, caret_next_wait_us(gui_process));
+    best_us = wait_min_us(best_us, mouse_track_next_wait_us(gui_process));
 
     if (!best_us) {
-        return 0;
+        return 0u;
     }
 
     u64 tick_us = 1000000ull / HZ;
-    u64 ticks = (best_us + tick_us - 1) / tick_us;
-    return ticks ? ticks : 1;
+    u64 ticks = (best_us + tick_us - 1u) / tick_us;
+    return ticks ? ticks : 1u;
 }
 
 /* GetMessage(msg, hwnd, min, max) and PeekMessage(msg, hwnd, min, max, flags).
@@ -828,6 +846,7 @@ u64 paint_begin(Win *w, Rect *rc, int *not_erased)
         return 0;
     }
 
+    caret_suspend_for_window(w);
     dc->clip = *rc;
     dc->has_clip = 1;
     dc->in_paint = 1;
@@ -838,6 +857,10 @@ u64 paint_begin(Win *w, Rect *rc, int *not_erased)
         *not_erased = !win_call_proc(w, WM_ERASEBKGND, hdc, 0, 1);
 
         if (!w->used || w->serial != serial || dc->kind != DC_WINDOW || dc->win != w) {
+            if (w->used && w->serial == serial) {
+                caret_on_end_paint(w);
+            }
+
             return 0;
         }
     }
@@ -869,6 +892,7 @@ u64 BeginPaint(u64 *a)
 
     if (!uok(ps, sizeof(WinPaintStruct), 1)) { /* user code has run since the first check */
         dc_release(hdc, 0);
+        caret_on_end_paint(w);
         return fail(ERROR_NOACCESS);
     }
 
@@ -877,6 +901,14 @@ u64 BeginPaint(u64 *a)
     *(u32 *)(ps + 8) = (u32)not_erased;
     memcpy((void *)(ps + 12), &rc, 16);
     return hdc;
+}
+
+static void paint_finish_window(Win *window)
+{
+    if (window && window->used) {
+        win_paint_nc_scrollbars(window);
+        caret_on_end_paint(window);
+    }
 }
 
 u64 EndPaint(u64 *a)
@@ -890,6 +922,7 @@ u64 EndPaint(u64 *a)
         dc_release(*(const u64 *)a[1], 0);
     }
 
+    paint_finish_window(w);
     return 1;
 }
 
@@ -1131,7 +1164,12 @@ u64 def_window_proc(u64 *a, int wide)
         return 1;
     case WM_PAINT: /* BeginPaint + EndPaint: erase and validate */
         if (w) {
+            u32 saved_serial = w->serial;
             dc_release(paint_begin(w, &rc, &ne), 0);
+
+            if (w->used && w->serial == saved_serial) {
+                paint_finish_window(w);
+            }
         }
 
         break;

@@ -502,6 +502,12 @@ class Gui:
                 return self._summary()
 
         self.plasma()
+
+        if self.serial_dead:
+            return self._summary()
+
+        self.ncscroll()
+
         if self.serial_dead:
             return self._summary()
 
@@ -1045,6 +1051,15 @@ class Gui:
         mon.key("alt-f4")
         self.check("browser: closes after several pages", self.window("Browser - ", gone=True) is not None)
 
+    WINDOW_BORDER = 1
+    TITLE_HEIGHT = 30
+    BYTES_PER_PIXEL = 3
+
+    def _screen_pixel_rgb(self, sample_x, sample_y):
+        image_width, image_height, screen_pixels = self.pixels()
+        sample_offset = (sample_y * image_width + sample_x) * self.BYTES_PER_PIXEL
+        return screen_pixels[sample_offset:sample_offset + self.BYTES_PER_PIXEL]
+
     def images(self, screen):
         """The image viewer window (apps/programs/images.c) with the pictures of C:\\img: zoom
         with the keyboard, the next picture, a file that is no picture, and a
@@ -1055,12 +1070,37 @@ class Gui:
         self.check("images: opens a PNG; a picture smaller than the window is shown at 100%", w is not None)
         if w is None or self.serial_dead:
             return
+
+        TOOLBAR_BUTTON_Y = 22
+        ZOOM_OUT_BUTTON_X = 167
+        ZOOM_RESET_BUTTON_X = 219
+        ZOOM_IN_BUTTON_X = 257
+        HOVER_SAMPLE_OFFSET_X = 12
+        HOVER_SAMPLE_Y = 12
+        OUTSIDE_MARGIN_X = 40
+        OUTSIDE_MARGIN_Y = 10
+        LEAVE_SETTLE_SECONDS = 0.3
+
         # Hover across toolbar buttons and double-click '+' (2 rapid clicks -> 150% -> 200%).
-        for bx in (167, 219, 257):
-            self.mouse_to(w["x"] + 1 + bx, w["y"] + 30 + 22)
+        for button_x in (ZOOM_OUT_BUTTON_X, ZOOM_RESET_BUTTON_X, ZOOM_IN_BUTTON_X):
+            self.mouse_to(
+                w["x"] + self.WINDOW_BORDER + button_x,
+                w["y"] + self.TITLE_HEIGHT + TOOLBAR_BUTTON_Y,
+            )
+
+        sample_x = w["x"] + self.WINDOW_BORDER + ZOOM_IN_BUTTON_X - HOVER_SAMPLE_OFFSET_X
+        sample_y = w["y"] + self.TITLE_HEIGHT + HOVER_SAMPLE_Y
+        hover_rgb = self._screen_pixel_rgb(sample_x, sample_y)
         mon.dblclick()
         self.check("images: toolbar hover + rapid double-click on '+' zooms to 200%",
                    self.window("Images - a.png (200%)") is not None)
+
+        # Move pointer outside the window and verify TrackMouseEvent(TME_LEAVE) clears hover.
+        self.mouse_to(w["x"] + w["cw"] + OUTSIDE_MARGIN_X, w["y"] + OUTSIDE_MARGIN_Y)
+        time.sleep(LEAVE_SETTLE_SECONDS)
+        left_rgb = self._screen_pixel_rgb(sample_x, sample_y)
+        self.check("images: moving pointer outside window clears toolbar hover (WM_MOUSELEAVE)",
+                   left_rgb != hover_rgb, f"hover={hover_rgb.hex()} left={left_rgb.hex()}")
         mon.key("1")
         self.window("Images - a.png (100%)")
         mon.key("equal")
@@ -1098,6 +1138,56 @@ class Gui:
         mon.key("alt-f4")
         self.check("images: Alt+F4 closes it", self.window("Images - ", gone=True) is not None)
 
+    def ncscroll(self):
+        """compattest --ncscroll-gui: moving from client onto non-client scroll bar triggers
+        WM_MOUSELEAVE without out-of-client WM_MOUSEMOVE, and clicking a scroll arrow posts
+        WM_VSCROLL without leaking WM_LBUTTONUP into the client."""
+        CLIENT_PROBE_OFFSET = 80
+        ARROW_CENTER_OFFSET = 8
+        THUMB_OFFSET_FROM_ARROW = 24
+        DRAG_DELTA_Y = 10
+        SETTLE_SECONDS = 0.15
+        SHORT_SETTLE_SECONDS = 0.1
+        RESULT_TIMEOUT_SECONDS = 10
+        BUTTON_NONE = 0
+        BUTTON_LEFT = 1
+        BUTTON_RIGHT = 4
+        BUTTON_LEFT_AND_RIGHT = BUTTON_LEFT | BUTTON_RIGHT
+
+        monitor = self.mon
+        self.run_cmd("compattest --ncscroll-gui &")
+
+        window = self.window("NcScrollGuiTest")
+        if not self.check("ncscroll-gui: test window appears", window is not None):
+            return
+
+        # Move inside client to arm TME_LEAVE, then onto the vertical scroll bar top arrow.
+        self.mouse_to(window["x"] + CLIENT_PROBE_OFFSET, window["y"] + CLIENT_PROBE_OFFSET)
+        time.sleep(SETTLE_SECONDS)
+        arrow_x = window["x"] + self.WINDOW_BORDER + window["cw"] - ARROW_CENTER_OFFSET
+        arrow_y = window["y"] + self.TITLE_HEIGHT + ARROW_CENTER_OFFSET
+        self.mouse_to(arrow_x, arrow_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+
+        # Start a thumb drag, press right button during drag, release left first then right:
+        # neither release may leak WM_LBUTTONUP / WM_RBUTTONUP into the client.
+        self.mouse_to(arrow_x, arrow_y + THUMB_OFFSET_FROM_ARROW)
+        time.sleep(SHORT_SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {BUTTON_LEFT}", SHORT_SETTLE_SECONDS)
+        monitor.move(0, DRAG_DELTA_Y)
+        monitor.cmd(f"mouse_button {BUTTON_LEFT_AND_RIGHT}", SHORT_SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {BUTTON_RIGHT}", SHORT_SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {BUTTON_NONE}", SETTLE_SECONDS)
+        monitor.key("alt-f4")
+        output = self.ser.read_until(
+            re.compile(r"ncscroll-gui: (?:PASS|FAIL)[^\n]*\n"), RESULT_TIMEOUT_SECONDS
+        ) or ""
+        self.check("ncscroll-gui: leave on scroll bar and arrow click without client leak",
+                   "ncscroll-gui: PASS" in output, output.strip())
+        self.window("NcScrollGuiTest", gone=True)
+
     def _summary(self):
         passed = sum(1 for _, ok in self.results if ok)
         failed = [name for name, ok in self.results if not ok]
@@ -1105,4 +1195,4 @@ class Gui:
 
 
 # Parts of the desktop checks that run by themselves with --only
-GUI_PARTS = ("keystate", "terminals", "browser", "images", "plasma", "monitor")
+GUI_PARTS = ("keystate", "terminals", "browser", "images", "plasma", "monitor", "ncscroll")

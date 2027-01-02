@@ -35,10 +35,8 @@
  *         EnableMenuItem, CheckMenuRadioItem, TrackPopupMenu*).
  *       * comctl32 image lists (ImageList_*) and common-control window classes
  *         (ToolbarWindow32, SysTabControl32, msctls_statusbar32, ReBarWindow32,
- *         SysListView32, SysTreeView32), which currently alias built-in controls.
- *       * Icons, bitmaps, carets, and mouse tracking (LoadBitmapW, LoadIconW,
- *         CreateIconIndirect, DrawIconEx, LoadIconWithScaleDown, TrackMouseEvent,
- *         CreateCaret, SetCaretPos, ShowCaret, HideCaret, DestroyCaret).
+ *         SysListView32, SysTreeView32), which currently alias built-in controls,
+ *         plus LoadIconWithScaleDown.
  *       * Shell execution, color picker, and OLE drag-and-drop (ChooseColorW,
  *         ShellExecuteA/W, ShellExecuteExW, SHFileOperationW, RegisterDragDrop,
  *         RevokeDragDrop, DoDragDrop, DragQueryFileW).
@@ -723,7 +721,6 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("user32.dll", "GetPointerDeviceRects", stub_zero),
     STUB_UNREVIEWED("user32.dll", "SetDisplayAutoRotationPreferences", stub_one),
     {"user32.dll", "SetCoalescableTimer", SetTimer},
-    STUB_UNREVIEWED("user32.dll", "SetCaretBlinkTime", stub_one),
     STUB_UNREVIEWED("user32.dll", "HiliteMenuItem", stub_one),
     {"user32.dll", "CharPrevExA", CharPrevExA},
     STUB_UNREVIEWED("user32.dll", "ChangeWindowMessageFilter", stub_one),
@@ -746,7 +743,6 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("user32.dll", "GetMenuItemInfoA", GetMenuItemInfoW),
     STUB_UNREVIEWED("user32.dll", "SetMenuItemInfoA", stub_one),
     STUB_UNREVIEWED("user32.dll", "InsertMenuItemA", stub_one),
-    STUB_UNREVIEWED("user32.dll", "LoadImageA", LoadImageW),
     STUB("user32.dll", "AppendMenuA", stub_unimpl_fail, "no Win32 menu implementation yet"),
     STUB("user32.dll", "GetMenuStringW", stub_unimpl_fail, "no Win32 menu implementation yet"),
     STUB("user32.dll", "GetMenuBarInfo", stub_unimpl_fail, "no Win32 menu implementation yet"),
@@ -1757,7 +1753,7 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("comctl32.dll", "InitCommonControls", stub_zero),
     STUB_UNREVIEWED("comctl32.dll", "#17", stub_zero),
     STUB_UNREVIEWED("comctl32.dll", "InitCommonControlsEx", stub_one),
-    STUB_UNREVIEWED("comctl32.dll", "_TrackMouseEvent", TrackMouseEvent),
+    {"comctl32.dll", "_TrackMouseEvent", TrackMouseEvent},
     {"comctl32.dll", "TaskDialogIndirect", TaskDialogIndirect},
     {"comctl32.dll", "#345", TaskDialogIndirect},
     STUB("comctl32.dll", "#381", stub_e_notimpl, "LoadIconWithScaleDown not implemented yet"),

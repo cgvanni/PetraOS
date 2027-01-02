@@ -55,194 +55,6 @@ u64 CreateCursor(u64 *a)
     return H_CURSOR;
 }
 
-u64 CreateIcon(u64 *a)
-{
-    (void)a;
-    return H_ICON;
-}
-
-u64 LoadImageW(u64 *a) { return ((u32)a[2] == IMAGE_CURSOR) ? H_CURSOR : H_ICON; }
-
-static int icon_alloc_bitmaps(u64 *hmask_out, u64 *hcolor_out)
-{
-    u64 hm = 0, hc = 0;
-
-    Obj *om = obj_alloc(GOBJ_BITMAP, &hm);
-    if (!om) {
-        return 0;
-    }
-
-    if (!gfx_alloc(&om->surf, 16, 16)) {
-        om->type = GOBJ_FREE;
-        w32_set_err(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
-
-    gfx_fill(&om->surf, NULL, rect(0, 0, 16, 16), 0);
-
-    Obj *oc = obj_alloc(GOBJ_BITMAP, &hc);
-    if (!oc) {
-        gfx_free(&om->surf);
-        om->type = GOBJ_FREE;
-        return 0;
-    }
-
-    if (!gfx_alloc(&oc->surf, 16, 16)) {
-        oc->type = GOBJ_FREE;
-        gfx_free(&om->surf);
-        om->type = GOBJ_FREE;
-        w32_set_err(ERROR_NOT_ENOUGH_MEMORY);
-        return 0;
-    }
-
-    gfx_fill(&oc->surf, NULL, rect(0, 0, 16, 16), 0);
-
-    *hmask_out = hm;
-    *hcolor_out = hc;
-    return 1;
-}
-
-/* ICONINFO (32 bytes on x64): fIcon 0, xHotspot 4, yHotspot 8, hbmMask 16, hbmColor 24. */
-u64 GetIconInfo(u64 *a)
-{
-    if (!a[0]) {
-        return fail(ERROR_INVALID_PARAMETER);
-    }
-
-    if (!uok(a[1], sizeof(WinIconInfo), 1)) {
-        return fail(ERROR_NOACCESS);
-    }
-
-    u64 hm = 0, hc = 0;
-    if (!icon_alloc_bitmaps(&hm, &hc)) {
-        return 0;
-    }
-
-    u8 info[sizeof(WinIconInfo)];
-    memset(info, 0, sizeof info);
-    *(u32 *)(info + 0) = 1;
-    *(u32 *)(info + 4) = 0;
-    *(u32 *)(info + 8) = 0;
-    *(u64 *)(info + 16) = hm;
-    *(u64 *)(info + 24) = hc;
-    memcpy((void *)a[1], info, sizeof info);
-    return 1;
-}
-
-/* ICONINFOEXA (560 bytes) / ICONINFOEXW (1080 bytes) on x64:
-   cbSize 0, fIcon 4, xHotspot 8, yHotspot 12, hbmMask 16, hbmColor 24,
-   wResID 32, szModName 34, szResName 294/554. */
-static u64 get_icon_info_ex(u64 *a, int wide)
-{
-    u32 min_cb = wide ? (u32)sizeof(WinIconInfoExW) : (u32)sizeof(WinIconInfoExA);
-
-    if (!a[0]) {
-        return fail(ERROR_INVALID_PARAMETER);
-    }
-
-    if (!uok(a[1], 4, 0)) {
-        return fail(ERROR_NOACCESS);
-    }
-
-    u32 cb = *(const u32 *)a[1];
-    if (cb < min_cb || cb > 4096u) {
-        return fail(ERROR_INVALID_PARAMETER);
-    }
-
-    if (!uok(a[1], cb, 1)) {
-        return fail(ERROR_NOACCESS);
-    }
-
-    u64 hm = 0, hc = 0;
-    if (!icon_alloc_bitmaps(&hm, &hc)) {
-        return 0;
-    }
-
-    u8 *p = (u8 *)a[1];
-    memset(p + 4, 0, cb - 4);
-    *(u32 *)(p + 4) = 1;
-    *(u32 *)(p + 8) = 0;
-    *(u32 *)(p + 12) = 0;
-    *(u64 *)(p + 16) = hm;
-    *(u64 *)(p + 24) = hc;
-    return 1;
-}
-
-u64 GetIconInfoExA(u64 *a) { return get_icon_info_ex(a, 0); }
-
-u64 GetIconInfoExW(u64 *a) { return get_icon_info_ex(a, 1); }
-
-u64 CopyImage(u64 *a)
-{
-    u32 type = (u32)a[1];
-
-    if (!a[0]) {
-        return 0;
-    }
-
-    if (type == IMAGE_ICON) {
-        return H_ICON;
-    }
-
-    if (type == IMAGE_CURSOR) {
-        return H_CURSOR;
-    }
-
-    if (type == IMAGE_BITMAP) {
-        Obj *src = obj_get(a[0], GOBJ_BITMAP);
-        if (!src || !src->surf.px || src->surf.w <= 0 || src->surf.h <= 0) {
-            return a[0];
-        }
-
-        if (src->dib_uva && !uok(src->dib_uva, (u64)src->surf.w * (u64)src->surf.h * 4ull, 0)) {
-            return fail(ERROR_NOACCESS);
-        }
-
-        i32 w = (i32)a[2] > 0 ? (i32)a[2] : src->surf.w;
-        i32 h = (i32)a[3] > 0 ? (i32)a[3] : src->surf.h;
-
-        if (w > MAX_BITMAP) {
-            w = MAX_BITMAP;
-        }
-
-        if (h > MAX_BITMAP) {
-            h = MAX_BITMAP;
-        }
-
-        u64 hb = 0;
-
-        Obj *dst = obj_alloc(GOBJ_BITMAP, &hb);
-        if (!dst) {
-            return 0;
-        }
-
-        if (!gfx_alloc(&dst->surf, w, h)) {
-            dst->type = GOBJ_FREE;
-            return fail(ERROR_NOT_ENOUGH_MEMORY);
-        }
-
-        gfx_fill(&dst->surf, NULL, rect(0, 0, w, h), 0);
-        i32 cw = w < src->surf.w ? w : src->surf.w;
-        i32 ch = h < src->surf.h ? h : src->surf.h;
-        gfx_blit(&dst->surf, NULL, 0, 0, &src->surf, rect(0, 0, cw, ch));
-
-        if ((u32)a[4] & LR_COPYDELETEORG) {
-            u64 d[1] = {a[0]};
-            DeleteObject(d);
-        }
-
-        return hb;
-    }
-
-    return 0;
-}
-
-u64 DrawIconEx(u64 *a)
-{
-    (void)a;
-    return fail(ERROR_CALL_NOT_IMPLEMENTED);
-}
-
 u64 GetDesktopWindow(u64 *a)
 {
     (void)a;
@@ -1193,51 +1005,125 @@ static ScrollState *win_scroll_slot(Win *w, i32 bar)
     return NULL;
 }
 
+static void scroll_set_bar_visibility(Win *window, i32 bar, int visible, int disabled)
+{
+    u32 style_bit = (bar == SB_VERT) ? WS_VSCROLL : WS_HSCROLL;
+    ScrollState *scroll_state = &window->sb[bar == SB_VERT ? SB_VERT : SB_HORZ];
+    scroll_state->visible = visible;
+    scroll_state->disabled = disabled;
+
+    if (visible) {
+        window->style |= style_bit;
+    } else {
+        window->style &= ~style_bit;
+    }
+}
+
+static int scroll_apply_layout_change(Win *window, int had_vscroll, int had_hscroll,
+                                      int *window_alive_out)
+{
+    int layout_changed =
+        (had_vscroll != win_has_nc_vscroll(window)) || (had_hscroll != win_has_nc_hscroll(window));
+    int window_alive = 1;
+
+    if (layout_changed) {
+        u32 saved_serial = window->serial;
+        Rect client_rect = win_client(window);
+        u64 size_type = SIZE_RESTORED;
+
+        if (window->wm && window->wm->maximized) {
+            size_type = SIZE_MAXIMIZED;
+        } else if (window->wm && window->wm->minimized) {
+            size_type = SIZE_MINIMIZED;
+        }
+
+        invalidate(window, client_rect, 1);
+        win_call_proc(window, WM_SIZE, size_type, make_lp(client_rect.x1, client_rect.y1), 1);
+        window_alive = (window->used && window->serial == saved_serial);
+    }
+
+    *window_alive_out = window_alive;
+
+    return layout_changed;
+}
+
+static void scroll_repaint_bar(Win *window, i32 bar)
+{
+    if (bar == SB_CTL) {
+        if (window->is_child) {
+            invalidate(window, win_client(window), 1);
+        } else {
+            win_mark_dirty(window);
+        }
+    } else {
+        win_paint_nc_scrollbars(window);
+    }
+}
+
 u64 SetScrollInfo(u64 *a)
 {
-    Win *w = win_mine(a[0]);
+    Win *window = win_mine(a[0]);
+    i32 bar = (i32)a[1];
 
-    ScrollState *sb = w ? win_scroll_slot(w, (i32)a[1]) : NULL;
-    if (!sb || !uok(a[2], sizeof(WinScrollInfo), 0)) {
+    ScrollState *scroll_state = window ? win_scroll_slot(window, bar) : NULL;
+
+    if (!scroll_state || !uok(a[2], sizeof(WinScrollInfo), 0)) {
         return 0;
     }
 
-    WinScrollInfo si;
-    memcpy(&si, (const void *)a[2], sizeof(WinScrollInfo));
+    WinScrollInfo scroll_info;
+    memcpy(&scroll_info, (const void *)a[2], sizeof scroll_info);
 
-    u32 mask = si.mask;
+    int had_vscroll = win_has_nc_vscroll(window);
+    int had_hscroll = win_has_nc_hscroll(window);
+    u32 mask = scroll_info.mask;
+
     if (mask & SIF_RANGE) {
-        sb->min = si.min_pos;
-        sb->max = si.max_pos;
+        scroll_state->min = scroll_info.min_pos;
+        scroll_state->max = scroll_info.max_pos;
     }
 
     if (mask & SIF_PAGE) {
-        sb->page = (i32)si.page;
+        scroll_state->page = (i32)scroll_info.page;
     }
 
     if (mask & SIF_POS) {
-        sb->pos = si.pos;
-        sb->track_pos = sb->pos;
+        scroll_state->pos = scroll_info.pos;
+        scroll_state->track_pos = scroll_state->pos;
     }
 
-    i32 max_pos = sb->max - (sb->page > 1 ? sb->page - 1 : 0);
-    if (max_pos < sb->min) {
-        max_pos = sb->min;
+    i32 max_pos = scroll_max_pos(scroll_state);
+
+    if (scroll_state->pos < scroll_state->min) {
+        scroll_state->pos = scroll_state->min;
     }
 
-    if (sb->pos < sb->min) {
-        sb->pos = sb->min;
+    if (scroll_state->pos > max_pos) {
+        scroll_state->pos = max_pos;
     }
 
-    if (sb->pos > max_pos) {
-        sb->pos = max_pos;
+    if ((bar == SB_HORZ || bar == SB_VERT) && (mask & (SIF_RANGE | SIF_PAGE))) {
+        int can_scroll = scroll_state->max > scroll_state->min &&
+                         (scroll_state->page <= 0 ||
+                          scroll_state->page <= scroll_state->max - scroll_state->min);
+
+        if (mask & SIF_DISABLENOSCROLL) {
+            scroll_set_bar_visibility(window, bar, 1, !can_scroll);
+        } else {
+            scroll_set_bar_visibility(window, bar, can_scroll, 0);
+        }
     }
 
-    if ((u32)a[3] && w->is_child) {
-        invalidate(w, win_client(w), 1);
+    i32 result_pos = scroll_state->pos;
+    int window_alive = 1;
+    int layout_changed =
+        scroll_apply_layout_change(window, had_vscroll, had_hscroll, &window_alive);
+
+    if (window_alive && ((u32)a[3] || layout_changed)) {
+        scroll_repaint_bar(window, bar);
     }
 
-    return (u64)(i64)sb->pos;
+    return (u64)(i64)result_pos;
 }
 
 u64 GetScrollInfo(u64 *a)
@@ -1273,13 +1159,10 @@ u64 GetScrollInfo(u64 *a)
 }
 
 enum {
-    SCROLLBAR_DEFAULT_THICKNESS = 16,
-    SCROLLBAR_MIN_THUMB_SIZE = 8,
     ACCEL_MAX_ENTRIES = 4096,
     ACCEL_NOTIFICATION_SHIFT = 16,
     ACCEL_NOTIFICATION_CODE = 1,
     DWP_MAX_ENTRIES = 1024,
-    TABLE_FULL_LOG_INTERVAL_MS = 5000,
 };
 
 typedef char accel_handles_fit[(H_ACCEL0 >= H_DDE_END &&
@@ -1323,8 +1206,8 @@ static WinRect scroll_bar_rect(const Win *window, u32 object_id, int is_horizont
     return bar_rect;
 }
 
-static void scroll_thumb_bounds(const ScrollState *scroll_state, i32 bar_length, i32 *thumb_top_out,
-                                i32 *thumb_bottom_out)
+void scroll_thumb_bounds(const ScrollState *scroll_state, i32 bar_length, i32 *thumb_top_out,
+                         i32 *thumb_bottom_out)
 {
     i32 track_length = bar_length - 2 * SCROLLBAR_DEFAULT_THICKNESS;
 
@@ -1443,8 +1326,8 @@ u64 SetScrollPos(u64 *a)
 
     sb->pos = sb->track_pos = pos;
 
-    if ((u32)a[3] && w->is_child) {
-        invalidate(w, win_client(w), 1);
+    if ((u32)a[3]) {
+        scroll_repaint_bar(w, (i32)a[1]);
     }
 
     return (u64)(i64)old;
@@ -1459,26 +1342,38 @@ u64 GetScrollPos(u64 *a)
 
 u64 SetScrollRange(u64 *a)
 {
-    Win *w = win_mine(a[0]);
+    Win *window = win_mine(a[0]);
+    i32 bar = (i32)a[1];
 
-    ScrollState *sb = w ? win_scroll_slot(w, (i32)a[1]) : NULL;
-    if (!sb) {
+    ScrollState *scroll_state = window ? win_scroll_slot(window, bar) : NULL;
+
+    if (!scroll_state) {
         return 0;
     }
 
-    sb->min = (i32)a[2];
-    sb->max = (i32)a[3];
+    int had_vscroll = win_has_nc_vscroll(window);
+    int had_hscroll = win_has_nc_hscroll(window);
+    scroll_state->min = (i32)a[2];
+    scroll_state->max = (i32)a[3];
 
-    if (sb->pos < sb->min) {
-        sb->pos = sb->min;
+    if (scroll_state->pos < scroll_state->min) {
+        scroll_state->pos = scroll_state->min;
     }
 
-    if (sb->pos > sb->max) {
-        sb->pos = sb->max;
+    if (scroll_state->pos > scroll_state->max) {
+        scroll_state->pos = scroll_state->max;
     }
 
-    if ((u32)a[4] && w->is_child) {
-        invalidate(w, win_client(w), 1);
+    if (bar == SB_HORZ || bar == SB_VERT) {
+        scroll_set_bar_visibility(window, bar, scroll_state->max > scroll_state->min, 0);
+    }
+
+    int window_alive = 1;
+    int layout_changed =
+        scroll_apply_layout_change(window, had_vscroll, had_hscroll, &window_alive);
+
+    if (window_alive && ((u32)a[4] || layout_changed)) {
+        scroll_repaint_bar(window, bar);
     }
 
     return 1;
@@ -1500,26 +1395,38 @@ u64 GetScrollRange(u64 *a)
 
 u64 ShowScrollBar(u64 *a)
 {
-    Win *w = win_mine(a[0]);
-    if (!w) {
+    Win *window = win_mine(a[0]);
+
+    if (!window) {
         return 0;
     }
 
-    i32 bar = (i32)a[1], show = (u32)a[2] != 0;
+    int had_vscroll = win_has_nc_vscroll(window);
+    int had_hscroll = win_has_nc_hscroll(window);
+    i32 bar = (i32)a[1];
+    int show = (u32)a[2] != 0;
+
     if (bar == SB_HORZ || bar == SB_BOTH) {
-        w->sb[0].visible = show;
+        scroll_set_bar_visibility(window, SB_HORZ, show, window->sb[SB_HORZ].disabled);
     }
 
     if (bar == SB_VERT || bar == SB_BOTH) {
-        w->sb[1].visible = show;
+        scroll_set_bar_visibility(window, SB_VERT, show, window->sb[SB_VERT].disabled);
     }
 
     if (bar == SB_CTL) {
-        w->visible = show;
+        window->visible = show;
 
         if (show) {
-            win_mark_dirty(w);
+            win_mark_dirty(window);
         }
+    }
+
+    int window_alive = 1;
+    (void)scroll_apply_layout_change(window, had_vscroll, had_hscroll, &window_alive);
+
+    if (window_alive && bar != SB_CTL) {
+        scroll_repaint_bar(window, bar);
     }
 
     return 1;
@@ -2317,30 +2224,6 @@ u64 UnhookWinEvent(u64 *a)
     return 0;
 }
 
-u64 CreateIconFromResource(u64 *a)
-{
-    (void)a;
-    return H_ICON;
-}
-
-u64 CreateIconFromResourceEx(u64 *a)
-{
-    (void)a;
-    return H_ICON;
-}
-
-u64 LoadBitmapA(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 LoadBitmapW(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
 u64 LoadCursorFromFileA(u64 *a)
 {
     (void)a;
@@ -2402,11 +2285,13 @@ u64 ScrollWindowEx(u64 *a)
 
         Win *root = win_in_root(w, &ox, &oy, &wclip);
         if (root && root->wm) {
+            caret_suspend_for_window(w);
             Surface s = wm_client(root->wm);
             Rect sclip = rect_and(rect_move(clip, ox, oy), wclip);
             Rect ssrc = rect_move(src, ox, oy);
             gfx_blit(&s, &sclip, ssrc.x0 + dx, ssrc.y0 + dy, &s, ssrc);
             wm_damage(root->wm, sclip);
+            caret_on_scroll_end(w, dx, dy, src);
         }
     }
 

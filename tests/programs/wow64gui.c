@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "compat_ordinals.h"
+#include "test_icon_resource.h"
 
 #define MAGIC_CREATE_PARAM ((LPVOID)0x13572468u)
 #define PAINT_TIMER_ID     1u
@@ -986,6 +987,18 @@ static int check_wow64_comctl_subclassing(HWND main_hwnd)
     return ok;
 }
 
+static int check_nested_icon_info(void)
+{
+    ICONINFOEXW nested_info;
+    memset(&nested_info, 0, sizeof nested_info);
+    nested_info.cbSize = sizeof nested_info;
+    HICON nested_stock = LoadIconW(NULL, MAKEINTRESOURCEW((ULONG_PTR)IDI_APPLICATION));
+    int ok = nested_stock && GetIconInfoExW(nested_stock, &nested_info) &&
+             nested_info.hbmColor != NULL && nested_info.hbmMask != NULL;
+    delete_bitmap_pair(nested_info.hbmColor, nested_info.hbmMask);
+    return ok;
+}
+
 static LRESULT CALLBACK main_window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     switch (message) {
@@ -1011,6 +1024,10 @@ static LRESULT CALLBACK main_window_proc(HWND hwnd, UINT message, WPARAM wparam,
         g_saw_create = 1;
 
         if (create_info && create_info->lpCreateParams != MAGIC_CREATE_PARAM) {
+            g_create_param_ok = 0;
+        }
+
+        if (!check_nested_icon_info()) {
             g_create_param_ok = 0;
         }
 
@@ -1062,6 +1079,365 @@ static LRESULT CALLBACK main_window_proc(HWND hwnd, UINT message, WPARAM wparam,
     }
 
     return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+enum {
+    PE32_FILE_SIZE = 0x1000,
+    PE32_HEADER_OFFSET = 0x80,
+    PE32_RESOURCE_FILE_OFFSET = 0x400,
+    PE32_RESOURCE_RVA = 0x1000,
+    PE32_RESOURCE_SIZE = 0x800,
+    PE32_IMAGE_SIZE = 0x2000,
+    PE32_SECTION_ALIGNMENT = 0x1000,
+    PE32_FILE_ALIGNMENT = 0x200,
+    PE32_IMAGE_BASE = 0x10000000,
+    PE32_OS_VERSION = 6,
+    PE32_ROOT_ENTRIES = 2,
+    PE32_ICON_ID = 1,
+    PE32_ICON_SIDE = 4,
+    PE32_ICON_BIT_COUNT = 32,
+    PE32_MASK_STRIDE = 4,
+    PE32_GROUP_TYPE = 1,
+    PE32_DIRECTORY_ICON_OFFSET = 0x028,
+    PE32_DIRECTORY_GROUP_OFFSET = 0x040,
+    PE32_NAME_OFFSET = 0x058,
+    PE32_LANGUAGE_ICON_OFFSET = 0x070,
+    PE32_LANGUAGE_GROUP_OFFSET = 0x088,
+    PE32_DATA_ICON_OFFSET = 0x0A0,
+    PE32_DATA_GROUP_OFFSET = 0x0B0,
+    PE32_PAYLOAD_ICON_OFFSET = 0x100,
+    PE32_PAYLOAD_GROUP_OFFSET = 0x200,
+    PE32_NAME_CHARS = 8,
+};
+
+static void init_wow64_resource_pe_headers(BYTE *image)
+{
+    IMAGE_DOS_HEADER *dos_header = (IMAGE_DOS_HEADER *)image;
+    dos_header->e_magic = IMAGE_DOS_SIGNATURE;
+    dos_header->e_lfanew = PE32_HEADER_OFFSET;
+
+    IMAGE_NT_HEADERS32 *nt_headers = (IMAGE_NT_HEADERS32 *)(image + PE32_HEADER_OFFSET);
+    nt_headers->Signature = IMAGE_NT_SIGNATURE;
+    nt_headers->FileHeader.Machine = IMAGE_FILE_MACHINE_I386;
+    nt_headers->FileHeader.NumberOfSections = 1;
+    nt_headers->FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER32);
+    nt_headers->FileHeader.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL;
+
+    IMAGE_OPTIONAL_HEADER32 *optional_header = &nt_headers->OptionalHeader;
+    optional_header->Magic = IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+    optional_header->ImageBase = PE32_IMAGE_BASE;
+    optional_header->SectionAlignment = PE32_SECTION_ALIGNMENT;
+    optional_header->FileAlignment = PE32_FILE_ALIGNMENT;
+    optional_header->MajorOperatingSystemVersion = PE32_OS_VERSION;
+    optional_header->MajorSubsystemVersion = PE32_OS_VERSION;
+    optional_header->SizeOfImage = PE32_IMAGE_SIZE;
+    optional_header->SizeOfHeaders = PE32_FILE_ALIGNMENT;
+    optional_header->Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI;
+    optional_header->NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+    optional_header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE].VirtualAddress =
+        PE32_RESOURCE_RVA;
+    optional_header->DataDirectory[IMAGE_DIRECTORY_ENTRY_RESOURCE].Size = PE32_RESOURCE_SIZE;
+
+    static const char k_section_name[] = ".rsrc";
+    IMAGE_SECTION_HEADER *section_header = IMAGE_FIRST_SECTION(nt_headers);
+    memcpy(section_header->Name, k_section_name, sizeof(k_section_name) - 1);
+    section_header->Misc.VirtualSize = PE32_RESOURCE_SIZE;
+    section_header->VirtualAddress = PE32_RESOURCE_RVA;
+    section_header->SizeOfRawData = PE32_RESOURCE_SIZE;
+    section_header->PointerToRawData = PE32_RESOURCE_FILE_OFFSET;
+    section_header->Characteristics = IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_MEM_READ;
+}
+
+static void init_wow64_resource_tree(BYTE *resource_base)
+{
+    DWORD language_en_us = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    IMAGE_RESOURCE_DIRECTORY *root_directory = (IMAGE_RESOURCE_DIRECTORY *)resource_base;
+    root_directory->NumberOfIdEntries = PE32_ROOT_ENTRIES;
+
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *root_entries =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(root_directory + 1);
+    root_entries[0].Name = (DWORD)(ULONG_PTR)RT_ICON;
+    root_entries[0].OffsetToData = IMAGE_RESOURCE_DATA_IS_DIRECTORY | PE32_DIRECTORY_ICON_OFFSET;
+    root_entries[1].Name = (DWORD)(ULONG_PTR)RT_GROUP_ICON;
+    root_entries[1].OffsetToData = IMAGE_RESOURCE_DATA_IS_DIRECTORY | PE32_DIRECTORY_GROUP_OFFSET;
+
+    write_single_entry_resource_directory(resource_base, PE32_DIRECTORY_ICON_OFFSET, PE32_ICON_ID,
+                                          IMAGE_RESOURCE_DATA_IS_DIRECTORY |
+                                              PE32_LANGUAGE_ICON_OFFSET);
+
+    static const WCHAR k_icon_name[] = L"MAINICON";
+    IMAGE_RESOURCE_DIR_STRING_U *name_string =
+        (IMAGE_RESOURCE_DIR_STRING_U *)(resource_base + PE32_NAME_OFFSET);
+    name_string->Length = PE32_NAME_CHARS;
+    memcpy(name_string->NameString, k_icon_name, PE32_NAME_CHARS * sizeof(WCHAR));
+
+    IMAGE_RESOURCE_DIRECTORY *group_directory =
+        (IMAGE_RESOURCE_DIRECTORY *)(resource_base + PE32_DIRECTORY_GROUP_OFFSET);
+    group_directory->NumberOfNamedEntries = 1;
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *group_entry =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(group_directory + 1);
+    group_entry->Name = IMAGE_RESOURCE_NAME_IS_STRING | PE32_NAME_OFFSET;
+    group_entry->OffsetToData = IMAGE_RESOURCE_DATA_IS_DIRECTORY | PE32_LANGUAGE_GROUP_OFFSET;
+
+    write_single_entry_resource_directory(resource_base, PE32_LANGUAGE_ICON_OFFSET, language_en_us,
+                                          PE32_DATA_ICON_OFFSET);
+    write_single_entry_resource_directory(resource_base, PE32_LANGUAGE_GROUP_OFFSET, language_en_us,
+                                          PE32_DATA_GROUP_OFFSET);
+}
+
+static DWORD write_wow64_icon_payload(BYTE *resource_base)
+{
+    DWORD icon_size = sizeof(BITMAPINFOHEADER) + PE32_ICON_SIDE * PE32_ICON_SIDE * sizeof(DWORD) +
+                      PE32_ICON_SIDE * PE32_MASK_STRIDE;
+    IMAGE_RESOURCE_DATA_ENTRY *icon_data =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + PE32_DATA_ICON_OFFSET);
+    icon_data->OffsetToData = PE32_RESOURCE_RVA + PE32_PAYLOAD_ICON_OFFSET;
+    icon_data->Size = icon_size;
+
+    BITMAPINFOHEADER *bitmap_header =
+        (BITMAPINFOHEADER *)(resource_base + PE32_PAYLOAD_ICON_OFFSET);
+    bitmap_header->biSize = sizeof(BITMAPINFOHEADER);
+    bitmap_header->biWidth = PE32_ICON_SIDE;
+    bitmap_header->biHeight = PE32_ICON_SIDE * TEST_ICON_DIB_HEIGHT_FACTOR;
+    bitmap_header->biPlanes = 1;
+    bitmap_header->biBitCount = PE32_ICON_BIT_COUNT;
+    return icon_size;
+}
+
+static void write_wow64_group_icon_payload(BYTE *resource_base, DWORD icon_size)
+{
+    DWORD group_size = sizeof(TestGroupIconDirectory) + sizeof(TestGroupIconDirectoryEntry);
+    IMAGE_RESOURCE_DATA_ENTRY *group_data =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + PE32_DATA_GROUP_OFFSET);
+    group_data->OffsetToData = PE32_RESOURCE_RVA + PE32_PAYLOAD_GROUP_OFFSET;
+    group_data->Size = group_size;
+
+    TestGroupIconDirectory *group_header =
+        (TestGroupIconDirectory *)(resource_base + PE32_PAYLOAD_GROUP_OFFSET);
+    group_header->type = PE32_GROUP_TYPE;
+    group_header->count = 1;
+
+    TestGroupIconDirectoryEntry *group_payload_entry =
+        (TestGroupIconDirectoryEntry *)(group_header + 1);
+    group_payload_entry->width = PE32_ICON_SIDE;
+    group_payload_entry->height = PE32_ICON_SIDE;
+    group_payload_entry->planes = 1;
+    group_payload_entry->bit_count = PE32_ICON_BIT_COUNT;
+    group_payload_entry->resource_bytes = icon_size;
+    group_payload_entry->icon_id = PE32_ICON_ID;
+}
+
+static int write_wow64_named_icon_dll(const WCHAR *path)
+{
+    BYTE image[PE32_FILE_SIZE];
+    memset(image, 0, sizeof image);
+
+    init_wow64_resource_pe_headers(image);
+
+    BYTE *resource_base = image + PE32_RESOURCE_FILE_OFFSET;
+    init_wow64_resource_tree(resource_base);
+    DWORD icon_size = write_wow64_icon_payload(resource_base);
+    write_wow64_group_icon_payload(resource_base, icon_size);
+
+    HANDLE file =
+        CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return 0;
+    }
+
+    DWORD written = 0;
+    int ok = WriteFile(file, image, sizeof image, &written, NULL) && written == sizeof image;
+    CloseHandle(file);
+    return ok;
+}
+
+static int check_wow64_named_icon_info_ex(void)
+{
+    const WCHAR *dll_path = L"C:\\rsrc32_test.dll";
+
+    if (!write_wow64_named_icon_dll(dll_path)) {
+        return 0;
+    }
+
+    HMODULE module = LoadLibraryW(dll_path);
+
+    if (!module) {
+        DeleteFileW(dll_path);
+        return 0;
+    }
+
+    HICON named_icon = LoadIconW(module, L"MAINICON");
+    ICONINFOEXW info_w;
+    memset(&info_w, 0, sizeof info_w);
+    info_w.cbSize = sizeof info_w;
+    int wide_ok = named_icon && GetIconInfoExW(named_icon, &info_w) &&
+                  wide_strings_equal_nocase(info_w.szResName, L"MAINICON") &&
+                  info_w.szModName[0] != L'\0';
+    delete_bitmap_pair(info_w.hbmColor, info_w.hbmMask);
+
+    ICONINFOEXA info_a;
+    memset(&info_a, 0, sizeof info_a);
+    info_a.cbSize = sizeof info_a;
+    int narrow_ok = named_icon && GetIconInfoExA(named_icon, &info_a) &&
+                    string_contains(info_a.szResName, "MAINICON") && info_a.szModName[0] != '\0';
+    delete_bitmap_pair(info_a.hbmColor, info_a.hbmMask);
+
+    FreeLibrary(module);
+    DeleteFileW(dll_path);
+    return wide_ok && narrow_ok;
+}
+
+static int check_wow64_icons(void)
+{
+    enum {
+        WOW64_ICON_SIDE = 4,
+        WOW64_ICON_PIXELS = 16,
+        WOW64_CANVAS_SIDE = 8,
+        WOW64_RIGHT_HALF_MASK = 0x30,
+        WOW64_COLOR_BPP = 32,
+        WOW64_MASK_BPP = 1,
+        WOW64_RED_PIXEL = 0x00FF0000u,
+        WOW64_BLACK_PIXEL = 0x00000000u,
+    };
+
+    DWORD color_bits[WOW64_ICON_PIXELS];
+    WORD mask_bits[WOW64_ICON_SIDE];
+
+    for (int i = 0; i < WOW64_ICON_PIXELS; i++) {
+        color_bits[i] =
+            (i % WOW64_ICON_SIDE < WOW64_ICON_SIDE / 2) ? WOW64_RED_PIXEL : WOW64_BLACK_PIXEL;
+    }
+
+    for (int y = 0; y < WOW64_ICON_SIDE; y++) {
+        mask_bits[y] = WOW64_RIGHT_HALF_MASK;
+    }
+
+    HBITMAP color_bitmap =
+        CreateBitmap(WOW64_ICON_SIDE, WOW64_ICON_SIDE, 1, WOW64_COLOR_BPP, color_bits);
+    HBITMAP mask_bitmap =
+        CreateBitmap(WOW64_ICON_SIDE, WOW64_ICON_SIDE, 1, WOW64_MASK_BPP, mask_bits);
+
+    if (!color_bitmap || !mask_bitmap) {
+        return 0;
+    }
+
+    ICONINFO icon_info;
+    memset(&icon_info, 0, sizeof icon_info);
+    icon_info.fIcon = TRUE;
+    icon_info.hbmMask = mask_bitmap;
+    icon_info.hbmColor = color_bitmap;
+    HICON icon = CreateIconIndirect(&icon_info);
+    DeleteObject(color_bitmap);
+    DeleteObject(mask_bitmap);
+
+    if (!icon) {
+        return 0;
+    }
+
+    ICONINFO queried;
+    memset(&queried, 0, sizeof queried);
+    int icon_ok =
+        GetIconInfo(icon, &queried) && queried.fIcon && queried.hbmColor && queried.hbmMask;
+    delete_bitmap_pair(queried.hbmColor, queried.hbmMask);
+
+    ICONINFOEXW queried_ex;
+    memset(&queried_ex, 0, sizeof queried_ex);
+    queried_ex.cbSize = sizeof queried_ex;
+    int icon_ex_ok = GetIconInfoExW(icon, &queried_ex) && queried_ex.fIcon && queried_ex.hbmColor &&
+                     queried_ex.hbmMask;
+    delete_bitmap_pair(queried_ex.hbmColor, queried_ex.hbmMask);
+
+    HICON raw_icon = CreateIcon(NULL, WOW64_ICON_SIDE, WOW64_ICON_SIDE, 1, WOW64_COLOR_BPP,
+                                (const BYTE *)mask_bits, (const BYTE *)color_bits);
+    int raw_icon_ok = raw_icon != NULL && DestroyIcon(raw_icon) != 0;
+
+    HDC mem_dc = CreateCompatibleDC(NULL);
+    HBITMAP canvas =
+        mem_dc ? CreateCompatibleBitmap(mem_dc, WOW64_CANVAS_SIDE, WOW64_CANVAS_SIDE) : NULL;
+    int draw_ok = 0;
+
+    if (mem_dc && canvas) {
+        HGDIOBJ previous = SelectObject(mem_dc, canvas);
+        HBRUSH background = CreateSolidBrush(RGB(0, 0, 255));
+        RECT canvas_rect = {0, 0, WOW64_CANVAS_SIDE, WOW64_CANVAS_SIDE};
+        FillRect(mem_dc, &canvas_rect, background);
+        DeleteObject(background);
+        draw_ok =
+            DrawIconEx(mem_dc, 0, 0, icon, WOW64_ICON_SIDE, WOW64_ICON_SIDE, 0, NULL, DI_NORMAL) &&
+            GetPixel(mem_dc, 0, 0) == RGB(255, 0, 0) &&
+            GetPixel(mem_dc, WOW64_ICON_SIDE - 1, 0) == RGB(0, 0, 255);
+        SelectObject(mem_dc, previous);
+    }
+
+    if (canvas) {
+        DeleteObject(canvas);
+    }
+
+    if (mem_dc) {
+        DeleteDC(mem_dc);
+    }
+
+    return icon_ok && icon_ex_ok && raw_icon_ok && draw_ok && DestroyIcon(icon) &&
+           !DestroyIcon(icon) && check_wow64_named_icon_info_ex();
+}
+
+static int check_wow64_mouse_tracking(HWND parent_hwnd)
+{
+    TRACKMOUSEEVENT track_request;
+    memset(&track_request, 0, sizeof track_request);
+    track_request.cbSize = sizeof track_request;
+    track_request.dwFlags = TME_LEAVE;
+    track_request.hwndTrack = parent_hwnd;
+
+    if (!TrackMouseEvent(&track_request)) {
+        return 0;
+    }
+
+    track_request.dwFlags = TME_CANCEL | TME_LEAVE;
+    return TrackMouseEvent(&track_request) != 0;
+}
+
+static int check_wow64_caret_and_scrollbars(HINSTANCE instance, HWND parent_hwnd)
+{
+    enum {
+        WOW64_CARET_WIDTH = 2,
+        WOW64_CARET_HEIGHT = 10,
+        WOW64_CARET_X = 12,
+        WOW64_CARET_Y = 14,
+        WOW64_CHILD_ID = 310,
+        WOW64_CHILD_WIDTH = 100,
+        WOW64_CHILD_HEIGHT = 60,
+        WOW64_SCROLLBAR_WIDTH = 16,
+    };
+
+    POINT caret_point = {-1, -1};
+    int caret_ok = CreateCaret(parent_hwnd, NULL, WOW64_CARET_WIDTH, WOW64_CARET_HEIGHT) &&
+                   SetCaretPos(WOW64_CARET_X, WOW64_CARET_Y) && GetCaretPos(&caret_point) &&
+                   caret_point.x == WOW64_CARET_X && caret_point.y == WOW64_CARET_Y &&
+                   DestroyCaret();
+
+    WNDCLASSEXW child_class;
+    memset(&child_class, 0, sizeof child_class);
+    child_class.cbSize = sizeof child_class;
+    child_class.lpfnWndProc = DefWindowProcW;
+    child_class.hInstance = instance;
+    child_class.lpszClassName = L"PetraWow64ScrollChild";
+    RegisterClassExW(&child_class);
+
+    HWND child = CreateWindowExW(
+        0, child_class.lpszClassName, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL, 0, 0,
+        WOW64_CHILD_WIDTH, WOW64_CHILD_HEIGHT, parent_hwnd, (HMENU)WOW64_CHILD_ID, instance, NULL);
+    RECT client_rect = {0, 0, 0, 0};
+
+    if (child) {
+        GetClientRect(child, &client_rect);
+        DestroyWindow(child);
+    }
+
+    return caret_ok && child != NULL &&
+           client_rect.right == WOW64_CHILD_WIDTH - WOW64_SCROLLBAR_WIDTH &&
+           client_rect.bottom == WOW64_CHILD_HEIGHT;
 }
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance, LPSTR command_line,
@@ -1116,7 +1492,9 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance, LPSTR comman
 
     g_dialog_checks_ok = run_wow64_dialog_and_subclass_checks(instance, main_hwnd) &&
                          check_wow64_accelerators(main_hwnd) &&
-                         check_wow64_comctl_subclassing(main_hwnd);
+                         check_wow64_comctl_subclassing(main_hwnd) && check_wow64_icons() &&
+                         check_wow64_mouse_tracking(main_hwnd) &&
+                         check_wow64_caret_and_scrollbars(instance, main_hwnd);
 
     MSG message;
     while (GetMessageW(&message, NULL, 0, 0) > 0) {

@@ -389,6 +389,8 @@ static void on_paint(HWND hwnd)
     EndPaint(hwnd, &ps);
 }
 
+static int g_tracking_leave = 0;
+
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
@@ -424,6 +426,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         return 0;
     case WM_MOUSEMOVE:
+        ui_track_mouse_leave(hwnd, &g_tracking_leave);
+
         /* A stroke also ends when a move arrives without its button, in case the
            button-up message was lost or (WM_RBUTTONUP) is never delivered.  Only
            trusted once a button-down message has shown the flag set. */
@@ -457,6 +461,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         return 0;
     case WM_MOUSELEAVE:
+        g_tracking_leave = 0;
+
         if (!g_draw) {
             set_hover(hwnd, -1);
         }

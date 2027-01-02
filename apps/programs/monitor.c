@@ -1255,6 +1255,8 @@ static int hit_col_hdr(int x, int y)
     return -1;
 }
 
+static int g_tracking_leave = 0;
+
 static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -1285,6 +1287,7 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEMOVE: {
+        ui_track_mouse_leave(hw, &g_tracking_leave);
         int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
 
         if (g_sb_drag) {
@@ -1339,6 +1342,8 @@ static LRESULT CALLBACK wndproc(HWND hw, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSELEAVE:
+        g_tracking_leave = 0;
+
         if (g_hover_btn || g_hover_row >= 0 || g_hover_col >= 0) {
             g_hover_btn = 0;
             g_hover_row = -1;

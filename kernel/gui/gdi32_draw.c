@@ -283,7 +283,7 @@ u64 BitBlt(u64 *a)
                     u32 *dr = d.s.px + (i64)dst_y * d.s.pitch + x0;
                     for (i32 k = 0; k < cnt; k++) {
                         u32 v = sr[k];
-                        dr[k] = 0xFF000000u | (v << 16) | (v << 8) | v;
+                        dr[k] = bitmap_pack_rgb(v, v, v);
                     }
                 } else {
                     const u32 *sr = s.s.px + (i64)src_y * s.s.pitch + sx0;
@@ -429,6 +429,17 @@ u64 StretchBlt(u64 *a)
     return 1;
 }
 
+static inline u32 gradient_pack_pixel(i32 start_red, i32 end_red, i32 start_green, i32 end_green,
+                                      i32 start_blue, i32 end_blue, i32 start_alpha, i32 end_alpha,
+                                      i32 step, i32 span)
+{
+    u32 red = (u32)(start_red + (end_red - start_red) * step / span);
+    u32 green = (u32)(start_green + (end_green - start_green) * step / span);
+    u32 blue = (u32)(start_blue + (end_blue - start_blue) * step / span);
+    u32 alpha = (u32)(start_alpha + (end_alpha - start_alpha) * step / span);
+    return (alpha << BITMAP_ALPHA_SHIFT) | bitmap_pack_rgb(red, green, blue);
+}
+
 /* GradientFill(hdc, pVertex, nVertex, pMesh, nMesh, ulMode) -> msimg32.dll */
 u64 GradientFill(u64 *a)
 {
@@ -449,24 +460,32 @@ u64 GradientFill(u64 *a)
         return 0;
     }
 
-    const u8 *verts = (const u8 *)a[1];
-    const u32 *mesh = (const u32 *)a[3];
-    for (u32 m = 0; m < nm; m++) {
-        u32 i0 = mesh[2 * m], i1 = mesh[2 * m + 1];
-        if (i0 >= nv || i1 >= nv) {
+    const WinTriVertex *vertices = (const WinTriVertex *)a[1];
+    const WinGradientRect *mesh = (const WinGradientRect *)a[3];
+    enum { GRADIENT_CHANNEL_SHIFT = 8 };
+
+    for (u32 mesh_index = 0; mesh_index < nm; mesh_index++) {
+        u32 index0 = mesh[mesh_index].upper_left;
+        u32 index1 = mesh[mesh_index].lower_right;
+
+        if (index0 >= nv || index1 >= nv) {
             continue;
         }
 
-        const u8 *v0 = verts + (u64)i0 * sizeof(WinTriVertex),
-                 *v1 = verts + (u64)i1 * sizeof(WinTriVertex);
-        i32 x0 = tx_of(dc, &t, *(const i32 *)(v0 + 0));
-        i32 y0 = ty_of(dc, &t, *(const i32 *)(v0 + 4));
-        i32 x1 = tx_of(dc, &t, *(const i32 *)(v1 + 0));
-        i32 y1 = ty_of(dc, &t, *(const i32 *)(v1 + 4));
-        i32 r0 = *(const u16 *)(v0 + 8) >> 8, g0 = *(const u16 *)(v0 + 10) >> 8,
-            b0 = *(const u16 *)(v0 + 12) >> 8;
-        i32 r1 = *(const u16 *)(v1 + 8) >> 8, g1 = *(const u16 *)(v1 + 10) >> 8,
-            b1 = *(const u16 *)(v1 + 12) >> 8;
+        const WinTriVertex *vertex0 = &vertices[index0];
+        const WinTriVertex *vertex1 = &vertices[index1];
+        i32 x0 = tx_of(dc, &t, vertex0->x);
+        i32 y0 = ty_of(dc, &t, vertex0->y);
+        i32 x1 = tx_of(dc, &t, vertex1->x);
+        i32 y1 = ty_of(dc, &t, vertex1->y);
+        i32 start_red = vertex0->red >> GRADIENT_CHANNEL_SHIFT;
+        i32 start_green = vertex0->green >> GRADIENT_CHANNEL_SHIFT;
+        i32 start_blue = vertex0->blue >> GRADIENT_CHANNEL_SHIFT;
+        i32 start_alpha = vertex0->alpha >> GRADIENT_CHANNEL_SHIFT;
+        i32 end_red = vertex1->red >> GRADIENT_CHANNEL_SHIFT;
+        i32 end_green = vertex1->green >> GRADIENT_CHANNEL_SHIFT;
+        i32 end_blue = vertex1->blue >> GRADIENT_CHANNEL_SHIFT;
+        i32 end_alpha = vertex1->alpha >> GRADIENT_CHANNEL_SHIFT;
         Rect rc = sorted(x0, y0, x1, y1);
 
         Rect c = rect_and(rc, t.clip);
@@ -484,21 +503,18 @@ u64 GradientFill(u64 *a)
             u32 *dr = t.s.px + (i64)dst_y * t.s.pitch;
 
             if (mode == GRADIENT_FILL_RECT_V) {
-                i32 k = y - rc.y0;
-                u32 cr = (u32)(r0 + (r1 - r0) * k / span);
-                u32 cg = (u32)(g0 + (g1 - g0) * k / span);
-                u32 cb = (u32)(b0 + (b1 - b0) * k / span);
-                u32 px = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
+                u32 pixel =
+                    gradient_pack_pixel(start_red, end_red, start_green, end_green, start_blue,
+                                        end_blue, start_alpha, end_alpha, y - rc.y0, span);
+
                 for (i32 x = c.x0; x < c.x1; x++) {
-                    dr[x] = px;
+                    dr[x] = pixel;
                 }
             } else {
                 for (i32 x = c.x0; x < c.x1; x++) {
-                    i32 k = x - rc.x0;
-                    u32 cr = (u32)(r0 + (r1 - r0) * k / span);
-                    u32 cg = (u32)(g0 + (g1 - g0) * k / span);
-                    u32 cb = (u32)(b0 + (b1 - b0) * k / span);
-                    dr[x] = 0xFF000000u | (cr << 16) | (cg << 8) | cb;
+                    dr[x] =
+                        gradient_pack_pixel(start_red, end_red, start_green, end_green, start_blue,
+                                            end_blue, start_alpha, end_alpha, x - rc.x0, span);
                 }
             }
         }
@@ -575,11 +591,17 @@ u64 AlphaBlend(u64 *a)
                     b_ = (sb * sca + db * inv + 127u) / 255u;
                     a_ = (sa * sca + ((dp >> 24) & 0xFFu) * inv + 127u) / 255u;
                 } else {
-                    u32 inv = 255u - sca;
-                    r_ = (sr_ * sca + dr_ * inv + 127u) / 255u;
-                    g_ = (sg * sca + dg * inv + 127u) / 255u;
-                    b_ = (sb * sca + db * inv + 127u) / 255u;
-                    a_ = 255u;
+                    u32 inverse_alpha = BITMAP_CHANNEL_MAX - sca;
+                    u32 src_alpha = (sp >> BITMAP_ALPHA_SHIFT) & BITMAP_CHANNEL_MAX;
+                    u32 dest_alpha = (dp >> BITMAP_ALPHA_SHIFT) & BITMAP_CHANNEL_MAX;
+                    r_ = (sr_ * sca + dr_ * inverse_alpha + BITMAP_BLEND_ROUND_HALF) /
+                         BITMAP_CHANNEL_MAX;
+                    g_ = (sg * sca + dg * inverse_alpha + BITMAP_BLEND_ROUND_HALF) /
+                         BITMAP_CHANNEL_MAX;
+                    b_ = (sb * sca + db * inverse_alpha + BITMAP_BLEND_ROUND_HALF) /
+                         BITMAP_CHANNEL_MAX;
+                    a_ = (src_alpha * sca + dest_alpha * inverse_alpha + BITMAP_BLEND_ROUND_HALF) /
+                         BITMAP_CHANNEL_MAX;
                 }
 
                 if (r_ > 255u) {
@@ -1511,7 +1533,7 @@ u64 GetDIBits(u64 *a)
             u32 *dr = (u32 *)a[4] + (u64)i * (u64)o->surf.w;
             for (i32 x = 0; x < o->surf.w; x++) {
                 u32 v = sr[x];
-                dr[x] = 0xFF000000u | (v << 16) | (v << 8) | v;
+                dr[x] = bitmap_pack_rgb(v, v, v);
             }
         } else if (dst_bpp == 8u) {
             const u32 *sr = o->surf.px + (i64)sy * o->surf.pitch;
@@ -1980,11 +2002,13 @@ u64 CreateDIBitmap(u64 *a)
     }
 
     gfx_fill(&o->surf, NULL, rect(0, 0, w, h), 0);
+    o->source_bit_count = BITMAP_BPP_32;
 
     if (((u32)a[2] & 4u) && a[3] && a[4]) { /* CBM_INIT */
         Dib d;
 
         if (dib_open(&d, a[4], a[3], 0, -1)) {
+            o->source_bit_count = (u8)d.bpp;
             i32 ch = h < d.h ? h : d.h, cw = w < d.w ? w : d.w;
             for (i32 y = 0; y < ch; y++) {
                 i32 m = (d.top_down ? y : d.h - 1 - y) - d.scan0;

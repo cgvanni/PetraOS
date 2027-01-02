@@ -38,9 +38,47 @@
 #define MAX_QUIT         32
 #define MAX_ACCEL_TABLES 32
 #define MAX_DWP_BATCHES  16
+#define MAX_ICONS        256
 #define MAX_COORD        32767 /* user coordinates are clamped to +-this */
 #define MAX_BITMAP       4096  /* largest bitmap or client area side */
 #define MAX_RGN_RECTS    256u  /* 1 page = 256 Rects max for complex regions */
+
+enum {
+    SCROLLBAR_DEFAULT_THICKNESS = 16,
+    SCROLLBAR_MIN_THUMB_SIZE = 8,
+    CARET_DEFAULT_BLINK_MS = 530,
+    HOVER_DEFAULT_MS = 400,
+    BITMAP_BPP_1 = 1,
+    BITMAP_BPP_4 = 4,
+    BITMAP_BPP_8 = 8,
+    BITMAP_BPP_16 = 16,
+    BITMAP_BPP_24 = 24,
+    BITMAP_BPP_32 = 32,
+    BITMAP_RGB_MASK = 0x00FFFFFFu,
+    BITMAP_ALPHA_SHIFT = 24,
+    BITMAP_RED_SHIFT = 16,
+    BITMAP_GREEN_SHIFT = 8,
+    BITMAP_ALPHA_OPAQUE = 0xFF000000u,
+    BITMAP_CHANNEL_MAX = 255u,
+    BITMAP_BLEND_ROUND_HALF = 127u,
+    BITMAP_COLOR_BLACK = 0x00000000u,
+    BITMAP_COLOR_WHITE = 0x00FFFFFFu,
+    BITMAP_MASK_OPAQUE = BITMAP_COLOR_BLACK,
+    BITMAP_MASK_TRANSPARENT = BITMAP_COLOR_WHITE,
+    BITMAP_RGB555_MASK = 0x1Fu,
+    BITMAP_RGB555_RED_SHIFT = 10,
+    BITMAP_RGB555_GREEN_SHIFT = 5,
+    BITMAP_NIBBLE_MASK = 0x0Fu,
+    BITMAP_NIBBLE_SHIFT = 4,
+    BITMAP_WORD_ALIGN_BITS = 16,
+    BITMAP_WORD_BYTES = 2,
+    BITMAP_BITS_PER_BYTE = 8,
+    BITMAP_TOP_BIT_INDEX = 7,
+    ICON_RESOURCE_NAME_CAPACITY = 128,
+    NC_SCROLL_MAX_BUTTONS = 8,
+    TABLE_FULL_LOG_INTERVAL_MS = 5000,
+    US_PER_MS = 1000,
+};
 
 #define STOCK(n) (STOCK_BASE + (n)) /* GetStockObject(n) */
 
@@ -82,7 +120,14 @@ typedef struct QuitSlot {
 typedef struct ScrollState {
     i32 min, max, pos, page, track_pos;
     int visible;
+    int disabled;
 } ScrollState;
+
+static inline i32 scroll_max_pos(const ScrollState *scroll_state)
+{
+    i32 max_pos = scroll_state->max - (scroll_state->page > 1 ? scroll_state->page - 1 : 0);
+    return max_pos < scroll_state->min ? scroll_state->min : max_pos;
+}
 #define EDIT_CAP 16000
 typedef struct EditState {
     u32 len, caret, sel_start, sel_end;
@@ -208,6 +253,7 @@ typedef struct Obj {
     u8 dib_top_down;
     u8 dib_bpp; /* 8 or 32 */
     u8 dib_ro;  /* 1 if mapped from read-only hSection */
+    u8 source_bit_count;
 } Obj;
 
 typedef struct AccelTable {
@@ -235,6 +281,69 @@ typedef struct DwpBatch {
     u32 page_count;
     DwpEntry *entries;
 } DwpBatch;
+
+typedef struct IconObj {
+    int used;
+    int is_icon;
+    int shared;
+    int has_alpha;
+    int monochrome;
+    i32 width;
+    i32 height;
+    i32 hotspot_x;
+    i32 hotspot_y;
+    u32 resource_id;
+    u32 shared_data_size;
+    u64 hinst;
+    u64 shared_hash_low;
+    u64 shared_hash_high;
+    char resource_name[ICON_RESOURCE_NAME_CAPACITY];
+    Surface color;
+    Surface mask;
+} IconObj;
+
+typedef struct CaretState {
+    int active;
+    int hide_count;
+    int blink_on;
+    int drawn;
+    int paint_suspend_depth;
+    int is_gray;
+    u32 tid;
+    u64 hwnd;
+    u32 hwnd_serial;
+    i32 x;
+    i32 y;
+    i32 width;
+    i32 height;
+    u32 blink_ms;
+    u64 next_blink_us;
+    Surface bitmap;
+} CaretState;
+
+typedef struct MouseTrackState {
+    u64 hwnd;
+    u32 hwnd_serial;
+    u32 flags;
+    u32 hover_time_ms;
+    i32 hover_x;
+    i32 hover_y;
+    u64 hover_due_us;
+    u64 last_hover_hwnd;
+} MouseTrackState;
+
+typedef struct NcScrollDrag {
+    u64 hwnd;
+    u32 hwnd_serial;
+    int is_vertical;
+    i32 grab_offset;
+    i32 track_start;
+    i32 track_range;
+    i32 last_pos;
+    u64 swallowed_hwnd[NC_SCROLL_MAX_BUTTONS];
+    u32 swallowed_serial[NC_SCROLL_MAX_BUTTONS];
+    u8 swallowed_button_mask;
+} NcScrollDrag;
 
 typedef struct RawEv {
     u32 seq;
@@ -279,6 +388,10 @@ typedef struct GuiProc {
     u32 bmp_log_next; /* the one to give up when all are in use */
     AccelTable accel_tables[MAX_ACCEL_TABLES];
     DwpBatch dwp_batches[MAX_DWP_BATCHES];
+    IconObj icons[MAX_ICONS];
+    CaretState caret;
+    MouseTrackState mouse_track;
+    NcScrollDrag nc_scroll_drag;
 } GuiProc;
 
 #define uok    w32_uok
@@ -386,6 +499,37 @@ u32 win_vk_to_scancode(u32 vk);
 /* user32_resource.c */
 int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, u64 *data_va,
                  u32 *data_sz);
+void caret_suspend_for_window(Win *window);
+void caret_on_end_paint(Win *window);
+void caret_on_scroll_end(Win *window, i32 delta_x, i32 delta_y, Rect scroll_rect);
+void caret_on_win_destroy(Win *window);
+void caret_cleanup(GuiProc *gui_process);
+u64 caret_next_wait_us(const GuiProc *gui_process);
+void caret_tick(GuiProc *gui_process);
+
+/* user32_icon.c */
+static inline u32 bitmap_pack_rgb(u32 red, u32 green, u32 blue)
+{
+    return (red << BITMAP_RED_SHIFT) | (green << BITMAP_GREEN_SHIFT) | blue;
+}
+
+void icon_cleanup(GuiProc *gui_process);
+u64 bitmap_word_stride(i32 width, u32 bit_count);
+u8 bitmap_read_bit(const u8 *row, i32 x);
+int bitmap_decode_word_row(const u8 *src_row, u32 bit_count, i32 width, u32 *dest_row);
+int icon_bitmap_readable(const Obj *bitmap_obj);
+u32 icon_read_bitmap_pixel(const Obj *bitmap_obj, i32 x, i32 y);
+
+/* user32_window.c (mouse tracking & non-client scroll bars) */
+void mouse_track_on_win_destroy(Win *window);
+u64 mouse_track_next_wait_us(const GuiProc *gui_process);
+void mouse_track_poll_hover(GuiProc *gui_process);
+void win_paint_nc_scrollbars(Win *window);
+void win_nc_scroll_on_win_destroy(Win *window);
+
+/* user32_misc.c (scroll bar math shared with non-client scroll bars) */
+void scroll_thumb_bounds(const ScrollState *scroll_state, i32 bar_length, i32 *thumb_top_out,
+                         i32 *thumb_bottom_out);
 
 /* user32_clipboard.c */
 extern u64 s_clip_open_pid;
@@ -606,19 +750,59 @@ static inline Win *win_live_query(u64 h) /* any live window (same sandbox), read
     return win_is_live(w);
 }
 
-static inline Rect win_client(const Win *w) /* client coordinates: (0, 0, width, height) */
+static inline Rect win_full_rect(const Win *window) /* inner rect before non-client scroll bars */
 {
-    if (w->is_child) {
-        return rect(0, 0, w->child_rc.x1 - w->child_rc.x0, w->child_rc.y1 - w->child_rc.y0);
+    if (window->is_child) {
+        return rect(0, 0, window->child_rc.x1 - window->child_rc.x0,
+                    window->child_rc.y1 - window->child_rc.y0);
     }
 
-    Rect c = {0, 0, 0, 0};
+    Rect client_area = {0, 0, 0, 0};
 
-    if (w->wm) {
-        c = wm_client_rect(w->wm);
+    if (window->wm) {
+        client_area = wm_client_rect(window->wm);
     }
 
-    return rect(0, 0, c.x1 - c.x0, c.y1 - c.y0);
+    return rect(0, 0, client_area.x1 - client_area.x0, client_area.y1 - client_area.y0);
+}
+
+static inline int win_has_nc_vscroll(const Win *window)
+{
+    if (!window || window->builtin_ctrl != CTRL_NONE || !(window->style & WS_VSCROLL) ||
+        !window->sb[SB_VERT].visible) {
+        return 0;
+    }
+
+    Rect full = win_full_rect(window);
+    return (full.x1 - full.x0) > SCROLLBAR_DEFAULT_THICKNESS;
+}
+
+static inline int win_has_nc_hscroll(const Win *window)
+{
+    if (!window || window->builtin_ctrl != CTRL_NONE || !(window->style & WS_HSCROLL) ||
+        !window->sb[SB_HORZ].visible) {
+        return 0;
+    }
+
+    Rect full = win_full_rect(window);
+    return (full.y1 - full.y0) > SCROLLBAR_DEFAULT_THICKNESS;
+}
+
+static inline Rect win_client(const Win *window) /* client coordinates: (0, 0, width, height) */
+{
+    Rect full = win_full_rect(window);
+    i32 width = full.x1 - full.x0;
+    i32 height = full.y1 - full.y0;
+
+    if (win_has_nc_vscroll(window)) {
+        width -= SCROLLBAR_DEFAULT_THICKNESS;
+    }
+
+    if (win_has_nc_hscroll(window)) {
+        height -= SCROLLBAR_DEFAULT_THICKNESS;
+    }
+
+    return rect(0, 0, width > 0 ? width : 0, height > 0 ? height : 0);
 }
 
 static inline u64 win_call_proc(Win *w, u32 msg, u64 wp, u64 lp, int wide)

@@ -585,6 +585,7 @@ static void type_key(HWND hwnd, char k)
 
 static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    static int s_tracking_leave = 0;
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp), h;
     POINT pt;
     RECT rc;
@@ -593,6 +594,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: on_paint(hwnd); return 0;
     case WM_MOUSEMOVE:
+        ui_track_mouse_leave(hwnd, &s_tracking_leave);
+
         h = hit(x, y);
         if (h != g_hover) {
             g_hover = h;
@@ -606,6 +609,8 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
         return 0;
     case WM_MOUSELEAVE:
+        s_tracking_leave = 0;
+
         if (g_press < 0 && g_hover >= 0) {
             g_hover = -1;
             redraw(hwnd);

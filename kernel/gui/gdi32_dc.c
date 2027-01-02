@@ -1,4 +1,8 @@
 /* gdi32_dc.c -- gdi32.dll: objects, device contexts, coordinate transforms, clipping regions.
+ *
+ * Known gaps:
+ *   - CreateBitmap with 4 bpp or 8 bpp pixel data (lpBits != NULL) is not implemented
+ *     and fails with ERROR_NOT_SUPPORTED.
  */
 #include "gui32_int.h"
 #include "gpudev.h"
@@ -381,30 +385,60 @@ u64 CreateCompatibleBitmap(u64 *a)
     }
 
     gfx_fill(&o->surf, NULL, rect(0, 0, o->surf.w, o->surf.h), 0); /* the pages are not zeroed */
+    o->source_bit_count = BITMAP_BPP_32;
     return hb;
 }
 
 u64 CreateBitmap(u64 *a) /* (w, h, planes, bpp, bits) */
 {
-    i32 w = (i32)a[0], h = (i32)a[1];
-    u64 hb = 0;
-    Obj *o;
+    i32 width = (i32)a[0];
+    i32 height = (i32)a[1];
+    u32 bit_count = (u32)a[3];
+    u64 bits_va = a[4];
+    u64 handle = 0;
+    Obj *bitmap_obj;
 
-    if (w < 0 || h < 0 || w > MAX_BITMAP || h > MAX_BITMAP) {
+    if (width < 0 || height < 0 || width > MAX_BITMAP || height > MAX_BITMAP) {
         return fail(ERROR_INVALID_PARAMETER);
     }
 
-    if (!(o = obj_alloc(GOBJ_BITMAP, &hb))) {
+    if (bits_va && width > 0 && height > 0 && bit_count != BITMAP_BPP_1 &&
+        bit_count != BITMAP_BPP_16 && bit_count != BITMAP_BPP_24 && bit_count != BITMAP_BPP_32) {
+        return fail(ERROR_NOT_SUPPORTED);
+    }
+
+    if (!(bitmap_obj = obj_alloc(GOBJ_BITMAP, &handle))) {
         return 0;
     }
 
-    if (!gfx_alloc(&o->surf, w ? w : 1, h ? h : 1)) {
-        o->type = GOBJ_FREE;
+    if (!gfx_alloc(&bitmap_obj->surf, width ? width : 1, height ? height : 1)) {
+        bitmap_obj->type = GOBJ_FREE;
         return fail(ERROR_NOT_ENOUGH_MEMORY);
     }
 
-    gfx_fill(&o->surf, NULL, rect(0, 0, o->surf.w, o->surf.h), 0);
-    return hb;
+    gfx_fill(&bitmap_obj->surf, NULL, rect(0, 0, bitmap_obj->surf.w, bitmap_obj->surf.h), 0);
+    bitmap_obj->source_bit_count = (u8)bit_count;
+
+    if (bits_va && width > 0 && height > 0) {
+        u64 stride = bitmap_word_stride(width, bit_count);
+        u64 total_bytes = stride * (u64)(u32)height;
+
+        if (!uok(bits_va, total_bytes, 0)) {
+            gfx_free(&bitmap_obj->surf);
+            bitmap_obj->type = GOBJ_FREE;
+            return fail(ERROR_NOACCESS);
+        }
+
+        const u8 *src = (const u8 *)bits_va;
+
+        for (i32 y = 0; y < height; y++) {
+            const u8 *src_row = src + (u64)(u32)y * stride;
+            u32 *dest_row = bitmap_obj->surf.px + (u64)(u32)y * (u64)(u32)bitmap_obj->surf.pitch;
+            (void)bitmap_decode_word_row(src_row, bit_count, width, dest_row);
+        }
+    }
+
+    return handle;
 }
 
 u64 SetBitmapBits(u64 *a)
@@ -759,6 +793,7 @@ u64 CreateDIBSection(u64 *a)
     o->dib_bytes = bytes;
     o->dib_stride = stride;
     o->dib_bpp = bpp;
+    o->source_bit_count = bpp;
     o->dib_ro = ro;
     o->dib_pin = view_base ? 0 : vm_pin(uva, (bytes + PAGE_SIZE - 1) / PAGE_SIZE, 1);
     o->dib_top_down = raw_h < 0;

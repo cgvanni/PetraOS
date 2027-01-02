@@ -507,23 +507,25 @@ enum {
     X(KillTimer)                            \
     XSU(LoadCursorA)                        \
     XSU(LoadCursorW)                        \
-    XSU(LoadIconA)                          \
-    XSU(LoadIconW)                          \
-    XSU(LoadImageW)                         \
+    X(LoadIconA)                            \
+    X(LoadIconW)                            \
+    X(LoadImageA)                           \
+    X(LoadImageW)                           \
     XSU(SetCursor)                          \
     XSU(GetCursor)                          \
     X(GetCursorInfo)                        \
     XSU(CreateCursor)                       \
     X(GetIconInfo)                          \
-    XSU(DrawIconEx)                         \
+    X(DrawIcon)                             \
+    X(DrawIconEx)                           \
     X(SetCursorPos)                         \
     X(ShowCursor)                           \
     X(ClipCursor)                           \
     X(GetClipCursor)                        \
-    XSU(DestroyCursor)                      \
-    XSU(DestroyIcon)                        \
-    XSU(CreateIconIndirect)                 \
-    XSU(TrackMouseEvent)                    \
+    X(DestroyCursor)                        \
+    X(DestroyIcon)                          \
+    X(CreateIconIndirect)                   \
+    X(TrackMouseEvent)                      \
     X(GetSystemMetrics)                     \
     X(GetSystemMetricsForDpi)               \
     X(GetDpiForWindow)                      \
@@ -633,11 +635,13 @@ enum {
     XSU(ChangeWindowMessageFilterEx)        \
     X(GetDoubleClickTime)                   \
     X(GetCaretBlinkTime)                    \
-    XSU(CreateCaret)                        \
-    XSU(DestroyCaret)                       \
-    XSU(ShowCaret)                          \
-    XSU(HideCaret)                          \
-    XSU(SetCaretPos)                        \
+    X(SetCaretBlinkTime)                    \
+    X(CreateCaret)                          \
+    X(DestroyCaret)                         \
+    X(ShowCaret)                            \
+    X(HideCaret)                            \
+    X(SetCaretPos)                          \
+    X(GetCaretPos)                          \
     X(OpenClipboard)                        \
     X(CloseClipboard)                       \
     X(EmptyClipboard)                       \
@@ -763,10 +767,10 @@ enum {
     XSU(NotifyWinEvent)                     \
     XSU(SetWinEventHook)                    \
     XSU(UnhookWinEvent)                     \
-    XSU(CreateIconFromResource)             \
-    XSU(CreateIconFromResourceEx)           \
-    XSU(LoadBitmapA)                        \
-    XSU(LoadBitmapW)                        \
+    X(CreateIconFromResource)               \
+    X(CreateIconFromResourceEx)             \
+    X(LoadBitmapA)                          \
+    X(LoadBitmapW)                          \
     XSU(LoadCursorFromFileA)                \
     XSU(LoadCursorFromFileW)                \
     X(GetLastInputInfo)                     \
@@ -776,7 +780,7 @@ enum {
     X(VkKeyScanW)                           \
     X(GetIconInfoExA)                       \
     X(GetIconInfoExW)                       \
-    XSU(CreateIcon)                         \
+    X(CreateIcon)                           \
     X(CopyImage)                            \
     XSU(ExitWindowsEx)                      \
     X(IsCharAlphaA)                         \
@@ -1052,6 +1056,45 @@ enum {
     XSU(PtVisible)
 
 #define USP10_LIST(X) X(ScriptFreeCache)
+
+struct WinIconInfoExW;
+int icon_get_info_ex_kernel(u64 icon_handle, struct WinIconInfoExW *out_info);
+
+enum {
+    WIN_ASCII_LIMIT = 128,
+};
+
+static inline void win_copy_ascii_to_u16(const char *src, u16 *dest, usize capacity)
+{
+    if (!src || !dest || capacity == 0u) {
+        return;
+    }
+
+    usize index = 0u;
+
+    while (src[index] != '\0' && index + 1u < capacity) {
+        dest[index] = (u8)src[index];
+        index++;
+    }
+
+    dest[index] = 0u;
+}
+
+static inline void win_copy_u16_to_ascii(const u16 *src, char *dest, usize capacity)
+{
+    if (!src || !dest || capacity == 0u) {
+        return;
+    }
+
+    usize index = 0u;
+
+    while (src[index] != 0u && index + 1u < capacity) {
+        dest[index] = (src[index] < WIN_ASCII_LIMIT) ? (char)src[index] : '?';
+        index++;
+    }
+
+    dest[index] = '\0';
+}
 
 void clip_set_text(const char *s, u32 n);
 u32 clip_get_text(char *dst, u32 cap);

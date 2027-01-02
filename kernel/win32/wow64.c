@@ -2351,6 +2351,181 @@ static u64 w64_get_overlapped_result(const u32 *r, SysFn orig, const char *name)
 #define P12 (1u << 12)
 #define P13 (1u << 13)
 
+static u64 w64_create_icon_indirect(const u32 *registers, SysFn original, const char *name)
+{
+    (void)name;
+    u64 src_va = w64_ptr_strict(registers[0]);
+
+    if (!src_va || !uok(src_va, sizeof(WinIconInfo32), 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    u64 scratch_va = w64_scratch(0, sizeof(WinIconInfo));
+
+    if (!scratch_va) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinIconInfo32 info32;
+    memcpy(&info32, (const void *)src_va, sizeof info32);
+
+    WinIconInfo info64;
+    memset(&info64, 0, sizeof info64);
+    info64.is_icon = info32.is_icon;
+    info64.x_hotspot = info32.x_hotspot;
+    info64.y_hotspot = info32.y_hotspot;
+    info64.mask_bmp = (u64)info32.mask_bmp;
+    info64.color_bmp = (u64)info32.color_bmp;
+    memcpy((void *)scratch_va, &info64, sizeof info64);
+
+    u64 args[1] = {scratch_va};
+    return original(args);
+}
+
+static u64 w64_get_icon_info(const u32 *registers, SysFn original, const char *name)
+{
+    (void)name;
+    u64 dest_va = w64_ptr_strict(registers[1]);
+
+    if (!dest_va || !uok(dest_va, sizeof(WinIconInfo32), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    u64 scratch_va = w64_scratch(0, sizeof(WinIconInfo));
+
+    if (!scratch_va) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    memset((void *)scratch_va, 0, sizeof(WinIconInfo));
+    u64 args[2] = {(u64)registers[0], scratch_va};
+    u64 result = original(args);
+
+    if (result) {
+        WinIconInfo info64;
+        memcpy(&info64, (const void *)scratch_va, sizeof info64);
+
+        WinIconInfo32 info32;
+        info32.is_icon = info64.is_icon;
+        info32.x_hotspot = info64.x_hotspot;
+        info32.y_hotspot = info64.y_hotspot;
+        info32.mask_bmp = (u32)info64.mask_bmp;
+        info32.color_bmp = (u32)info64.color_bmp;
+        memcpy((void *)dest_va, &info32, sizeof info32);
+    }
+
+    return result;
+}
+
+static u64 w64_get_icon_info_ex_common(const u32 *registers, int is_wide)
+{
+    u64 dest_va = w64_ptr_strict(registers[1]);
+    u32 size32 = is_wide ? (u32)sizeof(WinIconInfoExW32) : (u32)sizeof(WinIconInfoExA32);
+
+    if (!dest_va || !uok(dest_va, size32, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    u32 requested_size = 0u;
+    memcpy(&requested_size, (const void *)dest_va, sizeof requested_size);
+
+    if (requested_size != size32) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    WinIconInfoExW info64;
+
+    if (!icon_get_info_ex_kernel((u64)registers[0], &info64)) {
+        return 0u;
+    }
+
+    WinIconInfoExHeader32 header32;
+    memset(&header32, 0, sizeof header32);
+    header32.cb_size = size32;
+    header32.is_icon = info64.is_icon;
+    header32.x_hotspot = info64.x_hotspot;
+    header32.y_hotspot = info64.y_hotspot;
+    header32.mask_bitmap = (u32)info64.mask_bmp;
+    header32.color_bitmap = (u32)info64.color_bmp;
+    header32.resource_id = info64.res_id;
+
+    if (is_wide) {
+        WinIconInfoExW32 info32;
+        memset(&info32, 0, sizeof info32);
+        info32.header = header32;
+        memcpy(info32.module_name, info64.mod_name, sizeof info32.module_name);
+        memcpy(info32.resource_name, info64.res_name, sizeof info32.resource_name);
+        memcpy((void *)dest_va, &info32, sizeof info32);
+    } else {
+        WinIconInfoExA32 info32;
+        memset(&info32, 0, sizeof info32);
+        info32.header = header32;
+        win_copy_u16_to_ascii(info64.mod_name, info32.module_name, sizeof info32.module_name);
+        win_copy_u16_to_ascii(info64.res_name, info32.resource_name, sizeof info32.resource_name);
+        memcpy((void *)dest_va, &info32, sizeof info32);
+    }
+
+    return 1u;
+}
+
+static u64 w64_get_icon_info_ex_a(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_get_icon_info_ex_common(registers, 0);
+}
+
+static u64 w64_get_icon_info_ex_w(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_get_icon_info_ex_common(registers, 1);
+}
+
+static u64 w64_track_mouse_event(const u32 *registers, SysFn original, const char *name)
+{
+    (void)name;
+    u64 user_va = w64_ptr_strict(registers[0]);
+
+    if (!user_va || !uok(user_va, sizeof(WinTrackMouseEvent32), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinTrackMouseEvent32 tme32;
+    memcpy(&tme32, (const void *)user_va, sizeof tme32);
+
+    if (tme32.cb_size != sizeof(WinTrackMouseEvent32)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    u64 scratch_va = w64_scratch(0, sizeof(WinTrackMouseEvent));
+
+    if (!scratch_va) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinTrackMouseEvent tme64;
+    memset(&tme64, 0, sizeof tme64);
+    tme64.cb_size = (u32)sizeof(WinTrackMouseEvent);
+    tme64.flags = tme32.flags;
+    tme64.hwnd_track = w64_handle(tme32.hwnd_track);
+    tme64.hover_time = tme32.hover_time;
+    memcpy((void *)scratch_va, &tme64, sizeof tme64);
+
+    u64 args[1] = {scratch_va};
+    u64 result = original(args);
+
+    if (result && (tme32.flags & TME_QUERY)) {
+        memcpy(&tme64, (const void *)scratch_va, sizeof tme64);
+        tme32.flags = tme64.flags;
+        tme32.hwnd_track = (u32)tme64.hwnd_track;
+        tme32.hover_time = tme64.hover_time;
+        memcpy((void *)user_va, &tme32, sizeof tme32);
+    }
+
+    return result;
+}
+
 static const W64Desc k_w64_descs[] = {
     /* Process / startup / env / system */
     {"ExitProcess", 1, 0, 0, 0, NULL},
@@ -3073,15 +3248,36 @@ static const W64Desc k_w64_descs[] = {
     {"SetScrollInfo", 4, 0, P2, P0, NULL},
     {"GetScrollInfo", 3, 0, P2, P0, NULL},
     {"SetScrollPos", 4, 0, 0, P0, NULL},
+    {"GetScrollPos", 2, 0, 0, P0, NULL},
+    {"SetScrollRange", 5, 0, 0, P0, NULL},
+    {"GetScrollRange", 4, 0, P2 | P3, P0, NULL},
+    {"ShowScrollBar", 3, 0, 0, P0, NULL},
     {"ShowCursor", 1, 0, 0, 0, NULL},
     {"SetCursorPos", 2, 0, 0, 0, NULL},
     {"ClipCursor", 1, 0, P0, 0, NULL},
     {"DestroyIcon", 1, 0, 0, 0, NULL},
     {"DestroyCursor", 1, 0, 0, 0, NULL},
-    {"CreateIconIndirect", 1, 0, P0, 0, NULL},
+    {"CreateIcon", 7, 0, P5 | P6, 0, NULL},
+    {"CreateIconIndirect", 1, 0, 0, 0, w64_create_icon_indirect},
+    {"CreateIconFromResource", 4, 0, P0, 0, NULL},
+    {"CreateIconFromResourceEx", 7, 0, P0, 0, NULL},
+    {"GetIconInfo", 2, 0, 0, 0, w64_get_icon_info},
+    {"GetIconInfoExA", 2, 0, 0, 0, w64_get_icon_info_ex_a},
+    {"GetIconInfoExW", 2, 0, 0, 0, w64_get_icon_info_ex_w},
+    {"CopyImage", 5, 0, 0, 0, NULL},
+    {"DrawIcon", 4, 0, 0, 0, NULL},
     {"DrawIconEx", 9, 0, 0, 0, NULL},
     {"LoadImageA", 6, 0, P0 | P1, 0, NULL},
     {"LoadBitmapA", 2, 0, P0 | P1, 0, NULL},
+    {"TrackMouseEvent", 1, 0, 0, 0, w64_track_mouse_event},
+    {"CreateCaret", 4, 0, 0, P0, NULL},
+    {"DestroyCaret", 0, 0, 0, 0, NULL},
+    {"ShowCaret", 1, 0, 0, P0, NULL},
+    {"HideCaret", 1, 0, 0, P0, NULL},
+    {"SetCaretPos", 2, 0, 0, 0, NULL},
+    {"GetCaretPos", 1, 0, P0, 0, NULL},
+    {"GetCaretBlinkTime", 0, 0, 0, 0, NULL},
+    {"SetCaretBlinkTime", 1, 0, 0, 0, NULL},
     {"LoadStringA", 4, 0, P0 | P2, 0, NULL},
     {"LoadStringW", 4, 0, P0 | P2, 0, NULL},
     {"GetClassLongA", 2, 0, 0, 0, w64_class_long},
@@ -3191,7 +3387,7 @@ static const W64Desc k_w64_descs[] = {
 
     /* comctl32, imm32, shell32, winmm, msacm32, wininet, setupapi */
     {"InitCommonControlsEx", 1, 0, P0, 0, NULL},
-    {"_TrackMouseEvent", 1, 0, P0, 0, NULL},
+    {"_TrackMouseEvent", 1, 0, 0, 0, w64_track_mouse_event},
     {"ImageList_Create", 5, 0, 0, 0, NULL},
     {"ImageList_Destroy", 1, 0, 0, 0, NULL},
     {"ImageList_Add", 3, 0, 0, 0, NULL},

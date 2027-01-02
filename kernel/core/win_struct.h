@@ -2065,3 +2065,100 @@ typedef struct WinInput {
     u8 data[32];
 } WinInput;
 WIN_CHECK_SIZE(WinInput, 40);
+
+typedef struct WinIconInfo32 {
+    i32 is_icon;
+    u32 x_hotspot;
+    u32 y_hotspot;
+    u32 mask_bmp;
+    u32 color_bmp;
+} WinIconInfo32;
+WIN_CHECK_SIZE(WinIconInfo32, 20);
+
+#pragma pack(push, 2)
+typedef struct WinIconInfoExHeader32 {
+    u32 cb_size;
+    i32 is_icon;
+    u32 x_hotspot;
+    u32 y_hotspot;
+    u32 mask_bitmap;
+    u32 color_bitmap;
+    u16 resource_id;
+} WinIconInfoExHeader32;
+#pragma pack(pop)
+WIN_CHECK_SIZE(WinIconInfoExHeader32, 26);
+WIN_CHECK_OFF(WinIconInfoExHeader32, mask_bitmap, 16);
+WIN_CHECK_OFF(WinIconInfoExHeader32, resource_id, 24);
+
+typedef struct WinIconInfoExA32 {
+    WinIconInfoExHeader32 header;
+    char module_name[MAX_PATH];
+    char resource_name[MAX_PATH];
+    u8 pad[2];
+} WinIconInfoExA32;
+WIN_CHECK_SIZE(WinIconInfoExA32, 548);
+WIN_CHECK_OFF(WinIconInfoExA32, module_name, 26);
+
+typedef struct WinIconInfoExW32 {
+    WinIconInfoExHeader32 header;
+    u16 module_name[MAX_PATH];
+    u16 resource_name[MAX_PATH];
+    u8 pad[2];
+} WinIconInfoExW32;
+WIN_CHECK_SIZE(WinIconInfoExW32, 1068);
+WIN_CHECK_OFF(WinIconInfoExW32, module_name, 26);
+
+typedef struct WinCursorHotspot {
+    u16 hotspot_x;
+    u16 hotspot_y;
+} WinCursorHotspot;
+WIN_CHECK_SIZE(WinCursorHotspot, 4);
+
+typedef struct WinTrackMouseEvent {
+    u32 cb_size;
+    u32 flags;
+    u64 hwnd_track;
+    u32 hover_time;
+    u32 pad;
+} WinTrackMouseEvent;
+WIN_CHECK_SIZE(WinTrackMouseEvent, 24);
+WIN_CHECK_OFF(WinTrackMouseEvent, hwnd_track, 8);
+WIN_CHECK_OFF(WinTrackMouseEvent, hover_time, 16);
+
+typedef struct WinTrackMouseEvent32 {
+    u32 cb_size;
+    u32 flags;
+    u32 hwnd_track;
+    u32 hover_time;
+} WinTrackMouseEvent32;
+WIN_CHECK_SIZE(WinTrackMouseEvent32, 16);
+
+typedef struct WinBitmapCoreHeader {
+    u32 size;
+    u16 width;
+    u16 height;
+    u16 planes;
+    u16 bit_count;
+} WinBitmapCoreHeader;
+WIN_CHECK_SIZE(WinBitmapCoreHeader, 12);
+
+#pragma pack(push, 1)
+typedef struct WinGrpIconDir {
+    u16 reserved;
+    u16 type;
+    u16 count;
+} WinGrpIconDir;
+
+typedef struct WinGrpIconDirEntry {
+    u8 width;
+    u8 height;
+    u8 color_count;
+    u8 reserved;
+    u16 planes;
+    u16 bit_count;
+    u32 bytes_in_res;
+    u16 id;
+} WinGrpIconDirEntry;
+#pragma pack(pop)
+WIN_CHECK_SIZE(WinGrpIconDir, 6);
+WIN_CHECK_SIZE(WinGrpIconDirEntry, 14);

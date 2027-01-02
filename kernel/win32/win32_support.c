@@ -3511,19 +3511,6 @@ static u8 ipv4_mask_prefix(u32 mask)
     return n;
 }
 
-static void copy_wstr(u16 *dst, const char *src, usize cap_chars)
-{
-    if (!cap_chars) {
-        return;
-    }
-
-    usize i = 0;
-    for (; src && src[i] && i + 1 < cap_chars; i++) {
-        dst[i] = (u8)src[i];
-    }
-    dst[i] = 0;
-}
-
 /* iphlpapi.dll: GetAdaptersAddresses(Family, Flags, Reserved, AdapterAddresses, SizePointer).
    Returns the live IPv4 eth0 interface (exact x64 IP_ADAPTER_ADDRESSES_LH layout, 448 B). */
 u64 GetAdaptersAddresses(u64 *a)
@@ -3611,8 +3598,8 @@ u64 GetAdaptersAddresses(u64 *a)
 
     kstrlcpy((char *)(b + 624u), ns.name[0] ? ns.name : "eth0", 16);
     *(u16 *)(b + 640u) = 0;
-    copy_wstr((u16 *)(b + 656u), ns.model[0] ? ns.model : "PetraOS Ethernet", 48);
-    copy_wstr((u16 *)(b + 752u), "Ethernet", 16);
+    win_copy_ascii_to_u16(ns.model[0] ? ns.model : "PetraOS Ethernet", (u16 *)(b + 656u), 48);
+    win_copy_ascii_to_u16("Ethernet", (u16 *)(b + 752u), 16);
 
     /* Main IP_ADAPTER_ADDRESSES_LH header (448 B). */
     u64 speed_bps = (u64)(ns.speed_mbps ? ns.speed_mbps : 1000u) * 1000000ull;
