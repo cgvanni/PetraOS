@@ -59,9 +59,10 @@
 #define H_PIPE0    0xD0000ull
 #define H_PIPE_END 0xD1000ull
 
-/* user32_misc.c / user32_icon.c: PackDDElParam / UnpackDDElParam slots (H_DDE0 + i:
- * 0xE0000..0xE001F), accelerator tables (H_ACCEL0 + 4*i: 0xE1000..0xE107C), DeferWindowPos batches
- * (H_DWP0 + 4*i: 0xE2000..0xE203C), icons/cursors (H_ICON0 + 4*i: 0xE3000..0xE33FC). */
+/* user32_misc.c / user32_icon.c / user32_menu.c: PackDDElParam / UnpackDDElParam slots
+ * (H_DDE0 + i: 0xE0000..0xE001F), accelerator tables (H_ACCEL0 + 4*i: 0xE1000..0xE107C),
+ * DeferWindowPos batches (H_DWP0 + 4*i: 0xE2000..0xE203C), icons/cursors (H_ICON0 + 4*i:
+ * 0xE3000..0xE33FC), menus (H_MENU0 + 4*i: 0xE4000..0xE47FC). */
 #define GUI_HANDLE_STEP 4ull
 #define H_DDE0          0xE0000ull
 #define H_DDE_END       0xE1000ull
@@ -71,6 +72,8 @@
 #define H_DWP_END       0xE3000ull
 #define H_ICON0         0xE3000ull
 #define H_ICON_END      0xE4000ull
+#define H_MENU0         0xE4000ull
+#define H_MENU_END      0xE5000ull
 
 /* 16-bit window class atom space (ATOM, not a kernel HANDLE) */
 #define ATOM_BASE 0xC000ull

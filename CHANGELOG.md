@@ -2,6 +2,13 @@
 
 ## PetraOS 0.6.2-dev
 
+- Added standard Windows menu bars, cascading drop-down submenus, and
+  right-click context menus for both 64-bit and 32-bit Windows programs, with
+  menus loaded from program resources or built at run time, mouse hover and
+  drag selection, keyboard navigation (`Alt`, `Alt`+letter, `F10`, arrow keys,
+  `Enter`, and `Esc`), check marks, radio items, disabled items, and shortcut
+  labels. Verified in QEMU and with 64-bit and 32-bit compatibility tests on an
+  AMD Radeon 780M PC.
 - Added support for Windows icons and bitmaps loaded from program resources or
   memory, blinking text carets, mouse hover and leave tracking, and standard
   window scroll bars across both 64-bit and 32-bit Windows programs. Verified in

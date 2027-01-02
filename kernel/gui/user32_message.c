@@ -4,7 +4,6 @@
 #include "gui32_int.h"
 
 #define ERROR_NOT_ENOUGH_QUOTA 1816
-#define WM_SYSKEYUP            0x105
 #define WM_TIMER               0x113
 #define WM_MBUTTONUP           0x208
 
@@ -906,6 +905,7 @@ u64 BeginPaint(u64 *a)
 static void paint_finish_window(Win *window)
 {
     if (window && window->used) {
+        win_paint_menu_bar_if_dirty(window);
         win_paint_nc_scrollbars(window);
         caret_on_end_paint(window);
     }
@@ -1032,6 +1032,21 @@ u64 UpdateWindow(u64 *a)
     return 1;
 }
 
+static u64 send_menu_key_command(Win *window, u64 key_char, int wide)
+{
+    if (!window) {
+        return 0;
+    }
+
+    Win *top = window->is_child ? win_root(window) : window;
+
+    if (top && top->used && top->menu != 0u) {
+        return win_call_proc(top, WM_SYSCOMMAND, SC_KEYMENU, key_char, wide);
+    }
+
+    return 0;
+}
+
 u64 def_window_proc(u64 *a, int wide)
 {
     Win *w = win_get(a[0]);
@@ -1069,6 +1084,18 @@ u64 def_window_proc(u64 *a, int wide)
     case WM_NCHITTEST:
         if (w && !w->is_child && w->wm) {
             i32 sx = (i16)(u16)a[3], sy = (i16)(u16)(a[3] >> 16);
+            i32 bar_height = menu_bar_height(w);
+
+            if (bar_height > 0) {
+                Rect surface_rect = wm_client_rect(w->wm);
+                Rect bar_screen = rect(surface_rect.x0, surface_rect.y0, surface_rect.x1,
+                                       surface_rect.y0 + bar_height);
+
+                if (rect_has(bar_screen, sx, sy)) {
+                    return HTMENU;
+                }
+            }
+
             return rect_has(w->wm->r, sx, sy) ? HTCLIENT : HTNOWHERE;
         }
 
@@ -1077,6 +1104,11 @@ u64 def_window_proc(u64 *a, int wide)
     case WM_NCLBUTTONDOWN:
         if (w && !w->is_child && w->wm) {
             u32 ht = (u32)a[2];
+            if (ht == HTMENU) {
+                menu_on_bar_click(w, lparam_x(a[3]), lparam_y(a[3]));
+                return 0;
+            }
+
             if (ht == HTCAPTION) {
                 return win_call_proc(w, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, a[3], wide);
             }
@@ -1141,6 +1173,34 @@ u64 def_window_proc(u64 *a, int wide)
                 }
             } else if (cmd == SC_CLOSE) {
                 post_tid(w->owner->gui_state, w->tid, hwnd_of(w), WM_CLOSE, 0, 0, 0, Q_BACK);
+            } else if (cmd == SC_KEYMENU) {
+                menu_on_syskey(w, (u32)a[3]);
+            }
+        }
+
+        return 0;
+    case WM_SYSKEYDOWN:
+        if (w && a[2] == VK_F10 && !(a[3] & ((u64)KF_REPEAT << LPARAM_HIGH_WORD_SHIFT))) {
+            GuiProc *gui_process = gp_cur();
+
+            if (gui_process) {
+                gui_process->f10_menu_armed = 1;
+            }
+        }
+
+        return 0;
+    case WM_SYSCHAR: return send_menu_key_command(w, a[2], wide);
+    case WM_SYSKEYUP:
+        if (w) {
+            GuiProc *gui_process = gp_cur();
+
+            if (a[2] == VK_F10 && gui_process && gui_process->f10_menu_armed) {
+                gui_process->f10_menu_armed = 0;
+                gui_process->alt_menu_armed = 0;
+                return send_menu_key_command(w, 0u, wide);
+            } else if (a[2] == VK_MENU && gui_process && gui_process->alt_menu_armed) {
+                gui_process->alt_menu_armed = 0;
+                return send_menu_key_command(w, 0u, wide);
             }
         }
 
@@ -1301,6 +1361,7 @@ u64 GetSystemMetrics(u64 *a)
     case SM_CYFULLSCREEN: return (u64)(g_scr_h - PANEL_H - NC_TOP - NC_BOTTOM);
     case SM_CYMAXIMIZED: return (u64)(g_scr_h - PANEL_H);
     case SM_CYCAPTION: return NC_TOP - WM_BORDER; /* the frame is the rest */
+    case SM_CYMENU: return MENU_BAR_HEIGHT;
     case SM_CXBORDER:
     case SM_CYBORDER:
     case SM_CXFRAME:
@@ -1324,11 +1385,11 @@ u64 GetSysColor(u64 *a) { return (u32)a[0] < 31 ? rgb(g_syscolor[(u32)a[0]]) : 0
 u64 GetSysColorBrush(u64 *a) { return (u32)a[0] < 31 ? (u32)a[0] + 1 : 0; }
 
 /* Client rectangle -> window rectangle, the inverse of what CreateWindowEx does. */
-static u64 adjust_rect(u64 p, u32 style)
+static u64 adjust_rect(u64 rect_addr, u32 style, int has_menu)
 {
     Rect r;
 
-    if (!get_rect(p, &r)) {
+    if (!get_rect(rect_addr, &r)) {
         return fail(ERROR_NOACCESS);
     }
 
@@ -1336,12 +1397,16 @@ static u64 adjust_rect(u64 p, u32 style)
         r = rect(r.x0 - NC_LEFT, r.y0 - NC_TOP, r.x1 + NC_RIGHT, r.y1 + NC_BOTTOM);
     }
 
-    return put_rect(p, r) ? 1 : fail(ERROR_NOACCESS);
+    if (has_menu) {
+        r.y0 -= MENU_BAR_HEIGHT;
+    }
+
+    return put_rect(rect_addr, r) ? 1 : fail(ERROR_NOACCESS);
 }
 
-u64 AdjustWindowRect(u64 *a) { return adjust_rect(a[0], (u32)a[1]); }
+u64 AdjustWindowRect(u64 *a) { return adjust_rect(a[0], (u32)a[1], (u32)a[2] != 0u); }
 
-u64 AdjustWindowRectEx(u64 *a) { return adjust_rect(a[0], (u32)a[1]); }
+u64 AdjustWindowRectEx(u64 *a) { return adjust_rect(a[0], (u32)a[1], (u32)a[2] != 0u); }
 
 /* MessageBox(hwnd, text, caption, type). The strings are copied into the
    GuiProc: they must outlive this (blocked) call and nobody else's call can

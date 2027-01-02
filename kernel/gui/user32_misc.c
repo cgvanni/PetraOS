@@ -289,10 +289,11 @@ u64 WindowFromPoint(u64 *a)
 
     Win *w = m && m->handler == win_event ? m->user : NULL;
     if (w && w->used && w->wm == m) {
-        Rect c = wm_client_rect(m);
-        if (rect_has(c, x, y)) {
-            Win *ch = win_child_at(w, x - c.x0, y - c.y0, NULL, NULL);
-            return hwnd_of(ch);
+        Rect client_screen = win_client_screen_rect(w);
+
+        if (rect_has(client_screen, x, y)) {
+            Win *child = win_child_at(w, x - client_screen.x0, y - client_screen.y0, NULL, NULL);
+            return hwnd_of(child);
         }
 
         return hwnd_of(w);
@@ -1458,24 +1459,6 @@ u64 CharPrevA(u64 *a) { return char_prev(a[0], a[1], 0); }
 
 u64 CharPrevW(u64 *a) { return char_prev(a[0], a[1], 1); }
 
-u64 CheckMenuItem(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 GetSubMenu(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 GetMenuItemCount(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
 u64 CheckRadioButton(u64 *a)
 {
     u64 hdlg = a[0];
@@ -1790,13 +1773,7 @@ u64 DrawFrameControl(u64 *a)
     return 1;
 }
 
-typedef struct TableFullLogState {
-    int logged;
-    u64 last_tick;
-    u32 suppressed;
-} TableFullLogState;
-
-static void log_table_full(const char *table_name, u32 limit, TableFullLogState *state)
+void log_table_full(const char *table_name, u32 limit, TableFullLogState *state)
 {
     if (!state->logged || g_ticks - state->last_tick >= TABLE_FULL_LOG_INTERVAL_MS) {
         kprintf("user32: %s table full (%u)%s\n", table_name, limit,
@@ -1809,7 +1786,7 @@ static void log_table_full(const char *table_name, u32 limit, TableFullLogState 
     }
 }
 
-static int gui_handle_slot(u64 handle, u64 base, u32 slot_count, u32 *slot_out)
+int gui_handle_slot(u64 handle, u64 base, u32 slot_count, u32 *slot_out)
 {
     if (handle < base || handle >= base + GUI_HANDLE_STEP * (u64)slot_count) {
         return 0;
@@ -2457,42 +2434,6 @@ u64 GetComboBoxInfo(u64 *a)
     (void)a;
     return 0;
 }
-
-u64 LoadMenuA(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 LoadMenuW(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 DeleteMenu(u64 *a)
-{
-    (void)a;
-    return 1;
-} /* WinRAR */
-
-u64 GetMenuItemID(u64 *a)
-{
-    (void)a;
-    return (u64)(u32)-1;
-}
-
-u64 GetMenuState(u64 *a)
-{
-    (void)a;
-    return (u64)(u32)-1;
-}
-
-u64 InsertMenuItemW(u64 *a)
-{
-    (void)a;
-    return 1;
-} /* WinRAR */
 
 u64 SetProcessDefaultLayout(u64 *a)
 {
@@ -3981,18 +3922,6 @@ u64 SetWindowContextHelpId(u64 *a)
 {
     (void)a;
     return 1;
-}
-
-u64 SetMenuItemBitmaps(u64 *a)
-{
-    (void)a;
-    return 1;
-}
-
-u64 GetMenuCheckMarkDimensions(u64 *a)
-{
-    (void)a;
-    return (13ull << 16) | 13ull;
 }
 
 u64 GrayStringW(u64 *a)

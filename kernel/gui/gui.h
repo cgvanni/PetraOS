@@ -205,6 +205,7 @@ typedef struct WmEvent {
     u32 buttons;           /* buttons held (bit 0 left, 1 right, 2 middle) */
     u8 vk, ch, down, mods; /* WE_KEY; WE_FOCUS: down = 1 gained, 0 lost */
     u8 injected;           /* 1 if input originated from Dev Mode injection */
+    u8 repeat;             /* WE_KEY: 1 if key was already held before this press */
 } WmEvent;
 /* Called by the window manager thread; must not block for long. */
 typedef void (*WmHandler)(Window *w, const WmEvent *e);
@@ -337,6 +338,7 @@ int wm_revert_display_mode(void);
 int wm_selftest_display_revert(void);
 void win32_broadcast_display_change(u32 w, u32 h);
 int gui32_proc_focused(void); /* 1 = a window of the current process has the focus */
+void gui32_disarm_menu_keys(struct Process *owner);
 int gui32_hwnd_target(u64 hwnd, Window **out_wm, i32 *out_ox, i32 *out_oy, Rect *out_clip);
 int wm_gpu_present(Window *w, void *ctx, u64 vram_off, u64 vram_mc, i32 ox, i32 oy, i32 sw, i32 sh,
                    u32 pitch_px, int swap_rb, int premul_alpha, u64 gfx_fence, int vsync);
@@ -684,22 +686,34 @@ enum {
     X(CreateDialogIndirectParamW)           \
     X(EndDialog)                            \
     X(GetDialogBaseUnits)                   \
-    XSU(GetMenu)                            \
-    XSU(SetMenu)                            \
-    XSU(CreateMenu)                         \
-    XSU(CreatePopupMenu)                    \
-    XSU(DestroyMenu)                        \
-    XSU(DrawMenuBar)                        \
-    XSU(GetSystemMenu)                      \
-    XSU(EnableMenuItem)                     \
-    XSU(AppendMenuW)                        \
-    XSU(InsertMenuW)                        \
-    XSU(ModifyMenuW)                        \
-    XSU(RemoveMenu)                         \
-    XSU(GetMenuItemInfoW)                   \
-    XSU(SetMenuItemInfoW)                   \
-    XSU(TrackPopupMenu)                     \
-    XSU(TrackPopupMenuEx)                   \
+    X(GetMenu)                              \
+    X(SetMenu)                              \
+    X(CreateMenu)                           \
+    X(CreatePopupMenu)                      \
+    X(DestroyMenu)                          \
+    X(DrawMenuBar)                          \
+    X(GetSystemMenu)                        \
+    X(EnableMenuItem)                       \
+    X(AppendMenuA)                          \
+    X(AppendMenuW)                          \
+    X(InsertMenuA)                          \
+    X(InsertMenuW)                          \
+    X(ModifyMenuA)                          \
+    X(ModifyMenuW)                          \
+    X(RemoveMenu)                           \
+    X(GetMenuItemInfoA)                     \
+    X(GetMenuItemInfoW)                     \
+    X(SetMenuItemInfoA)                     \
+    X(SetMenuItemInfoW)                     \
+    X(TrackPopupMenu)                       \
+    X(TrackPopupMenuEx)                     \
+    X(GetMenuStringA)                       \
+    X(GetMenuStringW)                       \
+    X(GetMenuBarInfo)                       \
+    X(GetMenuInfo)                          \
+    X(SetMenuInfo)                          \
+    X(SetMenuDefaultItem)                   \
+    X(HiliteMenuItem)                       \
     XSU(SetWindowDisplayAffinity)           \
     X(RegisterWindowMessageA)               \
     X(RegisterWindowMessageW)               \
@@ -748,10 +762,10 @@ enum {
     X(CharNextW)                            \
     X(CharPrevA)                            \
     X(CharPrevW)                            \
-    XSU(CheckMenuItem)                      \
+    X(CheckMenuItem)                        \
     X(CheckRadioButton)                     \
-    XSU(GetSubMenu)                         \
-    XSU(GetMenuItemCount)                   \
+    X(GetSubMenu)                           \
+    X(GetMenuItemCount)                     \
     X(DrawFocusRect)                        \
     X(DrawTextExA)                          \
     X(DrawTextExW)                          \
@@ -793,12 +807,13 @@ enum {
     XSU(FlashWindow)                        \
     XSU(GetLastActivePopup)                 \
     XSU(GetComboBoxInfo)                    \
-    XSU(LoadMenuA)                          \
-    XSU(LoadMenuW)                          \
-    XSU(DeleteMenu)                         \
-    XSU(GetMenuItemID)                      \
-    XSU(GetMenuState)                       \
-    XSU(InsertMenuItemW)                    \
+    X(LoadMenuA)                            \
+    X(LoadMenuW)                            \
+    X(DeleteMenu)                           \
+    X(GetMenuItemID)                        \
+    X(GetMenuState)                         \
+    X(InsertMenuItemA)                      \
+    X(InsertMenuItemW)                      \
     X(MessageBoxIndirectA)                  \
     X(MessageBoxIndirectW)                  \
     XSU(SetProcessDefaultLayout)            \
@@ -863,12 +878,12 @@ enum {
     X(GetUpdateRgn)                         \
     X(GetScrollBarInfo)                     \
     XSU(SetWindowContextHelpId)             \
-    XSU(SetMenuItemBitmaps)                 \
+    X(SetMenuItemBitmaps)                   \
     X(GetMenuCheckMarkDimensions)           \
     XSU(GrayStringW)                        \
     X(TabbedTextOutW)                       \
     XSU(WinHelpW)                           \
-    XS(CheckMenuRadioItem, "no Win32 menu bar")
+    X(CheckMenuRadioItem)
 #define GDI32_LIST(X, XS, XSU)   \
     X(GetStockObject)            \
     X(CreateSolidBrush)          \
@@ -1059,6 +1074,20 @@ enum {
 
 struct WinIconInfoExW;
 int icon_get_info_ex_kernel(u64 icon_handle, struct WinIconInfoExW *out_info);
+
+struct WinMenuItemInfo;
+struct WinMenuInfo;
+struct WinMenuBarInfo;
+u64 menu_get_item_info_kernel(u64 menu_handle, u32 item_key, int by_position, int wide,
+                              struct WinMenuItemInfo *info_io);
+u64 menu_set_item_info_kernel(u64 menu_handle, u32 item_key, int by_position, int wide,
+                              const struct WinMenuItemInfo *info_in);
+u64 menu_insert_item_kernel(u64 menu_handle, u32 item_key, int by_position, int wide,
+                            const struct WinMenuItemInfo *info_in);
+u64 menu_get_info_kernel(u64 menu_handle, struct WinMenuInfo *info_io);
+u64 menu_set_info_kernel(u64 menu_handle, const struct WinMenuInfo *info_in);
+u64 menu_get_bar_info_kernel(u64 hwnd, u32 object_id, u32 item_index,
+                             struct WinMenuBarInfo *info_io);
 
 enum {
     WIN_ASCII_LIMIT = 128,

@@ -511,6 +511,11 @@ class Gui:
         if self.serial_dead:
             return self._summary()
 
+        self.menus()
+
+        if self.serial_dead:
+            return self._summary()
+
         # The other programs: start them all, look at the result, measure.
         titles = {"clock": "Clock", "calc": "Calc", "paint": "Paint", "files": "Files", "browser": "Browser - Petra Browser - Start",
                   "edit readme.txt": "Edit - readme.txt", "monitor": "Resource Monitor", "plasma": "Plasma"}
@@ -1054,6 +1059,10 @@ class Gui:
     WINDOW_BORDER = 1
     TITLE_HEIGHT = 30
     BYTES_PER_PIXEL = 3
+    RESULT_TIMEOUT_SECONDS = 10
+    BUTTON_NONE = 0
+    BUTTON_LEFT = 1
+    BUTTON_RIGHT = 2
 
     def _screen_pixel_rgb(self, sample_x, sample_y):
         image_width, image_height, screen_pixels = self.pixels()
@@ -1148,11 +1157,7 @@ class Gui:
         DRAG_DELTA_Y = 10
         SETTLE_SECONDS = 0.15
         SHORT_SETTLE_SECONDS = 0.1
-        RESULT_TIMEOUT_SECONDS = 10
-        BUTTON_NONE = 0
-        BUTTON_LEFT = 1
-        BUTTON_RIGHT = 4
-        BUTTON_LEFT_AND_RIGHT = BUTTON_LEFT | BUTTON_RIGHT
+        BUTTON_LEFT_AND_RIGHT = self.BUTTON_LEFT | self.BUTTON_RIGHT
 
         monitor = self.mon
         self.run_cmd("compattest --ncscroll-gui &")
@@ -1175,18 +1180,191 @@ class Gui:
         # neither release may leak WM_LBUTTONUP / WM_RBUTTONUP into the client.
         self.mouse_to(arrow_x, arrow_y + THUMB_OFFSET_FROM_ARROW)
         time.sleep(SHORT_SETTLE_SECONDS)
-        monitor.cmd(f"mouse_button {BUTTON_LEFT}", SHORT_SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_LEFT}", SHORT_SETTLE_SECONDS)
         monitor.move(0, DRAG_DELTA_Y)
         monitor.cmd(f"mouse_button {BUTTON_LEFT_AND_RIGHT}", SHORT_SETTLE_SECONDS)
-        monitor.cmd(f"mouse_button {BUTTON_RIGHT}", SHORT_SETTLE_SECONDS)
-        monitor.cmd(f"mouse_button {BUTTON_NONE}", SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_RIGHT}", SHORT_SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_NONE}", SETTLE_SECONDS)
         monitor.key("alt-f4")
         output = self.ser.read_until(
-            re.compile(r"ncscroll-gui: (?:PASS|FAIL)[^\n]*\n"), RESULT_TIMEOUT_SECONDS
+            re.compile(r"ncscroll-gui: (?:PASS|FAIL)[^\n]*\n"), self.RESULT_TIMEOUT_SECONDS
         ) or ""
         self.check("ncscroll-gui: leave on scroll bar and arrow click without client leak",
                    "ncscroll-gui: PASS" in output, output.strip())
         self.window("NcScrollGuiTest", gone=True)
+
+    def _press_key_and_settle(self, key_name, settle_seconds):
+        self.mon.key(key_name)
+        time.sleep(settle_seconds)
+
+    def _check_terminal_ignores_alt_key(self, settle_seconds):
+        terminal_wm = self.wm()
+        terminal_focused = any(window_info["title"] == "Terminal" and "focus" in window_info["flags"]
+                               for window_info in terminal_wm["windows"])
+        self.check("menu-gui: terminal regains focus before Alt+A check", terminal_focused,
+                   terminal_wm["raw"])
+        self._press_key_and_settle("alt-a", settle_seconds)
+        terminal_output, terminal_ok = self.run_cmd("echo altcheck")
+        self.check("menu-gui: Alt+A in terminal does not type a character",
+                   terminal_ok and "altcheck" in terminal_output and "aecho" not in terminal_output,
+                   terminal_output.strip())
+
+    def _check_palette_ignores_alt_key(self, settle_seconds):
+        self._press_key_and_settle("meta_l-spc", settle_seconds)
+        palette_wm = self.wm()
+        palette_windows = [window_info for window_info in palette_wm["windows"]
+                           if window_info["title"] == "" and "focus" in window_info["flags"]]
+        palette_unchanged = False
+
+        if palette_windows:
+            palette_window = palette_windows[0]
+            before_image = self.pixels()
+            self._press_key_and_settle("alt-a", settle_seconds)
+            after_image = self.pixels()
+            before_region = self.region(before_image, palette_window["x"], palette_window["y"],
+                                        palette_window["cw"], palette_window["ch"])
+            after_region = self.region(after_image, palette_window["x"], palette_window["y"],
+                                       palette_window["cw"], palette_window["ch"])
+            palette_unchanged = (before_image[:2] == after_image[:2] and
+                                 before_region == after_region)
+
+        self._press_key_and_settle("esc", settle_seconds)
+        self.check("menu-gui: Alt+A in command palette leaves search text unchanged",
+                   bool(palette_windows) and palette_unchanged, str(palette_windows))
+
+    def menus(self):
+        """compattest --menu-gui: menu bar press-drag-release, leaf hover, cascading submenu,
+        Alt+F keyboard opening, and TrackPopupMenuEx(TPM_RETURNCMD)."""
+        MENU_BAR_ITEM_OFFSET_X = 16
+        MENU_BAR_ACTION_OFFSET_X = 72
+        MENU_BAR_ITEM_OFFSET_Y = 11
+        POPUP_FIRST_ITEM_OFFSET_X = 12
+        POPUP_FIRST_ITEM_OFFSET_Y = 34
+        POPUP_SECOND_ITEM_OFFSET_Y = 60
+        SUBMENU_ITEM_OFFSET_X = 148
+        DROPDOWN_TRIGGER_OFFSET_X = 190
+        DROPDOWN_TRIGGER_OFFSET_Y = 72
+        DROPDOWN_ITEM_OFFSET_X = 24
+        DROPDOWN_ITEM_OFFSET_Y = 34
+        CLIENT_CLICK_OFFSET_X = 180
+        CLIENT_CLICK_OFFSET_Y = 120
+        CONTEXT_ITEM_OFFSET_X = 24
+        CONTEXT_ITEM_OFFSET_Y = 14
+        OTHER_CLICK_OFFSET = 60
+        SETTLE_SECONDS = 0.2
+
+        monitor = self.mon
+        self.run_cmd("compattest --menu-gui &")
+
+        window = self.window("MenuGuiTest")
+        other_window = self.window("MenuFocusOther")
+
+        if not self.check("menu-gui: test windows appear",
+                          window is not None and other_window is not None):
+            return
+
+        surface_x = window["x"] + self.WINDOW_BORDER
+        surface_y = window["y"] + self.TITLE_HEIGHT
+        menu_x = surface_x + MENU_BAR_ITEM_OFFSET_X
+        action_x = surface_x + MENU_BAR_ACTION_OFFSET_X
+        menu_y = surface_y + MENU_BAR_ITEM_OFFSET_Y
+
+        # 1. Press-drag-release from '&File' into '&Open' selects Open without a second click.
+        self.mouse_to(menu_x, menu_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_LEFT}", SETTLE_SECONDS)
+        self.mouse_to(menu_x + POPUP_FIRST_ITEM_OFFSET_X, surface_y + POPUP_FIRST_ITEM_OFFSET_Y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_NONE}", SETTLE_SECONDS)
+
+        # 2. Click '&File', hover leaf '&Action' (must not run it), hover back to '&File',
+        #    then open cascading '&More' -> '&SubItem'.
+        self.mouse_to(menu_x, menu_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(action_x, menu_y)
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(menu_x, menu_y)
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(menu_x + POPUP_FIRST_ITEM_OFFSET_X, surface_y + POPUP_SECOND_ITEM_OFFSET_Y)
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(surface_x + SUBMENU_ITEM_OFFSET_X, surface_y + POPUP_SECOND_ITEM_OFFSET_Y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+
+        # 3. Open '&File' with Alt+F (while child button has focus), Down, Enter -> '&Open'.
+        for key_name in ("alt-f", "down", "ret"):
+            self._press_key_and_settle(key_name, SETTLE_SECONDS)
+
+        # 3b. Open '&File' drop-down and close it with F10, then again with Alt (no command).
+        for key_name in ("alt-f", "f10", "alt-f", "alt"):
+            self._press_key_and_settle(key_name, SETTLE_SECONDS)
+
+        # 4. First F10 is consumed by the window (must not open bar); second F10 opens bar and
+        #    third F10 closes it cleanly; bare Alt tap opens bar -> Down -> Down -> Enter.
+        for key_name in ("f10", "f10", "f10", "alt", "down", "down", "ret"):
+            self._press_key_and_settle(key_name, SETTLE_SECONDS)
+
+        # 5. Button-down TrackPopupMenu stays open on button-up, then click '&DropItem'.
+        drop_x = surface_x + DROPDOWN_TRIGGER_OFFSET_X
+        drop_y = surface_y + DROPDOWN_TRIGGER_OFFSET_Y
+        self.mouse_to(drop_x, drop_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(drop_x + DROPDOWN_ITEM_OFFSET_X, drop_y + DROPDOWN_ITEM_OFFSET_Y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+
+        # 6. Right-click the client area to open TrackPopupMenuEx(TPM_RETURNCMD) and pick '&Context'.
+        client_x = surface_x + CLIENT_CLICK_OFFSET_X
+        client_y = surface_y + CLIENT_CLICK_OFFSET_Y
+        self.mouse_to(client_x, client_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_RIGHT}", SETTLE_SECONDS)
+        monitor.cmd(f"mouse_button {self.BUTTON_NONE}", SETTLE_SECONDS)
+        self.mouse_to(client_x + CONTEXT_ITEM_OFFSET_X, client_y + CONTEXT_ITEM_OFFSET_Y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+
+        # 7. Open '&File', then click another window: the clicked window keeps focus.
+        self.mouse_to(menu_x, menu_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+        self.mouse_to(other_window["x"] + OTHER_CLICK_OFFSET,
+                      other_window["y"] + OTHER_CLICK_OFFSET)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+        wm_after_click = self.wm()
+        focused_titles = [window_info["title"] for window_info in wm_after_click["windows"]
+                          if "focus" in window_info["flags"]]
+        self.check("menu-gui: clicking another window dismisses menu without stealing focus",
+                   focused_titles == ["MenuFocusOther"], f"focused={focused_titles}")
+
+        # 8. Ctrl+Alt+S must not emit WM_CHAR; first Alt+F4 is ignored and must not arm Alt tap;
+        #    second Alt+F4 closes MenuGuiTest.
+        self.mouse_to(client_x, client_y)
+        time.sleep(SETTLE_SECONDS)
+        monitor.click()
+        time.sleep(SETTLE_SECONDS)
+        self._press_key_and_settle("ctrl-alt-s", SETTLE_SECONDS)
+        self._press_key_and_settle("alt-f4", SETTLE_SECONDS)
+        monitor.key("alt-f4")
+        output = self.ser.read_until(
+            re.compile(r"menu-gui: (?:PASS|FAIL)[^\n]*\n"), self.RESULT_TIMEOUT_SECONDS
+        ) or ""
+        self.check("menu-gui: drag, hover, cascade, keyboard, dropdown, and context menu pass",
+                   "menu-gui: PASS" in output, output.strip())
+        self.window("MenuGuiTest", gone=True)
+
+        self._check_terminal_ignores_alt_key(SETTLE_SECONDS)
+        self._check_palette_ignores_alt_key(SETTLE_SECONDS)
 
     def _summary(self):
         passed = sum(1 for _, ok in self.results if ok)
@@ -1195,4 +1373,4 @@ class Gui:
 
 
 # Parts of the desktop checks that run by themselves with --only
-GUI_PARTS = ("keystate", "terminals", "browser", "images", "plasma", "monitor", "ncscroll")
+GUI_PARTS = ("keystate", "terminals", "browser", "images", "plasma", "monitor", "ncscroll", "menus")

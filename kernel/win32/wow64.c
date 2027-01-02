@@ -2482,6 +2482,294 @@ static u64 w64_get_icon_info_ex_w(const u32 *registers, SysFn original, const ch
     return w64_get_icon_info_ex_common(registers, 1);
 }
 
+static int w64_menu_item_uses_string_ptr(u32 mask, u32 type)
+{
+    if (mask & MIIM_STRING) {
+        return 1;
+    }
+
+    if ((mask & MIIM_TYPE) && !(type & (MFT_SEPARATOR | MFT_BITMAP | MFT_OWNERDRAW))) {
+        return 1;
+    }
+
+    return 0;
+}
+
+static int w64_unpack_menu_item_info(u64 src_va, WinMenuItemInfo *info64_out, u32 *copy32_bytes_out,
+                                     u32 *original_cb_size_out)
+{
+    if (!src_va || !uok(src_va, WIN_MENU_ITEM_INFO32_V4_SIZE, 0)) {
+        w32_set_err(ERROR_NOACCESS);
+        return 0;
+    }
+
+    u32 cb_size = ((const WinMenuItemInfo32 *)src_va)->cb_size;
+
+    if (cb_size < WIN_MENU_ITEM_INFO32_V4_SIZE || !uok(src_va, cb_size, 0)) {
+        w32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    WinMenuItemInfo32 info32;
+    memset(&info32, 0, sizeof info32);
+    u32 copy_bytes =
+        cb_size > (u32)sizeof(WinMenuItemInfo32) ? (u32)sizeof(WinMenuItemInfo32) : cb_size;
+    memcpy(&info32, (const void *)src_va, copy_bytes);
+
+    memset(info64_out, 0, sizeof *info64_out);
+    info64_out->cb_size = (cb_size >= (u32)sizeof(WinMenuItemInfo32)) ? (u32)sizeof(WinMenuItemInfo)
+                                                                      : WIN_MENU_ITEM_INFO_V4_SIZE;
+    info64_out->mask = info32.mask;
+    info64_out->type = info32.type;
+    info64_out->state = info32.state;
+    info64_out->id = info32.id;
+    info64_out->submenu = (u64)info32.submenu;
+    info64_out->hbmp_checked = (u64)info32.hbmp_checked;
+    info64_out->hbmp_unchecked = (u64)info32.hbmp_unchecked;
+    info64_out->item_data = (u64)info32.item_data;
+    info64_out->type_data = w64_menu_item_uses_string_ptr(info32.mask, info32.type)
+                                ? w64_ptr_strict(info32.type_data)
+                                : (u64)info32.type_data;
+    info64_out->cch = info32.cch;
+    info64_out->hbmp_item = (u64)info32.hbmp_item;
+
+    if (copy32_bytes_out) {
+        *copy32_bytes_out = copy_bytes;
+    }
+
+    if (original_cb_size_out) {
+        *original_cb_size_out = cb_size;
+    }
+
+    return 1;
+}
+
+static u64 w64_get_menu_item_info_common(const u32 *registers, int is_wide)
+{
+    u64 user_va = w64_ptr_strict(registers[3]);
+    WinMenuItemInfo info64;
+    u32 copy_bytes = 0u;
+    u32 original_cb_size = 0u;
+
+    if (!w64_unpack_menu_item_info(user_va, &info64, &copy_bytes, &original_cb_size)) {
+        return 0u;
+    }
+
+    if (!uok(user_va, copy_bytes, 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    if (!menu_get_item_info_kernel((u64)registers[0], registers[1], registers[2] != 0u, is_wide,
+                                   &info64)) {
+        return 0u;
+    }
+
+    WinMenuItemInfo32 info32;
+    memset(&info32, 0, sizeof info32);
+    info32.cb_size = original_cb_size;
+    info32.mask = info64.mask;
+    info32.type = info64.type;
+    info32.state = info64.state;
+    info32.id = info64.id;
+    info32.submenu = (u32)info64.submenu;
+    info32.hbmp_checked = (u32)info64.hbmp_checked;
+    info32.hbmp_unchecked = (u32)info64.hbmp_unchecked;
+    info32.item_data = (u32)info64.item_data;
+    info32.type_data = (u32)info64.type_data;
+    info32.cch = info64.cch;
+    info32.hbmp_item = (u32)info64.hbmp_item;
+    memcpy((void *)user_va, &info32, copy_bytes);
+    return 1u;
+}
+
+static u64 w64_get_menu_item_info_a(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_get_menu_item_info_common(registers, 0);
+}
+
+static u64 w64_get_menu_item_info_w(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_get_menu_item_info_common(registers, 1);
+}
+
+static u64 w64_set_menu_item_info_common(const u32 *registers, int is_wide)
+{
+    WinMenuItemInfo info64;
+
+    if (!w64_unpack_menu_item_info(w64_ptr_strict(registers[3]), &info64, NULL, NULL)) {
+        return 0u;
+    }
+
+    return menu_set_item_info_kernel((u64)registers[0], registers[1], registers[2] != 0u, is_wide,
+                                     &info64);
+}
+
+static u64 w64_set_menu_item_info_a(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_set_menu_item_info_common(registers, 0);
+}
+
+static u64 w64_set_menu_item_info_w(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_set_menu_item_info_common(registers, 1);
+}
+
+static u64 w64_insert_menu_item_common(const u32 *registers, int is_wide)
+{
+    WinMenuItemInfo info64;
+
+    if (!w64_unpack_menu_item_info(w64_ptr_strict(registers[3]), &info64, NULL, NULL)) {
+        return 0u;
+    }
+
+    return menu_insert_item_kernel((u64)registers[0], registers[1], registers[2] != 0u, is_wide,
+                                   &info64);
+}
+
+static u64 w64_insert_menu_item_a(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_insert_menu_item_common(registers, 0);
+}
+
+static u64 w64_insert_menu_item_w(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    return w64_insert_menu_item_common(registers, 1);
+}
+
+static u64 w64_append_menu(const u32 *registers, SysFn original, const char *name)
+{
+    (void)name;
+    u32 flags = registers[1];
+    u64 new_item = (flags & (MF_SEPARATOR | MF_BITMAP | MF_OWNERDRAW))
+                       ? (u64)registers[3]
+                       : w64_ptr_strict(registers[3]);
+    u64 args[4] = {(u64)registers[0], (u64)flags, (u64)registers[2], new_item};
+    return original(args);
+}
+
+static u64 w64_insert_or_modify_menu(const u32 *registers, SysFn original, const char *name)
+{
+    (void)name;
+    u32 flags = registers[2];
+    u64 new_item = (flags & (MF_SEPARATOR | MF_BITMAP | MF_OWNERDRAW))
+                       ? (u64)registers[4]
+                       : w64_ptr_strict(registers[4]);
+    u64 args[5] = {(u64)registers[0], (u64)registers[1], (u64)flags, (u64)registers[3], new_item};
+    return original(args);
+}
+
+static u64 w64_get_menu_info(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    u64 user_va = w64_ptr_strict(registers[1]);
+
+    if (!user_va || !uok(user_va, sizeof(WinMenuInfo32), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinMenuInfo32 info32;
+    memcpy(&info32, (const void *)user_va, sizeof info32);
+
+    if (info32.cb_size < (u32)sizeof(WinMenuInfo32)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    WinMenuInfo info64;
+    memset(&info64, 0, sizeof info64);
+    info64.cb_size = (u32)sizeof(WinMenuInfo);
+    info64.mask = info32.mask;
+
+    if (!menu_get_info_kernel((u64)registers[0], &info64)) {
+        return 0u;
+    }
+
+    info32.style = info64.style;
+    info32.cy_max = info64.cy_max;
+    info32.hbr_back = (u32)info64.hbr_back;
+    info32.context_help_id = info64.context_help_id;
+    info32.menu_data = (u32)info64.menu_data;
+    memcpy((void *)user_va, &info32, sizeof info32);
+    return 1u;
+}
+
+static u64 w64_set_menu_info(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    u64 user_va = w64_ptr_strict(registers[1]);
+
+    if (!user_va || !uok(user_va, sizeof(WinMenuInfo32), 0)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinMenuInfo32 info32;
+    memcpy(&info32, (const void *)user_va, sizeof info32);
+
+    if (info32.cb_size < (u32)sizeof(WinMenuInfo32)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    WinMenuInfo info64;
+    memset(&info64, 0, sizeof info64);
+    info64.cb_size = (u32)sizeof(WinMenuInfo);
+    info64.mask = info32.mask;
+    info64.style = info32.style;
+    info64.cy_max = info32.cy_max;
+    info64.hbr_back = (u64)info32.hbr_back;
+    info64.context_help_id = info32.context_help_id;
+    info64.menu_data = (u64)info32.menu_data;
+    return menu_set_info_kernel((u64)registers[0], &info64);
+}
+
+static u64 w64_get_menu_bar_info(const u32 *registers, SysFn original, const char *name)
+{
+    (void)original;
+    (void)name;
+    u64 user_va = w64_ptr_strict(registers[3]);
+
+    if (!user_va || !uok(user_va, sizeof(WinMenuBarInfo32), 1)) {
+        return fail(ERROR_NOACCESS);
+    }
+
+    WinMenuBarInfo32 info32;
+    memcpy(&info32, (const void *)user_va, sizeof info32);
+
+    if (info32.cb_size < (u32)sizeof(WinMenuBarInfo32)) {
+        return fail(ERROR_INVALID_PARAMETER);
+    }
+
+    WinMenuBarInfo info64;
+    memset(&info64, 0, sizeof info64);
+    info64.cb_size = (u32)sizeof(WinMenuBarInfo);
+
+    if (!menu_get_bar_info_kernel(w64_handle(registers[0]), registers[1], registers[2], &info64)) {
+        return 0u;
+    }
+
+    info32.left = info64.left;
+    info32.top = info64.top;
+    info32.right = info64.right;
+    info32.bottom = info64.bottom;
+    info32.hmenu = (u32)info64.hmenu;
+    info32.hwnd_menu = (u32)info64.hwnd_menu;
+    info32.flags = info64.flags;
+    memcpy((void *)user_va, &info32, sizeof info32);
+    return 1u;
+}
+
 static u64 w64_track_mouse_event(const u32 *registers, SysFn original, const char *name)
 {
     (void)name;
@@ -3180,21 +3468,33 @@ static const W64Desc k_w64_descs[] = {
     {"DestroyMenu", 1, 0, 0, 0, NULL},
     {"DeleteMenu", 3, 0, 0, 0, NULL},
     {"GetMenuItemCount", 1, 0, 0, 0, NULL},
-    {"GetMenuItemInfoA", 4, 0, P3, 0, NULL},
-    {"GetMenuItemInfoW", 4, 0, P3, 0, NULL},
-    {"SetMenuItemInfoA", 4, 0, P3, 0, NULL},
-    {"SetMenuItemInfoW", 4, 0, P3, 0, NULL},
-    {"InsertMenuItemA", 4, 0, P3, 0, NULL},
-    {"InsertMenuItemW", 4, 0, P3, 0, NULL},
-    {"AppendMenuA", 4, 0, P3, 0, NULL},
-    {"AppendMenuW", 4, 0, P3, 0, NULL},
+    {"GetMenuItemID", 2, 0, 0, 0, NULL},
+    {"GetMenuState", 3, 0, 0, 0, NULL},
+    {"GetMenuItemInfoA", 4, 0, 0, 0, w64_get_menu_item_info_a},
+    {"GetMenuItemInfoW", 4, 0, 0, 0, w64_get_menu_item_info_w},
+    {"SetMenuItemInfoA", 4, 0, 0, 0, w64_set_menu_item_info_a},
+    {"SetMenuItemInfoW", 4, 0, 0, 0, w64_set_menu_item_info_w},
+    {"InsertMenuItemA", 4, 0, 0, 0, w64_insert_menu_item_a},
+    {"InsertMenuItemW", 4, 0, 0, 0, w64_insert_menu_item_w},
+    {"AppendMenuA", 4, 0, 0, 0, w64_append_menu},
+    {"AppendMenuW", 4, 0, 0, 0, w64_append_menu},
+    {"InsertMenuA", 5, 0, 0, 0, w64_insert_or_modify_menu},
+    {"InsertMenuW", 5, 0, 0, 0, w64_insert_or_modify_menu},
+    {"ModifyMenuA", 5, 0, 0, 0, w64_insert_or_modify_menu},
+    {"ModifyMenuW", 5, 0, 0, 0, w64_insert_or_modify_menu},
     {"CheckMenuItem", 3, 0, 0, 0, NULL},
     {"CheckMenuRadioItem", 5, 0, 0, 0, NULL},
     {"EnableMenuItem", 3, 0, 0, 0, NULL},
     {"GetSubMenu", 2, 0, 0, 0, NULL},
     {"RemoveMenu", 3, 0, 0, 0, NULL},
-    {"TrackPopupMenu", 7, 0, P6, P4, NULL},
-    {"TrackPopupMenuEx", 6, 0, P5, P3, NULL},
+    {"SetMenuItemBitmaps", 5, 0, 0, 0, NULL},
+    {"GetMenuCheckMarkDimensions", 0, 0, 0, 0, NULL},
+    {"GetMenuInfo", 2, 0, 0, 0, w64_get_menu_info},
+    {"SetMenuInfo", 2, 0, 0, 0, w64_set_menu_info},
+    {"SetMenuDefaultItem", 3, 0, 0, 0, NULL},
+    {"HiliteMenuItem", 4, 0, 0, P0, NULL},
+    {"TrackPopupMenu", 7, 0, P6, P0 | P5, NULL},
+    {"TrackPopupMenuEx", 6, 0, P5, P0 | P4, NULL},
     {"DrawMenuBar", 1, 0, 0, P0, NULL},
     {"LoadMenuA", 2, 0, P0 | P1, 0, NULL},
     {"LoadMenuW", 2, 0, P0 | P1, 0, NULL},
@@ -3320,8 +3620,9 @@ static const W64Desc k_w64_descs[] = {
     {"EndDeferWindowPos", 1, 0, 0, 0, NULL},
     {"GetUpdateRgn", 3, 0, 0, P0, NULL},
     {"GetScrollBarInfo", 3, 0, P2, P0, NULL},
+    {"GetMenuStringA", 5, 0, P2, 0, NULL},
     {"GetMenuStringW", 5, 0, P2, 0, NULL},
-    {"GetMenuBarInfo", 4, 0, P3, P0, NULL},
+    {"GetMenuBarInfo", 4, 0, 0, 0, w64_get_menu_bar_info},
     {"LockWindowUpdate", 1, 0, 0, P0, NULL},
     {"mouse_event", 5, 0, 0, 0, NULL},
     {"OffsetWindowOrgEx", 4, 0, P3, 0, NULL},

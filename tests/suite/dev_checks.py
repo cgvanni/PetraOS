@@ -9,7 +9,116 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
-from dev_client import DevClient, DevError, OP_ABORT, OP_EXEC, OP_EXEC_DONE, OP_OUTPUT, OP_ERR, wait_reconnect
+from dev_client import (
+    DevClient,
+    DevError,
+    KEY_ACTION_DOWN,
+    KEY_ACTION_TAP,
+    KEY_ACTION_UP,
+    OP_ABORT,
+    OP_ERR,
+    OP_EXEC,
+    OP_EXEC_DONE,
+    OP_OUTPUT,
+    wait_reconnect,
+)
+
+VK_MENU = 0x12
+VK_F = 0x46
+VK_F10 = 0x79
+MENU_REPEAT_SETTLE_SECONDS = 0.2
+MENU_REPEAT_TIMEOUT_SECONDS = 10.0
+
+
+def _wait_menu_repeat_window(client, expect_present):
+    deadline = time.monotonic() + MENU_REPEAT_TIMEOUT_SECONDS
+
+    while time.monotonic() < deadline:
+        windows = client.wm()["windows"]
+        found = any(window_info["title"] == "MenuRepeatTest" and
+                    (not expect_present or window_info.get("focus"))
+                    for window_info in windows)
+
+        if found == expect_present:
+            return True
+
+        time.sleep(MENU_REPEAT_SETTLE_SECONDS)
+
+    return False
+
+
+def _read_menu_repeat_report(client):
+    report_bytes = b""
+    deadline = time.monotonic() + MENU_REPEAT_TIMEOUT_SECONDS
+
+    while time.monotonic() < deadline:
+        _, report_bytes = client.exec_cmd("cat C:\\menu_repeat.txt",
+                                          timeout=MENU_REPEAT_TIMEOUT_SECONDS)
+
+        if b"menu-repeat:" in report_bytes:
+            return report_bytes
+
+        time.sleep(MENU_REPEAT_SETTLE_SECONDS)
+
+    return report_bytes
+
+
+def _send_key_and_settle(client, vk, character, action):
+    client.send_key(vk, character, action, 0)
+    time.sleep(MENU_REPEAT_SETTLE_SECONDS)
+
+
+def _send_combo_and_settle(client, combo):
+    client.key_combo(combo)
+    time.sleep(MENU_REPEAT_SETTLE_SECONDS)
+
+
+def _check_menu_key_repeat(client, run, check):
+    client.exec_cmd("del C:\\menu_repeat.txt", timeout=MENU_REPEAT_TIMEOUT_SECONDS)
+    run("compattest --menu-repeat C:\\menu_repeat.txt &")
+
+    if not _wait_menu_repeat_window(client, True):
+        check("dev INPUT menu repeat: held F10 and Alt repeats handled cleanly",
+              False, "MenuRepeatTest window did not appear")
+        return
+
+    # 1. Open File with Alt+F, close with held F10 + repeat F10 down + F10 up.
+    _send_combo_and_settle(client, "alt+f")
+    _send_key_and_settle(client, VK_F10, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_F10, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_F10, 0, KEY_ACTION_UP)
+
+    # 2. Open File with Alt+F, close with held Alt + repeat Alt down + Alt up.
+    _send_combo_and_settle(client, "alt+f")
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_UP)
+
+    # 3. Repeated Alt inside an open drop-down must not close it.
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_F, ord("f"), KEY_ACTION_TAP)
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_UP)
+    _send_combo_and_settle(client, "down")
+    _send_combo_and_settle(client, "enter")
+
+    # 4. Repeated Alt while bar-only mode (depth == 0 on '&Action') is active must not close it.
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_F, ord("f"), KEY_ACTION_TAP)
+    _send_combo_and_settle(client, "right")
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_DOWN)
+    _send_key_and_settle(client, VK_MENU, 0, KEY_ACTION_UP)
+    _send_combo_and_settle(client, "left")
+    _send_combo_and_settle(client, "down")
+    _send_combo_and_settle(client, "enter")
+
+    client.key_combo("alt+f4")
+    _wait_menu_repeat_window(client, False)
+    repeat_output = _read_menu_repeat_report(client)
+    client.exec_cmd("del C:\\menu_repeat.txt", timeout=MENU_REPEAT_TIMEOUT_SECONDS)
+    check("dev INPUT menu repeat: held F10 and Alt repeats handled cleanly",
+          b"menu-repeat: PASS" in repeat_output,
+          repeat_output.decode("utf-8", "replace").strip())
 
 
 def _port_closed(port, timeout=2.0):
@@ -221,6 +330,9 @@ def run_dev_checks(run, dev_port, has_disk=True):
 
             cli.key_combo("esc")
             check("dev INPUT key_combo sends key without client error", True)
+
+            if has_disk:
+                _check_menu_key_repeat(cli, run, check)
 
             # A line that the client types at a local terminal runs under the same policy.
             # Super+Enter opens "Terminal 2" (console 2 of "term"), so the serial console stays clean.

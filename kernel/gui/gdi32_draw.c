@@ -2585,8 +2585,8 @@ u64 GetRandomRgn(u64 *a)
         Rect r;
 
         Win *w = dc_win(dc);
-        if (w && w->wm) {
-            r = wm_client_rect(w->wm);
+        if (w) {
+            r = win_client_screen_rect(w);
         } else {
             r = rect(0, 0, g_scr_w, g_scr_h);
         }

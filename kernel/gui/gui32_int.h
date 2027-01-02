@@ -39,6 +39,7 @@
 #define MAX_ACCEL_TABLES 32
 #define MAX_DWP_BATCHES  16
 #define MAX_ICONS        256
+#define MAX_MENUS        512
 #define MAX_COORD        32767 /* user coordinates are clamped to +-this */
 #define MAX_BITMAP       4096  /* largest bitmap or client area side */
 #define MAX_RGN_RECTS    256u  /* 1 page = 256 Rects max for complex regions */
@@ -46,6 +47,17 @@
 enum {
     SCROLLBAR_DEFAULT_THICKNESS = 16,
     SCROLLBAR_MIN_THUMB_SIZE = 8,
+    MENU_BAR_HEIGHT = 22,
+    MENU_ITEM_TEXT_LIMIT = 512,
+    MENU_TEXT_POOL_MAX_PAGES = 16,
+    MENU_POPUP_MAX_DEPTH = 8,
+    MENU_RESOURCE_NAME_CAPACITY = 128,
+    MENU_VISIT_WORD_BITS = 64,
+    MENU_VISIT_WORDS = MAX_MENUS / MENU_VISIT_WORD_BITS,
+    MENU_WORD_MASK = 0xFFFFu,
+    MOUSE_BUTTON_LEFT = 0,
+    MOUSE_BUTTON_RIGHT = 1,
+    LPARAM_HIGH_WORD_SHIFT = 16,
     CARET_DEFAULT_BLINK_MS = 530,
     HOVER_DEFAULT_MS = 400,
     BITMAP_BPP_1 = 1,
@@ -102,6 +114,8 @@ typedef struct Class {
     u32 style, bg; /* background brush colour, resolved at registration */
     i32 cb_cls_extra, cb_wnd_extra;
     u64 wndproc, hinst, hicon, hcursor, hbr, hiconsm;
+    u32 menu_id;
+    char menu_name[MENU_RESOURCE_NAME_CAPACITY];
     u64 extra[4];
     char name[256];
 } Class;
@@ -182,6 +196,10 @@ typedef struct Win {
     Window *wm; /* NULL for WS_CHILD or once WM destroyed it */
     Process *owner;
     u64 parent, ctrl_id, hinst;
+    u64 menu;
+    u64 system_menu;
+    i32 menu_bar_hover;
+    u8 menu_bar_dirty;
     u64 wndproc, userdata;
     u64 dlg_proc, dlg_user, dlg_msgresult;
     i64 dlg_result;
@@ -332,6 +350,73 @@ typedef struct MouseTrackState {
     u64 last_hover_hwnd;
 } MouseTrackState;
 
+typedef struct TableFullLogState {
+    int logged;
+    u64 last_tick;
+    u32 suppressed;
+} TableFullLogState;
+
+typedef struct MenuItemObject {
+    u32 type;
+    u32 state;
+    u32 id;
+    u32 text_offset;
+    u32 text_length;
+    u64 submenu;
+    u64 item_data;
+    u64 hbmp_checked;
+    u64 hbmp_unchecked;
+    u64 hbmp_item;
+} MenuItemObject;
+
+typedef struct MenuObject {
+    int used;
+    u32 count;
+    u32 capacity;
+    u32 page_count;
+    u32 style;
+    u32 max_height;
+    u32 context_help_id;
+    u64 hbr_back;
+    u64 menu_data;
+    MenuItemObject *items;
+    u16 *text_pool;
+    u32 text_used;
+    u32 text_capacity;
+    u32 text_pages;
+} MenuObject;
+
+typedef struct MenuPopupLevel {
+    Window *wm_window;
+    u64 hmenu;
+    i32 x;
+    i32 y;
+    i32 width;
+    i32 height;
+    i32 hover_index;
+} MenuPopupLevel;
+
+typedef struct MenuPopupSession {
+    int active;
+    int opened;
+    int done;
+    int cancelled;
+    int suppress_focus_close;
+    int bar_focus_only;
+    int bar_active_index;
+    int pending_bar_index;
+    int pending_bar_activate;
+    int pending_open_level;
+    int pending_open_item;
+    int pending_close_above;
+    u32 flags;
+    u32 selected_command;
+    u64 owner_hwnd;
+    u64 bar_menu;
+    int depth;
+    MenuPopupLevel levels[MENU_POPUP_MAX_DEPTH];
+} MenuPopupSession;
+
 typedef struct NcScrollDrag {
     u64 hwnd;
     u32 hwnd_serial;
@@ -359,6 +444,8 @@ typedef struct GuiProc {
     QuitSlot quits[MAX_QUIT]; /* per-thread PostQuitMessage state */
     u64 key_hwnd;             /* the last WM_KEYDOWN handed out, for TranslateMessage */
     u8 key_vk, key_ch;
+    u8 alt_menu_armed;
+    u8 f10_menu_armed;
     u64 timer_seq;
     u64 capture_hwnd;
     u64 focus_hwnd;
@@ -389,6 +476,8 @@ typedef struct GuiProc {
     AccelTable accel_tables[MAX_ACCEL_TABLES];
     DwpBatch dwp_batches[MAX_DWP_BATCHES];
     IconObj icons[MAX_ICONS];
+    MenuObject menus[MAX_MENUS];
+    MenuPopupSession menu_session;
     CaretState caret;
     MouseTrackState mouse_track;
     NcScrollDrag nc_scroll_drag;
@@ -440,6 +529,7 @@ int win_is_descendant(const Win *child, const Win *anc);
 int win_visible_tree(const Win *w);
 Win *win_in_root(const Win *w, i32 *ox_out, i32 *oy_out, Rect *clip_out);
 void win_screen_origin(const Win *w, i32 *ox_out, i32 *oy_out);
+Rect win_client_screen_rect(const Win *window);
 Win *win_child_at(Win *parent, i32 x, i32 y, i32 *cx_out, i32 *cy_out);
 void invalidate(Win *w, Rect r, int erase);
 int gp_has_pos_dirty(GuiProc *gp, u32 tid);
@@ -495,6 +585,8 @@ u64 GetSystemMetrics(u64 *a);
 /* user32_misc.c */
 u16 char_case_u16(u16 c, int up);
 u32 win_vk_to_scancode(u32 vk);
+void log_table_full(const char *table_name, u32 limit, TableFullLogState *state);
+int gui_handle_slot(u64 handle, u64 base, u32 slot_count, u32 *slot_out);
 
 /* user32_resource.c */
 int pe_find_rsrc(u64 hinst, u32 type_id, int is_name, const char *name, u32 id, u64 *data_va,
@@ -506,6 +598,34 @@ void caret_on_win_destroy(Win *window);
 void caret_cleanup(GuiProc *gui_process);
 u64 caret_next_wait_us(const GuiProc *gui_process);
 void caret_tick(GuiProc *gui_process);
+
+/* user32_menu.c / user32_menu_ui.c */
+MenuObject *menu_get(GuiProc *gui_process, u64 handle);
+const u16 *menu_item_text(const MenuObject *menu, const MenuItemObject *item);
+void menu_free_items(MenuObject *menu);
+int menu_destroy_recursive(GuiProc *gui_process, u64 menu_handle, int depth);
+int menu_find_item(GuiProc *gui_process, MenuObject *menu, u32 item_key, int by_position,
+                   MenuObject **owner_out, u32 *index_out);
+int menu_item_is_separator(const MenuItemObject *item);
+int menu_item_is_disabled(const MenuItemObject *item);
+void menu_format_label(const u16 *src, char *label_out, usize label_capacity, char *shortcut_out,
+                       usize shortcut_capacity, char *mnemonic_out);
+i32 menu_bar_height(const Win *window);
+u64 menu_load_for_class(u64 hinst, u32 menu_id, const char *menu_name);
+int menu_attach_initial(Win *window, u64 explicit_menu, u64 class_hinst, u32 class_menu_id,
+                        const char *class_menu_name);
+void win_paint_menu_bar(Win *window);
+void win_paint_menu_bar_if_dirty(Win *window);
+int menu_route_owner_mouse(GuiProc *gui_process, Win *window, const WmEvent *event);
+int menu_route_owner_key(GuiProc *gui_process, Win *window, const WmEvent *event);
+void menu_on_owner_focus_lost(GuiProc *gui_process, Win *window);
+void menu_on_window_detached(Win *window);
+int win_menu_bar_mouse_event(GuiProc *gui_process, Win *window, const WmEvent *event);
+void win_menu_bar_mouse_leave(Win *window);
+void menu_on_bar_click(Win *window, i32 screen_x, i32 screen_y);
+void menu_on_syskey(Win *window, u32 key_char);
+void menu_on_win_destroy(Win *window);
+void menu_cleanup(GuiProc *gui_process);
 
 /* user32_icon.c */
 static inline u32 bitmap_pack_rgb(u32 red, u32 green, u32 blue)
@@ -585,6 +705,10 @@ static inline u32 rgb(u64 c)
 static inline u32 now_ms(void) { return (u32)(g_ticks * 1000 / HZ); }
 
 static inline u64 make_lp(i32 x, i32 y) { return (u64)(u16)x | (u64)(u16)y << 16; }
+
+static inline i32 lparam_x(u64 lparam) { return (i16)(u16)lparam; }
+
+static inline i32 lparam_y(u64 lparam) { return (i16)(u16)(lparam >> LPARAM_HIGH_WORD_SHIFT); }
 
 /* Coordinates from user code are clamped so that no rectangle arithmetic can
    overflow and no primitive loops over billions of clipped-away pixels. */
@@ -763,7 +887,8 @@ static inline Rect win_full_rect(const Win *window) /* inner rect before non-cli
         client_area = wm_client_rect(window->wm);
     }
 
-    return rect(0, 0, client_area.x1 - client_area.x0, client_area.y1 - client_area.y0);
+    i32 height = (client_area.y1 - client_area.y0) - menu_bar_height(window);
+    return rect(0, 0, client_area.x1 - client_area.x0, height > 0 ? height : 0);
 }
 
 static inline int win_has_nc_vscroll(const Win *window)

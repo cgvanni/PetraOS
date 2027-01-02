@@ -643,7 +643,7 @@ static int check_dialog_and_class_apis(HINSTANCE instance, HWND main_hwnd, HWND 
 
     SetLastError(0);
     BOOL menu_radio_result = CheckMenuRadioItem(NULL, 0, 1, 0, 0);
-    int menu_radio_ok = (!menu_radio_result && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED);
+    int menu_radio_ok = (!menu_radio_result && GetLastError() == ERROR_INVALID_MENU_HANDLE);
 
     return child_point_ok && !null_handled && paint_handled && g_dialog_paint_seen &&
            child_dialog_ok && window_extra_ok && class_info_ok && class_long_ok &&
@@ -1440,6 +1440,83 @@ static int check_wow64_caret_and_scrollbars(HINSTANCE instance, HWND parent_hwnd
            client_rect.bottom == WOW64_CHILD_HEIGHT;
 }
 
+static int check_wow64_menus(HWND parent_hwnd)
+{
+    enum {
+        WOW64_MENU_COMMAND_FIRST = 5101,
+        WOW64_MENU_COMMAND_SECOND = 5102,
+        WOW64_MENU_ITEM_DATA = 0xCAFEBABEu,
+        WOW64_MENU_HELP_ID = 321,
+        WOW64_MENU_TEXT_CAPACITY = 32,
+        WOW64_MENU_BAR_HEIGHT = 22,
+    };
+
+    HMENU bar = CreateMenu();
+    HMENU popup = CreatePopupMenu();
+
+    if (!bar || !popup) {
+        return 0;
+    }
+
+    MENUITEMINFOW insert_info;
+    memset(&insert_info, 0, sizeof insert_info);
+    insert_info.cbSize = sizeof insert_info;
+    insert_info.fMask = MIIM_ID | MIIM_STRING | MIIM_DATA;
+    insert_info.wID = WOW64_MENU_COMMAND_FIRST;
+    insert_info.dwItemData = WOW64_MENU_ITEM_DATA;
+    insert_info.dwTypeData = (LPWSTR)L"&First";
+
+    int crud_ok = InsertMenuItemW(popup, 0, TRUE, &insert_info) &&
+                  AppendMenuA(popup, MF_STRING, WOW64_MENU_COMMAND_SECOND, "&Second") &&
+                  AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, L"&Menu") &&
+                  GetMenuItemCount(bar) == 1 && GetSubMenu(bar, 0) == popup &&
+                  CheckMenuRadioItem(bar, WOW64_MENU_COMMAND_FIRST, WOW64_MENU_COMMAND_SECOND,
+                                     WOW64_MENU_COMMAND_FIRST, MF_BYCOMMAND) &&
+                  CheckMenuRadioItem(bar, WOW64_MENU_COMMAND_FIRST, WOW64_MENU_COMMAND_SECOND,
+                                     WOW64_MENU_COMMAND_SECOND, MF_BYCOMMAND);
+
+    WCHAR text_buf[WOW64_MENU_TEXT_CAPACITY] = {0};
+    MENUITEMINFOW read_item;
+    memset(&read_item, 0, sizeof read_item);
+    read_item.cbSize = sizeof read_item;
+    read_item.fMask = MIIM_ID | MIIM_STRING | MIIM_DATA | MIIM_FTYPE;
+    read_item.dwTypeData = text_buf;
+    read_item.cch = ARRAYSIZE(text_buf);
+    int item_info_ok =
+        GetMenuItemInfoW(popup, 0, TRUE, &read_item) && read_item.wID == WOW64_MENU_COMMAND_FIRST &&
+        read_item.dwItemData == WOW64_MENU_ITEM_DATA && (read_item.fType & MFT_RADIOCHECK) == 0 &&
+        wide_strings_equal_nocase(text_buf, L"&First");
+
+    MENUINFO set_info;
+    memset(&set_info, 0, sizeof set_info);
+    set_info.cbSize = sizeof set_info;
+    set_info.fMask = MIM_HELPID | MIM_MENUDATA;
+    set_info.dwContextHelpID = WOW64_MENU_HELP_ID;
+    set_info.dwMenuData = WOW64_MENU_ITEM_DATA;
+    MENUINFO get_info;
+    memset(&get_info, 0, sizeof get_info);
+    get_info.cbSize = sizeof get_info;
+    get_info.fMask = MIM_HELPID | MIM_MENUDATA;
+    int menu_info_ok = SetMenuInfo(bar, &set_info) && GetMenuInfo(bar, &get_info) &&
+                       get_info.dwContextHelpID == WOW64_MENU_HELP_ID &&
+                       get_info.dwMenuData == WOW64_MENU_ITEM_DATA;
+
+    int bar_info_ok = 0;
+
+    if (SetMenu(parent_hwnd, bar) && GetMenu(parent_hwnd) == bar) {
+        MENUBARINFO bar_info;
+        memset(&bar_info, 0, sizeof bar_info);
+        bar_info.cbSize = sizeof bar_info;
+        bar_info_ok = GetMenuBarInfo(parent_hwnd, OBJID_MENU, 0, &bar_info) &&
+                      bar_info.hMenu == bar &&
+                      (bar_info.rcBar.bottom - bar_info.rcBar.top) == WOW64_MENU_BAR_HEIGHT;
+        SetMenu(parent_hwnd, NULL);
+    }
+
+    int destroy_ok = DestroyMenu(bar) && GetMenuItemCount(popup) == -1;
+    return crud_ok && item_info_ok && menu_info_ok && bar_info_ok && destroy_ok;
+}
+
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance, LPSTR command_line,
                    int show_command)
 {
@@ -1490,11 +1567,11 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance, LPSTR comman
         g_window_text_ok = 1;
     }
 
-    g_dialog_checks_ok = run_wow64_dialog_and_subclass_checks(instance, main_hwnd) &&
-                         check_wow64_accelerators(main_hwnd) &&
-                         check_wow64_comctl_subclassing(main_hwnd) && check_wow64_icons() &&
-                         check_wow64_mouse_tracking(main_hwnd) &&
-                         check_wow64_caret_and_scrollbars(instance, main_hwnd);
+    g_dialog_checks_ok =
+        run_wow64_dialog_and_subclass_checks(instance, main_hwnd) &&
+        check_wow64_accelerators(main_hwnd) && check_wow64_comctl_subclassing(main_hwnd) &&
+        check_wow64_icons() && check_wow64_mouse_tracking(main_hwnd) &&
+        check_wow64_caret_and_scrollbars(instance, main_hwnd) && check_wow64_menus(main_hwnd);
 
     MSG message;
     while (GetMessageW(&message, NULL, 0, 0) > 0) {

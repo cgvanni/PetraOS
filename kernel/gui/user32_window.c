@@ -135,33 +135,68 @@ Win *win_in_root(const Win *w, i32 *ox_out, i32 *oy_out, Rect *clip_out)
     }
 
     Win *root = (Win *)chain[n - 1];
-    Rect r = win_client(root);
-    i32 ox = 0, oy = 0;
+    i32 origin_x = 0;
+    i32 origin_y = menu_bar_height(root);
+    Rect clip_rect = rect_move(win_client(root), origin_x, origin_y);
     for (int i = n - 2; i >= 0; i--) {
         const Win *c = chain[i];
         Rect client = win_client(c);
-        ox += c->child_rc.x0;
-        oy += c->child_rc.y0;
-        Rect client_rect = rect(ox, oy, ox + (client.x1 - client.x0), oy + (client.y1 - client.y0));
-        r = rect_and(r, client_rect);
+        origin_x += c->child_rc.x0;
+        origin_y += c->child_rc.y0;
+        Rect client_rect = rect(origin_x, origin_y, origin_x + (client.x1 - client.x0),
+                                origin_y + (client.y1 - client.y0));
+        clip_rect = rect_and(clip_rect, client_rect);
     }
 
     if (ox_out) {
-        *ox_out = ox;
+        *ox_out = origin_x;
     }
 
     if (oy_out) {
-        *oy_out = oy;
+        *oy_out = origin_y;
     }
 
     if (clip_out) {
-        *clip_out = r;
+        *clip_out = clip_rect;
     }
 
     return root;
 }
 
 int gui32_proc_focused(void) { return g_proc && focus_hwnd(1) != 0; }
+
+void gui32_disarm_menu_keys(struct Process *owner)
+{
+    if (!owner || !owner->gui_state) {
+        return;
+    }
+
+    GuiProc *gui_process = owner->gui_state;
+    gui_process->alt_menu_armed = 0;
+    gui_process->f10_menu_armed = 0;
+}
+
+static void menu_track_arming_key(GuiProc *gui_process, const WmEvent *event)
+{
+    if (!gui_process || !event->down) {
+        return;
+    }
+
+    if (event->vk == VK_MENU && !(event->mods & (MOD_CTRL | MOD_SHIFT | MOD_WIN))) {
+        if (!event->repeat) {
+            gui_process->alt_menu_armed = 1;
+        }
+
+        gui_process->f10_menu_armed = 0;
+        return;
+    }
+
+    gui_process->alt_menu_armed = 0;
+
+    if (event->vk != VK_F10) {
+        gui_process->f10_menu_armed = 0;
+    }
+}
 
 int gui32_hwnd_target(u64 hwnd, Window **out_wm, i32 *out_ox, i32 *out_oy, Rect *out_clip)
 {
@@ -202,6 +237,14 @@ void win_screen_origin(const Win *w, i32 *ox_out, i32 *oy_out)
     Rect c = wm_client_rect(root->wm);
     *ox_out = c.x0 + ox;
     *oy_out = c.y0 + oy;
+}
+
+Rect win_client_screen_rect(const Win *window)
+{
+    i32 origin_x = 0;
+    i32 origin_y = 0;
+    win_screen_origin(window, &origin_x, &origin_y);
+    return rect_move(win_client(window), origin_x, origin_y);
 }
 
 /* Find deepest visible, enabled child window under parent client coordinates (x, y). */
@@ -339,7 +382,10 @@ enum {
     NC_SCROLL_ARROW_HALF = 3,
     NC_SCROLL_THUMB_INSET = 2,
     HOVER_MOVE_SLOP_PX = 2,
-    MOUSE_BUTTON_LEFT = 0,
+    DOUBLE_CLICK_SLOP_PX = 4,
+    SCANCODE_LOW_BYTE_MASK = 0xFFu,
+    SCANCODE_PREFIX_MASK = 0xFF00u,
+    SCANCODE_EXTENDED_PREFIX = 0xE000u,
 };
 
 enum {
@@ -410,7 +456,8 @@ static Win *nc_scroll_find_surface(Win *window, i32 *origin_x_out, i32 *origin_y
             return NULL;
         }
 
-        clip_rect = win_full_rect(root);
+        origin_y = menu_bar_height(root);
+        clip_rect = rect_move(win_full_rect(root), 0, origin_y);
     }
 
     Surface surface = wm_client(root->wm);
@@ -968,88 +1015,124 @@ void win_event(Window *wm, const WmEvent *e)
     case WE_MOUSE_DOWN:
     case WE_MOUSE_UP: {
         Win *tgt = w;
-        i32 tx = e->x, ty = e->y;
+        i32 bar_height = menu_bar_height(w);
+        i32 client_y = e->y - bar_height;
+        i32 target_x = e->x;
+        i32 target_y = client_y;
 
         Win *cap = (gp && gp->capture_hwnd) ? win_get(gp->capture_hwnd) : NULL;
         int captured = (cap && cap->used && cap->owner == w->owner);
+
+        if (e->type == WE_MOUSE_DOWN) {
+            gui32_disarm_menu_keys(w->owner);
+        }
+
+        if (!captured && menu_route_owner_mouse(gp, w, e)) {
+            break;
+        }
+
+        if (!captured && win_menu_bar_mouse_event(gp, w, e)) {
+            if (e->type == WE_MOUSE_MOVE) {
+                mouse_track_on_move(gp, 0u, e->x, client_y);
+            }
+
+            break;
+        }
 
         if (captured) {
             i32 wx = 0, wy = 0, cx = 0, cy = 0;
             win_screen_origin(w, &wx, &wy);
             win_screen_origin(cap, &cx, &cy);
             tgt = cap;
-            tx = e->x + wx - cx;
-            ty = e->y + wy - cy;
+            target_x = e->x + wx - cx;
+            target_y = client_y + wy - cy;
         } else {
-            tgt = win_child_at(w, e->x, e->y, &tx, &ty);
+            tgt = win_child_at(w, e->x, client_y, &target_x, &target_y);
         }
 
-        if (win_nc_scroll_mouse_event(gp, w, e, tgt, tx, ty)) {
+        if (win_nc_scroll_mouse_event(gp, w, e, tgt, target_x, target_y)) {
             break;
         }
 
-        u64 th = hwnd_of(tgt), tpos = make_lp(tx, ty);
+        u64 target_hwnd = hwnd_of(tgt);
+        u64 target_pos = make_lp(target_x, target_y);
         int hw_fl = Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL);
 
         if (e->type == WE_MOUSE_MOVE) {
             Rect target_client = win_client(tgt);
-            int in_client = rect_has(target_client, tx, ty);
+            int in_client = rect_has(target_client, target_x, target_y);
 
             if (!captured && !in_client) {
-                mouse_track_on_move(gp, 0u, tx, ty);
+                mouse_track_on_move(gp, 0u, target_x, target_y);
                 break;
             }
 
             if (!captured) {
-                mouse_track_on_move(gp, th, tx, ty);
+                mouse_track_on_move(gp, target_hwnd, target_x, target_y);
             }
 
-            post_ex(gp, th, WM_MOUSEMOVE, mk, tpos, 0, Q_MERGE);
+            post_ex(gp, target_hwnd, WM_MOUSEMOVE, mk, target_pos, 0, Q_MERGE);
         } else if (e->type == WE_MOUSE_DOWN) {
             int want_dbl = (tgt->cls_style & CS_DBLCLKS) ||
                            (!tgt->is_child && tgt == w && (!gp || !gp->capture_hwnd) && tgt->wm &&
                             (tgt->wm->flags & WF_CUSTOM_FRAME));
             if (e->button == 0 && want_dbl && tgt->last_lclick_tick &&
                 (g_ticks - tgt->last_lclick_tick) * 1000 / HZ <= 500 &&
-                (tx - tgt->last_lclick_x) >= -4 && (tx - tgt->last_lclick_x) <= 4 &&
-                (ty - tgt->last_lclick_y) >= -4 && (ty - tgt->last_lclick_y) <= 4) {
+                (target_x - tgt->last_lclick_x) >= -DOUBLE_CLICK_SLOP_PX &&
+                (target_x - tgt->last_lclick_x) <= DOUBLE_CLICK_SLOP_PX &&
+                (target_y - tgt->last_lclick_y) >= -DOUBLE_CLICK_SLOP_PX &&
+                (target_y - tgt->last_lclick_y) <= DOUBLE_CLICK_SLOP_PX) {
                 tgt->last_lclick_tick = 0;
-                post_ex(gp, th, WM_LBUTTONDBLCLK, mk, tpos, 0, hw_fl);
+                post_ex(gp, target_hwnd, WM_LBUTTONDBLCLK, mk, target_pos, 0, hw_fl);
             } else {
                 if (e->button == 0 && want_dbl) {
                     tgt->last_lclick_tick = g_ticks ? g_ticks : 1;
-                    tgt->last_lclick_x = tx;
-                    tgt->last_lclick_y = ty;
+                    tgt->last_lclick_x = target_x;
+                    tgt->last_lclick_y = target_y;
                 }
 
-                post_ex(gp, th,
+                post_ex(gp, target_hwnd,
                         e->button == 1   ? WM_RBUTTONDOWN
                         : e->button == 2 ? WM_MBUTTONDOWN
                                          : WM_LBUTTONDOWN,
-                        mk, tpos, 0, hw_fl);
+                        mk, target_pos, 0, hw_fl);
             }
         } else {
-            post_ex(gp, th,
+            post_ex(gp, target_hwnd,
                     (e->button == 1   ? WM_RBUTTONDOWN
                      : e->button == 2 ? WM_MBUTTONDOWN
                                       : WM_LBUTTONDOWN) +
                         1,
-                    mk, tpos, 0, hw_fl);
+                    mk, target_pos, 0, hw_fl);
         }
 
         break;
     }
-    case WE_MOUSE_LEAVE: mouse_track_on_leave(gp, w); break;
+    case WE_MOUSE_LEAVE:
+        win_menu_bar_mouse_leave(w);
+        mouse_track_on_leave(gp, w);
+        break;
     case WE_MOUSE_WHEEL: { /* the one mouse message with screen coordinates */
         Rect c = wm_client_rect(wm);
-        i32 tx = 0, ty = 0;
-        Win *tgt = win_child_at(w, e->x, e->y, &tx, &ty);
-        post(gp, hwnd_of(tgt), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * WHEEL_DELTA) << 16,
+        i32 bar_height = menu_bar_height(w);
+        i32 target_x = 0;
+        i32 target_y = 0;
+        Win *target = win_child_at(w, e->x, e->y - bar_height, &target_x, &target_y);
+        post(gp, hwnd_of(target), WM_MOUSEWHEEL, mk | (u64)(u16)(e->button * WHEEL_DELTA) << 16,
              make_lp(c.x0 + e->x, c.y0 + e->y));
         break;
     }
     case WE_KEY: {
-        u32 sys = (e->mods & (MOD_ALT | MOD_CTRL)) == MOD_ALT ? 4 : 0; /* WM_SYSKEYDOWN/UP */
+        if (menu_route_owner_key(gp, w, e)) {
+            break;
+        }
+
+        menu_track_arming_key(gp, e);
+
+        int alt_release_armed = (!e->down && e->vk == VK_MENU && gp && gp->alt_menu_armed);
+        int is_sys_key =
+            ((e->mods & (MOD_ALT | MOD_CTRL)) == MOD_ALT) || e->vk == VK_F10 || alt_release_armed;
+        u32 system_key_offset = is_sys_key ? WM_SYSKEYDOWN - WM_KEYDOWN : 0u;
         u64 kh = h;
 
         if (gp && gp->focus_hwnd) {
@@ -1061,21 +1144,30 @@ void win_event(Window *wm, const WmEvent *e)
         }
 
         u32 sc = win_vk_to_scancode(e->vk);
-        u64 klp = 1ull | ((u64)(sc & 0xFFu) << 16) |
-                  (((sc & 0xFF00u) == 0xE000u) ? ((u64)KF_EXTENDED << 16) : 0ull) |
-                  (sys ? ((u64)KF_ALTDOWN << 16) : 0ull) |
-                  (e->down ? 0ull : ((u64)(KF_UP | KF_REPEAT) << 16));
+        u64 key_lparam =
+            1ull | ((u64)(sc & SCANCODE_LOW_BYTE_MASK) << LPARAM_HIGH_WORD_SHIFT) |
+            (((sc & SCANCODE_PREFIX_MASK) == SCANCODE_EXTENDED_PREFIX)
+                 ? ((u64)KF_EXTENDED << LPARAM_HIGH_WORD_SHIFT)
+                 : 0ull) |
+            ((e->mods & MOD_ALT) ? ((u64)KF_ALTDOWN << LPARAM_HIGH_WORD_SHIFT) : 0ull) |
+            ((!e->down || e->repeat) ? ((u64)KF_REPEAT << LPARAM_HIGH_WORD_SHIFT) : 0ull) |
+            (e->down ? 0ull : ((u64)KF_UP << LPARAM_HIGH_WORD_SHIFT));
         u8 ch = e->down ? e->ch : 0;
 
         if (e->down && e->vk == 0x0D && !(e->mods & (MOD_ALT | MOD_WIN))) {
             ch = (e->mods & MOD_CTRL) ? '\n' : '\r';
         }
 
-        post_ex(gp, kh, (e->down ? WM_KEYDOWN : WM_KEYUP) + sys, e->vk, klp, ch,
-                Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL));
+        post_ex(gp, kh, (e->down ? WM_KEYDOWN : WM_KEYUP) + system_key_offset, e->vk, key_lparam,
+                ch, Q_BACK | Q_HW | (e->injected ? 0 : Q_LOCAL));
         break;
     }
     case WE_FOCUS:
+        if (!e->down) {
+            gui32_disarm_menu_keys(w->owner);
+            menu_on_owner_focus_lost(gp, w);
+        }
+
         post(gp, h, WM_ACTIVATE, e->down, 0);
 
         if (gp && e->down) {
@@ -1104,9 +1196,11 @@ void win_event(Window *wm, const WmEvent *e)
 
         break;
     case WE_RESIZE: /* the surface is new: everything must be painted again */
-        w->invalid = rect(0, 0, e->x, e->y);
+        w->invalid = win_client(w);
         w->erase = 1;
         invalidate_children(w, w->invalid, 1, 0);
+        w->menu_bar_dirty = 1;
+        win_paint_menu_bar(w);
         w->pos_dirty |= (u8)(2u | (e->buttons ? 1u : 0u));
 
         if (gp) {
@@ -1228,6 +1322,7 @@ static void win_free(Win *w)
     caret_on_win_destroy(w);
     mouse_track_on_win_destroy(w);
     win_nc_scroll_on_win_destroy(w);
+    menu_on_win_destroy(w);
 
     q_drop(gp, h);
     for (int i = 0; i < MAX_TIMER; i++) {
@@ -1341,6 +1436,7 @@ void gui_proc_exit(struct Process *p)
     dwp_cleanup(gp);
     caret_cleanup(gp);
     icon_cleanup(gp);
+    menu_cleanup(gp);
     p->gui_state = NULL;
     pages_free(gp, GP_PAGES);
 }
@@ -1514,6 +1610,17 @@ static u64 register_class(u64 p, u64 size, int wide)
         c->hcursor = f[5];
         c->hbr = f[6];
         c->hiconsm = size >= sizeof(WinWndClassEx) ? f[9] : 0;
+
+        const WinWndClassEx *class_info = (const WinWndClassEx *)f;
+
+        if (class_info->menu_name != 0u) {
+            if (IS_INTRESOURCE(class_info->menu_name)) {
+                c->menu_id = (u32)class_info->menu_name;
+            } else {
+                w32_ucopy(class_info->menu_name, wide, c->menu_name, sizeof c->menu_name);
+            }
+        }
+
         c->has_bg = brush_of(f[6], &c->bg);
         kstrlcpy(c->name, name, sizeof c->name);
         return ATOM_BASE + (u64)i;
@@ -1885,7 +1992,19 @@ u64 create_window(u64 *a, int wide)
     w->owner = g_proc;
     w->parent = is_child ? a[8] : owner_parent;
     w->ctrl_id = a[9];
+    w->menu_bar_hover = -1;
     w->hinst = a[10] ? a[10] : g_mods[0].base;
+
+    if (!is_child && !msg_only) {
+        if (!menu_attach_initial(w, a[9], c->hinst ? c->hinst : w->hinst, c->menu_id,
+                                 c->menu_name)) {
+            win_free(w);
+            return 0;
+        }
+
+        w->menu_bar_dirty = (w->menu != 0u);
+    }
+
     w->wndproc = c->wndproc;
     w->style = style;
     w->exstyle = exstyle;
@@ -2063,6 +2182,7 @@ u64 create_window(u64 *a, int wide)
         invalidate(w, cr, 1);
 
         if ((style & WS_VISIBLE) && w->wm) {
+            win_paint_menu_bar(w);
             wm_show(w->wm, 1);
 
             if (!(w->wm->flags & WF_NOFOCUS)) {
@@ -2880,24 +3000,6 @@ u64 IsWindowUnicode(u64 *a) { return win_get(a[0]) != NULL; }
 
 u64 GetActiveWindow(u64 *a) { return GetForegroundWindow(a); }
 
-u64 GetMenu(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 GetSystemMenu(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
-u64 EnableMenuItem(u64 *a)
-{
-    (void)a;
-    return 0;
-}
-
 u64 SetWindowDisplayAffinity(u64 *a)
 {
     (void)a;
@@ -3454,8 +3556,9 @@ static u64 sys_params_info(u64 *a)
         *(i32 *)(m + 116) = 20; /* iSmCaptionWidth */
         *(i32 *)(m + 120) = 20; /* iSmCaptionHeight */
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, sm_caption_font), -14, FW_NORMAL);
-        *(i32 *)(m + 216) = 20; /* iMenuWidth */
-        *(i32 *)(m + 220) = 20; /* iMenuHeight */
+        WinNonClientMetricsW *metrics = (WinNonClientMetricsW *)m;
+        metrics->menu_width = MENU_BAR_HEIGHT;
+        metrics->menu_height = MENU_BAR_HEIGHT;
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, menu_font), -14, FW_NORMAL);
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, status_font), -14, FW_NORMAL);
         fill_logfontw(m + WIN_OFF(WinNonClientMetricsW, message_font), -14, FW_NORMAL);

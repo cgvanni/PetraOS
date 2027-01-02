@@ -3711,7 +3711,6 @@ enum {
     TEST_KEY_DOWN = 0x80,
     TEST_ICON_SIZE = 16,
     TEST_STUB_INFO_BYTES = 64,
-    TEST_MENU_TEXT_CHARS = 16,
     TEST_PRINT_DIALOG_BYTES = 128,
     TEST_PIXEL_RGB_MASK = 0x00FFFFFFu,
     TEST_PIXEL_RED = 0x00FF0000u,
@@ -5127,21 +5126,6 @@ static void test_comctl32_failure_stubs(void)
 static void test_user32_failure_stubs(void)
 {
     SetLastError(0);
-    check(!AppendMenuA(NULL, 0, 0, "Item") && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
-          "stub-fail: AppendMenuA fails");
-    WCHAR menu_text[TEST_MENU_TEXT_CHARS] = {0};
-    SetLastError(0);
-    check(GetMenuStringW(NULL, 0, menu_text, ARRAYSIZE(menu_text), MF_BYPOSITION) == 0 &&
-              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
-          "stub-fail: GetMenuStringW fails");
-    MENUBARINFO menu_bar_info;
-    memset(&menu_bar_info, 0, sizeof menu_bar_info);
-    menu_bar_info.cbSize = sizeof menu_bar_info;
-    SetLastError(0);
-    check(!GetMenuBarInfo(NULL, OBJID_MENU, 0, &menu_bar_info) &&
-              GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
-          "stub-fail: GetMenuBarInfo fails");
-    SetLastError(0);
     check(!LockWindowUpdate(NULL) && GetLastError() == ERROR_CALL_NOT_IMPLEMENTED,
           "stub-fail: LockWindowUpdate fails");
     SetLastError(0);
@@ -5768,6 +5752,21 @@ static void write_test_group_icon_payload(BYTE *resource_base, DWORD icon_size)
     group_entry->icon_id = TEST_RESOURCE_ICON_ID;
 }
 
+static BOOL write_test_image_file(const WCHAR *path, const BYTE *image, DWORD size)
+{
+    HANDLE file =
+        CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return FALSE;
+    }
+
+    DWORD written = 0;
+    BOOL ok = WriteFile(file, image, size, &written, NULL) && written == size;
+    CloseHandle(file);
+    return ok;
+}
+
 /* Build a minimal valid PE32+ DLL on disk with a real .rsrc section containing:
  *   RT_BITMAP (2) IDs 101 (24-bit), 103 (V5 BI_BITFIELDS alpha), 104 (40-byte BI_BITFIELDS)
  *   RT_ICON (3) ID 1: 4x4 32-bit DIB + AND mask (left half opaque yellow, right half masked)
@@ -5787,17 +5786,7 @@ static BOOL write_test_resource_dll(const WCHAR *path)
     DWORD icon_size = write_test_icon_payload(resource_base);
     write_test_group_icon_payload(resource_base, icon_size);
 
-    HANDLE file =
-        CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-
-    if (file == INVALID_HANDLE_VALUE) {
-        return FALSE;
-    }
-
-    DWORD written = 0;
-    BOOL ok = WriteFile(file, image, sizeof image, &written, NULL) && written == sizeof image;
-    CloseHandle(file);
-    return ok;
+    return write_test_image_file(path, image, sizeof image);
 }
 
 static void test_create_icon_indirect_and_draw(HDC memory_dc, HBITMAP canvas,
@@ -7272,6 +7261,1024 @@ static void test_caret_trackmouse_and_scrollbars(void)
     DestroyWindow(host);
 }
 
+enum {
+    TEST_MENU_COMMAND_OPEN = 4101,
+    TEST_MENU_COMMAND_SAVE = 4102,
+    TEST_MENU_COMMAND_RADIO_A = 4110,
+    TEST_MENU_COMMAND_RADIO_B = 4111,
+    TEST_MENU_COMMAND_RADIO_C = 4112,
+    TEST_MENU_COMMAND_EX_ITEM = 4120,
+    TEST_MENU_COMMAND_CONTEXT = 4201,
+    TEST_MENU_COMMAND_ACTION = 4202,
+    TEST_MENU_COMMAND_SUBITEM = 4203,
+    TEST_MENU_COMMAND_DROPDOWN = 4204,
+    TEST_MENU_COMMAND_MISSING = 4999,
+    TEST_MENU_ITEM_DATA = 0x12345678u,
+    TEST_MENU_HELP_ID = 777,
+    TEST_MENU_MAX_HEIGHT = 240,
+    TEST_MENU_STRING_CAPACITY = 64,
+    TEST_MENU_ALPHABET_LENGTH = 26,
+    TEST_MENU_LONG_CAPTION_LEN = 140,
+    TEST_MENU_LONG_BUFFER_CAPACITY = 200,
+    TEST_MENU_DAG_FANOUT = 8,
+    TEST_MENU_RESOURCE_STANDARD_ID = 201,
+    TEST_MENU_RESOURCE_EX_ID = 202,
+    TEST_MENU_DIRECTORY_MENU_OFFSET = 0x040,
+    TEST_MENU_LANGUAGE_STANDARD_OFFSET = 0x080,
+    TEST_MENU_LANGUAGE_EX_OFFSET = 0x0A0,
+    TEST_MENU_DATA_STANDARD_OFFSET = 0x0C0,
+    TEST_MENU_DATA_EX_OFFSET = 0x0D0,
+    TEST_MENU_PAYLOAD_STANDARD_OFFSET = 0x100,
+    TEST_MENU_PAYLOAD_EX_OFFSET = 0x200,
+    TEST_MENU_WINDOW_POS = 120,
+    TEST_MENU_WINDOW_WIDTH = 300,
+    TEST_MENU_WINDOW_HEIGHT = 200,
+    TEST_MENU_CLIENT_WIDTH = 240,
+    TEST_MENU_CLIENT_HEIGHT = 160,
+    TEST_MENU_EXPECTED_HEIGHT = 22,
+    TEST_MENU_BAR_SAMPLE_X = 6,
+    TEST_MENU_BAR_SAMPLE_Y = 2,
+    TEST_MENU_BUTTON_POS = 6,
+    TEST_MENU_BUTTON_HEIGHT = 22,
+    TEST_MENU_CHILD_SIDE = 40,
+    TEST_MENU_CHILD_ID = 910,
+    TEST_MENU_INVALID_HANDLE = 0xE4FF0u,
+    TEST_MENU_RESOURCE_COUNT = 2,
+    TEST_MENU_SAVE_POSITION = 2,
+    TEST_MENU_REPLACED_POSITION = 2,
+    TEST_MENU_COUNT_AFTER_REMOVE = 2,
+    TEST_MENU_SUBMENU_ITEM_COUNT = 3,
+    TEST_MENU_SHORT_CAPTION_LEN = 5,
+    TEST_MENU_OPEN_FILE_LEN = 9,
+    TEST_MENU_GUI_MIN_INIT_MENUS = 3,
+    TEST_MENU_GUI_EXPECTED_LOOPS = 10,
+    TEST_MENU_GUI_EXPECTED_OPENS = 3,
+    TEST_MENU_REPEAT_EXPECTED_LOOPS = 4,
+    TEST_MENU_REPEAT_EXPECTED_OPENS = 2,
+    TEST_MENU_REPEAT_OUTPUT_CAPACITY = 128,
+    TEST_MENU_DROPDOWN_MIN_X = 160,
+    TEST_MENU_DROPDOWN_MIN_Y = 30,
+    TEST_MENU_DROPDOWN_MAX_Y = 80,
+    TEST_MENU_DROPDOWN_OFFSET_Y = 20,
+    TEST_MENU_OTHER_WINDOW_X = 450,
+    TEST_MENU_OTHER_WINDOW_WIDTH = 180,
+    TEST_MENU_OTHER_WINDOW_HEIGHT = 140,
+    TEST_MENU_EX_ALIGN_MASK = 3,
+};
+
+#pragma pack(push, 2)
+typedef struct TestMenuTemplateHeader {
+    WORD version;
+    WORD offset;
+} TestMenuTemplateHeader;
+
+typedef struct TestMenuExTemplateHeader {
+    WORD version;
+    WORD offset;
+    DWORD help_id;
+} TestMenuExTemplateHeader;
+
+typedef struct TestMenuExItemHeader {
+    DWORD type;
+    DWORD state;
+    DWORD menu_id;
+    WORD res_info;
+} TestMenuExItemHeader;
+#pragma pack(pop)
+
+typedef char check_test_menu_template_header[(sizeof(TestMenuTemplateHeader) == 4) ? 1 : -1];
+typedef char check_test_menu_ex_template_header[(sizeof(TestMenuExTemplateHeader) == 8) ? 1 : -1];
+typedef char check_test_menu_ex_item_header[(sizeof(TestMenuExItemHeader) == 14) ? 1 : -1];
+
+static BYTE *append_menu_bytes(BYTE *cursor, const void *data, size_t size)
+{
+    memcpy(cursor, data, size);
+    return cursor + size;
+}
+
+static BYTE *append_menu_u16_string(BYTE *cursor, const WCHAR *text)
+{
+    while (*text) {
+        WORD unit = (WORD)*text++;
+        cursor = append_menu_bytes(cursor, &unit, sizeof unit);
+    }
+
+    WORD terminator = 0;
+    return append_menu_bytes(cursor, &terminator, sizeof terminator);
+}
+
+static BYTE *align_menu_cursor_4(BYTE *base, BYTE *cursor)
+{
+    uintptr_t offset = (uintptr_t)(cursor - base);
+    uintptr_t aligned = (offset + TEST_MENU_EX_ALIGN_MASK) & ~(uintptr_t)TEST_MENU_EX_ALIGN_MASK;
+    return base + aligned;
+}
+
+static void write_test_standard_menu_payload(BYTE *resource_base)
+{
+    BYTE *payload = resource_base + TEST_MENU_PAYLOAD_STANDARD_OFFSET;
+    BYTE *cursor = payload;
+
+    TestMenuTemplateHeader header = {0, 0};
+    cursor = append_menu_bytes(cursor, &header, sizeof header);
+
+    WORD popup_flags = MF_POPUP | MF_END;
+    cursor = append_menu_bytes(cursor, &popup_flags, sizeof popup_flags);
+    cursor = append_menu_u16_string(cursor, L"&File");
+
+    WORD open_flags = 0;
+    WORD open_id = TEST_MENU_COMMAND_OPEN;
+    cursor = append_menu_bytes(cursor, &open_flags, sizeof open_flags);
+    cursor = append_menu_bytes(cursor, &open_id, sizeof open_id);
+    cursor = append_menu_u16_string(cursor, L"&Open\tCtrl+O");
+
+    WORD separator_flags = MF_SEPARATOR;
+    WORD separator_id = 0;
+    cursor = append_menu_bytes(cursor, &separator_flags, sizeof separator_flags);
+    cursor = append_menu_bytes(cursor, &separator_id, sizeof separator_id);
+    cursor = append_menu_u16_string(cursor, L"");
+
+    WORD save_flags = MF_GRAYED | MF_END;
+    WORD save_id = TEST_MENU_COMMAND_SAVE;
+    cursor = append_menu_bytes(cursor, &save_flags, sizeof save_flags);
+    cursor = append_menu_bytes(cursor, &save_id, sizeof save_id);
+    cursor = append_menu_u16_string(cursor, L"&Save");
+
+    IMAGE_RESOURCE_DATA_ENTRY *entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_MENU_DATA_STANDARD_OFFSET);
+    entry->OffsetToData = TEST_RESOURCE_RVA + TEST_MENU_PAYLOAD_STANDARD_OFFSET;
+    entry->Size = (DWORD)(cursor - payload);
+}
+
+static void write_test_ex_menu_payload(BYTE *resource_base)
+{
+    enum {
+        MENUEX_VERSION = 1,
+        MENUEX_HEADER_OFFSET = 4,
+        MENUEX_FLAG_POPUP = 0x0001,
+        MENUEX_FLAG_END = 0x0080,
+    };
+
+    BYTE *payload = resource_base + TEST_MENU_PAYLOAD_EX_OFFSET;
+    BYTE *cursor = payload;
+
+    TestMenuExTemplateHeader header = {MENUEX_VERSION, MENUEX_HEADER_OFFSET, TEST_MENU_HELP_ID};
+    cursor = append_menu_bytes(cursor, &header, sizeof header);
+
+    TestMenuExItemHeader popup_item = {0, 0, 0, MENUEX_FLAG_POPUP | MENUEX_FLAG_END};
+    cursor = append_menu_bytes(cursor, &popup_item, sizeof popup_item);
+    cursor = append_menu_u16_string(cursor, L"&Edit");
+    cursor = align_menu_cursor_4(payload, cursor);
+    DWORD popup_help_id = 0;
+    cursor = append_menu_bytes(cursor, &popup_help_id, sizeof popup_help_id);
+
+    TestMenuExItemHeader leaf_item = {MFT_STRING, MFS_CHECKED, TEST_MENU_COMMAND_EX_ITEM,
+                                      MENUEX_FLAG_END};
+    cursor = append_menu_bytes(cursor, &leaf_item, sizeof leaf_item);
+    cursor = append_menu_u16_string(cursor, L"&Copy");
+    cursor = align_menu_cursor_4(payload, cursor);
+
+    IMAGE_RESOURCE_DATA_ENTRY *entry =
+        (IMAGE_RESOURCE_DATA_ENTRY *)(resource_base + TEST_MENU_DATA_EX_OFFSET);
+    entry->OffsetToData = TEST_RESOURCE_RVA + TEST_MENU_PAYLOAD_EX_OFFSET;
+    entry->Size = (DWORD)(cursor - payload);
+}
+
+static BOOL write_test_menu_resource_dll(const WCHAR *path)
+{
+    BYTE image[TEST_RESOURCE_PE_FILE_SIZE];
+    memset(image, 0, sizeof image);
+    init_test_resource_pe_headers(image);
+
+    BYTE *resource_base = image + TEST_RESOURCE_FILE_OFFSET;
+    write_single_entry_resource_directory(resource_base, 0, (DWORD)(ULONG_PTR)RT_MENU,
+                                          IMAGE_RESOURCE_DATA_IS_DIRECTORY |
+                                              TEST_MENU_DIRECTORY_MENU_OFFSET);
+
+    IMAGE_RESOURCE_DIRECTORY *menu_directory =
+        (IMAGE_RESOURCE_DIRECTORY *)(resource_base + TEST_MENU_DIRECTORY_MENU_OFFSET);
+    menu_directory->NumberOfIdEntries = TEST_MENU_RESOURCE_COUNT;
+    IMAGE_RESOURCE_DIRECTORY_ENTRY *menu_entries =
+        (IMAGE_RESOURCE_DIRECTORY_ENTRY *)(menu_directory + 1);
+    menu_entries[0].Name = TEST_MENU_RESOURCE_STANDARD_ID;
+    menu_entries[0].OffsetToData =
+        IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_MENU_LANGUAGE_STANDARD_OFFSET;
+    menu_entries[1].Name = TEST_MENU_RESOURCE_EX_ID;
+    menu_entries[1].OffsetToData = IMAGE_RESOURCE_DATA_IS_DIRECTORY | TEST_MENU_LANGUAGE_EX_OFFSET;
+
+    DWORD language_en_us = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
+    write_single_entry_resource_directory(resource_base, TEST_MENU_LANGUAGE_STANDARD_OFFSET,
+                                          language_en_us, TEST_MENU_DATA_STANDARD_OFFSET);
+    write_single_entry_resource_directory(resource_base, TEST_MENU_LANGUAGE_EX_OFFSET,
+                                          language_en_us, TEST_MENU_DATA_EX_OFFSET);
+    write_test_standard_menu_payload(resource_base);
+    write_test_ex_menu_payload(resource_base);
+
+    return write_test_image_file(path, image, sizeof image);
+}
+
+static void test_menu_crud_and_queries(void)
+{
+    HMENU bar = CreateMenu();
+    HMENU popup = CreatePopupMenu();
+    check(bar != NULL && popup != NULL && bar != popup,
+          "menu: CreateMenu and CreatePopupMenu return distinct handles");
+
+    check(AppendMenuA(popup, MF_STRING, TEST_MENU_COMMAND_OPEN, "&Open") &&
+              AppendMenuW(popup, MF_SEPARATOR, 0, NULL) &&
+              InsertMenuW(popup, 1, MF_BYPOSITION | MF_STRING, TEST_MENU_COMMAND_SAVE, L"&Save") &&
+              AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, L"&File"),
+          "menu: AppendMenuA/W and InsertMenuW populate menu and submenu");
+
+    check(GetMenuItemCount(bar) == 1 && GetMenuItemCount(popup) == TEST_MENU_SUBMENU_ITEM_COUNT &&
+              GetSubMenu(bar, 0) == popup,
+          "menu: GetMenuItemCount and GetSubMenu reflect inserted items");
+    check(GetMenuItemID(popup, 0) == TEST_MENU_COMMAND_OPEN &&
+              GetMenuItemID(popup, 1) == TEST_MENU_COMMAND_SAVE &&
+              GetMenuItemID(bar, 0) == (UINT)-1,
+          "menu: GetMenuItemID returns leaf command IDs and -1 for popups");
+
+    WCHAR wide_buf[TEST_MENU_STRING_CAPACITY] = {0};
+    char ascii_buf[TEST_MENU_STRING_CAPACITY] = {0};
+    int wide_len =
+        GetMenuStringW(bar, TEST_MENU_COMMAND_SAVE, wide_buf, ARRAYSIZE(wide_buf), MF_BYCOMMAND);
+    int ascii_len = GetMenuStringA(popup, 0, ascii_buf, ARRAYSIZE(ascii_buf), MF_BYPOSITION);
+    check(wide_len == TEST_MENU_SHORT_CAPTION_LEN && wcscmp(wide_buf, L"&Save") == 0 &&
+              ascii_len == TEST_MENU_SHORT_CAPTION_LEN && strcmp(ascii_buf, "&Open") == 0,
+          "menu: GetMenuStringA/W reads captions by position and nested command ID");
+
+    check(ModifyMenuW(popup, TEST_MENU_COMMAND_SAVE, MF_BYCOMMAND | MF_STRING | MF_GRAYED,
+                      TEST_MENU_COMMAND_SAVE, L"Save &As"),
+          "menu: ModifyMenuW updates text and disabled state");
+    UINT saved_state = GetMenuState(bar, TEST_MENU_COMMAND_SAVE, MF_BYCOMMAND);
+    UINT popup_state = GetMenuState(bar, 0, MF_BYPOSITION);
+    check((saved_state & MF_GRAYED) != 0 && (popup_state & MF_POPUP) != 0 &&
+              HIBYTE(popup_state) == TEST_MENU_SUBMENU_ITEM_COUNT,
+          "menu: GetMenuState reports grayed state and popup child count");
+
+    check(DestroyMenu(bar) && !DestroyMenu(bar),
+          "menu: DestroyMenu frees menu tree once and rejects double-destroy");
+    check(GetMenuItemCount(popup) == -1, "menu: DestroyMenu recursively destroys owned submenus");
+}
+
+static void test_menu_state_and_radio(void)
+{
+    HMENU popup = CreatePopupMenu();
+    AppendMenuW(popup, MF_STRING, TEST_MENU_COMMAND_RADIO_A, L"Alpha");
+    AppendMenuW(popup, MF_STRING, TEST_MENU_COMMAND_RADIO_B, L"Beta");
+    AppendMenuW(popup, MF_STRING, TEST_MENU_COMMAND_RADIO_C, L"Gamma");
+
+    DWORD prev_check = CheckMenuItem(popup, TEST_MENU_COMMAND_RADIO_A, MF_BYCOMMAND | MF_CHECKED);
+    DWORD second_check =
+        CheckMenuItem(popup, TEST_MENU_COMMAND_RADIO_A, MF_BYCOMMAND | MF_UNCHECKED);
+    check(prev_check == MF_UNCHECKED && second_check == MF_CHECKED,
+          "menu: CheckMenuItem toggles state and returns previous flag");
+
+    BOOL prev_enable = EnableMenuItem(popup, TEST_MENU_COMMAND_RADIO_B, MF_BYCOMMAND | MF_GRAYED);
+    BOOL second_enable =
+        EnableMenuItem(popup, TEST_MENU_COMMAND_RADIO_B, MF_BYCOMMAND | MF_ENABLED);
+    check(prev_enable == MF_ENABLED && second_enable == MF_GRAYED,
+          "menu: EnableMenuItem toggles disabled state and returns previous flag");
+
+    check(CheckMenuRadioItem(popup, TEST_MENU_COMMAND_RADIO_A, TEST_MENU_COMMAND_RADIO_C,
+                             TEST_MENU_COMMAND_RADIO_B, MF_BYCOMMAND),
+          "menu: CheckMenuRadioItem succeeds by command range");
+    check((GetMenuState(popup, TEST_MENU_COMMAND_RADIO_A, MF_BYCOMMAND) & MF_CHECKED) == 0 &&
+              (GetMenuState(popup, TEST_MENU_COMMAND_RADIO_B, MF_BYCOMMAND) & MF_CHECKED) != 0 &&
+              (GetMenuState(popup, TEST_MENU_COMMAND_RADIO_C, MF_BYCOMMAND) & MF_CHECKED) == 0,
+          "menu: CheckMenuRadioItem checks only the chosen item in the range");
+
+    HMENU bar = CreateMenu();
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)popup, L"&Radio");
+    check(CheckMenuRadioItem(bar, TEST_MENU_COMMAND_RADIO_A, TEST_MENU_COMMAND_RADIO_C,
+                             TEST_MENU_COMMAND_RADIO_C, MF_BYCOMMAND),
+          "menu: CheckMenuRadioItem searches submenus by command");
+
+    MENUITEMINFOW radio_b_info;
+    memset(&radio_b_info, 0, sizeof radio_b_info);
+    radio_b_info.cbSize = sizeof radio_b_info;
+    radio_b_info.fMask = MIIM_FTYPE | MIIM_STATE;
+    MENUITEMINFOW radio_c_info;
+    memset(&radio_c_info, 0, sizeof radio_c_info);
+    radio_c_info.cbSize = sizeof radio_c_info;
+    radio_c_info.fMask = MIIM_FTYPE | MIIM_STATE;
+    check(GetMenuItemInfoW(popup, TEST_MENU_COMMAND_RADIO_B, FALSE, &radio_b_info) &&
+              GetMenuItemInfoW(popup, TEST_MENU_COMMAND_RADIO_C, FALSE, &radio_c_info) &&
+              (radio_b_info.fType & MFT_RADIOCHECK) == 0 &&
+              (radio_b_info.fState & MFS_CHECKED) == 0 &&
+              (radio_c_info.fType & MFT_RADIOCHECK) != 0 &&
+              (radio_c_info.fState & MFS_CHECKED) != 0,
+          "menu: CheckMenuRadioItem clears MFT_RADIOCHECK on unselected items");
+
+    DestroyMenu(bar);
+}
+
+static void test_menu_info(void)
+{
+    HMENU popup = CreatePopupMenu();
+    AppendMenuW(popup, MF_STRING, TEST_MENU_COMMAND_RADIO_A, L"Alpha");
+
+    check(SetMenuDefaultItem(popup, 0, TRUE) &&
+              (GetMenuState(popup, 0, MF_BYPOSITION) & MFS_DEFAULT) != 0,
+          "menu: SetMenuDefaultItem marks default item");
+
+    MENUINFO menu_info;
+    memset(&menu_info, 0, sizeof menu_info);
+    menu_info.cbSize = sizeof menu_info;
+    menu_info.fMask = MIM_MAXHEIGHT | MIM_HELPID | MIM_MENUDATA;
+    menu_info.cyMax = TEST_MENU_MAX_HEIGHT;
+    menu_info.dwContextHelpID = TEST_MENU_HELP_ID;
+    menu_info.dwMenuData = TEST_MENU_ITEM_DATA;
+    check(SetMenuInfo(popup, &menu_info), "menu: SetMenuInfo stores menu attributes");
+
+    MENUINFO read_info;
+    memset(&read_info, 0, sizeof read_info);
+    read_info.cbSize = sizeof read_info;
+    read_info.fMask = MIM_MAXHEIGHT | MIM_HELPID | MIM_MENUDATA;
+    check(GetMenuInfo(popup, &read_info) && read_info.cyMax == TEST_MENU_MAX_HEIGHT &&
+              read_info.dwContextHelpID == TEST_MENU_HELP_ID &&
+              read_info.dwMenuData == TEST_MENU_ITEM_DATA,
+          "menu: GetMenuInfo returns stored menu attributes");
+
+    DestroyMenu(popup);
+}
+
+static void test_menu_item_info_api(void)
+{
+    HMENU popup = CreatePopupMenu();
+    MENUITEMINFOW insert_info;
+    memset(&insert_info, 0, sizeof insert_info);
+    insert_info.cbSize = sizeof insert_info;
+    insert_info.fMask = MIIM_ID | MIIM_STRING | MIIM_DATA | MIIM_STATE;
+    insert_info.wID = TEST_MENU_COMMAND_OPEN;
+    insert_info.fState = MFS_CHECKED;
+    insert_info.dwItemData = TEST_MENU_ITEM_DATA;
+    insert_info.dwTypeData = (LPWSTR)L"Open File";
+    check(InsertMenuItemW(popup, 0, TRUE, &insert_info), "menu: InsertMenuItemW inserts item");
+
+    MENUITEMINFOW length_query;
+    memset(&length_query, 0, sizeof length_query);
+    length_query.cbSize = sizeof length_query;
+    length_query.fMask = MIIM_STRING | MIIM_DATA | MIIM_STATE | MIIM_ID;
+    check(GetMenuItemInfoW(popup, 0, TRUE, &length_query) &&
+              length_query.cch == TEST_MENU_OPEN_FILE_LEN &&
+              length_query.dwItemData == TEST_MENU_ITEM_DATA &&
+              (length_query.fState & MFS_CHECKED) != 0 &&
+              length_query.wID == TEST_MENU_COMMAND_OPEN,
+          "menu: GetMenuItemInfoW with NULL dwTypeData measures caption length and returns fields");
+
+    WCHAR text_buf[TEST_MENU_STRING_CAPACITY] = {0};
+    length_query.dwTypeData = text_buf;
+    length_query.cch = ARRAYSIZE(text_buf);
+    check(GetMenuItemInfoW(popup, 0, TRUE, &length_query) && wcscmp(text_buf, L"Open File") == 0,
+          "menu: GetMenuItemInfoW copies caption into buffer");
+
+    MENUITEMINFOA update_info;
+    memset(&update_info, 0, sizeof update_info);
+    update_info.cbSize = sizeof update_info;
+    update_info.fMask = MIIM_STRING;
+    update_info.dwTypeData = (LPSTR) "Renamed";
+    check(SetMenuItemInfoA(popup, TEST_MENU_COMMAND_OPEN, FALSE, &update_info),
+          "menu: SetMenuItemInfoA updates item caption");
+
+    char ascii_text[TEST_MENU_STRING_CAPACITY] = {0};
+    MENUITEMINFOA query_a;
+    memset(&query_a, 0, sizeof query_a);
+    query_a.cbSize = sizeof query_a;
+    query_a.fMask = MIIM_STRING;
+    query_a.dwTypeData = ascii_text;
+    query_a.cch = ARRAYSIZE(ascii_text);
+    check(GetMenuItemInfoA(popup, 0, TRUE, &query_a) && strcmp(ascii_text, "Renamed") == 0,
+          "menu: GetMenuItemInfoA reads updated ASCII caption");
+
+    WCHAR long_caption[TEST_MENU_LONG_BUFFER_CAPACITY];
+    for (int i = 0; i < TEST_MENU_LONG_CAPTION_LEN; i++) {
+        long_caption[i] = (WCHAR)(L'A' + (i % TEST_MENU_ALPHABET_LENGTH));
+    }
+    long_caption[TEST_MENU_LONG_CAPTION_LEN] = 0;
+
+    MENUITEMINFOW long_update;
+    memset(&long_update, 0, sizeof long_update);
+    long_update.cbSize = sizeof long_update;
+    long_update.fMask = MIIM_STRING;
+    long_update.dwTypeData = long_caption;
+    WCHAR long_read[TEST_MENU_LONG_BUFFER_CAPACITY] = {0};
+    check(SetMenuItemInfoW(popup, 0, TRUE, &long_update) &&
+              GetMenuStringW(popup, 0, long_read, ARRAYSIZE(long_read), MF_BYPOSITION) ==
+                  TEST_MENU_LONG_CAPTION_LEN &&
+              wcscmp(long_read, long_caption) == 0,
+          "menu: long captions over 95 characters round-trip without truncation");
+
+    DestroyMenu(popup);
+}
+
+static void test_menu_modify_replaces_submenu(void)
+{
+    HMENU bar = CreateMenu();
+    HMENU submenu_replaced = CreatePopupMenu();
+    AppendMenuW(submenu_replaced, MF_STRING, TEST_MENU_COMMAND_EX_ITEM, L"Old");
+    AppendMenuW(bar, MF_STRING, TEST_MENU_COMMAND_OPEN, L"One");
+    AppendMenuW(bar, MF_STRING, TEST_MENU_COMMAND_SAVE, L"Two");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)submenu_replaced, L"Three");
+
+    check(ModifyMenuW(bar, TEST_MENU_REPLACED_POSITION, MF_BYPOSITION | MF_STRING,
+                      TEST_MENU_COMMAND_ACTION, L"Leaf") &&
+              GetMenuItemCount(submenu_replaced) == -1,
+          "menu: ModifyMenuW destroys replaced submenu");
+
+    DestroyMenu(bar);
+}
+
+static void test_menu_remove_vs_delete(void)
+{
+    HMENU bar = CreateMenu();
+    HMENU submenu_keep = CreatePopupMenu();
+    HMENU submenu_drop = CreatePopupMenu();
+    AppendMenuW(submenu_keep, MF_STRING, TEST_MENU_COMMAND_OPEN, L"Keep");
+    AppendMenuW(submenu_drop, MF_STRING, TEST_MENU_COMMAND_SAVE, L"Drop");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)submenu_keep, L"One");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)submenu_drop, L"Two");
+    AppendMenuW(bar, MF_STRING, TEST_MENU_COMMAND_ACTION, L"Three");
+
+    check(RemoveMenu(bar, 0, MF_BYPOSITION) &&
+              GetMenuItemCount(bar) == TEST_MENU_COUNT_AFTER_REMOVE &&
+              GetMenuItemCount(submenu_keep) == 1,
+          "menu: RemoveMenu detaches submenu without destroying it");
+    check(DeleteMenu(bar, 0, MF_BYPOSITION) && GetMenuItemCount(bar) == 1 &&
+              GetMenuItemCount(submenu_drop) == -1,
+          "menu: DeleteMenu removes item and destroys its submenu");
+
+    DestroyMenu(submenu_keep);
+    DestroyMenu(bar);
+}
+
+static void test_menu_shared_dag_walk(void)
+{
+    HMENU root = CreatePopupMenu();
+    HMENU middle = CreatePopupMenu();
+    HMENU leaf = CreatePopupMenu();
+    AppendMenuW(leaf, MF_STRING, TEST_MENU_COMMAND_OPEN, L"Leaf");
+
+    for (int i = 0; i < TEST_MENU_DAG_FANOUT; i++) {
+        AppendMenuW(middle, MF_POPUP, (UINT_PTR)leaf, L"Mid");
+        AppendMenuW(root, MF_POPUP, (UINT_PTR)middle, L"Root");
+    }
+
+    check(GetMenuState(root, TEST_MENU_COMMAND_MISSING, MF_BYCOMMAND) == (UINT)-1 &&
+              GetMenuState(root, TEST_MENU_COMMAND_OPEN, MF_BYCOMMAND) != (UINT)-1,
+          "menu: shared submenu DAG search finishes without hanging");
+
+    DestroyMenu(root);
+}
+
+static void test_menu_class_menu(HMODULE module)
+{
+    WNDCLASSW class_menu_class;
+    memset(&class_menu_class, 0, sizeof class_menu_class);
+    class_menu_class.lpfnWndProc = scroll_test_wndproc;
+    class_menu_class.hInstance = module;
+    class_menu_class.lpszMenuName = MAKEINTRESOURCEW(TEST_MENU_RESOURCE_STANDARD_ID);
+    class_menu_class.lpszClassName = L"PetraClassMenuTest";
+    RegisterClassW(&class_menu_class);
+    HWND class_host =
+        CreateWindowExW(0, class_menu_class.lpszClassName, L"ClassMenuHost", WS_OVERLAPPEDWINDOW,
+                        TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_WIDTH,
+                        TEST_MENU_WINDOW_HEIGHT, NULL, NULL, module, NULL);
+    HMENU auto_menu = class_host ? GetMenu(class_host) : NULL;
+    check(class_host != NULL && auto_menu != NULL && GetSubMenu(auto_menu, 0) != NULL,
+          "menu: class lpszMenuName auto-loads menu on CreateWindowExW");
+
+    if (class_host) {
+        DestroyWindow(class_host);
+    }
+}
+
+static void test_menu_resource_loading(void)
+{
+    const WCHAR *dll_path = L"C:\\menu_rsrc_test.dll";
+    check(write_test_menu_resource_dll(dll_path), "menu: write synthetic RT_MENU resource DLL");
+    HMODULE module = LoadLibraryW(dll_path);
+    check(module != NULL, "menu: LoadLibraryW synthetic menu DLL");
+
+    if (module) {
+        HMENU standard_menu = LoadMenuW(module, MAKEINTRESOURCEW(TEST_MENU_RESOURCE_STANDARD_ID));
+        HMENU file_submenu = standard_menu ? GetSubMenu(standard_menu, 0) : NULL;
+        WCHAR open_text[TEST_MENU_STRING_CAPACITY] = {0};
+
+        if (file_submenu) {
+            GetMenuStringW(file_submenu, 0, open_text, ARRAYSIZE(open_text), MF_BYPOSITION);
+        }
+
+        check(standard_menu != NULL && file_submenu != NULL &&
+                  GetMenuItemCount(file_submenu) == TEST_MENU_SUBMENU_ITEM_COUNT &&
+                  GetMenuItemID(file_submenu, 0) == TEST_MENU_COMMAND_OPEN &&
+                  wcscmp(open_text, L"&Open\tCtrl+O") == 0 &&
+                  (GetMenuState(file_submenu, 1, MF_BYPOSITION) & MF_SEPARATOR) != 0 &&
+                  (GetMenuState(file_submenu, TEST_MENU_SAVE_POSITION, MF_BYPOSITION) &
+                   MF_GRAYED) != 0,
+              "menu: LoadMenuW parses standard RT_MENU resource tree");
+
+        if (standard_menu) {
+            DestroyMenu(standard_menu);
+        }
+
+        HMENU ex_menu = LoadMenuA(module, MAKEINTRESOURCEA(TEST_MENU_RESOURCE_EX_ID));
+        HMENU edit_submenu = ex_menu ? GetSubMenu(ex_menu, 0) : NULL;
+        WCHAR copy_text[TEST_MENU_STRING_CAPACITY] = {0};
+
+        if (edit_submenu) {
+            GetMenuStringW(edit_submenu, 0, copy_text, ARRAYSIZE(copy_text), MF_BYPOSITION);
+        }
+
+        check(ex_menu != NULL && edit_submenu != NULL && GetMenuItemCount(edit_submenu) == 1 &&
+                  GetMenuItemID(edit_submenu, 0) == TEST_MENU_COMMAND_EX_ITEM &&
+                  wcscmp(copy_text, L"&Copy") == 0 &&
+                  (GetMenuState(edit_submenu, 0, MF_BYPOSITION) & MF_CHECKED) != 0,
+              "menu: LoadMenuA parses MENUEX RT_MENU resource tree");
+
+        if (ex_menu) {
+            DestroyMenu(ex_menu);
+        }
+
+        test_menu_class_menu(module);
+        FreeLibrary(module);
+    }
+
+    DeleteFileW(dll_path);
+}
+
+static HINSTANCE register_menu_test_class(const WCHAR *class_name, WNDPROC window_proc)
+{
+    WNDCLASSW window_class;
+    memset(&window_class, 0, sizeof window_class);
+    window_class.lpfnWndProc = window_proc;
+    window_class.hInstance = GetModuleHandleW(NULL);
+    window_class.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    window_class.lpszClassName = class_name;
+    RegisterClassW(&window_class);
+    return window_class.hInstance;
+}
+
+static HWND create_menu_test_window(const WCHAR *title)
+{
+    HINSTANCE instance = register_menu_test_class(L"PetraMenuBarTestClass", scroll_test_wndproc);
+    return CreateWindowExW(0, L"PetraMenuBarTestClass", title, WS_OVERLAPPEDWINDOW,
+                           TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_WIDTH,
+                           TEST_MENU_WINDOW_HEIGHT, NULL, NULL, instance, NULL);
+}
+
+static void test_menu_metrics_and_adjust_rect(void)
+{
+    int menu_metric = GetSystemMetrics(SM_CYMENU);
+    check(menu_metric == TEST_MENU_EXPECTED_HEIGHT, "menu: GetSystemMetrics(SM_CYMENU) returns 22");
+
+    RECT rect_no_menu = {0, 0, TEST_MENU_CLIENT_WIDTH, TEST_MENU_CLIENT_HEIGHT};
+    RECT rect_with_menu = {0, 0, TEST_MENU_CLIENT_WIDTH, TEST_MENU_CLIENT_HEIGHT};
+    AdjustWindowRectEx(&rect_no_menu, WS_OVERLAPPEDWINDOW, FALSE, 0);
+    AdjustWindowRectEx(&rect_with_menu, WS_OVERLAPPEDWINDOW, TRUE, 0);
+    check((rect_with_menu.bottom - rect_with_menu.top) - (rect_no_menu.bottom - rect_no_menu.top) ==
+              menu_metric,
+          "menu: AdjustWindowRectEx adds SM_CYMENU when bMenu is TRUE");
+}
+
+static void test_menu_system_menu(void)
+{
+    HWND host = create_menu_test_window(L"SystemMenuTest");
+    check(host != NULL, "menu: create host window for system menu test");
+
+    if (!host) {
+        return;
+    }
+
+    HMENU system_menu = GetSystemMenu(host, FALSE);
+    check(system_menu != NULL && GetMenuItemCount(system_menu) > 0 &&
+              GetSystemMenu(host, TRUE) == NULL,
+          "menu: GetSystemMenu creates and reverts system menu");
+
+    DestroyWindow(host);
+}
+
+static COLORREF read_menu_bar_pixel(HDC host_dc, int menu_metric)
+{
+    if (!host_dc) {
+        return CLR_INVALID;
+    }
+
+    return GetPixel(host_dc, TEST_MENU_BAR_SAMPLE_X, -menu_metric + TEST_MENU_BAR_SAMPLE_Y);
+}
+
+static void test_menu_bar_highlight_pixels(HWND host, HMENU bar, int menu_metric)
+{
+    HDC host_dc = GetDC(host);
+    COLORREF bar_normal = read_menu_bar_pixel(host_dc, menu_metric);
+    BOOL hilite_ok = HiliteMenuItem(host, bar, 0, MF_BYPOSITION | MF_HILITE);
+    UINT hilite_state = GetMenuState(bar, 0, MF_BYPOSITION);
+    COLORREF bar_hilite = read_menu_bar_pixel(host_dc, menu_metric);
+    BOOL unhilite_ok = HiliteMenuItem(host, bar, 0, MF_BYPOSITION | MF_UNHILITE);
+    BOOL draw_ok = DrawMenuBar(host);
+    UINT unhilite_state = GetMenuState(bar, 0, MF_BYPOSITION);
+    COLORREF bar_restored = read_menu_bar_pixel(host_dc, menu_metric);
+
+    if (host_dc) {
+        ReleaseDC(host, host_dc);
+    }
+
+    check(hilite_ok && unhilite_ok && draw_ok && (hilite_state & MF_HILITE) != 0 &&
+              (unhilite_state & MF_HILITE) == 0 && bar_normal != CLR_INVALID &&
+              bar_hilite != CLR_INVALID && bar_hilite != bar_normal && bar_restored == bar_normal,
+          "menu: HiliteMenuItem and DrawMenuBar update MF_HILITE state and menu bar pixels");
+}
+
+static void test_menu_window_from_point(HWND host, const MENUBARINFO *item_info)
+{
+    HWND child = CreateWindowExW(0, L"STATIC", L"Child", WS_CHILD | WS_VISIBLE, 0, 0,
+                                 TEST_MENU_CHILD_SIDE, TEST_MENU_CHILD_SIDE, host,
+                                 (HMENU)(UINT_PTR)TEST_MENU_CHILD_ID, GetModuleHandleW(NULL), NULL);
+    ShowWindow(host, SW_SHOW);
+    POINT bar_point = {item_info->rcBar.left + TEST_MENU_BAR_SAMPLE_X,
+                       item_info->rcBar.top + TEST_MENU_BAR_SAMPLE_Y};
+    POINT child_point = {item_info->rcBar.left + TEST_MENU_BAR_SAMPLE_X,
+                         item_info->rcBar.bottom + TEST_MENU_BAR_SAMPLE_Y};
+    check(child != NULL && WindowFromPoint(bar_point) == host &&
+              WindowFromPoint(child_point) == child,
+          "menu: WindowFromPoint accounts for menu bar height above child windows");
+}
+
+static void test_menu_system_region(HWND host, const MENUBARINFO *bar_info)
+{
+    HDC region_dc = GetDC(host);
+    HRGN system_region = CreateRectRgn(0, 0, 0, 0);
+    POINT client_origin = {0, 0};
+    ClientToScreen(host, &client_origin);
+    RECT region_box = {0};
+    int region_ok =
+        region_dc && system_region && GetRandomRgn(region_dc, system_region, SYSRGN) == 1;
+
+    if (region_ok) {
+        GetRgnBox(system_region, &region_box);
+    }
+
+    if (system_region) {
+        DeleteObject(system_region);
+    }
+
+    if (region_dc) {
+        ReleaseDC(host, region_dc);
+    }
+
+    check(region_ok && region_box.left == client_origin.x && region_box.top == client_origin.y &&
+              region_box.top == bar_info->rcBar.bottom,
+          "menu: GetRandomRgn(SYSRGN) starts below menu bar at client screen origin");
+}
+
+static void test_menu_invalid_create_handle(void)
+{
+    HINSTANCE instance = register_menu_test_class(L"PetraMenuBarTestClass", scroll_test_wndproc);
+    SetLastError(0);
+    HWND bad_host = CreateWindowExW(0, L"PetraMenuBarTestClass", L"BadMenu", WS_OVERLAPPEDWINDOW,
+                                    TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_POS,
+                                    TEST_MENU_WINDOW_WIDTH, TEST_MENU_WINDOW_HEIGHT, NULL,
+                                    (HMENU)(UINT_PTR)TEST_MENU_INVALID_HANDLE, instance, NULL);
+    check(bad_host == NULL && GetLastError() == ERROR_INVALID_MENU_HANDLE,
+          "menu: CreateWindowExW rejects invalid non-NULL HMENU");
+}
+
+static void test_menu_destroy_attached(HWND host, HMENU bar, LONG original_bottom)
+{
+    check(SetMenu(host, bar), "menu: re-attach menu before DestroyMenu test");
+    g_nc_scroll_wm_size_count = 0;
+    check(DestroyMenu(bar), "menu: DestroyMenu destroys attached menu");
+    check(g_nc_scroll_wm_size_count == 0,
+          "menu: DestroyMenu does not invoke WM_SIZE synchronously");
+    MSG drain_message;
+
+    while (PeekMessageW(&drain_message, host, 0, 0, PM_REMOVE)) {
+        DispatchMessageW(&drain_message);
+    }
+
+    RECT destroyed_client;
+    GetClientRect(host, &destroyed_client);
+    check(GetMenu(host) == NULL && destroyed_client.bottom == original_bottom &&
+              g_nc_scroll_wm_size_count >= 1,
+          "menu: DestroyMenu on attached menu restores client height and posts WM_SIZE");
+}
+
+static void test_menu_window_bar_layout(void)
+{
+    int menu_metric = GetSystemMetrics(SM_CYMENU);
+    HWND host = create_menu_test_window(L"MenuBarTest");
+    check(host != NULL, "menu: create host window for menu bar test");
+
+    if (!host) {
+        return;
+    }
+
+    RECT before_client;
+    GetClientRect(host, &before_client);
+    HMENU bar = CreateMenu();
+    HMENU file_popup = CreatePopupMenu();
+    AppendMenuW(file_popup, MF_STRING, TEST_MENU_COMMAND_OPEN, L"&Open");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file_popup, L"&File");
+
+    g_nc_scroll_wm_size_count = 0;
+    check(SetMenu(host, bar) && GetMenu(host) == bar,
+          "menu: SetMenu attaches menu and GetMenu returns it");
+
+    RECT after_client;
+    GetClientRect(host, &after_client);
+    check(after_client.bottom == before_client.bottom - menu_metric &&
+              g_nc_scroll_wm_size_count >= 1,
+          "menu: SetMenu shrinks client height by SM_CYMENU and sends WM_SIZE");
+
+    MENUBARINFO bar_info;
+    memset(&bar_info, 0, sizeof bar_info);
+    bar_info.cbSize = sizeof bar_info;
+    MENUBARINFO item_info;
+    memset(&item_info, 0, sizeof item_info);
+    item_info.cbSize = sizeof item_info;
+    check(GetMenuBarInfo(host, OBJID_MENU, 0, &bar_info) && bar_info.hMenu == bar &&
+              (bar_info.rcBar.bottom - bar_info.rcBar.top) == menu_metric &&
+              GetMenuBarInfo(host, OBJID_MENU, 1, &item_info) &&
+              item_info.rcBar.right > item_info.rcBar.left,
+          "menu: GetMenuBarInfo reports bar and first item screen rectangles");
+
+    test_menu_bar_highlight_pixels(host, bar, menu_metric);
+    test_menu_window_from_point(host, &item_info);
+    test_menu_system_region(host, &bar_info);
+
+    check(SetMenu(host, NULL) && GetMenu(host) == NULL, "menu: SetMenu(NULL) detaches menu");
+    RECT restored_client;
+    GetClientRect(host, &restored_client);
+    check(restored_client.bottom == before_client.bottom,
+          "menu: detaching menu restores full client height");
+
+    test_menu_destroy_attached(host, bar, before_client.bottom);
+    DestroyWindow(host);
+}
+
+static void test_win32_menus(void)
+{
+    test_menu_crud_and_queries();
+    test_menu_state_and_radio();
+    test_menu_info();
+    test_menu_item_info_api();
+    test_menu_modify_replaces_submenu();
+    test_menu_remove_vs_delete();
+    test_menu_shared_dag_walk();
+    test_menu_resource_loading();
+    test_menu_metrics_and_adjust_rect();
+    test_menu_invalid_create_handle();
+    test_menu_window_bar_layout();
+    test_menu_system_menu();
+}
+
+typedef struct MenuGuiState {
+    int enter_loop_count;
+    int exit_loop_count;
+    int init_menu_count;
+    int init_popup_count;
+    int open_command_count;
+    int subitem_command_count;
+    int action_command_count;
+    int f10_consumed_count;
+    int ignored_close_count;
+    int unexpected_char_count;
+    UINT context_command_returned;
+    UINT dropdown_command_returned;
+    HMENU context_menu;
+    HMENU dropdown_menu;
+    HWND other_window;
+} MenuGuiState;
+
+static MenuGuiState g_menu_gui;
+
+static LRESULT CALLBACK menu_gui_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    switch (msg) {
+    case WM_ENTERMENULOOP: g_menu_gui.enter_loop_count++; return 0;
+    case WM_EXITMENULOOP: g_menu_gui.exit_loop_count++; return 0;
+    case WM_INITMENU: g_menu_gui.init_menu_count++; return 0;
+    case WM_INITMENUPOPUP: g_menu_gui.init_popup_count++; return 0;
+    case WM_COMMAND:
+        if (LOWORD(wparam) == TEST_MENU_COMMAND_OPEN) {
+            g_menu_gui.open_command_count++;
+        } else if (LOWORD(wparam) == TEST_MENU_COMMAND_SUBITEM) {
+            g_menu_gui.subitem_command_count++;
+        } else if (LOWORD(wparam) == TEST_MENU_COMMAND_ACTION) {
+            g_menu_gui.action_command_count++;
+        }
+
+        return 0;
+    case WM_LBUTTONDOWN: {
+        int click_x = (short)LOWORD(lparam);
+        int click_y = (short)HIWORD(lparam);
+
+        if (click_x >= TEST_MENU_DROPDOWN_MIN_X && click_y >= TEST_MENU_DROPDOWN_MIN_Y &&
+            click_y < TEST_MENU_DROPDOWN_MAX_Y) {
+            POINT screen_point = {click_x, click_y + TEST_MENU_DROPDOWN_OFFSET_Y};
+            ClientToScreen(hwnd, &screen_point);
+            UINT chosen = (UINT)TrackPopupMenuEx(g_menu_gui.dropdown_menu, TPM_RETURNCMD,
+                                                 screen_point.x, screen_point.y, hwnd, NULL);
+            g_menu_gui.dropdown_command_returned = chosen;
+        }
+
+        return 0;
+    }
+    case WM_RBUTTONUP: {
+        POINT screen_point = {(short)LOWORD(lparam), (short)HIWORD(lparam)};
+        ClientToScreen(hwnd, &screen_point);
+        UINT chosen = (UINT)TrackPopupMenuEx(g_menu_gui.context_menu, TPM_RETURNCMD, screen_point.x,
+                                             screen_point.y, hwnd, NULL);
+        g_menu_gui.context_command_returned = chosen;
+        return 0;
+    }
+    case WM_CLOSE:
+        if (g_menu_gui.ignored_close_count == 0) {
+            g_menu_gui.ignored_close_count++;
+            return 0;
+        }
+
+        if (g_menu_gui.other_window) {
+            DestroyWindow(g_menu_gui.other_window);
+            g_menu_gui.other_window = NULL;
+        }
+
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static int run_menu_gui_mode(void)
+{
+    memset(&g_menu_gui, 0, sizeof g_menu_gui);
+
+    HINSTANCE instance = register_menu_test_class(L"PetraMenuGuiTestClass", menu_gui_wndproc);
+    register_menu_test_class(L"PetraMenuOtherTestClass", DefWindowProcW);
+
+    HMENU bar = CreateMenu();
+    HMENU file_menu = CreatePopupMenu();
+    HMENU more_menu = CreatePopupMenu();
+    AppendMenuW(more_menu, MF_STRING, TEST_MENU_COMMAND_SUBITEM, L"&SubItem");
+    AppendMenuW(file_menu, MF_STRING, TEST_MENU_COMMAND_OPEN, L"&Open");
+    AppendMenuW(file_menu, MF_POPUP, (UINT_PTR)more_menu, L"&More");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file_menu, L"&File");
+    AppendMenuW(bar, MF_STRING, TEST_MENU_COMMAND_ACTION, L"&Action");
+
+    g_menu_gui.context_menu = CreatePopupMenu();
+    AppendMenuW(g_menu_gui.context_menu, MF_STRING, TEST_MENU_COMMAND_CONTEXT, L"&Context");
+
+    g_menu_gui.dropdown_menu = CreatePopupMenu();
+    AppendMenuW(g_menu_gui.dropdown_menu, MF_STRING, TEST_MENU_COMMAND_DROPDOWN, L"&DropItem");
+
+    g_menu_gui.other_window = CreateWindowExW(
+        0, L"PetraMenuOtherTestClass", L"MenuFocusOther", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        TEST_MENU_OTHER_WINDOW_X, TEST_MENU_WINDOW_POS, TEST_MENU_OTHER_WINDOW_WIDTH,
+        TEST_MENU_OTHER_WINDOW_HEIGHT, NULL, NULL, instance, NULL);
+
+    HWND window = CreateWindowExW(0, L"PetraMenuGuiTestClass", L"MenuGuiTest",
+                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE, TEST_MENU_WINDOW_POS,
+                                  TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_WIDTH,
+                                  TEST_MENU_WINDOW_HEIGHT, NULL, bar, instance, NULL);
+
+    if (!window) {
+        printf("menu-gui: FAIL create window\n");
+        return 1;
+    }
+
+    HWND focus_child =
+        CreateWindowExW(0, L"BUTTON", L"Btn", WS_CHILD | WS_VISIBLE, TEST_MENU_BUTTON_POS,
+                        TEST_MENU_BUTTON_POS, TEST_MENU_CHILD_SIDE, TEST_MENU_BUTTON_HEIGHT, window,
+                        (HMENU)(UINT_PTR)TEST_MENU_CHILD_ID, instance, NULL);
+    ShowWindow(window, SW_SHOW);
+    UpdateWindow(window);
+
+    if (focus_child) {
+        SetFocus(focus_child);
+    }
+
+    MSG message;
+
+    while (GetMessageW(&message, NULL, 0, 0) > 0) {
+        if (message.message == WM_SYSKEYDOWN && message.wParam == VK_F10 &&
+            g_menu_gui.f10_consumed_count == 0) {
+            g_menu_gui.f10_consumed_count++;
+            continue;
+        }
+
+        if (message.message == WM_CHAR) {
+            g_menu_gui.unexpected_char_count++;
+        }
+
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    DestroyMenu(g_menu_gui.context_menu);
+    DestroyMenu(g_menu_gui.dropdown_menu);
+
+    int passed = g_menu_gui.enter_loop_count == TEST_MENU_GUI_EXPECTED_LOOPS &&
+                 g_menu_gui.exit_loop_count == TEST_MENU_GUI_EXPECTED_LOOPS &&
+                 g_menu_gui.init_menu_count >= TEST_MENU_GUI_MIN_INIT_MENUS &&
+                 g_menu_gui.init_popup_count >= TEST_MENU_GUI_EXPECTED_LOOPS &&
+                 g_menu_gui.open_command_count == TEST_MENU_GUI_EXPECTED_OPENS &&
+                 g_menu_gui.subitem_command_count == 1 && g_menu_gui.action_command_count == 0 &&
+                 g_menu_gui.f10_consumed_count == 1 && g_menu_gui.ignored_close_count == 1 &&
+                 g_menu_gui.unexpected_char_count == 0 &&
+                 g_menu_gui.context_command_returned == TEST_MENU_COMMAND_CONTEXT &&
+                 g_menu_gui.dropdown_command_returned == TEST_MENU_COMMAND_DROPDOWN;
+    printf("menu-gui: %s (enter=%d exit=%d init=%d popup=%d open=%d sub=%d act=%d f10=%d close=%d "
+           "chr=%d ctx=%u drop=%u)\n",
+           passed ? "PASS" : "FAIL", g_menu_gui.enter_loop_count, g_menu_gui.exit_loop_count,
+           g_menu_gui.init_menu_count, g_menu_gui.init_popup_count, g_menu_gui.open_command_count,
+           g_menu_gui.subitem_command_count, g_menu_gui.action_command_count,
+           g_menu_gui.f10_consumed_count, g_menu_gui.ignored_close_count,
+           g_menu_gui.unexpected_char_count, g_menu_gui.context_command_returned,
+           g_menu_gui.dropdown_command_returned);
+    return passed ? 0 : 1;
+}
+
+static LRESULT CALLBACK menu_repeat_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    switch (msg) {
+    case WM_ENTERMENULOOP: g_menu_gui.enter_loop_count++; return 0;
+    case WM_EXITMENULOOP: g_menu_gui.exit_loop_count++; return 0;
+    case WM_COMMAND:
+        if (LOWORD(wparam) == TEST_MENU_COMMAND_OPEN) {
+            g_menu_gui.open_command_count++;
+        }
+
+        return 0;
+    case WM_CLOSE: DestroyWindow(hwnd); return 0;
+    case WM_DESTROY: PostQuitMessage(0); return 0;
+    }
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static void write_menu_repeat_report(const char *result_path, const char *report, int report_len)
+{
+    if (!result_path || report_len <= 0) {
+        return;
+    }
+
+    HANDLE file = CreateFileA(result_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+
+    DWORD written = 0;
+    WriteFile(file, report, (DWORD)report_len, &written, NULL);
+    CloseHandle(file);
+}
+
+static int run_menu_repeat_mode(const char *result_path)
+{
+    memset(&g_menu_gui, 0, sizeof g_menu_gui);
+
+    HINSTANCE instance = register_menu_test_class(L"PetraMenuRepeatTestClass", menu_repeat_wndproc);
+
+    HMENU bar = CreateMenu();
+    HMENU file_menu = CreatePopupMenu();
+    AppendMenuW(file_menu, MF_STRING, TEST_MENU_COMMAND_OPEN, L"&Open");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)file_menu, L"&File");
+    AppendMenuW(bar, MF_STRING, TEST_MENU_COMMAND_ACTION, L"&Action");
+
+    HWND window = CreateWindowExW(0, L"PetraMenuRepeatTestClass", L"MenuRepeatTest",
+                                  WS_OVERLAPPEDWINDOW | WS_VISIBLE, TEST_MENU_WINDOW_POS,
+                                  TEST_MENU_WINDOW_POS, TEST_MENU_WINDOW_WIDTH,
+                                  TEST_MENU_WINDOW_HEIGHT, NULL, bar, instance, NULL);
+
+    if (!window) {
+        return 1;
+    }
+
+    ShowWindow(window, SW_SHOW);
+    UpdateWindow(window);
+
+    MSG message;
+
+    while (GetMessageW(&message, NULL, 0, 0) > 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+
+    int passed = g_menu_gui.enter_loop_count == TEST_MENU_REPEAT_EXPECTED_LOOPS &&
+                 g_menu_gui.exit_loop_count == TEST_MENU_REPEAT_EXPECTED_LOOPS &&
+                 g_menu_gui.open_command_count == TEST_MENU_REPEAT_EXPECTED_OPENS;
+    char report[TEST_MENU_REPEAT_OUTPUT_CAPACITY];
+    int report_len = snprintf(report, sizeof report, "menu-repeat: %s (enter=%d exit=%d open=%d)\n",
+                              passed ? "PASS" : "FAIL", g_menu_gui.enter_loop_count,
+                              g_menu_gui.exit_loop_count, g_menu_gui.open_command_count);
+    printf("%s", report);
+    write_menu_repeat_report(result_path, report, report_len);
+    return passed ? 0 : 1;
+}
+
 static void test_stub_logging(void)
 {
     /* Call a shared stub (stub_one via RevertToSelf), a named placeholder
@@ -7442,6 +8449,14 @@ int main(int argc, char **argv)
         return run_ncscroll_gui_mode();
     }
 
+    if (argc >= 2 && strcmp(argv[1], "--menu-gui") == 0) {
+        return run_menu_gui_mode();
+    }
+
+    if (argc >= 2 && strcmp(argv[1], "--menu-repeat") == 0) {
+        return run_menu_repeat_mode(argc >= 3 ? argv[2] : NULL);
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--fill-dmesg") == 0) {
         char pad[256];
         memset(pad, 'd', sizeof(pad) - 2);
@@ -7483,6 +8498,7 @@ int main(int argc, char **argv)
     test_user32_window_and_subclass();
     test_icons_and_bitmaps();
     test_caret_trackmouse_and_scrollbars();
+    test_win32_menus();
     test_documented_failure_stubs();
     test_stub_logging();
     dc_run_all(check);

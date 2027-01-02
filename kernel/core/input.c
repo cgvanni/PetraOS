@@ -848,6 +848,7 @@ void input_emit_event(const InputEvent *e)
         }
 
         InputEvent ev = *e;
+        ev.repeat = (ev.down && g_keydown[ev.vk]) ? 1u : 0u;
         g_keydown[ev.vk] = ev.down;
         wm_input_key(ev.vk, ev.down);
 
@@ -895,7 +896,7 @@ void input_emit_event(const InputEvent *e)
             c = letter ? (char)(c & 0x1F) : 0;
         }
 
-        if (ev.mods & (MOD_ALT | MOD_WIN)) {
+        if ((ev.mods & MOD_WIN) || ((ev.mods & (MOD_CTRL | MOD_ALT)) == (MOD_CTRL | MOD_ALT))) {
             c = 0;
         }
 
@@ -903,7 +904,7 @@ void input_emit_event(const InputEvent *e)
 
         if (g_gui) {
             wm_post_input(&ev);
-        } else if (ev.down && c) {
+        } else if (ev.down && c && !(ev.mods & MOD_ALT)) {
             if (c == 3) {
                 input_ctrl_c(0);
             } else {

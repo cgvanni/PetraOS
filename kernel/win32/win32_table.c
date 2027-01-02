@@ -28,11 +28,6 @@
  *     real work (e.g. `GetFileTime`, `CreateBitmap`, `EnumThreadWindows`, `RedrawWindow`,
  *     `GetNumberFormatW`) are not included.
  *   - Placeholder groups that are not implemented:
- *       * Win32 menus (CreateMenu, CreatePopupMenu, SetMenu, AppendMenuA/W, InsertMenu*,
- *         ModifyMenuW, DeleteMenu, RemoveMenu, Get/SetMenuItemInfoW, SetMenuItemBitmaps,
- *         DrawMenuBar, DestroyMenu, LoadMenuW, GetMenu, GetSubMenu, GetMenuItemCount,
- *         GetMenuItemID, GetMenuState, GetMenuStringW, GetMenuBarInfo, CheckMenuItem,
- *         EnableMenuItem, CheckMenuRadioItem, TrackPopupMenu*).
  *       * comctl32 image lists (ImageList_*) and common-control window classes
  *         (ToolbarWindow32, SysTabControl32, msctls_statusbar32, ReBarWindow32,
  *         SysListView32, SysTreeView32), which currently alias built-in controls,
@@ -721,7 +716,6 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("user32.dll", "GetPointerDeviceRects", stub_zero),
     STUB_UNREVIEWED("user32.dll", "SetDisplayAutoRotationPreferences", stub_one),
     {"user32.dll", "SetCoalescableTimer", SetTimer},
-    STUB_UNREVIEWED("user32.dll", "HiliteMenuItem", stub_one),
     {"user32.dll", "CharPrevExA", CharPrevExA},
     STUB_UNREVIEWED("user32.dll", "ChangeWindowMessageFilter", stub_one),
     STUB_UNREVIEWED("user32.dll", "GetThreadDpiAwarenessContext", GetDpiAwarenessContextStub),
@@ -737,15 +731,6 @@ const SysEntry g_syscalls[] = {
     STUB_UNREVIEWED("user32.dll", "GetWindowDisplayAffinity", stub_zero),
     STUB_UNREVIEWED("user32.dll", "PrintWindow", stub_zero),
     STUB_UNREVIEWED("user32.dll", "InvertRect", stub_one),
-    STUB_UNREVIEWED("user32.dll", "GetMenuInfo", stub_zero),
-    STUB_UNREVIEWED("user32.dll", "SetMenuInfo", stub_one),
-    STUB_UNREVIEWED("user32.dll", "SetMenuDefaultItem", stub_one),
-    STUB_UNREVIEWED("user32.dll", "GetMenuItemInfoA", GetMenuItemInfoW),
-    STUB_UNREVIEWED("user32.dll", "SetMenuItemInfoA", stub_one),
-    STUB_UNREVIEWED("user32.dll", "InsertMenuItemA", stub_one),
-    STUB("user32.dll", "AppendMenuA", stub_unimpl_fail, "no Win32 menu implementation yet"),
-    STUB("user32.dll", "GetMenuStringW", stub_unimpl_fail, "no Win32 menu implementation yet"),
-    STUB("user32.dll", "GetMenuBarInfo", stub_unimpl_fail, "no Win32 menu implementation yet"),
     STUB("user32.dll", "LockWindowUpdate", stub_unimpl_fail, "window update locking not supported"),
     STUB("user32.dll", "mouse_event", stub_unimpl_fail, "legacy mouse_event not implemented"),
     STUB_UNREVIEWED("user32.dll", "ChangeDisplaySettingsExA", ChangeDisplaySettingsExW),

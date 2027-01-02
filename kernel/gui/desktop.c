@@ -792,7 +792,7 @@ static void term_handle(Term *t, Window *w, const WmEvent *e)
             break;
         }
 
-        if (!e->ch) {
+        if (!e->ch || (e->mods & MOD_ALT)) {
             break;
         }
 
@@ -4067,7 +4067,13 @@ static void pal_event(Window *w, const WmEvent *e)
             break;
         }
 
-        if (e->ch >= 0x20 && e->ch < 0x7F && s_pal_qlen + 1 < sizeof s_pal_q) {
+        enum {
+            ASCII_PRINTABLE_FIRST = 0x20,
+            ASCII_PRINTABLE_END = 0x7F,
+        };
+
+        if (!(e->mods & (MOD_CTRL | MOD_ALT)) && e->ch >= ASCII_PRINTABLE_FIRST &&
+            e->ch < ASCII_PRINTABLE_END && s_pal_qlen + 1 < sizeof s_pal_q) {
             s_pal_q[s_pal_qlen++] = (char)e->ch;
             s_pal_q[s_pal_qlen] = 0;
             pal_rebuild();

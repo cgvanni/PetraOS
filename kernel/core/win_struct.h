@@ -2162,3 +2162,136 @@ typedef struct WinGrpIconDirEntry {
 #pragma pack(pop)
 WIN_CHECK_SIZE(WinGrpIconDir, 6);
 WIN_CHECK_SIZE(WinGrpIconDirEntry, 14);
+
+typedef struct WinMenuItemInfo {
+    u32 cb_size;
+    u32 mask;
+    u32 type;
+    u32 state;
+    u32 id;
+    u32 pad0;
+    u64 submenu;
+    u64 hbmp_checked;
+    u64 hbmp_unchecked;
+    u64 item_data;
+    u64 type_data;
+    u32 cch;
+    u32 pad1;
+    u64 hbmp_item;
+} WinMenuItemInfo;
+WIN_CHECK_SIZE(WinMenuItemInfo, 80);
+WIN_CHECK_OFF(WinMenuItemInfo, submenu, 24);
+WIN_CHECK_OFF(WinMenuItemInfo, type_data, 56);
+WIN_CHECK_OFF(WinMenuItemInfo, hbmp_item, 72);
+
+enum {
+    WIN_MENU_ITEM_INFO_V4_SIZE = WIN_OFF(WinMenuItemInfo, hbmp_item),
+};
+
+typedef struct WinMenuItemInfo32 {
+    u32 cb_size;
+    u32 mask;
+    u32 type;
+    u32 state;
+    u32 id;
+    u32 submenu;
+    u32 hbmp_checked;
+    u32 hbmp_unchecked;
+    u32 item_data;
+    u32 type_data;
+    u32 cch;
+    u32 hbmp_item;
+} WinMenuItemInfo32;
+WIN_CHECK_SIZE(WinMenuItemInfo32, 48);
+WIN_CHECK_OFF(WinMenuItemInfo32, submenu, 20);
+WIN_CHECK_OFF(WinMenuItemInfo32, type_data, 36);
+WIN_CHECK_OFF(WinMenuItemInfo32, hbmp_item, 44);
+
+enum {
+    WIN_MENU_ITEM_INFO32_V4_SIZE = WIN_OFF(WinMenuItemInfo32, hbmp_item),
+};
+
+typedef struct WinMenuInfo {
+    u32 cb_size;
+    u32 mask;
+    u32 style;
+    u32 cy_max;
+    u64 hbr_back;
+    u32 context_help_id;
+    u32 pad;
+    u64 menu_data;
+} WinMenuInfo;
+WIN_CHECK_SIZE(WinMenuInfo, 40);
+WIN_CHECK_OFF(WinMenuInfo, hbr_back, 16);
+WIN_CHECK_OFF(WinMenuInfo, menu_data, 32);
+
+typedef struct WinMenuInfo32 {
+    u32 cb_size;
+    u32 mask;
+    u32 style;
+    u32 cy_max;
+    u32 hbr_back;
+    u32 context_help_id;
+    u32 menu_data;
+} WinMenuInfo32;
+WIN_CHECK_SIZE(WinMenuInfo32, 28);
+
+typedef struct WinMenuBarInfo {
+    u32 cb_size;
+    i32 left;
+    i32 top;
+    i32 right;
+    i32 bottom;
+    u32 pad0;
+    u64 hmenu;
+    u64 hwnd_menu;
+    u32 flags;
+    u32 pad1;
+} WinMenuBarInfo;
+WIN_CHECK_SIZE(WinMenuBarInfo, 48);
+WIN_CHECK_OFF(WinMenuBarInfo, hmenu, 24);
+WIN_CHECK_OFF(WinMenuBarInfo, flags, 40);
+
+typedef struct WinMenuBarInfo32 {
+    u32 cb_size;
+    i32 left;
+    i32 top;
+    i32 right;
+    i32 bottom;
+    u32 hmenu;
+    u32 hwnd_menu;
+    u32 flags;
+} WinMenuBarInfo32;
+WIN_CHECK_SIZE(WinMenuBarInfo32, 32);
+
+typedef struct WinTpmParams {
+    u32 cb_size;
+    i32 exclude_left;
+    i32 exclude_top;
+    i32 exclude_right;
+    i32 exclude_bottom;
+} WinTpmParams;
+WIN_CHECK_SIZE(WinTpmParams, 20);
+
+#pragma pack(push, 2)
+typedef struct WinMenuTemplateHeader {
+    u16 version;
+    u16 offset;
+} WinMenuTemplateHeader;
+
+typedef struct WinMenuExTemplateHeader {
+    u16 version;
+    u16 offset;
+    u32 help_id;
+} WinMenuExTemplateHeader;
+
+typedef struct WinMenuExTemplateItem {
+    u32 type;
+    u32 state;
+    u32 menu_id;
+    u16 res_info;
+} WinMenuExTemplateItem;
+#pragma pack(pop)
+WIN_CHECK_SIZE(WinMenuTemplateHeader, 4);
+WIN_CHECK_SIZE(WinMenuExTemplateHeader, 8);
+WIN_CHECK_SIZE(WinMenuExTemplateItem, 14);

@@ -2380,6 +2380,8 @@ static void on_key(const InputEvent *in)
         s_win_alone_injected = (in->vk == 0x5B) ? inj : 0;
 
         if ((in->mods & MOD_ALT) && in->vk == 0x09) { /* Alt+Tab: bring up the bottom window */
+            gui32_disarm_menu_keys(s_focus ? s_focus->owner : NULL);
+
             for (int i = 0; i < s_nz; i++) {
                 if (s_z[i]->visible && !(s_z[i]->flags & (WF_NOFOCUS | WF_POPUP | WF_NOLIST))) {
                     wm_focus(s_z[i]);
@@ -2390,6 +2392,8 @@ static void on_key(const InputEvent *in)
         }
 
         if ((in->mods & MOD_ALT) && in->vk == 0x73) { /* Alt+F4 */
+            gui32_disarm_menu_keys(s_focus ? s_focus->owner : NULL);
+
             if (g_installer_mode) {
                 return;
             }
@@ -2417,6 +2421,10 @@ static void on_key(const InputEvent *in)
         }
 
         if (in->vk == 0x2C || ((in->mods & MOD_WIN) && (in->mods & MOD_SHIFT) && in->vk == 'S')) {
+            if (in->mods & MOD_ALT) {
+                gui32_disarm_menu_keys(s_focus ? s_focus->owner : NULL);
+            }
+
             if (!g_installer_mode) {
                 desktop_screenshot();
             }
@@ -2426,6 +2434,10 @@ static void on_key(const InputEvent *in)
 
         if (((in->mods & MOD_ALT) && in->vk == 0x78) || /* Alt+F9 */
             ((in->mods & MOD_WIN) && (in->mods & MOD_SHIFT) && in->vk == 'R')) {
+            if (in->mods & MOD_ALT) {
+                gui32_disarm_menu_keys(s_focus ? s_focus->owner : NULL);
+            }
+
             if (!g_installer_mode) {
                 desktop_toggle_record(1);
             }
@@ -2454,6 +2466,7 @@ static void on_key(const InputEvent *in)
     e.down = in->down;
     e.mods = in->mods;
     e.injected = inj;
+    e.repeat = in->repeat;
     send(s_focus, &e);
 }
 

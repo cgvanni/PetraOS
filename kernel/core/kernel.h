@@ -316,6 +316,7 @@ typedef struct InputEvent {
     u8 mods;           /* key: MOD_* held                   */
     u8 buttons;        /* mouse: bit0 left, 1 right, 2 middle */
     u8 injected;       /* 1 if injected remotely via Dev Mode */
+    u8 repeat;         /* key: 1 if already held before this press */
     i16 dx, dy, wheel; /* mouse: relative motion, dy > 0 = down */
 } InputEvent;
 
